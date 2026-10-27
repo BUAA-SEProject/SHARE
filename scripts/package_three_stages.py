@@ -8,13 +8,13 @@ exclude={'events.jsonl','stderr.log','session.v4.jsonl.zstd','before.zip','cordi
 def add(p):
  assert p.is_relative_to(R)
  if p.is_file() and p.name not in exclude and not p.name.startswith('~$'):content[p.relative_to(R)]=p.read_bytes()
-for folder in ['docs/submission-materials','docs/design-input','docs/deliverables','docs/evidence','docs/data-source-tests/2026-10-24','docs/course-references','docs/research-sources','docs/ai-runs/2026-10-24-design-readiness']:
+for folder in ['docs/requirements','docs/design-input','docs/deliverables','docs/evidence','docs/evidence/data-source-tests/2026-10-24','docs/course','docs/evidence/research-sources','docs/records/ai-runs/2026-10-24-design-readiness']:
  for p in (R/folder).rglob('*'):add(p)
-for name in ['build_design_contracts.py','complete_design_payloads.py','validate_design_input.py','build_design_models.py','render_three_stage_docs.py','render_rewritten_report.py','render_three_stage_office.ps1','inspect_three_stage_render.py','package_three_stages.py','run_deepseek_review.ps1']:
+for name in ['build_design_contracts.py','complete_design_payloads.py','validate_design_input.py','build_analysis_submission.py','render_three_stage_docs.py','render_rewritten_report.py','render_three_stage_office.ps1','inspect_three_stage_render.py','package_three_stages.py','run_deepseek_review.ps1']:
  add(R/'scripts'/name)
-add(R/'scripts/README-design-input.md')
+add(R/'scripts/README.md')
 def references(path,data):
- if path.suffix!='.md' or path.is_relative_to(Path('docs/data-source-tests/2026-10-24/tools')):return []
+ if path.suffix!='.md' or path.is_relative_to(Path('docs/evidence/data-source-tests/2026-10-24/tools')):return []
  # AI raw output retains its original text; code examples are not live hyperlinks.
  txt=re.sub(r'```.*?```','',data.decode('utf-8-sig'),flags=re.S);res=[]
  for target in re.findall(r'!?\[[^\]]*\]\((<[^>]+>|[^)\n]+)\)',txt):
@@ -40,11 +40,11 @@ content[Path('README.md')]='''# SHARE 系统设计前完整材料
 
 2026年10月24日，版本2.0。第1组使用GPT，第2组使用DeepSeek。
 
-先读 docs/submission-materials/00-材料索引与使用说明.md，再读 docs/design-input/00-设计输入与阅读顺序.md。
+先读 docs/requirements/00-材料索引与使用说明.md，再读 docs/design-input/00-设计输入与阅读顺序.md。
 系统设计输入的 Markdown 是维护来源，Word/PDF/PPT 快照统一位于 docs/deliverables。
 contracts包含操作、字段、状态、JSON Schema和待执行验收场景。validation.json仅记录文档结构校验。
-双组模型审查及采纳记录位于docs/ai-runs/2026-10-24-design-readiness。
-来源调查原始记录和工具测试在docs/data-source-tests/2026-10-24。
+双组模型审查及采纳记录位于docs/records/ai-runs/2026-10-24-design-readiness。
+来源调查原始记录和工具测试在docs/evidence/data-source-tests/2026-10-24。
 课堂PPT和历史AI材料是明确标注的旧版本快照，不替代2.0版设计规则。
 系统功能、外部配置、性能和恢复验收仍须实施后执行，团队签核及平台上传未预填完成。
 保持目录结构以便相对链接生效。manifest.sha256.json核对每个文件内容。
@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory(prefix='share-three-stages-') as td:
     for n in z.namelist():
      if n.endswith('.xml'):ET.fromstring(z.read(n))
    checks['office_files']+=1
-  if p.suffix=='.puml' and p.parts[1] in ['design-input','submission-materials']:
+  if p.suffix=='.puml' and p.parts[1] in ['design-input','requirements']:
    assert p.with_suffix('.png') in content,p;checks['model_pairs']+=1
  assert not any(p.name in exclude for p in content)
  for name in ['operations','fields','responses','states','acceptance','coverage','payload-schemas']:

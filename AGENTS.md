@@ -33,7 +33,7 @@ dsh --profile headless --help
 dsh --profile headless --patch '.\.dsh\review.patch.yml' '只阅读指定文件，输出问题、依据、建议和验收场景；不要修改文件。'
 ```
 
-需要留存证据时使用 `--json -`，将提示词、事件摘要、运行元数据和最终回答保存到新的 `docs/ai-runs/<日期-任务>/` 目录。不要覆盖已有运行目录。
+需要留存证据时使用 `--json -`，将提示词、事件摘要、运行元数据和最终回答保存到新的 `docs/records/ai-runs/<日期-任务>/` 目录。不要覆盖已有运行目录。
 
 一次调用只有同时满足以下条件才算完成：
 

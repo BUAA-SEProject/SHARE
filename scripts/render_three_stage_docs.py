@@ -7,7 +7,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.enum.section import WD_SECTION,WD_ORIENT
 from PIL import Image
-R=Path(__file__).resolve().parents[1];B=R/'docs/submission-materials';OUT=R/'docs/deliverables/docx';SUF='-01组-自定义名称8.docx'
+R=Path(__file__).resolve().parents[1];B=R/'docs/requirements';OUT=R/'docs/deliverables';SUF='-01组-自定义名称8.docx'
 def clean(t):return re.sub(r'!?\[([^\]]+)\]\(([^)]+)\)',r'\1',t).replace('**','').replace('`','').replace('\\|','|')
 def document():
  d=Document();s=d.sections[0];s.page_width=Inches(8.27);s.page_height=Inches(11.69)
@@ -59,13 +59,13 @@ def add(d,p):
   if m:d.add_paragraph(clean(m[2]),'Title' if len(m[1])==1 else 'Heading '+str(len(m[1])-1));continue
   if l.strip() and l.strip()!='---':d.add_paragraph(clean(l))
 manifest=[]
-for folder in ['requirements-research','requirements-modeling','shared']:
- for p in sorted((B/folder).glob('*.md')):
+for folder in ['1-research','2-modeling','shared']:
+ for p in sorted((B/folder).glob('0[1-4]-*.md')):
   d=document();add(d,p);out=OUT/folder/(p.stem+SUF);out.parent.mkdir(parents=True,exist_ok=True);d.save(out);manifest.append(str(out.relative_to(R)))
 for name in ['07-修改说明与版本记录表','08-AI使用声明','09-提交材料自查清单']:
- p=B/'requirements-analysis'/(name+'.md');d=document();add(d,p);out=OUT/'requirements-analysis'/(p.stem+SUF);out.parent.mkdir(parents=True,exist_ok=True);d.save(out);manifest.append(str(out.relative_to(R)))
+ p=B/'3-analysis'/(name+'.md');d=document();add(d,p);out=OUT/'3-analysis'/(p.stem+SUF);out.parent.mkdir(parents=True,exist_ok=True);d.save(out);manifest.append(str(out.relative_to(R)))
 runpy.run_path(str(R/'scripts/render_rewritten_report.py'),run_name='__main__')
-manifest.append(str((OUT/'requirements-analysis'/('01-需求分析报告'+SUF)).relative_to(R)))
+manifest.append(str((OUT/'3-analysis'/('01-需求分析报告'+SUF)).relative_to(R)))
 d=document()
 for index,p in enumerate(sorted((R/'docs/design-input').glob('[0-9][0-9]-*.md'))):
  if index:d.add_page_break()

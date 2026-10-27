@@ -2,16 +2,16 @@
 
 用法：python scripts/build_analysis_submission.py
 需要 python-docx 和 Pillow。课堂幻灯片从幻灯片页面导出 PPTX 后，保存为
-docs/deliverables/pptx/requirements-analysis/06-需求分析汇报-01组-自定义名称8-2.1版.pptx
+docs/deliverables/3-analysis/06-需求分析汇报-01组-自定义名称8-2.1版.pptx
 再运行本脚本；缺少该文件时照常打包，但校验结果标记 ppt_included=false。
 """
 from pathlib import Path
 import hashlib, json, runpy, zipfile
 
 R = Path(__file__).resolve().parents[1]
-A = R / 'docs/submission-materials/requirements-analysis'
-DOCX = R / 'docs/deliverables/docx/requirements-analysis'
-PPT = R / 'docs/deliverables/pptx/requirements-analysis/06-需求分析汇报-01组-自定义名称8-2.1版.pptx'
+A = R / 'docs/requirements/3-analysis'
+DOCX = R / 'docs/deliverables/3-analysis'
+PPT = R / 'docs/deliverables/3-analysis/06-需求分析汇报-01组-自定义名称8-2.1版.pptx'
 TEAM = '01组-自定义名称8'
 ZIP = R / 'dist' / f'{TEAM}-需求分析成果.zip'
 CHECK = R / 'dist' / '需求分析成果.validation.json'
@@ -21,7 +21,7 @@ def render_word():
     src = (R / 'scripts/render_three_stage_docs.py').read_text(encoding='utf-8').split('manifest=[]')[0]
     g = {'__file__': str(R / 'scripts/render_three_stage_docs.py')}
     exec(src, g)
-    for name in ['07-修改说明与版本记录表', '08-AI使用声明', '09-提交材料自查清单', '10-课堂讲稿']:
+    for name in ['07-修改说明与版本记录表', '08-AI使用声明', '09-提交材料自查清单', '06-课堂讲稿']:
         d = g['document']()
         d.sections[0].footer.paragraphs[0].runs[0].text = 'SHARE · 作业3需求分析 · 2.1版  |  '
         g['add'](d, A / f'{name}.md')
@@ -30,19 +30,19 @@ def render_word():
 
 
 def entries():
-    m = A / 'models/report'
+    m = A / 'models'
     items = [(f'01-需求分析报告-{TEAM}.docx', DOCX / f'01-需求分析报告-{TEAM}.docx')]
     for view in ['02a-成果类型类图', '02b-认领治理类图', '02c-成果关系类图', '02d-来源采集类图']:
         for ext in ['puml', 'png']:
             items.append((f'02-核心业务类图-{TEAM}/{view}.{ext}', m / f'{view}.{ext}'))
     for ext in ['puml', 'png']:
-        items.append((f'02-核心业务类图-{TEAM}/02-核心业务类图-总图.{ext}', A / f'models/02-核心业务类图.{ext}'))
+        items.append((f'02-核心业务类图-{TEAM}/02-核心业务类图-总图.{ext}', A / f'models/detail/02-核心业务类图.{ext}'))
     for no, name in [('03', '数据采集入库时序图'), ('04', '门户认领审核时序图'), ('05', '检索请求处理时序图')]:
         for ext in ['puml', 'png']:
             items.append((f'{no}-{name}-{TEAM}.{ext}', m / f'{no}-{name}.{ext}'))
     if PPT.exists():
         items.append((f'06-需求分析汇报-{TEAM}.pptx', PPT))
-    items.append((f'06-课堂讲稿-{TEAM}.docx', DOCX / f'10-课堂讲稿-{TEAM}.docx'))
+    items.append((f'06-课堂讲稿-{TEAM}.docx', DOCX / f'06-课堂讲稿-{TEAM}.docx'))
     for no, name in [('07', '修改说明与版本记录表'), ('08', 'AI使用声明'), ('09', '提交材料自查清单')]:
         items.append((f'{no}-{name}-{TEAM}.docx', DOCX / f'{no}-{name}-{TEAM}.docx'))
     return items
