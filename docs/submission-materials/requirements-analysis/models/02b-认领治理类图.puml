@@ -14,7 +14,7 @@ class "账号" as Account {
   role: String
   +canReview(claim): Boolean
 }
-class "学者门户" as Scholar {
+class "学者" as Scholar {
   scholarId: UUID
   +currentOwner()
 }
@@ -40,13 +40,13 @@ class "所有者绑定" as Binding {
   version: Integer
   +revoke()
 }
-class "绑定争议" as Dispute {
+class "归属争议" as Dispute {
   expectedBindingVersion: Integer
   decision: dismiss | revoke
   reason: String
   +decide()
 }
-class "审核尝试与审计" as Audit {
+class "审核记录" as Audit {
   actorId: UUID
   outcome: String
   requestId: String
@@ -62,6 +62,7 @@ Binding "1" -- "0..*" Dispute
 Account "1" -- "0..*" Dispute : 争议人
 Claim "1" -- "0..*" Audit
 Account "1" -- "0..*" Audit : 审核人
+Dispute "1" -- "0..*" Audit : 争议处理
 note bottom of Binding
 每门户 active 绑定至多1个。
 撤销绑定保留历史已通过申请。

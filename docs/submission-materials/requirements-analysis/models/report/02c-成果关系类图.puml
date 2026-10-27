@@ -56,5 +56,5 @@ class "成果领域关联" as Classification {
 }
 Achievement "1" -- "0..*" Classification
 Topic "1" -- "0..*" Classification
-Topic "0..1" -- "0..*" Topic : 父子
+Topic "0..1" o-- "0..*" Topic : 上级包含下级
 @enduml

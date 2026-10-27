@@ -21,13 +21,14 @@ class "论文" as Paper {
   venue: String [0..1]
   +normalizeDoi()
 }
-class "专利申请实体" as Patent {
+class "专利" as Patent {
   country: String
   applicationNo: String
   grantDate: Date [0..1]
   +hasVerifiedGrant(): Boolean
 }
 class "项目" as Project {
+  status: String [0..1]
   funder: String
   approvalNo: String
   +statisticalYear()
@@ -82,8 +83,15 @@ class "学术领域" as Topic {
   systemVersion: String
   +descendants()
 }
-Achievement "0..*" -- "0..*" Topic : 版本化归类
-Topic "0..1" -- "0..*" Topic : 父子
+class "成果领域关联" as Classification {
+  basis: String
+  mappingVersion: String
+  reviewStatus: String
+  +verify()
+}
+Achievement "1" -- "0..*" Classification
+Topic "1" -- "0..*" Classification
+Topic "0..1" o-- "0..*" Topic : 上级包含下级
 class "采集任务" as CollectionTask {
   id: UUID
   state: TaskState
@@ -114,7 +122,7 @@ note bottom of Achievement
 人员关系保留署名、发明、主持、获奖等语义。
 机构关系不由人员当前单位推断。
 end note
-class "数据源登记" as DataSource {
+class "数据源" as DataSource {
   id: UUID
   licenseBasis: String
   accessBudget: String
@@ -124,6 +132,45 @@ class "数据源登记" as DataSource {
 }
 DataSource "1" -- "0..*" CollectionTask
 DataSource "1" -- "0..*" SourceRecord
+class "账号" as Account {
+  id: UUID
+  role: String
+  +canReview(claim): Boolean
+}
+class "认领申请" as Claim {
+  status: ClaimState
+  controlStatus: ControlState
+  evidenceVersion: Integer
+  +supplement()
+  +withdraw()
+}
+class "控制证明" as Proof {
+  channel: String
+  expiresAt: DateTime
+  +isValid(): Boolean
+}
+class "所有者绑定" as Binding {
+  status: active | revoked
+  +revoke()
+}
+class "归属争议" as Dispute {
+  decision: dismiss | revoke
+  +decide()
+}
+class "审核记录" as Audit {
+  actorId: UUID
+  outcome: String
+  +trace()
+}
+Account "1" -- "0..*" Claim : 申请人
+Scholar "1" -- "0..*" Claim : 目标门户
+Claim "1" *-- "0..*" Proof
+Claim "1" -- "0..1" Binding : 通过后产生
+Scholar "1" -- "0..*" Binding : 同时至多1个有效
+Account "1" -- "0..*" Binding : 维护者
+Binding "1" -- "0..*" Dispute
+Claim "1" -- "0..*" Audit
+Dispute "1" -- "0..*" Audit
 Paper -[hidden]down-> Scholar
 Patent -[hidden]down-> Organization
 Project -[hidden]down-> Topic

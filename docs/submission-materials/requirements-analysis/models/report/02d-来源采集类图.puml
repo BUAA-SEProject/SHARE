@@ -41,7 +41,7 @@ class "更新记录" as ChangeRecord {
   原因
   +查询修改历史()
 }
-class "数据源登记" as DataSource {
+class "数据源" as DataSource {
   编号
   使用依据
   访问额度

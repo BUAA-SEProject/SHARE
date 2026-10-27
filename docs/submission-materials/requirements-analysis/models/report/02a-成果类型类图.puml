@@ -21,7 +21,7 @@ class "论文" as Paper {
   发表渠道（可缺省）
   +规范化DOI()
 }
-class "专利申请实体" as Patent {
+class "专利" as Patent {
   国家或地区
   申请号
   授权日期（可缺省）

@@ -37,7 +37,7 @@ class "更新记录" as ChangeRecord {
   reason: String
   +traceHistory()
 }
-class "数据源登记" as DataSource {
+class "数据源" as DataSource {
   id: UUID
   licenseBasis: String
   accessBudget: String

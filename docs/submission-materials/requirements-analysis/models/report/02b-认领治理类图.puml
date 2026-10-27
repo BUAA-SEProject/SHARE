@@ -11,7 +11,7 @@ hide empty members
 left to right direction
 class "账号" as Account {
   编号
-  关系类型
+  角色
   +检查审核资格()
 }
 class "学者" as Scholar {
@@ -41,13 +41,13 @@ class "所有者绑定" as Binding {
   版本
   +撤销维护权限()
 }
-class "绑定争议" as Dispute {
+class "归属争议" as Dispute {
   争议对应的绑定版本
   决定：驳回争议或撤销绑定
   原因
   +处理争议()
 }
-class "审核尝试与审计" as Audit {
+class "审核记录" as Audit {
   审核时间
   操作者编号
   处理结果
@@ -64,6 +64,7 @@ Binding "1" -- "0..*" Dispute
 Account "1" -- "0..*" Dispute : 争议人
 Claim "1" -- "0..*" Audit
 Account "1" -- "0..*" Audit : 审核人
+Dispute "1" -- "0..*" Audit : 争议处理
 note bottom of Binding
 每门户 有效 绑定至多1个。
 撤销绑定保留历史已通过申请。

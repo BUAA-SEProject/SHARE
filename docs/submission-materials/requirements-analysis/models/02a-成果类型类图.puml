@@ -21,7 +21,7 @@ class "论文" as Paper {
   venue: String [0..1]
   +normalizeDoi()
 }
-class "专利申请实体" as Patent {
+class "专利" as Patent {
   country: String
   applicationNo: String
   grantDate: Date [0..1]
