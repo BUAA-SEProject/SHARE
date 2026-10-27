@@ -1,0 +1,64 @@
+@startuml
+skinparam dpi 150
+skinparam defaultFontName PingFang SC
+skinparam defaultFontSize 22
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #1F4E79
+skinparam ArrowThickness 1.6
+skinparam classBorderColor #1F4E79
+skinparam classBackgroundColor #FFFFFF
+skinparam classHeaderBackgroundColor #E8EFF7
+skinparam classAttributeFontSize 20
+skinparam packageBorderColor #8EA3BC
+skinparam noteBackgroundColor #FBF3EA
+skinparam noteBorderColor #B5651D
+skinparam participantBorderColor #1F4E79
+skinparam participantBackgroundColor #E8EFF7
+skinparam actorBorderColor #1F4E79
+skinparam actorBackgroundColor #E8EFF7
+skinparam databaseBorderColor #1F4E79
+skinparam databaseBackgroundColor #E8EFF7
+skinparam boundaryBorderColor #1F4E79
+skinparam entityBorderColor #1F4E79
+skinparam entityBackgroundColor #E8EFF7
+skinparam controlBorderColor #1F4E79
+skinparam controlBackgroundColor #E8EFF7
+skinparam boundaryBackgroundColor #E8EFF7
+skinparam sequenceLifeLineBorderColor #8EA3BC
+skinparam sequenceGroupBorderColor #B5651D
+skinparam sequenceGroupHeaderFontColor #B5651D
+skinparam sequenceGroupFontSize 20
+skinparam sequenceDividerFontSize 20
+skinparam sequenceMessageAlign center
+skinparam sequenceBoxBorderColor #8EA3BC
+hide footbox
+hide circle
+actor 用户 as U
+boundary 检索页面 as P
+control 检索处理 as C
+entity 学术成果 as R
+entity 学者 as S
+U -> P : 关键词与筛选条件
+P -> C : 查询或翻页请求
+activate C
+C -> C : 检查输入
+alt 新查询
+  C -> C : 建立查询快照（10分钟有效）
+else 翻页
+  C -> C : 检查原快照
+end
+break 快照已过期或有成果下架
+  C --> P : 提示重新查询
+end
+alt 检索成果
+  C -> R : 按条件检索(快照)\n只查真实数据，DOI或题名一致的排前面
+  R --> C : 本页成果与总数
+else 检索学者
+  C -> S : 按姓名检索(快照)\n同名学者按编号分行
+  S --> C : 本页学者与总数
+end
+C --> P : 结果、生效条件、下一页位置
+deactivate C
+P --> U : 结果列表或无结果提示
+@enduml

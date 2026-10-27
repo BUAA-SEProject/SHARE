@@ -1,0 +1,71 @@
+@startuml
+skinparam dpi 150
+skinparam defaultFontName PingFang SC
+skinparam defaultFontSize 22
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #1F4E79
+skinparam ArrowThickness 1.6
+skinparam classBorderColor #1F4E79
+skinparam classBackgroundColor #FFFFFF
+skinparam classHeaderBackgroundColor #E8EFF7
+skinparam classAttributeFontSize 20
+skinparam packageBorderColor #8EA3BC
+skinparam noteBackgroundColor #FBF3EA
+skinparam noteBorderColor #B5651D
+skinparam participantBorderColor #1F4E79
+skinparam participantBackgroundColor #E8EFF7
+skinparam actorBorderColor #1F4E79
+skinparam actorBackgroundColor #E8EFF7
+skinparam databaseBorderColor #1F4E79
+skinparam databaseBackgroundColor #E8EFF7
+skinparam boundaryBorderColor #1F4E79
+skinparam boundaryBackgroundColor #E8EFF7
+skinparam sequenceLifeLineBorderColor #8EA3BC
+skinparam sequenceGroupBorderColor #B5651D
+skinparam sequenceGroupHeaderFontColor #B5651D
+skinparam sequenceGroupFontSize 20
+skinparam sequenceDividerFontSize 20
+skinparam sequenceMessageAlign center
+skinparam sequenceBoxBorderColor #8EA3BC
+hide footbox
+hide circle
+abstract class "学术成果" as A <<abstract>> {
+  编号、题名、统计年份
+  真实或模拟数据标记
+  --
+  +检查是否满足发布条件()
+}
+class "论文" as P {
+  DOI、发表渠道
+  --
+  +规范化DOI()
+}
+class "专利" as T {
+  国家或地区、申请号
+  授权日期
+  --
+  +检查授权依据()
+}
+class "项目" as J {
+  资助机构、批准号
+  项目状态
+  --
+  +取得立项年份()
+}
+class "获奖" as W {
+  奖项体系、年度
+  奖种、等级、项目编号
+  --
+  +检查是否正式授奖()
+}
+class "专利公开版本" as V {
+  公开号、文献种类
+}
+A <|-- P
+A <|-- T
+A <|-- J
+A <|-- W
+T "1" *-- "0..*" V : 同一申请的\n公布文本与授权文本
+note right of A : {disjoint, complete}\n每项成果属于且仅属于一类
+@enduml

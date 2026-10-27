@@ -1,0 +1,64 @@
+@startuml
+skinparam dpi 150
+skinparam defaultFontName PingFang SC
+skinparam defaultFontSize 22
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #1F4E79
+skinparam ArrowThickness 1.6
+skinparam classBorderColor #1F4E79
+skinparam classBackgroundColor #FFFFFF
+skinparam classHeaderBackgroundColor #E8EFF7
+skinparam classAttributeFontSize 20
+skinparam packageBorderColor #8EA3BC
+skinparam noteBackgroundColor #FBF3EA
+skinparam noteBorderColor #B5651D
+skinparam participantBorderColor #1F4E79
+skinparam participantBackgroundColor #E8EFF7
+skinparam actorBorderColor #1F4E79
+skinparam actorBackgroundColor #E8EFF7
+skinparam databaseBorderColor #1F4E79
+skinparam databaseBackgroundColor #E8EFF7
+skinparam boundaryBorderColor #1F4E79
+skinparam entityBorderColor #1F4E79
+skinparam entityBackgroundColor #E8EFF7
+skinparam controlBorderColor #1F4E79
+skinparam controlBackgroundColor #E8EFF7
+skinparam boundaryBackgroundColor #E8EFF7
+skinparam sequenceLifeLineBorderColor #8EA3BC
+skinparam sequenceGroupBorderColor #B5651D
+skinparam sequenceGroupHeaderFontColor #B5651D
+skinparam sequenceGroupFontSize 20
+skinparam sequenceDividerFontSize 20
+skinparam sequenceMessageAlign center
+skinparam sequenceBoxBorderColor #8EA3BC
+hide footbox
+hide circle
+actor 申请人 as U
+boundary 认领页面 as UI
+control 认领管理 as C
+participant "邮箱 / ORCID" as V <<外部系统>>
+entity 认领申请 as CL
+entity 控制证明 as P
+U -> UI : 选择门户，提交关联材料
+UI -> C : 提交认领
+activate C
+C -> CL : «create»（已提交→验证中）
+loop 直到证明有效
+  C -> V : 发起邮箱或ORCID验证
+  V --> C : 验证结果
+  alt 验证通过
+    C -> P : «create»（7天有效）
+  else 验证失败或材料不全
+    C --> UI : 说明需要补充的内容
+    U -> UI : 补充材料（如更换邮箱）
+    UI -> C : 提交补充
+    C -> CL : 补充材料()
+    activate CL
+    CL -> P : 作废()
+    deactivate CL
+  end
+end
+C -> CL : 提交审核()
+deactivate C
+@enduml

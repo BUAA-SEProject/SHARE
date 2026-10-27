@@ -15,6 +15,8 @@ abstract class "学术成果" as Achievement {
   统计年份（可缺省）
   数据类别：真实或模拟
   +检查是否满足发布条件()
+  +合并来源记录()
+  {static} +按条件检索()
 }
 class "采集任务" as CollectionTask {
   编号
@@ -22,7 +24,9 @@ class "采集任务" as CollectionTask {
   已完成的采集位置
   执行版本
   +停止采集()
+  +检查是否已停止()
   +保存当前批次()
+  +记录批次失败()
 }
 class "来源记录" as SourceRecord {
   原始内容引用

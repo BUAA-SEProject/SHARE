@@ -9,8 +9,8 @@
 | `3-analysis/` | 作业3 需求分析：报告、讲稿、修改记录、AI声明、自查清单；课堂幻灯片导出后也放这里 |
 | `shared/` | 作业1、2 共用：团队信息、AI声明、修改记录、自查清单，以及当前15页汇报PPT（课堂评审修订版） |
 | `design-input/` | 系统设计输入的 Word 与 PDF 汇编 |
-| `archive/` | 停用的旧版PPT：作业1/2课堂评审前版本、作业3 10月23日旧版 |
+| `archive/` | 停用的旧版PPT：作业1/2课堂评审前版本，作业3的10月23日旧版、2.1版和2.2课堂版 |
 
-作业3课堂幻灯片为2.1版（10页），从幻灯片页面导出PPTX后保存为 `3-analysis/06-需求分析汇报-01组-自定义名称8-2.1版.pptx`，再运行 `python scripts/build_analysis_submission.py` 打入提交包。
+作业3当前课堂幻灯片为2.3课堂版（11页），在幻灯片页面维护，导出为 `3-analysis/06-需求分析汇报-01组-自定义名称8-2.3课堂版.pptx`，同名PDF（字体已嵌入）用于备用播放。课堂图的源文件在 `docs/requirements/3-analysis/models/classroom/`。2.1版和2.2课堂版已移入 `archive/`。更新后运行 `python scripts/build_analysis_submission.py` 重新打包。
 
 文件名保留课程提交所需的组号和团队名。外部来源原件和模型运行记录不属于提交物，分别在 `docs/evidence` 和 `docs/records`。

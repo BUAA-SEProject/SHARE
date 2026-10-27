@@ -12,7 +12,7 @@ left to right direction
 class "账号" as Account {
   编号
   角色
-  +检查审核资格()
+  +检查审核资格(申请)
 }
 class "学者" as Scholar {
   学者编号
@@ -26,6 +26,9 @@ class "认领申请" as Claim {
   证明材料版本
   +补充材料()
   +撤回申请()
+  +提交审核()
+  +检查是否可审批()
+  +记录审核决定()
 }
 class "控制证明" as Proof {
   验证摘要
@@ -34,6 +37,7 @@ class "控制证明" as Proof {
   验证时间
   到期时间
   +检查证明是否有效()
+  +作废()
 }
 class "所有者绑定" as Binding {
   编号

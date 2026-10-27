@@ -1,0 +1,76 @@
+@startuml
+skinparam dpi 150
+skinparam defaultFontName PingFang SC
+skinparam defaultFontSize 22
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #1F4E79
+skinparam ArrowThickness 1.6
+skinparam classBorderColor #1F4E79
+skinparam classBackgroundColor #FFFFFF
+skinparam classHeaderBackgroundColor #E8EFF7
+skinparam classAttributeFontSize 20
+skinparam packageBorderColor #8EA3BC
+skinparam noteBackgroundColor #FBF3EA
+skinparam noteBorderColor #B5651D
+skinparam participantBorderColor #1F4E79
+skinparam participantBackgroundColor #E8EFF7
+skinparam actorBorderColor #1F4E79
+skinparam actorBackgroundColor #E8EFF7
+skinparam databaseBorderColor #1F4E79
+skinparam databaseBackgroundColor #E8EFF7
+skinparam boundaryBorderColor #1F4E79
+skinparam entityBorderColor #1F4E79
+skinparam entityBackgroundColor #E8EFF7
+skinparam controlBorderColor #1F4E79
+skinparam controlBackgroundColor #E8EFF7
+skinparam boundaryBackgroundColor #E8EFF7
+skinparam sequenceLifeLineBorderColor #8EA3BC
+skinparam sequenceGroupBorderColor #B5651D
+skinparam sequenceGroupHeaderFontColor #B5651D
+skinparam sequenceGroupFontSize 20
+skinparam sequenceDividerFontSize 20
+skinparam sequenceMessageAlign center
+skinparam sequenceBoxBorderColor #8EA3BC
+hide footbox
+hide circle
+actor 管理员 as A
+boundary 审核页面 as RV
+control 认领管理 as C
+entity 账号 as U
+entity 认领申请 as CL
+entity 控制证明 as P
+entity 学者 as S
+entity 所有者绑定 as B
+entity 审核记录 as L
+A -> RV : 提交决定和理由
+RV -> C : 提交审核决定
+activate C
+C -> U : 检查审核资格(申请)
+U --> C : 是否可审核
+break 无审核资格（含审批自己的申请）
+  C --> RV : 拒绝并说明原因
+end
+alt 批准
+  critical 同一次提交（锁定门户）
+    C -> CL : 检查是否可审批()
+    C -> P : 检查证明是否有效()
+    C -> S : 查询当前维护者()
+    alt 全部满足
+      C -> B : «create»（有效）
+      C -> CL : 记录审核决定(批准)
+      C -> L : «create»
+    else 门户已有维护者
+      C -> L : «create»（记录冲突，申请仍待审核）
+    else 证明过期
+      C -> CL : 记录审核决定(待补充)
+      C -> L : «create»（记录原因）
+    end
+  end
+else 驳回或要求补充
+  C -> CL : 记录审核决定(驳回或补充)
+  C -> L : «create»
+end
+C --> RV : 处理结果和理由（同时通知申请人）
+deactivate C
+@enduml

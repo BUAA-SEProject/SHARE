@@ -1,0 +1,82 @@
+@startuml
+skinparam dpi 150
+skinparam defaultFontName PingFang SC
+skinparam defaultFontSize 22
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #1F4E79
+skinparam ArrowThickness 1.6
+skinparam classBorderColor #1F4E79
+skinparam classBackgroundColor #FFFFFF
+skinparam classHeaderBackgroundColor #E8EFF7
+skinparam classAttributeFontSize 20
+skinparam packageBorderColor #8EA3BC
+skinparam noteBackgroundColor #FBF3EA
+skinparam noteBorderColor #B5651D
+skinparam participantBorderColor #1F4E79
+skinparam participantBackgroundColor #E8EFF7
+skinparam actorBorderColor #1F4E79
+skinparam actorBackgroundColor #E8EFF7
+skinparam databaseBorderColor #1F4E79
+skinparam databaseBackgroundColor #E8EFF7
+skinparam boundaryBorderColor #1F4E79
+skinparam boundaryBackgroundColor #E8EFF7
+skinparam sequenceLifeLineBorderColor #8EA3BC
+skinparam sequenceGroupBorderColor #B5651D
+skinparam sequenceGroupHeaderFontColor #B5651D
+skinparam sequenceGroupFontSize 20
+skinparam sequenceDividerFontSize 20
+skinparam sequenceMessageAlign center
+skinparam sequenceBoxBorderColor #8EA3BC
+hide footbox
+hide circle
+skinparam nodesep 120
+skinparam ranksep 90
+class "账号" as U {
+  编号、角色
+  --
+  +检查审核资格(申请)
+}
+class "认领申请" as C {
+  申请状态、材料版本
+  --
+  +补充材料()
+  +撤回申请()
+  +提交审核()
+  +检查是否可审批()
+  +记录审核决定()
+}
+class "学者" as S {
+  学者编号
+  --
+  +查询当前维护者()
+}
+class "控制证明" as P {
+  验证方式、材料版本
+  有效期7天
+  --
+  +检查证明是否有效()
+  +作废()
+}
+class "所有者绑定" as B {
+  有效或已撤销状态
+  --
+  +撤销维护权限()
+}
+class "归属争议" as D {
+  决定、原因
+}
+class "审核记录" as L {
+  操作者、时间、结果
+}
+U "1" -right- "0..*" C : 申请人
+C "1" *-right- "0..*" P
+U "1" -up- "0..*" B : 维护者
+C "1" -up- "0..1" B : 通过后产生
+B "0..*" -right- "1" S : {同时至多1个有效}
+C "0..*" -up- "1" S : 目标门户
+U "1" -down- "0..*" L : 审核人
+C "1" -down- "0..*" L
+B "1" -left- "0..*" D
+D "1" -down- "0..*" L : 争议处理
+@enduml

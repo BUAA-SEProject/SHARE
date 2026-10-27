@@ -1,0 +1,28 @@
+{
+  "date": "2026-10-27",
+  "version": "2.2课堂版",
+  "slides": 10,
+  "native_tables": 3,
+  "native_shapes": 206,
+  "notes_match_source": true,
+  "model_pairs": 16,
+  "pdf_fonts_embedded": true,
+  "pptx_sha256": "9cbc8ab5d5870e5c5dd4e6754633bd366aeb509ae100d1ab4b28f22aac88cb66",
+  "pdf_sha256": "9feaba54d19b8db21fa40044a1e259ab029e5b1550c2f749c94a2e5863c51891",
+  "source_sha256": "cf8581a97f509eba7f351d015a6cb609c9ce9d1b1ee2162b115b99a121bf6267",
+  "validation": "通过",
+  "boundaries": [
+    "未在教室电脑试放",
+    "未由成员实讲计时",
+    "团队签核和课堂评审未完成",
+    "系统验收未执行"
+  ],
+  "design_schema_validation": {
+    "status": "passed",
+    "operations": 92,
+    "schemas": 40,
+    "examples": 31,
+    "acceptance_scenarios": 54,
+    "scenario_execution": "not_executed"
+  }
+}
