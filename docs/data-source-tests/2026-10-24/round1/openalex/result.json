@@ -1,0 +1,259 @@
+{
+  "source": "openalex",
+  "requests": [
+    {
+      "label": "page1",
+      "started_at": "2026-10-23T16:26:52.930625+00:00",
+      "method": "GET",
+      "url": "https://api.openalex.org/works",
+      "params": {
+        "filter": "type:article",
+        "search": "software engineering",
+        "per-page": 5,
+        "cursor": "*"
+      },
+      "body": null,
+      "status": 200,
+      "final_url": "https://api.openalex.org/works?filter=type%3Aarticle&search=software+engineering&per-page=5&cursor=%2A",
+      "content_type": "application/json",
+      "bytes": 66365,
+      "truncated": false,
+      "sha256": "99cbe2434fb7b8064abea6cbedfeb21d35a8adc587b3bbfc354f6b987906d780",
+      "file": "page1.json",
+      "headers": {
+        "X-RateLimit-Limit": "1000",
+        "X-RateLimit-Remaining": "990"
+      },
+      "elapsed_seconds": 3.343
+    },
+    {
+      "label": "page2",
+      "started_at": "2026-10-23T16:26:57.473780+00:00",
+      "method": "GET",
+      "url": "https://api.openalex.org/works",
+      "params": {
+        "filter": "type:article",
+        "search": "software engineering",
+        "per-page": 5,
+        "cursor": "IlsxNjYuMDQ0MzEsIDEyNTI2MjcyMDAwMDAsICdodHRwczovL29wZW5hbGV4Lm9yZy9XMjE1NjQ0ODg1OSddIg=="
+      },
+      "body": null,
+      "status": 401,
+      "final_url": "https://api.openalex.org/works?filter=type%3Aarticle&search=software+engineering&per-page=5&cursor=IlsxNjYuMDQ0MzEsIDEyNTI2MjcyMDAwMDAsICdodHRwczovL29wZW5hbGV4Lm9yZy9XMjE1NjQ0ODg1OSddIg%3D%3D",
+      "content_type": "application/json",
+      "bytes": 177,
+      "truncated": false,
+      "sha256": "6657336d7055d70c8262369739e0dffa349947cc54ac79ccc740820da9fdc98f",
+      "file": "page2.json",
+      "headers": {},
+      "elapsed_seconds": 2.078
+    }
+  ],
+  "sample_count": 5,
+  "samples": [
+    {
+      "id": "https://openalex.org/W4234822591",
+      "title": "Software Engineering",
+      "doi": "https://doi.org/10.1109/tc.1976.1674590",
+      "year": 1976,
+      "type": "article",
+      "authors": [
+        {
+          "name": "Boehm",
+          "id": "https://openalex.org/A5112096740",
+          "orcid": null,
+          "institutions": [
+            "TRW (United States)"
+          ]
+        }
+      ],
+      "topics": [
+        "Software Engineering Techniques and Practices",
+        "Advanced Software Engineering Methodologies",
+        "Software Engineering Research"
+      ],
+      "keywords": [
+        "software engineering",
+        "software development lifecycle",
+        "requirements engineering",
+        "software design",
+        "programming",
+        "software testing",
+        "software maintenance",
+        "software management",
+        "technology management",
+        "future trends"
+      ],
+      "open_access": {
+        "is_oa": false,
+        "oa_status": "closed",
+        "oa_url": null,
+        "any_repository_has_fulltext": false
+      }
+    },
+    {
+      "id": "https://openalex.org/W1717525145",
+      "title": "Software engineering with Ada",
+      "doi": null,
+      "year": 1983,
+      "type": "article",
+      "authors": [
+        {
+          "name": "Grady Booch",
+          "id": "https://openalex.org/A5049565313",
+          "orcid": "https://orcid.org/0009-0009-4307-3377",
+          "institutions": [
+            "United States Air Force Academy"
+          ]
+        }
+      ],
+      "topics": [
+        "Software Engineering Techniques and Practices",
+        "Advanced Software Engineering Methodologies",
+        "Software Engineering Research"
+      ],
+      "keywords": [
+        "Ada programming language",
+        "software engineering",
+        "object-oriented design",
+        "large software systems",
+        "software design",
+        "generic packages",
+        "database management systems",
+        "environmental monitoring",
+        "Ada 9X"
+      ],
+      "open_access": {
+        "is_oa": false,
+        "oa_status": "closed",
+        "oa_url": null,
+        "any_repository_has_fulltext": false
+      }
+    },
+    {
+      "id": "https://openalex.org/W1998167229",
+      "title": "On \"Software engineering\"",
+      "doi": "https://doi.org/10.1145/1012443.1012444",
+      "year": 1985,
+      "type": "article",
+      "authors": [
+        {
+          "name": "E. N. Miya",
+          "id": "https://openalex.org/A5053328896",
+          "orcid": null,
+          "institutions": [
+            "Ames Research Center"
+          ]
+        }
+      ],
+      "topics": [
+        "Software Engineering Techniques and Practices",
+        "Software Engineering Research",
+        "Advanced Software Engineering Methodologies"
+      ],
+      "keywords": [
+        "software engineering"
+      ],
+      "open_access": {
+        "is_oa": true,
+        "oa_status": "bronze",
+        "oa_url": "https://dl.acm.org/doi/pdf/10.1145/1012443.1012444",
+        "any_repository_has_fulltext": false
+      }
+    },
+    {
+      "id": "https://openalex.org/W2462947182",
+      "title": "Software Engineering: A Practitioners Approach",
+      "doi": null,
+      "year": 2014,
+      "type": "article",
+      "authors": [
+        {
+          "name": "Raees Ahmad Khan",
+          "id": null,
+          "orcid": "https://orcid.org/0000-0002-9454-1312",
+          "institutions": []
+        },
+        {
+          "name": "Anushree Agrawal",
+          "id": "https://openalex.org/A5026831621",
+          "orcid": "https://orcid.org/0000-0002-2811-6780",
+          "institutions": []
+        }
+      ],
+      "topics": [
+        "Software Engineering Techniques and Practices",
+        "Advanced Software Engineering Methodologies",
+        "Software Engineering Research"
+      ],
+      "keywords": [
+        "software engineering",
+        "software development process",
+        "software design",
+        "software testing",
+        "software analysis",
+        "programming",
+        "safety-critical software",
+        "software engineering principles"
+      ],
+      "open_access": {
+        "is_oa": false,
+        "oa_status": "closed",
+        "oa_url": null,
+        "any_repository_has_fulltext": false
+      }
+    },
+    {
+      "id": "https://openalex.org/W2156448859",
+      "title": "Recommendation Systems for Software Engineering",
+      "doi": "https://doi.org/10.1109/ms.2009.161",
+      "year": 2009,
+      "type": "article",
+      "authors": [
+        {
+          "name": "Martin P. Robillard",
+          "id": "https://openalex.org/A5059244952",
+          "orcid": "https://orcid.org/0000-0002-0248-1384",
+          "institutions": [
+            "McGill University"
+          ]
+        },
+        {
+          "name": "Robert J. Walker",
+          "id": "https://openalex.org/A5039277182",
+          "orcid": "https://orcid.org/0000-0002-0953-6907",
+          "institutions": [
+            "University of Calgary"
+          ]
+        },
+        {
+          "name": "Thomas Zimmermann",
+          "id": "https://openalex.org/A5061605447",
+          "orcid": "https://orcid.org/0000-0003-4905-1469",
+          "institutions": [
+            "Microsoft (United States)"
+          ]
+        }
+      ],
+      "topics": [
+        "Software Engineering Research",
+        "Recommender Systems and Techniques",
+        "Software Engineering Techniques and Practices"
+      ],
+      "keywords": [
+        "recommender systems",
+        "software engineering",
+        "developer assistance",
+        "code reuse",
+        "software development tools"
+      ],
+      "open_access": {
+        "is_oa": false,
+        "oa_status": "closed",
+        "oa_url": null,
+        "any_repository_has_fulltext": false
+      }
+    }
+  ],
+  "notes": []
+}

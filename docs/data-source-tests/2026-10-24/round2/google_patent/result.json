@@ -1,0 +1,9 @@
+{
+  "source": "google_patent",
+  "sample_count": 0,
+  "samples": [],
+  "requests": [],
+  "notes": [
+    "Worker stopped: TimeoutExpired: Command '['D:\\\\Anaconda\\\\python.exe', 'D:\\\\Code\\\\SHARE\\\\scripts\\\\probe_research_sources.py', '--out', 'docs\\\\data-source-tests\\\\2026-10-24\\\\round2', '--worker', 'google_patent']' timed out after 100 s"
+  ]
+}

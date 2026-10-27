@@ -1,0 +1,34 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 21
+skinparam sequenceMessageFontSize 26
+skinparam sequenceParticipantFontSize 24
+skinparam sequenceGroupFontSize 22
+skinparam sequenceGroupHeaderFontSize 22
+skinparam noteFontSize 21
+hide footbox
+skinparam shadowing false
+skinparam classBackgroundColor #EDF3EC
+skinparam participantBackgroundColor #EDF3EC
+skinparam ArrowColor #355C4D
+hide empty members
+actor 管理员 as A
+control 采集协调 as C
+participant 来源与清洗 as S
+database 业务存储 as D
+control 索引统计 as P
+A -> C : 创建任务与来源范围
+loop 每批次；同批最多3次重试
+ C -> S : 获取、校验、清洗去重
+ S --> C : 规范项、重复项、隔离项
+ C -> D : 重检状态/租约，原子提交
+ alt 守卫或写入失败
+  D --> C : 拒绝/回滚；不推进水位
+ else 成功
+  D -> D : 数据+游标+更新记录+发布事件
+  D --> P : 已提交事件（幂等消费）
+  P -> P : 60秒可检索；24小时统计
+ end
+end
+C --> A : 状态、数量、异常及发布进度
+@enduml

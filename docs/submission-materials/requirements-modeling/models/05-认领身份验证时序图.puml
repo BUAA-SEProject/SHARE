@@ -1,0 +1,51 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 17
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam ArrowColor #355C4D
+skinparam roundcorner 8
+skinparam activityBackgroundColor #EDF3EC
+skinparam activityBorderColor #52735E
+skinparam stateBackgroundColor #EDF3EC
+skinparam stateBorderColor #52735E
+skinparam noteBackgroundColor #FFF7DF
+skinparam noteBorderColor #C7AC64
+skinparam sequenceMessageAlign center
+autonumber
+actor "申请人" as U
+participant "平台API" as API
+database "申请与验证存储" as DB
+participant "SMTP / ORCID" as Ext
+actor "审核管理员" as A
+U -> API : 提交申请与公开关联材料
+API -> DB : 创建claim与evidence_version
+alt 机构邮箱
+ U -> API : POST email-challenges（登记域名邮箱）
+ API -> DB : 保存HMAC、5分钟截止、版本与限次
+ API -> Ext : TLS SMTP发送6位验证码
+ U -> API : POST email-verifications（challenge_id, code）
+ API -> DB : 限次、期限、账号与版本校验；一次性消费
+else ORCID授权码
+ U -> API : GET orcid/start
+ API -> DB : state摘要绑定账号／申请／版本，10分钟
+ API --> U : 302官方授权端点，scope=/authenticate
+ U -> Ext : 登录并授权
+ Ext --> U : 回到已登记HTTPS callback（code, state）
+ U -> API : 同一登录会话调用callback
+ API -> DB : 短事务CAS unused→exchanging
+ API -> Ext : 事务外POST /oauth/token换码
+ Ext --> API : 返回认证orcid；超时则要求重新授权
+ API -> DB : 重检未撤回与版本；写证明、consumed
+end
+API -> DB : 控制状态verified，证明有效7天
+API --> U : 待审核；控制验证不直接授予门户权限
+A -> API : POST decision（理由、expected_version、幂等键）
+API -> DB : 重检守卫；绑定＋决定＋审计＋outbox同事务
+API --> A : 200通过；冲突409保留待审
+note over API,DB
+任何证据补正同事务增版本并置unverified，旧回调失效
+无可用渠道时管理员另记人工控制证据，仍需归属审批
+错误／超时分支不写verified；code、token不入日志
+end note
+@enduml

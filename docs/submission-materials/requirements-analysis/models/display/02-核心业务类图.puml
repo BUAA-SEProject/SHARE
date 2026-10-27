@@ -1,0 +1,41 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 21
+skinparam sequenceMessageFontSize 26
+skinparam sequenceParticipantFontSize 24
+skinparam sequenceGroupFontSize 22
+skinparam sequenceGroupHeaderFontSize 22
+skinparam noteFontSize 21
+hide footbox
+skinparam shadowing false
+skinparam classBackgroundColor #EDF3EC
+skinparam participantBackgroundColor #EDF3EC
+skinparam ArrowColor #355C4D
+hide empty members
+top to bottom direction
+abstract class "学术成果" as A {
+ id、题名、统计年、数据范围
+ +isPublishable()
+}
+class "论文" as P {
+ DOI、发表渠道
+}
+class "专利" as T {
+ 国家/地区、申请号、授权日
+}
+class "项目" as J {
+ 资助机构、批准号
+}
+class "获奖" as W {
+ 体系、年度、奖种、编号
+}
+class "公开版本" as V {
+ 公开号、文献种类
+}
+A <|-- P
+A <|-- T
+A <|-- J
+A <|-- W
+T "1" *-- "0..*" V
+note bottom of V : 未确认申请的版本先保留为来源记录
+@enduml

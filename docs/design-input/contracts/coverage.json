@@ -1,0 +1,496 @@
+{
+  "functional": {
+    "FR01": {
+      "operations": [
+        "register",
+        "activate_account",
+        "resend_activation",
+        "login",
+        "get_session",
+        "logout",
+        "change_password",
+        "request_password_reset",
+        "confirm_password_reset",
+        "set_account_status",
+        "set_admin_role",
+        "get_capabilities",
+        "list_accounts",
+        "expire_pending_accounts"
+      ],
+      "cases": [
+        "AC01",
+        "AC02",
+        "AC03",
+        "AC04",
+        "AC34",
+        "AC36",
+        "AC47"
+      ]
+    },
+    "FR02": {
+      "operations": [
+        "list_sources",
+        "save_source",
+        "set_source_status",
+        "preview_import",
+        "create_collection_task",
+        "get_collection_task",
+        "stop_collection_task",
+        "resume_collection_task",
+        "list_collection_tasks",
+        "upload_import_file"
+      ],
+      "cases": [
+        "AC05",
+        "AC06",
+        "AC07",
+        "AC32",
+        "AC35",
+        "AC40",
+        "AC54"
+      ]
+    },
+    "FR03": {
+      "operations": [
+        "preview_import",
+        "process_batch",
+        "list_review_cases",
+        "resolve_review_case",
+        "get_review_case",
+        "upload_import_file",
+        "reject_candidate"
+      ],
+      "cases": [
+        "AC06",
+        "AC08",
+        "AC32",
+        "AC37",
+        "AC40",
+        "AC41"
+      ]
+    },
+    "FR04": {
+      "operations": [
+        "process_batch",
+        "list_review_cases",
+        "resolve_review_case",
+        "create_scholar",
+        "link_contributor",
+        "merge_achievements",
+        "split_achievement",
+        "merge_scholars",
+        "split_scholar",
+        "get_review_case",
+        "reject_candidate",
+        "set_contribution_status",
+        "submit_governance_issue"
+      ],
+      "cases": [
+        "AC08",
+        "AC09",
+        "AC23",
+        "AC37",
+        "AC41",
+        "AC44",
+        "AC49",
+        "AC53"
+      ]
+    },
+    "FR05": {
+      "operations": [
+        "save_topic",
+        "save_classification_mapping",
+        "approve_classification_mapping",
+        "reclassify_records",
+        "list_topics",
+        "list_mappings",
+        "get_reclassification_task",
+        "retire_classification_mapping",
+        "submit_governance_issue"
+      ],
+      "cases": [
+        "AC10",
+        "AC45",
+        "AC49"
+      ]
+    },
+    "FR06": {
+      "operations": [
+        "search_achievements",
+        "search_scholars",
+        "list_topics",
+        "search_organizations"
+      ],
+      "cases": [
+        "AC11",
+        "AC12",
+        "AC13",
+        "AC33",
+        "AC43",
+        "AC52"
+      ]
+    },
+    "FR07": {
+      "operations": [
+        "get_achievement",
+        "set_publication"
+      ],
+      "cases": [
+        "AC12",
+        "AC46"
+      ]
+    },
+    "FR08": {
+      "operations": [
+        "create_scholar",
+        "link_contributor",
+        "search_scholars",
+        "get_scholar",
+        "list_scholar_achievements",
+        "set_publication",
+        "merge_scholars",
+        "split_scholar",
+        "reject_candidate",
+        "set_contribution_status"
+      ],
+      "cases": [
+        "AC09",
+        "AC13",
+        "AC23",
+        "AC24",
+        "AC41",
+        "AC43",
+        "AC44",
+        "AC52"
+      ]
+    },
+    "FR09": {
+      "operations": [
+        "create_claim",
+        "get_claim",
+        "list_claims",
+        "request_email_challenge",
+        "verify_email_challenge",
+        "start_orcid",
+        "complete_orcid",
+        "record_manual_proof",
+        "supplement_claim",
+        "withdraw_claim",
+        "list_notifications",
+        "get_capabilities"
+      ],
+      "cases": [
+        "AC14",
+        "AC15",
+        "AC16",
+        "AC18",
+        "AC42"
+      ]
+    },
+    "FR10": {
+      "operations": [
+        "get_claim",
+        "list_claims",
+        "record_manual_proof",
+        "decide_claim",
+        "list_notifications"
+      ],
+      "cases": [
+        "AC16",
+        "AC17",
+        "AC18",
+        "AC34",
+        "AC42"
+      ]
+    },
+    "FR11": {
+      "operations": [
+        "edit_portal",
+        "save_submission",
+        "submit_submission",
+        "withdraw_submission",
+        "decide_submission",
+        "save_correction",
+        "submit_correction",
+        "withdraw_correction",
+        "decide_correction",
+        "get_submission_or_correction",
+        "list_submissions_and_corrections",
+        "list_notifications",
+        "submit_governance_issue"
+      ],
+      "cases": [
+        "AC19",
+        "AC20",
+        "AC34",
+        "AC48",
+        "AC49",
+        "AC50"
+      ]
+    },
+    "FR12": {
+      "operations": [
+        "get_statistics",
+        "get_collaboration_graph",
+        "search_organizations"
+      ],
+      "cases": [
+        "AC12",
+        "AC26",
+        "AC27",
+        "AC33",
+        "AC51"
+      ]
+    },
+    "FR13": {
+      "operations": [
+        "get_collaboration_graph",
+        "get_shortest_path",
+        "get_edge_evidence"
+      ],
+      "cases": [
+        "AC12",
+        "AC28",
+        "AC29",
+        "AC33"
+      ]
+    },
+    "FR14": {
+      "operations": [
+        "save_source",
+        "set_source_status",
+        "create_collection_task",
+        "get_collection_task",
+        "stop_collection_task",
+        "resume_collection_task",
+        "process_batch",
+        "reclassify_records",
+        "list_collection_tasks",
+        "get_reclassification_task"
+      ],
+      "cases": [
+        "AC05",
+        "AC06",
+        "AC07",
+        "AC35",
+        "AC54"
+      ]
+    },
+    "FR15": {
+      "operations": [
+        "set_account_status",
+        "set_admin_role",
+        "decide_claim",
+        "decide_ownership_dispute",
+        "decide_submission",
+        "decide_correction",
+        "list_notifications",
+        "read_notification",
+        "retry_dead_letter",
+        "query_audit",
+        "list_accounts",
+        "list_dead_letters",
+        "expire_pending_accounts"
+      ],
+      "cases": [
+        "AC02",
+        "AC17",
+        "AC30",
+        "AC31",
+        "AC36",
+        "AC39",
+        "AC46"
+      ]
+    },
+    "FR16": {
+      "operations": [
+        "list_review_cases",
+        "resolve_review_case",
+        "link_contributor",
+        "create_ownership_dispute",
+        "withdraw_ownership_dispute",
+        "decide_ownership_dispute",
+        "save_correction",
+        "submit_correction",
+        "withdraw_correction",
+        "decide_correction",
+        "get_submission_or_correction",
+        "list_submissions_and_corrections",
+        "set_publication",
+        "merge_achievements",
+        "split_achievement",
+        "merge_scholars",
+        "split_scholar",
+        "clear_manual_override",
+        "list_notifications",
+        "get_review_case",
+        "list_disputes",
+        "get_dispute",
+        "set_manual_override",
+        "reject_candidate",
+        "set_contribution_status",
+        "submit_governance_issue"
+      ],
+      "cases": [
+        "AC20",
+        "AC21",
+        "AC22",
+        "AC23",
+        "AC24",
+        "AC25",
+        "AC34",
+        "AC37",
+        "AC38",
+        "AC41",
+        "AC44",
+        "AC48",
+        "AC49",
+        "AC50",
+        "AC53"
+      ]
+    }
+  },
+  "use_cases": {
+    "UC01": [
+      "register",
+      "activate_account",
+      "resend_activation",
+      "login",
+      "get_session",
+      "logout",
+      "change_password",
+      "request_password_reset",
+      "confirm_password_reset",
+      "set_account_status",
+      "set_admin_role",
+      "get_capabilities",
+      "list_accounts",
+      "expire_pending_accounts"
+    ],
+    "UC02": [
+      "list_sources",
+      "save_source",
+      "set_source_status",
+      "preview_import",
+      "create_collection_task",
+      "get_collection_task",
+      "stop_collection_task",
+      "resume_collection_task",
+      "process_batch",
+      "list_collection_tasks",
+      "upload_import_file"
+    ],
+    "UC03": [
+      "list_review_cases",
+      "resolve_review_case",
+      "create_scholar",
+      "link_contributor",
+      "save_topic",
+      "save_classification_mapping",
+      "approve_classification_mapping",
+      "reclassify_records",
+      "create_ownership_dispute",
+      "withdraw_ownership_dispute",
+      "decide_ownership_dispute",
+      "save_correction",
+      "submit_correction",
+      "withdraw_correction",
+      "decide_correction",
+      "get_submission_or_correction",
+      "list_submissions_and_corrections",
+      "set_publication",
+      "merge_achievements",
+      "split_achievement",
+      "merge_scholars",
+      "split_scholar",
+      "clear_manual_override",
+      "list_notifications",
+      "list_topics",
+      "get_review_case",
+      "list_mappings",
+      "get_reclassification_task",
+      "list_disputes",
+      "get_dispute",
+      "set_manual_override",
+      "reject_candidate",
+      "set_contribution_status",
+      "retire_classification_mapping",
+      "submit_governance_issue"
+    ],
+    "UC04": [
+      "search_achievements",
+      "search_scholars",
+      "list_topics",
+      "search_organizations"
+    ],
+    "UC05": [
+      "get_achievement"
+    ],
+    "UC06": [
+      "create_scholar",
+      "get_scholar",
+      "list_scholar_achievements"
+    ],
+    "UC07": [
+      "create_claim",
+      "get_claim",
+      "list_claims",
+      "request_email_challenge",
+      "verify_email_challenge",
+      "start_orcid",
+      "complete_orcid",
+      "record_manual_proof",
+      "supplement_claim",
+      "withdraw_claim",
+      "list_notifications",
+      "get_capabilities"
+    ],
+    "UC08": [
+      "get_claim",
+      "list_claims",
+      "record_manual_proof",
+      "decide_claim",
+      "list_notifications"
+    ],
+    "UC09": [
+      "edit_portal",
+      "save_submission",
+      "submit_submission",
+      "withdraw_submission",
+      "decide_submission",
+      "save_correction",
+      "submit_correction",
+      "withdraw_correction",
+      "decide_correction",
+      "get_submission_or_correction",
+      "list_submissions_and_corrections",
+      "list_notifications",
+      "submit_governance_issue"
+    ],
+    "UC10": [
+      "get_statistics",
+      "get_collaboration_graph",
+      "search_organizations"
+    ],
+    "UC11": [
+      "get_collaboration_graph",
+      "get_shortest_path",
+      "get_edge_evidence"
+    ],
+    "UC12": [
+      "set_account_status",
+      "set_admin_role",
+      "decide_claim",
+      "decide_ownership_dispute",
+      "decide_submission",
+      "decide_correction",
+      "list_notifications",
+      "read_notification",
+      "retry_dead_letter",
+      "query_audit",
+      "list_accounts",
+      "list_dead_letters",
+      "expire_pending_accounts"
+    ]
+  }
+}

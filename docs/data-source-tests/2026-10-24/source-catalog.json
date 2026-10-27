@@ -1,0 +1,156 @@
+[
+  {
+    "source_id": "crossref",
+    "kind": "论文",
+    "name": "Crossref",
+    "url": "https://api.crossref.org/works",
+    "decision": "立即接入",
+    "observed_source_records": 10,
+    "notes": "两页10条、10个不同DOI；9条有作者，缺失作者保留为空。",
+    "tested_on": "2026-10-24",
+    "test_scope": "small sample / specific public list; not sustained bulk test"
+  },
+  {
+    "source_id": "arxiv",
+    "kind": "论文",
+    "name": "arXiv",
+    "url": "https://export.arxiv.org/api/query",
+    "decision": "立即接入",
+    "observed_source_records": 10,
+    "notes": "两页10条、10个不同ID；预印本与正式发表版本分别记录。",
+    "tested_on": "2026-10-24",
+    "test_scope": "small sample / specific public list; not sustained bulk test"
+  },
+  {
+    "source_id": "europepmc",
+    "kind": "论文",
+    "name": "Europe PMC",
+    "url": "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
+    "decision": "领域补充",
+    "observed_source_records": 10,
+    "notes": "两页10条；适合生命科学，提供作者和开放全文链接字段。",
+    "tested_on": "2026-10-24",
+    "test_scope": "small sample / specific public list; not sustained bulk test"
+  },
+  {
+    "source_id": "openalex",
+    "kind": "论文与人员关系",
+    "name": "OpenAlex",
+    "url": "https://api.openalex.org/works",
+    "decision": "取得免费Key后扩展",
+    "observed_source_records": 5,
+    "notes": "首批5条均含作者关联；游标续页401，不能以首批成功宣称连续采集已通过。",
+    "tested_on": "2026-10-24",
+    "test_scope": "small sample / specific public list; not sustained bulk test"
+  },
+  {
+    "source_id": "dicp_patents",
+    "kind": "专利",
+    "name": "大连化物所微型分析仪器研究组",
+    "url": "https://105.dicp.ac.cn/yjcg/zlxx.htm",
+    "decision": "立即接入小规模样本",
+    "observed_source_records": 59,
+    "notes": "59条七列授权记录；包括申请号、发明人、授权日期，2条公告号缺种类代码需补核。范围限本研究组。",
+    "tested_on": "2026-10-24",
+    "test_scope": "small sample / specific public list; not sustained bulk test"
+  },
+  {
+    "source_id": "google_patents",
+    "kind": "专利",
+    "name": "Google Patents详情",
+    "url": "https://patents.google.com/",
+    "decision": "条件接入",
+    "observed_source_records": 2,
+    "notes": "直连超时；使用本机现有代理后2个中美专利详情成功。尚未验证搜索结果分页与批量枚举。",
+    "tested_on": "2026-10-24",
+    "test_scope": "small sample / specific public list; not sustained bulk test"
+  },
+  {
+    "source_id": "nhri_patents",
+    "kind": "专利",
+    "name": "南京水科院名单",
+    "url": "https://hlha.nhri.cn/kygz/kycg/fmzl/art/2021/art_5dd60b6762da4f12800e4ff72ef3588f.html",
+    "decision": "仅作补充线索",
+    "observed_source_records": 64,
+    "notes": "64条记录缺申请号，按SRS保留待关联来源；名单包含U种类记录，不能统一标成发明专利。",
+    "tested_on": "2026-10-24",
+    "test_scope": "small sample / specific public list; not sustained bulk test"
+  },
+  {
+    "source_id": "nju_projects",
+    "kind": "项目",
+    "name": "南京大学商学院NSFC项目名单",
+    "url": "https://nubs.nju.edu.cn/8956/listm.htm",
+    "decision": "立即接入小规模样本",
+    "observed_source_records": 18,
+    "notes": "18条批准号、题名、负责人、类别、立项日期记录。仅代表本院公开名单。",
+    "tested_on": "2026-10-24",
+    "test_scope": "small sample / specific public list; not sustained bulk test"
+  },
+  {
+    "source_id": "ahpu_projects",
+    "kind": "项目",
+    "name": "安徽工程大学项目名单",
+    "url": "https://www.ahpu.edu.cn/glgcxy/2026/0528/c1652a271448/page.htm",
+    "decision": "立即接入小规模样本",
+    "observed_source_records": 2,
+    "notes": "2条NSFC项目记录，含批准号、项目名称、负责人、类别和立项年份。",
+    "tested_on": "2026-10-24",
+    "test_scope": "small sample / specific public list; not sustained bulk test"
+  },
+  {
+    "source_id": "nsf",
+    "kind": "项目",
+    "name": "美国NSF",
+    "url": "https://api.nsf.gov/services/v1/awards.json",
+    "decision": "国际项目补充",
+    "observed_source_records": 10,
+    "notes": "两页10个不同项目ID；这里的award是科研资助项目，归入project。",
+    "tested_on": "2026-10-24",
+    "test_scope": "small sample / specific public list; not sustained bulk test"
+  },
+  {
+    "source_id": "nih",
+    "kind": "项目",
+    "name": "NIH RePORTER",
+    "url": "https://api.reporter.nih.gov/v2/projects/search",
+    "decision": "国际项目补充",
+    "observed_source_records": 10,
+    "notes": "两页10个不同申请ID；项目年度记录需按core_project_num关联，不能直接当成10个独立资助系列。",
+    "tested_on": "2026-10-24",
+    "test_scope": "small sample / specific public list; not sustained bulk test"
+  },
+  {
+    "source_id": "most_award",
+    "kind": "获奖",
+    "name": "科技部2023国家科技进步奖目录",
+    "url": "https://www.most.gov.cn/cxfw/kjjlcx/kjjl2023/202406/t20240624_191174.html",
+    "decision": "立即接入",
+    "observed_source_records": 108,
+    "notes": "108个不同项目编号，具有名称、完成人、完成单位和提名单位。",
+    "tested_on": "2026-10-24",
+    "test_scope": "small sample / specific public list; not sustained bulk test"
+  },
+  {
+    "source_id": "cie_award",
+    "kind": "获奖",
+    "name": "中国电子学会2025正式授奖名单",
+    "url": "https://www.cie.org.cn/list_43/15597.html",
+    "decision": "立即接入",
+    "observed_source_records": 169,
+    "notes": "20页PDF解析169项项目奖，排除18个人奖；分类和等级计数与公告一致。",
+    "tested_on": "2026-10-24",
+    "test_scope": "small sample / specific public list; not sustained bulk test"
+  },
+  {
+    "source_id": "nobel",
+    "kind": "获奖",
+    "name": "Nobel Prize API",
+    "url": "https://api.nobelprize.org/2.1/nobelPrizes",
+    "decision": "国际获奖补充",
+    "observed_source_records": 10,
+    "notes": "两页10条物理奖年度记录；记录与获奖人是一对多关系，不按获奖人数膨胀奖项数。",
+    "tested_on": "2026-10-24",
+    "test_scope": "small sample / specific public list; not sustained bulk test"
+  }
+]

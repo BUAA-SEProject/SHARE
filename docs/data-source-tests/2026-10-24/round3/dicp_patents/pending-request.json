@@ -1,0 +1,9 @@
+{
+  "label": "document",
+  "started_at": "2026-10-23T16:31:56.191963+00:00",
+  "method": "GET",
+  "url": "https://105.dicp.ac.cn/yjcg/zlxx.htm",
+  "params": null,
+  "body": null,
+  "transport": "requests default environment"
+}

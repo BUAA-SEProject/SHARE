@@ -1,0 +1,65 @@
+{
+  "schema_version": "1.0",
+  "status": "planned_not_executed",
+  "baseline": {
+    "service_vcpu": 16,
+    "service_memory_gib": 32,
+    "storage": "SSD",
+    "load_client": "independent_same_LAN",
+    "dataset_min": 1000000,
+    "query_count": 1000
+  },
+  "query_groups": {
+    "exact_identifier": 200,
+    "keyword": 300,
+    "combined_filters": 250,
+    "scholar": 150,
+    "expected_empty": 100
+  },
+  "cold_diagnostic_seconds": 300,
+  "warmup_seconds": 600,
+  "ramp_seconds": 300,
+  "steady": {
+    "virtual_users": 200,
+    "duration_seconds": 1800,
+    "max_inflight_per_user": 1,
+    "think_seconds": 0,
+    "timeout_seconds": 10,
+    "drain_seconds": 10,
+    "effective_rps_min": 100,
+    "overall_failure_rate_lt": 0.01
+  },
+  "endpoints": {
+    "search": {
+      "weight": 60,
+      "p95_ms_max": 2000,
+      "p99_ms_max": 5000
+    },
+    "detail": {
+      "weight": 20,
+      "p95_ms_max": 1000,
+      "p99_ms_max": 2000
+    },
+    "portal": {
+      "weight": 10,
+      "p95_ms_max": 1000,
+      "p99_ms_max": 2000
+    },
+    "precomputed_stats": {
+      "weight": 10,
+      "p95_ms_max": 3000,
+      "p99_ms_max": 5000
+    }
+  },
+  "each_endpoint_failure_rate_lt": 0.01,
+  "failure_denominator": "all actually issued requests in steady window, including connection failure, 429, 4xx, 5xx, timeout and schema failure",
+  "stress": {
+    "virtual_users": 500,
+    "ramp_seconds": 300,
+    "hold_seconds": 300,
+    "recovery_window_start_deadline_seconds": 120,
+    "recovery_observation_seconds": 120,
+    "queue_limit": "prior_200VU_baseline_max"
+  },
+  "actual_results": null
+}

@@ -1,0 +1,230 @@
+{
+  "source": "nju_projects",
+  "requests": [
+    {
+      "label": "robots",
+      "started_at": "2026-10-23T16:31:48.641677+00:00",
+      "method": "GET",
+      "url": "https://nubs.nju.edu.cn/robots.txt",
+      "params": null,
+      "body": null,
+      "transport": "requests default environment",
+      "status": 404,
+      "final_url": "https://nubs.nju.edu.cn/robots.txt",
+      "content_type": "text/html",
+      "bytes": 1636,
+      "truncated": false,
+      "sha256": "b67deed3245ddad845479f487d1c56587d2f2b7123cdd9e50f6f03e375cd2dcc",
+      "file": "robots.html",
+      "headers": {},
+      "elapsed_seconds": 1.687
+    },
+    {
+      "label": "document",
+      "started_at": "2026-10-23T16:31:51.527140+00:00",
+      "method": "GET",
+      "url": "https://nubs.nju.edu.cn/8956/listm.htm",
+      "params": null,
+      "body": null,
+      "transport": "requests default environment",
+      "status": 200,
+      "final_url": "https://nubs.nju.edu.cn/8956/listm.htm",
+      "content_type": "text/html",
+      "bytes": 44809,
+      "truncated": false,
+      "sha256": "69b6209b3be642bbb32f82d9ac84f9b4db4f33850f35cc5f7af9a29bce82bc86",
+      "file": "document.html",
+      "headers": {},
+      "elapsed_seconds": 1.672
+    }
+  ],
+  "sample_count": 18,
+  "samples": [
+    {
+      "cells": [
+        "72525008",
+        "数字化平台管理",
+        "国家自科基金-青年科学基金项目（A类）[原国家杰出青年科学基金项目]",
+        "宋培建",
+        "2026-01-01"
+      ],
+      "source_url": "https://nubs.nju.edu.cn/8956/listm.htm"
+    },
+    {
+      "cells": [
+        "72571129",
+        "基于人工智能的金融科技平台用户行为分析与机制设计",
+        "国家自科基金-面上项目",
+        "姜杨",
+        "2026-01-01"
+      ],
+      "source_url": "https://nubs.nju.edu.cn/8956/listm.htm"
+    },
+    {
+      "cells": [
+        "72571133",
+        "高质量数据集构建与质量评估方法及技术研究",
+        "国家自科基金-面上项目",
+        "陈曦",
+        "2026-01-01"
+      ],
+      "source_url": "https://nubs.nju.edu.cn/8956/listm.htm"
+    },
+    {
+      "cells": [
+        "72572082",
+        "数智视听动感对品牌营销沟通的影响及机制",
+        "国家自科基金-面上项目",
+        "初星宇",
+        "2026-01-01"
+      ],
+      "source_url": "https://nubs.nju.edu.cn/8956/listm.htm"
+    },
+    {
+      "cells": [
+        "72572081",
+        "核心企业绿色引领与供应链成员策略性响应：环境行为结构失衡的解耦研究",
+        "国家自科基金-面上项目",
+        "刘春林",
+        "2026-01-01"
+      ],
+      "source_url": "https://nubs.nju.edu.cn/8956/listm.htm"
+    },
+    {
+      "cells": [
+        "72572083",
+        "上市公司ESG舆情风险的系统识别、经济后果与治理路径",
+        "国家自科基金-面上项目",
+        "袁涛",
+        "2026-01-01"
+      ],
+      "source_url": "https://nubs.nju.edu.cn/8956/listm.htm"
+    },
+    {
+      "cells": [
+        "72573078",
+        "高维动态因子模型理论性质与即时预测",
+        "国家自科基金-面上项目",
+        "吴见彬",
+        "2026-01-01"
+      ],
+      "source_url": "https://nubs.nju.edu.cn/8956/listm.htm"
+    },
+    {
+      "cells": [
+        "72573079",
+        "双层运营模式下央行数字货币对商业银行的影响研究",
+        "国家自科基金-面上项目",
+        "贾鹏飞",
+        "2026-01-01"
+      ],
+      "source_url": "https://nubs.nju.edu.cn/8956/listm.htm"
+    },
+    {
+      "cells": [
+        "72502103",
+        "中美贸易摩擦背景下进入时机影响外商撤资行为的作用机理研究：基于网络嵌入性视角",
+        "国家自科基金-青年科学基金项目（C类）[原青年科学基金项目]",
+        "严佳燕",
+        "2026-01-01"
+      ],
+      "source_url": "https://nubs.nju.edu.cn/8956/listm.htm"
+    },
+    {
+      "cells": [
+        "72503093",
+        "国际经贸规则新趋势对产业链供应链韧性和安全的影响：量化评估、机制检验与路径优化",
+        "国家自科基金-青年科学基金项目（C类）[原青年科学基金项目]",
+        "郑航",
+        "2026-01-01"
+      ],
+      "source_url": "https://nubs.nju.edu.cn/8956/listm.htm"
+    },
+    {
+      "cells": [
+        "72503094",
+        "中国城市更新对居民福利不平等的影响研究：基于技能异质性的视角",
+        "国家自科基金--青年科学基金项目（C类）[原青年科学基金项目]",
+        "陈子扬",
+        "2026-01-01"
+      ],
+      "source_url": "https://nubs.nju.edu.cn/8956/listm.htm"
+    },
+    {
+      "cells": [
+        "72503095",
+        "绿色转型视角下企业市值管理研究：动机、策略和有效性",
+        "国家自科基金--青年科学基金项目（C类）[原青年科学基金项目]",
+        "那晋领",
+        "2026-01-01"
+      ],
+      "source_url": "https://nubs.nju.edu.cn/8956/listm.htm"
+    },
+    {
+      "cells": [
+        "72472071",
+        "割裂与重建：过程视角下领导更替中的领导与员工互动研究",
+        "国家自科基金-面上项目",
+        "范雪灵",
+        "2025-01-01"
+      ],
+      "source_url": "https://nubs.nju.edu.cn/8956/listm.htm"
+    },
+    {
+      "cells": [
+        "72472070",
+        "基于社会资本的战略人力资本跨层次涌现及其管理机制研究",
+        "国家自科基金-面上项目",
+        "程德俊",
+        "2025-01-01"
+      ],
+      "source_url": "https://nubs.nju.edu.cn/8956/listm.htm"
+    },
+    {
+      "cells": [
+        "72473065",
+        "能源结构转型重塑中国经济地理的机制及其经济效应评估",
+        "国家自科基金-面上项目",
+        "段巍",
+        "2025-01-01"
+      ],
+      "source_url": "https://nubs.nju.edu.cn/8956/listm.htm"
+    },
+    {
+      "cells": [
+        "72473064",
+        "标准制度型开放促进产业链供应链现代化的机制、路径与对策研究",
+        "国家自科基金-面上项目",
+        "韩剑",
+        "2025-01-01"
+      ],
+      "source_url": "https://nubs.nju.edu.cn/8956/listm.htm"
+    },
+    {
+      "cells": [
+        "72472072",
+        "证券研究行业与可持续金融：基于全类型研究报告ESG信息文本分析的新视角",
+        "国家自科基金-面上项目",
+        "陈钦源",
+        "2025-01-01"
+      ],
+      "source_url": "https://nubs.nju.edu.cn/8956/listm.htm"
+    },
+    {
+      "cells": [
+        "72402092",
+        "免费增值模式下用户动态行为与商家最优策略的研究——基于结构建模的方法",
+        "国家自科基金-青年项目",
+        "李定",
+        "2025-01-01"
+      ],
+      "source_url": "https://nubs.nju.edu.cn/8956/listm.htm"
+    }
+  ],
+  "notes": [
+    {
+      "title": "国家自然科学基金",
+      "total_table_rows": 20
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+继续同一只读审查，禁止修改或启动智能体。允许读取docs/design-input下Markdown及contracts/*.json、validation.json，和docs/submission-materials/requirements-modeling/models/04-认领申请状态图.puml。
+请优先检查第三轮R213—R217和3条S3的修改，结合相关规则判断是否真正解决，不再要求技术选型。当前90操作、54AC、35schema。
+变更：ReviewCase增proposal/decision_payload/submitted_by/target_type/target_version，DI31规定提案回读和采用；get_review_case允许本人裁剪视图/无利益冲突审核人全量视图；KeywordTrendRow必填rank；SearchQuery.mode必填，各操作成功规则中写明限定模式；FieldChoices允许空对象且冲突时逐字段必选；所有来源新建disabled，更新不改变状态，显式启用才可采集。set_contribution_status说明限定unresolved/rejected，路径错误码拆分，invalid_rows明确整数。旧认领状态图已增加已提交/待补充直接人工核实到待审核。
+上一轮确认R201—212关闭。请针对当前变更核对R213—217并做必要关联检查。若仍发现真正阻断一期正常流程或安全的业务歧义，请按问题→文件/编号→依据→最小修正→验收场景报告；无阻断明确说明本轮审查范围内未发现阻断。文档结构检查通过，功能场景与运行测试尚未执行，不能宣称实现验证通过。不要将还在更新的Word/PPT或人工签核当业务缺口。

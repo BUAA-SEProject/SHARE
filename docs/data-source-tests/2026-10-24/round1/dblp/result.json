@@ -1,0 +1,30 @@
+{
+  "source": "dblp",
+  "requests": [
+    {
+      "label": "page1",
+      "started_at": "2026-10-23T16:26:52.930625+00:00",
+      "method": "GET",
+      "url": "https://dblp.org/search/publ/api",
+      "params": {
+        "q": "software engineering",
+        "format": "json",
+        "h": 5,
+        "f": 0
+      },
+      "body": null,
+      "status": 202,
+      "final_url": "https://dblp.org/search/publ/api?q=software+engineering&format=json&h=5&f=0",
+      "content_type": "text/html; charset=utf-8",
+      "bytes": 2982,
+      "truncated": false,
+      "sha256": "377fd50438dbb2bf2c18329660906131c3f76367c717f3018c1cf8866268be3a",
+      "file": "page1.html",
+      "headers": {},
+      "elapsed_seconds": 2.093
+    }
+  ],
+  "sample_count": 0,
+  "samples": [],
+  "notes": []
+}

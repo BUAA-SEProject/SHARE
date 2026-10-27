@@ -1,0 +1,23 @@
+{
+  "source": "patentsview",
+  "requests": [
+    {
+      "label": "page1",
+      "started_at": "2026-10-23T16:31:41.044501+00:00",
+      "method": "GET",
+      "url": "https://search.patentsview.org/api/v1/patent/",
+      "params": {
+        "q": "{\"_gte\": {\"patent_date\": \"2025-01-01\"}}",
+        "f": "[\"patent_id\", \"patent_title\", \"patent_date\"]",
+        "o": "{\"size\": 5}"
+      },
+      "body": null,
+      "transport": "explicit configured proxy",
+      "error": "ConnectionError: ('Connection aborted.', ConnectionAbortedError(10053, '你的主机中的软件中止了一个已建立的连接。', None, 10053, None))",
+      "elapsed_seconds": 1.406
+    }
+  ],
+  "sample_count": 0,
+  "samples": [],
+  "notes": []
+}

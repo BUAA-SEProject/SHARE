@@ -1,0 +1,193 @@
+{
+  "markdown_local_links": 138,
+  "word_sync": [
+    {
+      "source": "docs/submission-materials/requirements-research/01-需求调研报告.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/requirements-research/02-调研支撑材料与公开用户研究.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/requirements-research/03-访谈提纲与问卷记录表.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/requirements-modeling/01-SRS.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/requirements-modeling/02-SPEC.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/requirements-modeling/03-需求模型与追踪矩阵.md",
+      "body_matches": true,
+      "images": 6
+    },
+    {
+      "source": "docs/submission-materials/requirements-modeling/04-认领认证接口与规模验收.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/shared/01-团队信息与课堂评审记录.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/shared/02-AI使用声明与双组对比记录.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/shared/03-修改说明与版本记录表.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/shared/04-提交材料自查清单.md",
+      "body_matches": true,
+      "images": 0
+    }
+  ],
+  "requirement_counts": {
+    "FR": 16,
+    "NFR": 10,
+    "BR": 10,
+    "AT": 16
+  },
+  "preserved_inputs": [
+    {
+      "path": "docs/submission-materials/requirements-research/public-sources/公开接口小样本探测记录.json",
+      "unchanged": true
+    },
+    {
+      "path": "docs/research-sources/2026-10-15-需求调研报告-来源.docx",
+      "unchanged": true
+    },
+    {
+      "path": "docs/research-sources/2026-10-16-学术数据源可用性探测报告.docx",
+      "unchanged": true
+    },
+    {
+      "path": "docs/submission-materials/slides/01-需求调研与建模汇报-01组-自定义名称8.pptx",
+      "unchanged": true
+    }
+  ],
+  "ppt_slides": 15,
+  "rendered_documents": 11,
+  "rendered_pages": 55,
+  "issues": [],
+  "version": "1.6",
+  "scope": "作业1和作业2本地提交文件验证，非系统验收",
+  "speech_seconds": 720,
+  "appendix_C_columns": 7,
+  "appendix_D_items": 11,
+  "review_adoption": "Codex执行审查，提交者明确授权采纳",
+  "ppt_native_overflow": 0,
+  "artifacts": [
+    {
+      "path": "docs/submission-materials/requirements-modeling/01-SRS-01组-自定义名称8.docx",
+      "sha256": "64be1465c57ef709c0b8577266ed1c71660de0550eee3c52618c8f7958c9ce52"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/02-SPEC-01组-自定义名称8.docx",
+      "sha256": "c87c1471aff65bf969a9899365f0ba0d527f3c6435c1b7d38bd2d0f98a1323be"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/03-需求模型与追踪矩阵-01组-自定义名称8.docx",
+      "sha256": "bb77d38519fb0e2cfdbe0d4f1882903562bd7d6aba9104632d7dc2876660c8b4"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/04-认领认证接口与规模验收-01组-自定义名称8.docx",
+      "sha256": "0ad8e9032c3de3ceaea4464a4b647598af73908bd4cd187794eac9b8af9b2f3d"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/01-系统用例图.png",
+      "sha256": "b706742f28d1b0edd7092ab5e3f0005d99d602a42080ef291ef3953635e9e8ae"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/01-系统用例图.puml",
+      "sha256": "6c147ca8148e82fef3b0ac933a8a8c8b65d27c084fa3cc36b288f4c474f5156b"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/02-门户认领审核活动图.png",
+      "sha256": "79f58d3e71de5830a214276a5c9c798e6dd62aaf9423f8cae2ad286afe01b9e5"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/02-门户认领审核活动图.puml",
+      "sha256": "217f5107fec261bcdc1da658779f03ff5383f6ba57b48454a4ea98dba313aaf5"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/03-数据采集任务状态图.png",
+      "sha256": "ff7124ff2b38221d33599d0bf2608c038cec2c5d62381cf53d82c5ecaf501cf6"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/03-数据采集任务状态图.puml",
+      "sha256": "b00f00a8d4f4d95d53b0ba92297b3ca2d9411ba75e96037856bda9b20ac42d8f"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/04-认领申请状态图.png",
+      "sha256": "ae5e3515ac58760566960d50dd22a678c7d6a427a06162222f776324e53ca7ee"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/04-认领申请状态图.puml",
+      "sha256": "31b934bf660881187679d1e7cb5c4bd3117fc5722006c48632541ba290dc8d0c"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/05-认领身份验证时序图.png",
+      "sha256": "d6c0c174db34d2c1e5e028b38431b0ad7f18a4cadc279c2b8d471b4b22a04cbb"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/05-认领身份验证时序图.puml",
+      "sha256": "b0c0c7454a0b4f98318de65304862806d0bf1040b6e33670e1900beed9fe7e0b"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/06-采集入库活动图.png",
+      "sha256": "259a7bebe5f9917c1dc7cd1a41b272fdd67f746f7fd83f427090335109d0c9da"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/06-采集入库活动图.puml",
+      "sha256": "1f320085527d9a49cd23b9e2e0922613abdb5766e282bbc9af05dfaa8fc8418a"
+    },
+    {
+      "path": "docs/submission-materials/requirements-research/01-需求调研报告-01组-自定义名称8.docx",
+      "sha256": "ab17c2523217f7ba14c05578a0c437b5eeb4bdd64cfa4dd37d138ffe0fa8ea64"
+    },
+    {
+      "path": "docs/submission-materials/requirements-research/02-调研支撑材料与公开用户研究-01组-自定义名称8.docx",
+      "sha256": "9f7a55e0a641144c3b9214f0547f00ea6dbac43b594dd8750b0a7dbf187170f1"
+    },
+    {
+      "path": "docs/submission-materials/requirements-research/03-访谈提纲与问卷记录表-01组-自定义名称8.docx",
+      "sha256": "39f5ef85a713e8b669eff29eb00cdebed517acfd451a9525133e7f0c78e08925"
+    },
+    {
+      "path": "docs/submission-materials/shared/01-团队信息与课堂评审记录-01组-自定义名称8.docx",
+      "sha256": "10b99701cdd9daf51b4700b609ff49612c3388c07b90072520c2d6a76992f4b0"
+    },
+    {
+      "path": "docs/submission-materials/shared/02-AI使用声明与双组对比记录-01组-自定义名称8.docx",
+      "sha256": "0200453b8cbc27d59eccc4dcd8b385562ae1dd0d8ac39d617dbc15b6bf7ccf04"
+    },
+    {
+      "path": "docs/submission-materials/shared/03-修改说明与版本记录表-01组-自定义名称8.docx",
+      "sha256": "98aaf3008f1e3105aae601fbaf20d2addfeea2880f76243230700b7f3fa692fe"
+    },
+    {
+      "path": "docs/submission-materials/shared/04-提交材料自查清单-01组-自定义名称8.docx",
+      "sha256": "4ab89773f4baeaf21ba0adf6c46070b41fecb990accbd71badfeaefb80f25639"
+    },
+    {
+      "path": "docs/submission-materials/slides/01-需求调研与建模汇报-01组-自定义名称8-课堂评审修订版.pptx",
+      "sha256": "ae6a30aed9e6c4391a64d266e66a1c6a441e523269169d43170144a480d8659c"
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 18
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam ArrowColor #355C4D
+skinparam activityBackgroundColor #EDF3EC
+skinparam activityBorderColor #52735E
+skinparam activityDiamondBackgroundColor #FFFFFF
+skinparam activityDiamondBorderColor #52735E
+skinparam noteBackgroundColor #FFF7DF
+skinparam noteBorderColor #C7AC64
+skinparam nodesep 25
+skinparam ranksep 25
+(*) --> "管理员：登记来源、许可与预算\n创建任务，取得租约及已提交水位
+首批重试计数置0" as Init
+Init --> "请求当前批次／读取获准导入" as Fetch
+if "响应状态、类型\n与结构有效?" then
+  -->[是] "保留原始载荷、批次及真实／模拟标记\n校验类型、清洗、去重与关联" as Clean
+else
+  if "临时错误且预算允许\nretry_count < 3?" then
+    -->[是] "retry_count加1，退避等待\n更长Retry-After优先\n重检停止状态及租约" as Retry
+note left
+等待和重新请求之前均检查停止标记
+已停止时转已停止出口，不再请求
+最多初次请求加3次重试
+end note
+    Retry -up->[重试同一批；水位不变] "重新请求当前批次" as RetryFetch
+    RetryFetch --> Fetch
+  else
+    -->[否] "失败：401／403、结构错误\n或重试预算耗尽\n保留最后已提交批次与水位" as Failed
+    Failed --> (*)
+  endif
+endif
+Clean --> "按新增／更新／重复／隔离分类\n疑点留来源及原因，不凑入发布数" as Classify
+if "任务仍可运行\n且租约版本有效?" then
+  -->[是] "同事务提交规范数据、来源映射\n计数、水位与索引outbox" as Commit
+else
+  -->[否] "已停止：阻断迟到写入\n保留最后提交点" as Stopped
+  Stopped --> (*)
+endif
+Commit --> "检查提交结果" as Check
+if "事务成功?" then
+  -->[是] "发布索引：目标60秒内可检索\n统计目标24小时内更新" as Publish
+  if "还有下一批?" then
+    -->[是，更新本批游标并清零重试数] Fetch
+  else
+    -->[否] "成功：全部页处理完成\n处理数＝新增＋更新＋重复＋隔离" as Done
+    Done --> (*)
+  endif
+else
+  -->[否] "失败：回滚本批，水位不推进" as TxFailed
+  TxFailed --> (*)
+endif
+Failed ..> "恢复：创建新任务ID\n引用父任务和最后已提交水位" as Recover
+note right
+虚线表示后续新任务的启动关系
+不修改失败／已停止任务的终态
+AT14另以10000条受控批次检验重放幂等
+end note
+Stopped ..> Recover
+TxFailed ..> Recover
+@enduml

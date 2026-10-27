@@ -1,0 +1,253 @@
+{
+  "markdown_local_links": 73,
+  "word_sync": [
+    {
+      "source": "docs/submission-materials/requirements-research/01-需求调研报告.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/requirements-research/02-调研支撑材料与公开用户研究.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/requirements-research/03-访谈提纲与问卷记录表.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/requirements-modeling/01-SRS.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/requirements-modeling/02-SPEC.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/requirements-modeling/03-需求模型与追踪矩阵.md",
+      "body_matches": true,
+      "images": 4
+    },
+    {
+      "source": "docs/submission-materials/shared/01-团队信息与课堂评审记录.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/shared/02-AI使用声明与双组对比记录.md",
+      "body_matches": true,
+      "images": 0
+    }
+  ],
+  "requirement_counts": {
+    "FR": 16,
+    "NFR": 10,
+    "BR": 10,
+    "AT": 16
+  },
+  "preserved_inputs": [
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/01-系统用例图.puml",
+      "unchanged": true
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/02-门户认领审核活动图.puml",
+      "unchanged": true
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/03-数据采集任务状态图.puml",
+      "unchanged": true
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/04-认领申请状态图.puml",
+      "unchanged": true
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/01-系统用例图.png",
+      "unchanged": true
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/02-门户认领审核活动图.png",
+      "unchanged": true
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/03-数据采集任务状态图.png",
+      "unchanged": true
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/04-认领申请状态图.png",
+      "unchanged": true
+    },
+    {
+      "path": "docs/submission-materials/requirements-research/public-sources/公开接口小样本探测记录.json",
+      "unchanged": true
+    }
+  ],
+  "ppt_slides": 15,
+  "rendered_documents": 8,
+  "rendered_pages": 45,
+  "issues": [],
+  "checked_at": "2026-10-19",
+  "verification_scope": "文档与文件一致性；未重测外部接口或平台系统",
+  "word_layout_review": {
+    "documents": 8,
+    "pages": 45,
+    "renderer": "Microsoft Word原生导出",
+    "all_page_layouts_reviewed": true,
+    "detail_pages_reviewed": [
+      "调研支撑第3页",
+      "SRS第8页",
+      "模型第6页",
+      "AI声明第2页"
+    ],
+    "remaining_observed_layout_issues": []
+  },
+  "ppt_note_changes": {
+    "file": "docs/submission-materials/slides/01-需求调研与建模汇报-01组-自定义名称8.pptx",
+    "slides": 15,
+    "changed_notes": [
+      "ppt/notesSlides/notesSlide6.xml",
+      "ppt/notesSlides/notesSlide7.xml",
+      "ppt/notesSlides/notesSlide8.xml",
+      "ppt/notesSlides/notesSlide9.xml",
+      "ppt/notesSlides/notesSlide10.xml",
+      "ppt/notesSlides/notesSlide11.xml",
+      "ppt/notesSlides/notesSlide12.xml",
+      "ppt/notesSlides/notesSlide13.xml",
+      "ppt/notesSlides/notesSlide4.xml",
+      "ppt/notesSlides/notesSlide1.xml",
+      "ppt/notesSlides/notesSlide2.xml",
+      "ppt/notesSlides/notesSlide5.xml"
+    ],
+    "all_non_note_parts_byte_identical": true
+  },
+  "source_snapshots": [
+    {
+      "path": "docs/research-sources/2026-10-15-需求调研报告-来源.docx",
+      "sha256": "70f88a1660abd3da84404135a2196f7af34b519cfc2bcb45530e06298cf6050d",
+      "matches_provided_file": true
+    },
+    {
+      "path": "docs/research-sources/2026-10-16-学术数据源可用性探测报告.docx",
+      "sha256": "71585cabcdf1b65cecb0fc121e355a78166d8fc3bff0d5f5de96e42dab0081ce",
+      "matches_provided_file": true
+    }
+  ],
+  "changed_files": [
+    {
+      "path": "docs/course-references/《软件系统分析与设计》实践任务书（一）学术成果分享平台-v1.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/course-references/《软件系统分析与设计》课程实践作业课堂展示与提交要求（需求调研与建模成果）.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/research-sources/2026-10-15-需求调研报告-来源.docx",
+      "change": "added"
+    },
+    {
+      "path": "docs/research-sources/2026-10-16-学术数据源可用性探测报告.docx",
+      "change": "added"
+    },
+    {
+      "path": "docs/research-sources/README.md",
+      "change": "added"
+    },
+    {
+      "path": "docs/reviews/2026-10-19-新增文档对比.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/reviews/2026-10-19-更新与验证记录.md",
+      "change": "added"
+    },
+    {
+      "path": "docs/submission-materials/00-材料索引与使用说明.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/01-SRS-01组-自定义名称8.docx",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/01-SRS.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/02-SPEC-01组-自定义名称8.docx",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/02-SPEC.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/03-需求模型与追踪矩阵-01组-自定义名称8.docx",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/03-需求模型与追踪矩阵.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/requirements-research/01-需求调研报告-01组-自定义名称8.docx",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/requirements-research/01-需求调研报告.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/requirements-research/02-调研支撑材料与公开用户研究-01组-自定义名称8.docx",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/requirements-research/02-调研支撑材料与公开用户研究.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/requirements-research/03-访谈提纲与问卷记录表-01组-自定义名称8.docx",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/requirements-research/03-访谈提纲与问卷记录表.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/shared/01-团队信息与课堂评审记录-01组-自定义名称8.docx",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/shared/01-团队信息与课堂评审记录.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/shared/02-AI使用声明与双组对比记录-01组-自定义名称8.docx",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/shared/02-AI使用声明与双组对比记录.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/slides/01-需求调研与建模汇报-01组-自定义名称8.pptx",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/slides/02-课堂讲稿-01组-自定义名称8.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/requirements-modeling/models/使用说明.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/submission-materials/requirements-research/public-sources/2026-10-19-数据源探测汇总.md",
+      "change": "added"
+    }
+  ]
+}

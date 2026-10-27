@@ -1,0 +1,517 @@
+{
+  "source": "nih",
+  "requests": [
+    {
+      "label": "page1",
+      "started_at": "2026-10-23T16:27:02.436126+00:00",
+      "method": "POST",
+      "url": "https://api.reporter.nih.gov/v2/projects/search",
+      "params": null,
+      "body": {
+        "criteria": {
+          "fiscal_years": [
+            2025
+          ],
+          "advanced_text_search": {
+            "operator": "and",
+            "search_field": "projecttitle",
+            "search_text": "machine learning"
+          }
+        },
+        "offset": 0,
+        "limit": 5
+      },
+      "status": 200,
+      "final_url": "https://api.reporter.nih.gov/v2/projects/search",
+      "content_type": "application/json; charset=utf-8",
+      "bytes": 59470,
+      "truncated": false,
+      "sha256": "61bc7f5be18fc4a5ea7897415c1ba5a53f889bb2eccd1172ba2eaa6807a7ccae",
+      "file": "page1.json",
+      "headers": {
+        "X-Rate-Limit-Limit": "1m"
+      },
+      "elapsed_seconds": 3.062
+    },
+    {
+      "label": "page2",
+      "started_at": "2026-10-23T16:27:06.690978+00:00",
+      "method": "POST",
+      "url": "https://api.reporter.nih.gov/v2/projects/search",
+      "params": null,
+      "body": {
+        "criteria": {
+          "fiscal_years": [
+            2025
+          ],
+          "advanced_text_search": {
+            "operator": "and",
+            "search_field": "projecttitle",
+            "search_text": "machine learning"
+          }
+        },
+        "offset": 5,
+        "limit": 5
+      },
+      "status": 200,
+      "final_url": "https://api.reporter.nih.gov/v2/projects/search",
+      "content_type": "application/json; charset=utf-8",
+      "bytes": 50694,
+      "truncated": false,
+      "sha256": "3e31bdf8f8dbc1e2ae86a780f1ac383b2b9e848604b318e4b923473723d48453",
+      "file": "page2.json",
+      "headers": {
+        "X-Rate-Limit-Limit": "1m"
+      },
+      "elapsed_seconds": 2.89
+    }
+  ],
+  "sample_count": 10,
+  "samples": [
+    {
+      "appl_id": 11416941,
+      "project_num": "1ZICMH002968-08",
+      "core_project_num": "ZICMH002968",
+      "project_title": "Machine Learning Core",
+      "fiscal_year": 2025,
+      "project_start_date": null,
+      "project_end_date": null,
+      "organization": {
+        "org_name": "NATIONAL INSTITUTE OF MENTAL HEALTH",
+        "city": null,
+        "country": null,
+        "org_city": null,
+        "org_country": "UNITED STATES",
+        "org_state": null,
+        "org_state_name": null,
+        "dept_type": null,
+        "fips_country_code": null,
+        "org_duns": null,
+        "org_ueis": null,
+        "primary_duns": null,
+        "primary_uei": null,
+        "org_fips": null,
+        "org_ipf_code": null,
+        "org_zipcode": null,
+        "external_org_id": null
+      },
+      "principal_investigators": [
+        {
+          "profile_id": 15710963,
+          "first_name": "Francisco",
+          "middle_name": "",
+          "last_name": "Pereira",
+          "is_contact_pi": true,
+          "full_name": "Francisco  Pereira",
+          "title": ""
+        }
+      ]
+    },
+    {
+      "appl_id": 11401678,
+      "project_num": "3R01HL162260-03S1",
+      "core_project_num": "R01HL162260",
+      "project_title": "Machine Learning for Ventricular Arrhythmias",
+      "fiscal_year": 2025,
+      "project_start_date": "2023-07-01T00:00:00",
+      "project_end_date": "2027-06-30T00:00:00",
+      "organization": {
+        "org_name": "STANFORD UNIVERSITY",
+        "city": null,
+        "country": null,
+        "org_city": "STANFORD",
+        "org_country": "UNITED STATES",
+        "org_state": "CA",
+        "org_state_name": null,
+        "dept_type": "INTERNAL MEDICINE/MEDICINE",
+        "fips_country_code": null,
+        "org_duns": [
+          "009214214"
+        ],
+        "org_ueis": [
+          "HJD6G4D6TJY5"
+        ],
+        "primary_duns": "009214214",
+        "primary_uei": "HJD6G4D6TJY5",
+        "org_fips": "US",
+        "org_ipf_code": "8046501",
+        "org_zipcode": "943052004",
+        "external_org_id": 8046501
+      },
+      "principal_investigators": [
+        {
+          "profile_id": 1858208,
+          "first_name": "Sanjiv",
+          "middle_name": "M",
+          "last_name": "Narayan",
+          "is_contact_pi": true,
+          "full_name": "Sanjiv M Narayan",
+          "title": "PROFESSOR OF MEDICINE"
+        }
+      ]
+    },
+    {
+      "appl_id": 11098652,
+      "project_num": "5R01HL162260-03",
+      "core_project_num": "R01HL162260",
+      "project_title": "Machine Learning for Ventricular Arrhythmias",
+      "fiscal_year": 2025,
+      "project_start_date": "2023-07-01T00:00:00",
+      "project_end_date": "2027-06-30T00:00:00",
+      "organization": {
+        "org_name": "STANFORD UNIVERSITY",
+        "city": null,
+        "country": null,
+        "org_city": "STANFORD",
+        "org_country": "UNITED STATES",
+        "org_state": "CA",
+        "org_state_name": null,
+        "dept_type": "INTERNAL MEDICINE/MEDICINE",
+        "fips_country_code": null,
+        "org_duns": [
+          "009214214"
+        ],
+        "org_ueis": [
+          "HJD6G4D6TJY5"
+        ],
+        "primary_duns": "009214214",
+        "primary_uei": "HJD6G4D6TJY5",
+        "org_fips": "US",
+        "org_ipf_code": "8046501",
+        "org_zipcode": "943052004",
+        "external_org_id": 8046501
+      },
+      "principal_investigators": [
+        {
+          "profile_id": 1858208,
+          "first_name": "Sanjiv",
+          "middle_name": "M",
+          "last_name": "Narayan",
+          "is_contact_pi": true,
+          "full_name": "Sanjiv M Narayan",
+          "title": "PROFESSOR OF MEDICINE"
+        }
+      ]
+    },
+    {
+      "appl_id": 11126560,
+      "project_num": "5R01MH134831-02",
+      "core_project_num": "R01MH134831",
+      "project_title": "Machine learning to personalize antidepressant treatment",
+      "fiscal_year": 2025,
+      "project_start_date": "2024-07-01T00:00:00",
+      "project_end_date": "2027-04-30T00:00:00",
+      "organization": {
+        "org_name": "KAISER FOUNDATION RESEARCH INSTITUTE",
+        "city": null,
+        "country": null,
+        "org_city": "Oakland",
+        "org_country": "UNITED STATES",
+        "org_state": "CA",
+        "org_state_name": null,
+        "dept_type": null,
+        "fips_country_code": null,
+        "org_duns": [
+          "150829349"
+        ],
+        "org_ueis": [
+          "P1RTMASB37B5"
+        ],
+        "primary_duns": "150829349",
+        "primary_uei": "P1RTMASB37B5",
+        "org_fips": "US",
+        "org_ipf_code": "3497005",
+        "org_zipcode": "946123610",
+        "external_org_id": 3497005
+      },
+      "principal_investigators": [
+        {
+          "profile_id": 7825353,
+          "first_name": "GREGORY",
+          "middle_name": "E.",
+          "last_name": "SIMON",
+          "is_contact_pi": true,
+          "full_name": "GREGORY E. SIMON",
+          "title": "SENIOR SCIENTIFIC INVESTIGATOR"
+        }
+      ]
+    },
+    {
+      "appl_id": 11135770,
+      "project_num": "1S06GM159349-01",
+      "core_project_num": "S06GM159349",
+      "project_title": "Program Evaluation, Machine Learning, and AI",
+      "fiscal_year": 2025,
+      "project_start_date": "2025-09-03T00:00:00",
+      "project_end_date": "2030-07-31T00:00:00",
+      "organization": {
+        "org_name": "FORT BELKNAP INDIAN COMMUNITY",
+        "city": null,
+        "country": null,
+        "org_city": "HARLEM",
+        "org_country": "UNITED STATES",
+        "org_state": "MT",
+        "org_state_name": null,
+        "dept_type": null,
+        "fips_country_code": null,
+        "org_duns": [
+          "946407731"
+        ],
+        "org_ueis": [
+          "UMJYR8TJM6J4"
+        ],
+        "primary_duns": "946407731",
+        "primary_uei": "UMJYR8TJM6J4",
+        "org_fips": "US",
+        "org_ipf_code": "727901",
+        "org_zipcode": "595269455",
+        "external_org_id": 727901
+      },
+      "principal_investigators": [
+        {
+          "profile_id": 15010095,
+          "first_name": "Teresa",
+          "middle_name": "",
+          "last_name": "Brockie",
+          "is_contact_pi": true,
+          "full_name": "Teresa  Brockie",
+          "title": ""
+        }
+      ]
+    },
+    {
+      "appl_id": 11017530,
+      "project_num": "1U01AI187059-01",
+      "core_project_num": "U01AI187059",
+      "project_title": "Machine Learning to Modulate Influenza Immunity",
+      "fiscal_year": 2025,
+      "project_start_date": "2025-05-19T00:00:00",
+      "project_end_date": "2030-04-30T00:00:00",
+      "organization": {
+        "org_name": "VANDERBILT UNIVERSITY",
+        "city": null,
+        "country": null,
+        "org_city": "Nashville",
+        "org_country": "UNITED STATES",
+        "org_state": "TN",
+        "org_state_name": null,
+        "dept_type": "CHEMISTRY",
+        "fips_country_code": null,
+        "org_duns": [
+          "965717143"
+        ],
+        "org_ueis": [
+          "GTNBNWXJ12D5"
+        ],
+        "primary_duns": "965717143",
+        "primary_uei": "GTNBNWXJ12D5",
+        "org_fips": "US",
+        "org_ipf_code": "8721001",
+        "org_zipcode": "372032408",
+        "external_org_id": 8721001
+      },
+      "principal_investigators": [
+        {
+          "profile_id": 6465196,
+          "first_name": "James",
+          "middle_name": "E",
+          "last_name": "Crowe",
+          "is_contact_pi": false,
+          "full_name": "James E Crowe",
+          "title": ""
+        },
+        {
+          "profile_id": 8585373,
+          "first_name": "Jens",
+          "middle_name": "",
+          "last_name": "Meiler",
+          "is_contact_pi": true,
+          "full_name": "Jens  Meiler",
+          "title": "PROFESSOR"
+        },
+        {
+          "profile_id": 14479879,
+          "first_name": "Torben",
+          "middle_name": "",
+          "last_name": "Schiffner",
+          "is_contact_pi": false,
+          "full_name": "Torben  Schiffner",
+          "title": ""
+        }
+      ]
+    },
+    {
+      "appl_id": 11118065,
+      "project_num": "2P30AG038070-16",
+      "core_project_num": "P30AG038070",
+      "project_title": "Machine Learning and Image Analysis Core",
+      "fiscal_year": 2025,
+      "project_start_date": "2010-08-15T00:00:00",
+      "project_end_date": "2030-05-31T00:00:00",
+      "organization": {
+        "org_name": "JACKSON LABORATORY",
+        "city": null,
+        "country": null,
+        "org_city": "BAR HARBOR",
+        "org_country": "UNITED STATES",
+        "org_state": "ME",
+        "org_state_name": null,
+        "dept_type": null,
+        "fips_country_code": null,
+        "org_duns": [
+          "042140483"
+        ],
+        "org_ueis": [
+          "XR6LMXNKDJJ1"
+        ],
+        "primary_duns": "042140483",
+        "primary_uei": "XR6LMXNKDJJ1",
+        "org_fips": "US",
+        "org_ipf_code": "7096501",
+        "org_zipcode": "046091523",
+        "external_org_id": 7096501
+      },
+      "principal_investigators": [
+        {
+          "profile_id": 10947803,
+          "first_name": "John",
+          "middle_name": "Matthew",
+          "last_name": "Mahoney",
+          "is_contact_pi": true,
+          "full_name": "John Matthew Mahoney",
+          "title": "SENIOR COMPUTATIONAL SCIENTIST"
+        }
+      ]
+    },
+    {
+      "appl_id": 11019321,
+      "project_num": "1P20GM156711-01",
+      "core_project_num": "P20GM156711",
+      "project_title": "Artificial Intelligence and Machine Learning Core",
+      "fiscal_year": 2025,
+      "project_start_date": "2025-06-10T00:00:00",
+      "project_end_date": "2030-04-30T00:00:00",
+      "organization": {
+        "org_name": "OKLAHOMA MEDICAL RESEARCH FOUNDATION",
+        "city": null,
+        "country": null,
+        "org_city": "OKLAHOMA CITY",
+        "org_country": "UNITED STATES",
+        "org_state": "OK",
+        "org_state_name": null,
+        "dept_type": null,
+        "fips_country_code": null,
+        "org_duns": [
+          "077333797"
+        ],
+        "org_ueis": [
+          "NGCNCJ1X6XA4"
+        ],
+        "primary_duns": "077333797",
+        "primary_uei": "NGCNCJ1X6XA4",
+        "org_fips": "US",
+        "org_ipf_code": "6239601",
+        "org_zipcode": "731045005",
+        "external_org_id": 6239601
+      },
+      "principal_investigators": [
+        {
+          "profile_id": 2651608,
+          "first_name": "Jonathan",
+          "middle_name": "Daniel",
+          "last_name": "Wren",
+          "is_contact_pi": true,
+          "full_name": "Jonathan Daniel Wren",
+          "title": "PROFESSOR"
+        }
+      ]
+    },
+    {
+      "appl_id": 11116946,
+      "project_num": "5R35GM151255-03",
+      "core_project_num": "R35GM151255",
+      "project_title": "Designing Personalized Formulations with Machine Learning",
+      "fiscal_year": 2025,
+      "project_start_date": "2023-08-01T00:00:00",
+      "project_end_date": "2028-05-31T00:00:00",
+      "organization": {
+        "org_name": "DUKE UNIVERSITY",
+        "city": null,
+        "country": null,
+        "org_city": "DURHAM",
+        "org_country": "UNITED STATES",
+        "org_state": "NC",
+        "org_state_name": null,
+        "dept_type": "BIOMEDICAL ENGINEERING",
+        "fips_country_code": null,
+        "org_duns": [
+          "044387793"
+        ],
+        "org_ueis": [
+          "TP7EK8DZV6N5"
+        ],
+        "primary_duns": "044387793",
+        "primary_uei": "TP7EK8DZV6N5",
+        "org_fips": "US",
+        "org_ipf_code": "2221101",
+        "org_zipcode": "277054673",
+        "external_org_id": 2221101
+      },
+      "principal_investigators": [
+        {
+          "profile_id": 77918177,
+          "first_name": "Daniel",
+          "middle_name": "",
+          "last_name": "Reker",
+          "is_contact_pi": true,
+          "full_name": "Daniel  Reker",
+          "title": "ASSISTANT PROFESSOR"
+        }
+      ]
+    },
+    {
+      "appl_id": 10993627,
+      "project_num": "5P41EB027060-05",
+      "core_project_num": "P41EB027060",
+      "project_title": "Analyze: Machine Learning for Mobility Data",
+      "fiscal_year": 2025,
+      "project_start_date": "2020-05-04T00:00:00",
+      "project_end_date": "2025-11-30T00:00:00",
+      "organization": {
+        "org_name": "STANFORD UNIVERSITY",
+        "city": null,
+        "country": null,
+        "org_city": "STANFORD",
+        "org_country": "UNITED STATES",
+        "org_state": "CA",
+        "org_state_name": null,
+        "dept_type": null,
+        "fips_country_code": null,
+        "org_duns": [
+          "009214214"
+        ],
+        "org_ueis": [
+          "HJD6G4D6TJY5"
+        ],
+        "primary_duns": "009214214",
+        "primary_uei": "HJD6G4D6TJY5",
+        "org_fips": "US",
+        "org_ipf_code": "8046501",
+        "org_zipcode": "943052004",
+        "external_org_id": 8046501
+      },
+      "principal_investigators": [
+        {
+          "profile_id": 14472306,
+          "first_name": "Christopher",
+          "middle_name": "",
+          "last_name": "Re",
+          "is_contact_pi": true,
+          "full_name": "Christopher  Re",
+          "title": ""
+        }
+      ]
+    }
+  ],
+  "notes": []
+}

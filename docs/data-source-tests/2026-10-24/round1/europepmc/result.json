@@ -1,0 +1,1469 @@
+{
+  "source": "europepmc",
+  "requests": [
+    {
+      "label": "page1",
+      "started_at": "2026-10-23T16:26:55.038298+00:00",
+      "method": "GET",
+      "url": "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
+      "params": {
+        "query": "TITLE:\"machine learning\"",
+        "format": "json",
+        "resultType": "core",
+        "pageSize": 5,
+        "cursorMark": "*"
+      },
+      "body": null,
+      "status": 200,
+      "final_url": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=TITLE%3A%22machine+learning%22&format=json&resultType=core&pageSize=5&cursorMark=%2A",
+      "content_type": "application/json;charset=UTF-8",
+      "bytes": 30513,
+      "truncated": false,
+      "sha256": "954d726881652edf596c4affee92c4fc9de174836dacf9dfc030044986d8002d",
+      "file": "page1.json",
+      "headers": {},
+      "elapsed_seconds": 2.469
+    },
+    {
+      "label": "page2",
+      "started_at": "2026-10-23T16:26:58.715416+00:00",
+      "method": "GET",
+      "url": "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
+      "params": {
+        "query": "TITLE:\"machine learning\"",
+        "format": "json",
+        "resultType": "core",
+        "pageSize": 5,
+        "cursorMark": "AoIIQEaZDyg1NjY2NTU4OQ=="
+      },
+      "body": null,
+      "status": 200,
+      "final_url": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=TITLE%3A%22machine+learning%22&format=json&resultType=core&pageSize=5&cursorMark=AoIIQEaZDyg1NjY2NTU4OQ%3D%3D",
+      "content_type": "application/json;charset=UTF-8",
+      "bytes": 18304,
+      "truncated": false,
+      "sha256": "381e2c180226a3af993692d2b26e3bb2d58a592ab7cb275b5995925a80d666fc",
+      "file": "page2.json",
+      "headers": {},
+      "elapsed_seconds": 2.422
+    }
+  ],
+  "sample_count": 10,
+  "samples": [
+    {
+      "id": "42875498",
+      "source": "MED",
+      "doi": "10.1038/s41586-026-11126-x",
+      "title": "Advancing subseasonal forecasting with machine learning.",
+      "pubYear": "2026",
+      "authorList": {
+        "author": [
+          {
+            "fullName": "Guan H",
+            "lastName": "Guan",
+            "firstName": "Hannah",
+            "initials": "H",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Microsoft Research, Cambridge, MA, USA."
+                },
+                {
+                  "affiliation": "Harvard College, Cambridge, MA, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Mouatadid S",
+            "lastName": "Mouatadid",
+            "firstName": "Soukayna",
+            "initials": "S",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "University of Toronto, Toronto, Ontario, Canada."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Orenstein P",
+            "lastName": "Orenstein",
+            "firstName": "Paulo",
+            "initials": "P",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Instituto de Matemática Pura e Aplicada, Rio de Janeiro, Brazil."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Cohen J",
+            "lastName": "Cohen",
+            "firstName": "Judah",
+            "initials": "J",
+            "authorId": {
+              "type": "ORCID",
+              "value": "0000-0002-7762-4482"
+            },
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Civil and Environmental Engineering, Massachusetts Institute of Technology, Cambridge, MA, USA. judah@mit.edu."
+                },
+                {
+                  "affiliation": "Janus Research Group, Lexington, MA, USA. judah@mit.edu."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Dong H",
+            "lastName": "Dong",
+            "firstName": "Haiyu",
+            "initials": "H",
+            "authorId": {
+              "type": "ORCID",
+              "value": "0009-0008-0986-8339"
+            },
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Microsoft, Redmond, WA, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Ni Z",
+            "lastName": "Ni",
+            "firstName": "Zekun",
+            "initials": "Z",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Microsoft, Redmond, WA, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Berman J",
+            "lastName": "Berman",
+            "firstName": "Jeremy",
+            "initials": "J",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Microsoft, Redmond, WA, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Flaspohler G",
+            "lastName": "Flaspohler",
+            "firstName": "Genevieve",
+            "initials": "G",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Rhiza Research, Oakland, CA, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Lu A",
+            "lastName": "Lu",
+            "firstName": "Alex",
+            "initials": "A",
+            "authorId": {
+              "type": "ORCID",
+              "value": "0000-0001-9568-3155"
+            },
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Microsoft Research, Cambridge, MA, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Schloer J",
+            "lastName": "Schloer",
+            "firstName": "Jakob",
+            "initials": "J",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "European Centre for Medium-Range Weather Forecasts, Reading, UK."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Talib J",
+            "lastName": "Talib",
+            "firstName": "Joshua",
+            "initials": "J",
+            "authorId": {
+              "type": "ORCID",
+              "value": "0000-0002-4183-1973"
+            },
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "European Centre for Medium-Range Weather Forecasts, Reading, UK."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Weyn JA",
+            "lastName": "Weyn",
+            "firstName": "Jonathan A",
+            "initials": "JA",
+            "authorId": {
+              "type": "ORCID",
+              "value": "0000-0002-4789-7594"
+            },
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Microsoft, Redmond, WA, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Mackey L",
+            "lastName": "Mackey",
+            "firstName": "Lester",
+            "initials": "L",
+            "authorId": {
+              "type": "ORCID",
+              "value": "0000-0002-1102-0387"
+            },
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Microsoft Research, Cambridge, MA, USA. lmackey@microsoft.com."
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "journalInfo": {
+        "journalIssueId": 4276351,
+        "dateOfPublication": "2026 Oct",
+        "monthOfPublication": 10,
+        "yearOfPublication": 2026,
+        "journal": {
+          "medlineAbbreviation": "Nature",
+          "title": "Nature",
+          "essn": "1476-4687",
+          "issn": "0028-0836",
+          "nlmid": "0410462",
+          "isoabbreviation": "Nature"
+        },
+        "printPublicationDate": "2026-10-01"
+      },
+      "isOpenAccess": "N",
+      "fullTextUrlList": {
+        "fullTextUrl": [
+          {
+            "availability": "Subscription required",
+            "availabilityCode": "S",
+            "documentStyle": "doi",
+            "site": "DOI",
+            "url": "https://doi.org/10.1038/s41586-026-11126-x"
+          }
+        ]
+      },
+      "grantsList": null
+    },
+    {
+      "id": "PMC13644767",
+      "source": "PMC",
+      "doi": null,
+      "title": "Machine learning–assisted directed evolution of plant Rubisco",
+      "pubYear": "2026",
+      "authorList": {
+        "author": [
+          {
+            "fullName": "McDonald J",
+            "lastName": "McDonald",
+            "firstName": "Julie L.",
+            "initials": "J",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Chemistry, Massachusetts Institute of Technology, Cambridge, MA 02139, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Lin J",
+            "lastName": "Lin",
+            "firstName": "Jiacheng",
+            "initials": "J",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Chemistry, Massachusetts Institute of Technology, Cambridge, MA 02139, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Zhao Y",
+            "lastName": "Zhao",
+            "firstName": "Yunlong",
+            "initials": "Y",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Chemistry, Massachusetts Institute of Technology, Cambridge, MA 02139, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Hie B",
+            "lastName": "Hie",
+            "firstName": "Brian L.",
+            "initials": "B",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Sarafan ChEM-H, Stanford University, Stanford, CA 94305, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Birch R",
+            "lastName": "Birch",
+            "firstName": "Rosemary",
+            "initials": "R",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Plant Science Division, Research School of Biology, The Australian National University, Canberra, ACT 2601, Australia."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Gehring M",
+            "lastName": "Gehring",
+            "firstName": "Mary",
+            "initials": "M",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Biology, Massachusetts Institute of Technology, Cambridge, MA 02139, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Bryson B",
+            "lastName": "Bryson",
+            "firstName": "Bryan D.",
+            "initials": "B",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Biological Engineering, Massachusetts Institute of Technology, Cambridge, MA 02139, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Whitney S",
+            "lastName": "Whitney",
+            "firstName": "Spencer M.",
+            "initials": "S",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Plant Science Division, Research School of Biology, The Australian National University, Canberra, ACT 2601, Australia."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Shoulders M",
+            "lastName": "Shoulders",
+            "firstName": "Matthew D.",
+            "initials": "M",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Chemistry, Massachusetts Institute of Technology, Cambridge, MA 02139, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Wilson R",
+            "lastName": "Wilson",
+            "firstName": "Robert H.",
+            "initials": "R",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Chemistry, Massachusetts Institute of Technology, Cambridge, MA 02139, USA."
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "journalInfo": {
+        "issue": "41",
+        "volume": "12",
+        "journalIssueId": 4280546,
+        "dateOfPublication": "2026 Oct",
+        "monthOfPublication": 10,
+        "yearOfPublication": 2026,
+        "journal": {
+          "medlineAbbreviation": "Sci Adv",
+          "title": "Science advances",
+          "essn": "2375-2548",
+          "issn": "2375-2548",
+          "nlmid": "101653440",
+          "isoabbreviation": "Sci Adv"
+        },
+        "printPublicationDate": "2026-10-01"
+      },
+      "isOpenAccess": "Y",
+      "fullTextUrlList": {
+        "fullTextUrl": [
+          {
+            "availability": "Free",
+            "availabilityCode": "F",
+            "documentStyle": "html",
+            "site": "PubMedCentral",
+            "url": "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC13644767/?tool=EBI"
+          },
+          {
+            "availability": "Free",
+            "availabilityCode": "F",
+            "documentStyle": "pdf",
+            "site": "PubMedCentral",
+            "url": "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC13644767/pdf/?tool=EBI"
+          },
+          {
+            "availability": "Free",
+            "availabilityCode": "F",
+            "documentStyle": "html",
+            "site": "Europe_PMC",
+            "url": "https://europepmc.org/articles/PMC13644767"
+          },
+          {
+            "availability": "Free",
+            "availabilityCode": "F",
+            "documentStyle": "pdf",
+            "site": "Europe_PMC",
+            "url": "https://europepmc.org/articles/PMC13644767?pdf=render"
+          }
+        ]
+      },
+      "grantsList": null
+    },
+    {
+      "id": "42814354",
+      "source": "MED",
+      "doi": "10.1007/978-1-0716-5603-7_8",
+      "title": "RootHairML: A Simple Machine-Learning Tool for Quantifying Root Hairs.",
+      "pubYear": "2027",
+      "authorList": {
+        "author": [
+          {
+            "fullName": "Motte H",
+            "lastName": "Motte",
+            "firstName": "Hans",
+            "initials": "H",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Plant Biotechnology and Bioinformatics, Ghent University, Ghent, 9052, Belgium. hans.motte@psb.ugent.be."
+                },
+                {
+                  "affiliation": "Center for Plant Systems Biology, VIB, 9052, Ghent, Belgium. hans.motte@psb.ugent.be."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Jourquin J",
+            "lastName": "Jourquin",
+            "firstName": "Joris",
+            "initials": "J",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Plant Biotechnology and Bioinformatics, Ghent University, Ghent, 9052, Belgium."
+                },
+                {
+                  "affiliation": "Center for Plant Systems Biology, VIB, 9052, Ghent, Belgium."
+                },
+                {
+                  "affiliation": "UGent TechTransfer Office, Present address: Ghent University, Ghent, 9052, Belgium."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Vereecken K",
+            "lastName": "Vereecken",
+            "firstName": "Kenzo",
+            "initials": "K",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Plant Biotechnology and Bioinformatics, Ghent University, Ghent, 9052, Belgium."
+                },
+                {
+                  "affiliation": "Center for Plant Systems Biology, VIB, 9052, Ghent, Belgium."
+                },
+                {
+                  "affiliation": "Present address: Eastman, Ghent, 9000, Belgium."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Smet W",
+            "lastName": "Smet",
+            "firstName": "Wouter",
+            "initials": "W",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Plant Biotechnology and Bioinformatics, Ghent University, Ghent, 9052, Belgium."
+                },
+                {
+                  "affiliation": "Center for Plant Systems Biology, VIB, 9052, Ghent, Belgium."
+                },
+                {
+                  "affiliation": "Present address: Biological and Environmental Science and Engineering (BESE) Division, King Abdullah University of Science and Technology (KAUST), Thuwal, 23955-6900, Saudi Arabia."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Beeckman T",
+            "lastName": "Beeckman",
+            "firstName": "Tom",
+            "initials": "T",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Plant Biotechnology and Bioinformatics, Ghent University, Ghent, 9052, Belgium."
+                },
+                {
+                  "affiliation": "Center for Plant Systems Biology, VIB, 9052, Ghent, Belgium."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Verwaeren J",
+            "lastName": "Verwaeren",
+            "firstName": "Jan",
+            "initials": "J",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Data Analysis and Mathematical Modelling, Ghent University, Ghent, 9000, Belgium. jan.verwaeren@ugent.be."
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "journalInfo": {
+        "volume": "3086",
+        "journalIssueId": 4275023,
+        "dateOfPublication": "2027 ",
+        "monthOfPublication": 0,
+        "yearOfPublication": 2027,
+        "journal": {
+          "medlineAbbreviation": "Methods Mol Biol",
+          "title": "Methods in molecular biology (Clifton, N.J.)",
+          "essn": "1940-6029",
+          "issn": "1064-3745",
+          "nlmid": "9214969",
+          "isoabbreviation": "Methods Mol Biol"
+        },
+        "printPublicationDate": "2027-01-01"
+      },
+      "isOpenAccess": "N",
+      "fullTextUrlList": {
+        "fullTextUrl": [
+          {
+            "availability": "Subscription required",
+            "availabilityCode": "S",
+            "documentStyle": "doi",
+            "site": "DOI",
+            "url": "https://doi.org/10.1007/978-1-0716-5603-7_8"
+          }
+        ]
+      },
+      "grantsList": null
+    },
+    {
+      "id": "42728757",
+      "source": "MED",
+      "doi": "10.1002/nbm.70381",
+      "title": "Machine Learning-Based Development of Gadolinium Binding Peptides.",
+      "pubYear": "2026",
+      "authorList": {
+        "author": [
+          {
+            "fullName": "Dayan NA",
+            "lastName": "Dayan",
+            "firstName": "Nir A",
+            "initials": "NA",
+            "authorId": {
+              "type": "ORCID",
+              "value": "0000-0002-3695-0986"
+            },
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Chemical Engineering & Material Science, Michigan State University, East Lansing, Michigan, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Long M",
+            "lastName": "Long",
+            "firstName": "Makayla",
+            "initials": "M",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Michigan State University College of Human Medicine, Grand Rapids, Michigan, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Scalzitti N",
+            "lastName": "Scalzitti",
+            "firstName": "Nicolas",
+            "initials": "N",
+            "authorId": {
+              "type": "ORCID",
+              "value": "0000-0002-2477-3054"
+            },
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Chemical Engineering & Material Science, Michigan State University, East Lansing, Michigan, USA."
+                },
+                {
+                  "affiliation": "Department of Computer Science and Engineering, Michigan state university, East Lansing, Michigan, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Miralavy I",
+            "lastName": "Miralavy",
+            "firstName": "Iliya",
+            "initials": "I",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Computer Science and Engineering, Michigan state university, East Lansing, Michigan, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Holmes D",
+            "lastName": "Holmes",
+            "firstName": "Daniel",
+            "initials": "D",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Chemistry, Michigan State University, East Lansing, Michigan, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Kocherovsky M",
+            "lastName": "Kocherovsky",
+            "firstName": "Mark",
+            "initials": "M",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Computer Science and Engineering, Michigan state university, East Lansing, Michigan, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Banzhaf W",
+            "lastName": "Banzhaf",
+            "firstName": "Wolfgang",
+            "initials": "W",
+            "authorId": {
+              "type": "ORCID",
+              "value": "0000-0002-6382-3245"
+            },
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Computer Science and Engineering, Michigan state university, East Lansing, Michigan, USA."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Gilad AA",
+            "lastName": "Gilad",
+            "firstName": "Assaf A",
+            "initials": "AA",
+            "authorId": {
+              "type": "ORCID",
+              "value": "0000-0002-7272-7570"
+            },
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Chemical Engineering & Material Science, Michigan State University, East Lansing, Michigan, USA."
+                },
+                {
+                  "affiliation": "Department of Radiology, Michigan State University, East Lansing, Michigan, USA."
+                },
+                {
+                  "affiliation": "Faculty of Life Sciences, Tel Aviv University, Tel-Aviv, Israel."
+                },
+                {
+                  "affiliation": "School of Biomedical Engineering, Tel Aviv University, Tel Aviv, Israel."
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "journalInfo": {
+        "issue": "10",
+        "volume": "39",
+        "journalIssueId": 4247084,
+        "dateOfPublication": "2026 Oct",
+        "monthOfPublication": 10,
+        "yearOfPublication": 2026,
+        "journal": {
+          "medlineAbbreviation": "NMR Biomed",
+          "title": "NMR in biomedicine",
+          "essn": "1099-1492",
+          "issn": "0952-3480",
+          "nlmid": "8915233",
+          "isoabbreviation": "NMR Biomed"
+        },
+        "printPublicationDate": "2026-10-01"
+      },
+      "isOpenAccess": "Y",
+      "fullTextUrlList": {
+        "fullTextUrl": [
+          {
+            "availability": "Subscription required",
+            "availabilityCode": "S",
+            "documentStyle": "doi",
+            "site": "DOI",
+            "url": "https://doi.org/10.1002/nbm.70381"
+          },
+          {
+            "availability": "Open access",
+            "availabilityCode": "OA",
+            "documentStyle": "html",
+            "site": "Europe_PMC",
+            "url": "https://europepmc.org/articles/PMC13569970"
+          },
+          {
+            "availability": "Open access",
+            "availabilityCode": "OA",
+            "documentStyle": "pdf",
+            "site": "Europe_PMC",
+            "url": "https://europepmc.org/articles/PMC13569970?pdf=render"
+          }
+        ]
+      },
+      "grantsList": {
+        "grant": [
+          {
+            "agency": "National Institutes of Health/National Institute of Biomedical Imaging and Bioengineering",
+            "grantId": "R01-EB031008",
+            "orderIn": 0
+          },
+          {
+            "agency": "National Institute of Biomedical Imaging and Bioengineering",
+            "grantId": "R01‐EB031008",
+            "orderIn": 0
+          },
+          {
+            "agency": "NIBIB NIH HHS",
+            "acronym": "EB",
+            "grantId": "R01 EB030565",
+            "orderIn": 0
+          },
+          {
+            "agency": "National Institutes of Health/National Institute of Biomedical Imaging and Bioengineering",
+            "grantId": "R01-EB030565",
+            "orderIn": 0
+          },
+          {
+            "agency": "National Institute of Biomedical Imaging and Bioengineering",
+            "grantId": "R01‐EB030565",
+            "orderIn": 0
+          },
+          {
+            "agency": "National Institute of Biomedical Imaging and Bioengineering",
+            "grantId": "R01‐EB031936",
+            "orderIn": 0
+          },
+          {
+            "agency": "NIBIB NIH HHS",
+            "acronym": "EB",
+            "grantId": "R01 EB031936",
+            "orderIn": 0
+          },
+          {
+            "agency": "NIBIB NIH HHS",
+            "acronym": "EB",
+            "grantId": "R01 EB031008",
+            "orderIn": 0
+          },
+          {
+            "agency": "National Institutes of Health/National Institute of Biomedical Imaging and Bioengineering",
+            "grantId": "R01-EB031936",
+            "orderIn": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "PMC13654484",
+      "source": "PMC",
+      "doi": null,
+      "title": "Advancing Patient‐Centred AI With Adaptive Machine Learning",
+      "pubYear": "2026",
+      "authorList": {
+        "author": [
+          {
+            "fullName": "Kalogeropoulos D",
+            "lastName": "Kalogeropoulos",
+            "firstName": "Dimitrios",
+            "initials": "D",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Global Health & Digital Innovation Foundation"
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Barach P",
+            "lastName": "Barach",
+            "firstName": "Paul",
+            "initials": "P",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Thomas Jefferson University"
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Downing A",
+            "lastName": "Downing",
+            "firstName": "Andrea",
+            "initials": "A",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "The Light Collective"
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Verhulst S",
+            "lastName": "Verhulst",
+            "firstName": "Stefaan",
+            "initials": "S",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "New York University"
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Lustberg M",
+            "lastName": "Lustberg",
+            "firstName": "Maryam",
+            "initials": "M",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Yale University School of Medicine"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "journalInfo": {
+        "issue": "10",
+        "volume": "15",
+        "journalIssueId": 4271534,
+        "dateOfPublication": "2026 Oct",
+        "monthOfPublication": 10,
+        "yearOfPublication": 2026,
+        "journal": {
+          "medlineAbbreviation": "Cancer Med",
+          "title": "Cancer medicine",
+          "essn": "2045-7634",
+          "issn": "2045-7634",
+          "nlmid": "101595310",
+          "isoabbreviation": "Cancer Med"
+        },
+        "printPublicationDate": "2026-10-01"
+      },
+      "isOpenAccess": "Y",
+      "fullTextUrlList": {
+        "fullTextUrl": [
+          {
+            "availability": "Free",
+            "availabilityCode": "F",
+            "documentStyle": "html",
+            "site": "PubMedCentral",
+            "url": "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC13654484/?tool=EBI"
+          },
+          {
+            "availability": "Free",
+            "availabilityCode": "F",
+            "documentStyle": "pdf",
+            "site": "PubMedCentral",
+            "url": "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC13654484/pdf/?tool=EBI"
+          },
+          {
+            "availability": "Free",
+            "availabilityCode": "F",
+            "documentStyle": "html",
+            "site": "Europe_PMC",
+            "url": "https://europepmc.org/articles/PMC13654484"
+          },
+          {
+            "availability": "Free",
+            "availabilityCode": "F",
+            "documentStyle": "pdf",
+            "site": "Europe_PMC",
+            "url": "https://europepmc.org/articles/PMC13654484?pdf=render"
+          }
+        ]
+      },
+      "grantsList": null
+    },
+    {
+      "id": "42775150",
+      "source": "MED",
+      "doi": "10.1088/3049-477x/aea331",
+      "title": "Machine-learning in optimization of CRISPR technology.",
+      "pubYear": "2026",
+      "authorList": {
+        "author": [
+          {
+            "fullName": "Liyanage R",
+            "lastName": "Liyanage",
+            "firstName": "Risi",
+            "initials": "R",
+            "authorId": {
+              "type": "ORCID",
+              "value": "0009-0006-6747-5192"
+            },
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Physics and Astronomy, Department of Biochemistry, Institute of Data Science and Informatics, University of Missouri, Columbia, MO, United States of America."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Jin L",
+            "lastName": "Jin",
+            "firstName": "Lei",
+            "initials": "L",
+            "authorId": {
+              "type": "ORCID",
+              "value": "0009-0006-2624-7732"
+            },
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Physics and Astronomy, Department of Biochemistry, Institute of Data Science and Informatics, University of Missouri, Columbia, MO, United States of America."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Chen SJ",
+            "lastName": "Chen",
+            "firstName": "Shi-Jie",
+            "initials": "SJ",
+            "authorId": {
+              "type": "ORCID",
+              "value": "0000-0002-8093-7244"
+            },
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department of Physics and Astronomy, Department of Biochemistry, Institute of Data Science and Informatics, University of Missouri, Columbia, MO, United States of America."
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "journalInfo": {
+        "issue": "2",
+        "volume": "2",
+        "journalIssueId": 4231187,
+        "dateOfPublication": "2026 Dec",
+        "monthOfPublication": 12,
+        "yearOfPublication": 2026,
+        "journal": {
+          "medlineAbbreviation": "Mach Learn Health",
+          "title": "Machine learning. Health",
+          "essn": "3049-477X",
+          "issn": "3049-477X",
+          "isoabbreviation": "Mach Learn Health",
+          "nlmid": "9919095487306676"
+        },
+        "printPublicationDate": "2026-12-01"
+      },
+      "isOpenAccess": "Y",
+      "fullTextUrlList": {
+        "fullTextUrl": [
+          {
+            "availability": "Subscription required",
+            "availabilityCode": "S",
+            "documentStyle": "doi",
+            "site": "DOI",
+            "url": "https://doi.org/10.1088/3049-477X/aea331"
+          },
+          {
+            "availability": "Open access",
+            "availabilityCode": "OA",
+            "documentStyle": "html",
+            "site": "Europe_PMC",
+            "url": "https://europepmc.org/articles/PMC13595359"
+          },
+          {
+            "availability": "Open access",
+            "availabilityCode": "OA",
+            "documentStyle": "pdf",
+            "site": "Europe_PMC",
+            "url": "https://europepmc.org/articles/PMC13595359?pdf=render"
+          }
+        ]
+      },
+      "grantsList": {
+        "grant": [
+          {
+            "agency": "NIGMS NIH HHS",
+            "acronym": "GM",
+            "grantId": "R35 GM134919",
+            "orderIn": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "42793394",
+      "source": "MED",
+      "doi": "10.3390/brainsci16090969",
+      "title": "Machine Learning and Multimodal Biomarker Discovery in Alzheimer's Disease.",
+      "pubYear": "2026",
+      "authorList": {
+        "author": [
+          {
+            "fullName": "Tayebi T",
+            "lastName": "Tayebi",
+            "firstName": "Tariq",
+            "initials": "T",
+            "authorId": {
+              "type": "ORCID",
+              "value": "0009-0007-2738-5181"
+            },
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Normanhurst Boys High School, Normanhurst, NSW 2076, Australia."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "David MA",
+            "lastName": "David",
+            "firstName": "Monique A",
+            "initials": "MA",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "School of Medicine, Blacktown/Mt Druitt Clinical School, Western Sydney University, Blacktown, NSW 2148, Australia."
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Tayebi M",
+            "lastName": "Tayebi",
+            "firstName": "Mourad",
+            "initials": "M",
+            "authorId": {
+              "type": "ORCID",
+              "value": "0000-0001-8664-6918"
+            },
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "School of Medicine, Blacktown/Mt Druitt Clinical School, Western Sydney University, Blacktown, NSW 2148, Australia."
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "journalInfo": {
+        "issue": "9",
+        "volume": "16",
+        "journalIssueId": 4270577,
+        "dateOfPublication": "2026 Sep",
+        "monthOfPublication": 9,
+        "yearOfPublication": 2026,
+        "journal": {
+          "medlineAbbreviation": "Brain Sci",
+          "title": "Brain sciences",
+          "essn": "2076-3425",
+          "issn": "2076-3425",
+          "isoabbreviation": "Brain Sci",
+          "nlmid": "101598646"
+        },
+        "printPublicationDate": "2026-09-01"
+      },
+      "isOpenAccess": "Y",
+      "fullTextUrlList": {
+        "fullTextUrl": [
+          {
+            "availability": "Subscription required",
+            "availabilityCode": "S",
+            "documentStyle": "doi",
+            "site": "DOI",
+            "url": "https://doi.org/10.3390/brainsci16090969"
+          },
+          {
+            "availability": "Open access",
+            "availabilityCode": "OA",
+            "documentStyle": "html",
+            "site": "Europe_PMC",
+            "url": "https://europepmc.org/articles/PMC13604209"
+          },
+          {
+            "availability": "Open access",
+            "availabilityCode": "OA",
+            "documentStyle": "pdf",
+            "site": "Europe_PMC",
+            "url": "https://europepmc.org/articles/PMC13604209?pdf=render"
+          }
+        ]
+      },
+      "grantsList": null
+    },
+    {
+      "id": "PPR1339390",
+      "source": "PPR",
+      "doi": "10.20944/preprints202610.1317.v1",
+      "title": "Raman Spectroscopy, Machine Learning and Pancreatic Tumors",
+      "pubYear": "2026",
+      "authorList": {
+        "author": [
+          {
+            "fullName": "Del Gratta R",
+            "lastName": "Del Gratta",
+            "firstName": "Riccardo",
+            "initials": "R"
+          },
+          {
+            "fullName": "Lazzini G",
+            "lastName": "Lazzini",
+            "firstName": "Gianmarco",
+            "initials": "G"
+          },
+          {
+            "fullName": "Gaeta R",
+            "lastName": "Gaeta",
+            "firstName": "Raffaele",
+            "initials": "R"
+          },
+          {
+            "fullName": "Comandatore A",
+            "lastName": "Comandatore",
+            "firstName": "Annalisa",
+            "initials": "A"
+          },
+          {
+            "fullName": "Succurro G",
+            "lastName": "Succurro",
+            "firstName": "Giuseppe",
+            "initials": "G"
+          },
+          {
+            "fullName": "Morelli L",
+            "lastName": "Morelli",
+            "firstName": "Luca",
+            "initials": "L"
+          },
+          {
+            "fullName": "D'Acunto M",
+            "lastName": "D'Acunto",
+            "firstName": "Mario",
+            "initials": "M"
+          }
+        ]
+      },
+      "journalInfo": null,
+      "isOpenAccess": "N",
+      "fullTextUrlList": {
+        "fullTextUrl": [
+          {
+            "availability": "Free",
+            "availabilityCode": "F",
+            "documentStyle": "doi",
+            "site": "DOI",
+            "url": "https://doi.org/10.20944/preprints202610.1317.v1"
+          }
+        ]
+      },
+      "grantsList": null
+    },
+    {
+      "id": "42593816",
+      "source": "MED",
+      "doi": "10.1001/jama.2026.13579",
+      "title": "Enriching Clinical Trials With Machine Learning.",
+      "pubYear": "2026",
+      "authorList": {
+        "author": [
+          {
+            "fullName": "Perlis R",
+            "lastName": "Perlis",
+            "firstName": "Roy",
+            "initials": "R",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "JAMA+ AI Editor in Chief."
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "journalInfo": {
+        "issue": "10",
+        "volume": "336",
+        "journalIssueId": 4259206,
+        "dateOfPublication": "2026 Sep",
+        "monthOfPublication": 9,
+        "yearOfPublication": 2026,
+        "journal": {
+          "medlineAbbreviation": "JAMA",
+          "title": "JAMA",
+          "essn": "1538-3598",
+          "issn": "0098-7484",
+          "isoabbreviation": "JAMA",
+          "nlmid": "7501160"
+        },
+        "printPublicationDate": "2026-09-01"
+      },
+      "isOpenAccess": "N",
+      "fullTextUrlList": {
+        "fullTextUrl": [
+          {
+            "availability": "Subscription required",
+            "availabilityCode": "S",
+            "documentStyle": "doi",
+            "site": "DOI",
+            "url": "https://doi.org/10.1001/jama.2026.13579"
+          }
+        ]
+      },
+      "grantsList": null
+    },
+    {
+      "id": "PMC13651602",
+      "source": "PMC",
+      "doi": null,
+      "title": "Machine Learning-Enabled Meta-Analysis of Bioengineering Micro- and Nanorobots",
+      "pubYear": null,
+      "authorList": {
+        "author": [
+          {
+            "fullName": "Rahimi E",
+            "lastName": "Rahimi",
+            "firstName": "Ehsan",
+            "initials": "E",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Faculty\nof Mechanical Engineering (ME) , Delft University\nof Technology , Mekelweg\n2 ,  ,"
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Palacios-Corella M",
+            "lastName": "Palacios-Corella",
+            "firstName": "Mario",
+            "initials": "M",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Departament\nde Ciència dels Materials i Química Física, Institut\nde Química Teòrica i Computacional , ,  ,"
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Rahimi M",
+            "lastName": "Rahimi",
+            "firstName": "Mohammad",
+            "initials": "M",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Department\nof Mechanical Engineering , , ,  ,"
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Mohutsiwa L",
+            "lastName": "Mohutsiwa",
+            "firstName": "Lucky Odirile",
+            "initials": "L",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Multi-Scale\nRobotics Lab, Institute of Robotics and Intelligent Systems, Department\nof Mechanical and Process Engineering , ETH\nZurich , Tannenstrasse\n3 ,  ,"
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Puigmartí-Luis J",
+            "lastName": "Puigmartí-Luis",
+            "firstName": "Josep",
+            "initials": "J",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Departament\nde Ciència dels Materials i Química Física, Institut\nde Química Teòrica i Computacional , ,  ,"
+                }
+              ]
+            }
+          },
+          {
+            "fullName": "Pané S",
+            "lastName": "Pané",
+            "firstName": "Salvador",
+            "initials": "S",
+            "authorAffiliationDetailsList": {
+              "authorAffiliation": [
+                {
+                  "affiliation": "Multi-Scale\nRobotics Lab, Institute of Robotics and Intelligent Systems, Department\nof Mechanical and Process Engineering , ETH\nZurich , Tannenstrasse\n3 ,  ,"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "journalInfo": {
+        "issue": "39",
+        "volume": "26",
+        "journalIssueId": 4287808,
+        "dateOfPublication": " ",
+        "monthOfPublication": 0,
+        "yearOfPublication": 0,
+        "journal": {
+          "medlineAbbreviation": "Nano Lett",
+          "title": "Nano letters",
+          "essn": "1530-6992",
+          "issn": "1530-6984",
+          "isoabbreviation": "Nano Lett",
+          "nlmid": "101088070"
+        }
+      },
+      "isOpenAccess": "Y",
+      "fullTextUrlList": {
+        "fullTextUrl": [
+          {
+            "availability": "Free",
+            "availabilityCode": "F",
+            "documentStyle": "html",
+            "site": "PubMedCentral",
+            "url": "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC13651602/?tool=EBI"
+          },
+          {
+            "availability": "Free",
+            "availabilityCode": "F",
+            "documentStyle": "pdf",
+            "site": "PubMedCentral",
+            "url": "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC13651602/pdf/?tool=EBI"
+          },
+          {
+            "availability": "Free",
+            "availabilityCode": "F",
+            "documentStyle": "html",
+            "site": "Europe_PMC",
+            "url": "https://europepmc.org/articles/PMC13651602"
+          },
+          {
+            "availability": "Free",
+            "availabilityCode": "F",
+            "documentStyle": "pdf",
+            "site": "Europe_PMC",
+            "url": "https://europepmc.org/articles/PMC13651602?pdf=render"
+          }
+        ]
+      },
+      "grantsList": null
+    }
+  ],
+  "notes": []
+}

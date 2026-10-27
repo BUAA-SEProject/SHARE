@@ -1,0 +1,77 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 16
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam ArrowColor #355C4D
+skinparam classBackgroundColor #EDF3EC
+skinparam participantBackgroundColor #EDF3EC
+skinparam sequenceMessageAlign center
+hide empty members
+left to right direction
+class "账号" as Account {
+  编号
+  关系类型
+  +检查审核资格()
+}
+class "学者" as Scholar {
+  学者编号
+  +查询当前维护者()
+}
+class "认领申请" as Claim {
+  编号
+  申请状态
+  身份验证状态
+  版本
+  证明材料版本
+  +补充材料()
+  +撤回申请()
+}
+class "控制证明" as Proof {
+  验证摘要
+  验证方式
+  材料版本
+  验证时间
+  到期时间
+  +检查证明是否有效()
+}
+class "所有者绑定" as Binding {
+  编号
+  状态：有效或已撤销
+  版本
+  +撤销维护权限()
+}
+class "绑定争议" as Dispute {
+  争议对应的绑定版本
+  决定：驳回争议或撤销绑定
+  原因
+  +处理争议()
+}
+class "审核尝试与审计" as Audit {
+  审核时间
+  操作者编号
+  处理结果
+  操作编号
+  +追查审核过程()
+}
+Account "1" -- "0..*" Claim : 申请人
+Scholar "1" -- "0..*" Claim : 目标
+Claim "1" *-- "0..*" Proof : 仅证明摘要
+Claim "1" -- "0..1" Binding : 通过后产生
+Account "1" -- "0..*" Binding
+Scholar "1" -- "0..*" Binding : 历史绑定
+Binding "1" -- "0..*" Dispute
+Account "1" -- "0..*" Dispute : 争议人
+Claim "1" -- "0..*" Audit
+Account "1" -- "0..*" Audit : 审核人
+note bottom of Binding
+每门户 有效 绑定至多1个。
+撤销绑定保留历史已通过申请。
+新候选须新申请，不直接转移权限。
+end note
+note bottom of Claim
+管理员不得自审；证明有效不等于批准。
+补正同事务递增证据版本并使旧证明失效。
+证明7天有效，待审期间不停表。
+end note
+@enduml

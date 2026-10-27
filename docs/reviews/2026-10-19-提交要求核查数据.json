@@ -1,0 +1,145 @@
+{
+  "checked_at": "2026-10-19",
+  "scope": "作业1需求调研与作业2需求建模的本地文件核查",
+  "docx": [
+    {
+      "file": "docs/submission-materials/requirements-research/01-需求调研报告-01组-自定义名称8.docx",
+      "sha256": "00bec062163a8eac11144c6498952b412f0cfb9ed6bb6a38c23a9315462fffd4",
+      "source_matches": true
+    },
+    {
+      "file": "docs/submission-materials/requirements-research/02-调研支撑材料与公开用户研究-01组-自定义名称8.docx",
+      "sha256": "754cd9337f0d70f51c21f0256664e421739d6dcaa0ef32b2beb28fa65cdfb1b1",
+      "source_matches": true
+    },
+    {
+      "file": "docs/submission-materials/requirements-research/03-访谈提纲与问卷记录表-01组-自定义名称8.docx",
+      "sha256": "bd2388436fe560f0e0de556583b66283f3b2b2eb0cf038a2658104adefb382c4",
+      "source_matches": true
+    },
+    {
+      "file": "docs/submission-materials/requirements-modeling/01-SRS-01组-自定义名称8.docx",
+      "sha256": "8846261b0b6f3e3bab0884d5ebc955bad704cb53c35cb018c7fa6f4975c6c494",
+      "source_matches": true
+    },
+    {
+      "file": "docs/submission-materials/requirements-modeling/02-SPEC-01组-自定义名称8.docx",
+      "sha256": "5fc790e07dfd6a95d476d1ff7f299d8b37c6df1104081acd661bdca67878778f",
+      "source_matches": true
+    },
+    {
+      "file": "docs/submission-materials/requirements-modeling/03-需求模型与追踪矩阵-01组-自定义名称8.docx",
+      "sha256": "196ce846a29960e8d3ca90f2f6e1e33d8735228f99b7216fbb14cf164e44974d",
+      "source_matches": true
+    },
+    {
+      "file": "docs/submission-materials/requirements-modeling/04-认领认证接口与规模验收-01组-自定义名称8.docx",
+      "sha256": "44c1f39767ecd50625ea3fa9b67bf0dc3345ca50ad753d5fd52b00e2ea9940a5",
+      "source_matches": true
+    },
+    {
+      "file": "docs/submission-materials/shared/01-团队信息与课堂评审记录-01组-自定义名称8.docx",
+      "sha256": "937d671d035ebbc75220ccc2120ff8aa8c9145fa99c83c2db7f113b3deef86ae",
+      "source_matches": true
+    },
+    {
+      "file": "docs/submission-materials/shared/02-AI使用声明与双组对比记录-01组-自定义名称8.docx",
+      "sha256": "8b3b00bf0fc8f963e284b6220f82f1d89064ed84c4d04f4d52467a56fcddfe3b",
+      "source_matches": true
+    }
+  ],
+  "models": [
+    {
+      "source": "docs/submission-materials/requirements-modeling/models/01-系统用例图.puml",
+      "image_exists": true,
+      "image_sha256": "b706742f28d1b0edd7092ab5e3f0005d99d602a42080ef291ef3953635e9e8ae"
+    },
+    {
+      "source": "docs/submission-materials/requirements-modeling/models/02-门户认领审核活动图.puml",
+      "image_exists": true,
+      "image_sha256": "86076a4026b6be9cf96dc3cd46953e002f35d2d180fda4804d6b23fdd131daa4"
+    },
+    {
+      "source": "docs/submission-materials/requirements-modeling/models/03-数据采集任务状态图.puml",
+      "image_exists": true,
+      "image_sha256": "ff7124ff2b38221d33599d0bf2608c038cec2c5d62381cf53d82c5ecaf501cf6"
+    },
+    {
+      "source": "docs/submission-materials/requirements-modeling/models/04-认领申请状态图.puml",
+      "image_exists": true,
+      "image_sha256": "ae5e3515ac58760566960d50dd22a678c7d6a427a06162222f776324e53ca7ee"
+    },
+    {
+      "source": "docs/submission-materials/requirements-modeling/models/05-认领身份验证时序图.puml",
+      "image_exists": true,
+      "image_sha256": "d6c0c174db34d2c1e5e028b38431b0ad7f18a4cadc279c2b8d471b4b22a04cbb"
+    },
+    {
+      "source": "docs/submission-materials/requirements-modeling/models/06-采集入库活动图.puml",
+      "image_exists": true,
+      "image_sha256": "c91dd10bd4aeef5c9157648a2b5108fb229131d67bb53a08dbc62a870886550b"
+    }
+  ],
+  "ppt": {
+    "file": "docs/submission-materials/slides/01-需求调研与建模汇报-01组-自定义名称8-课堂评审修订版.pptx",
+    "sha256": "b5172473637a6c497e0755c3e1996fa1c74d29a7f3b48d5e83a2954b55649dc6",
+    "slides": 15
+  },
+  "relative_links_checked": 115,
+  "zip_files": [],
+  "speech_seconds": [
+    60,
+    35,
+    70,
+    55,
+    60,
+    40,
+    45,
+    65,
+    45,
+    45,
+    65,
+    65,
+    60,
+    40,
+    5
+  ],
+  "speech_total_seconds": 755,
+  "ai_runs": [
+    {
+      "round": "deepseek-round1",
+      "provider": "deepseek-official",
+      "model": "deepseek-flash",
+      "exit_code": 0,
+      "completed": true,
+      "input_hash_matches": true,
+      "final_present": true,
+      "turn_end": {
+        "type": "status",
+        "phase": "turn_end",
+        "turn": 1,
+        "reason": {
+          "kind": "completed"
+        }
+      }
+    },
+    {
+      "round": "deepseek-round2",
+      "provider": "deepseek-official",
+      "model": "deepseek-flash",
+      "exit_code": 0,
+      "completed": true,
+      "input_hash_matches": true,
+      "final_present": true,
+      "turn_end": {
+        "type": "status",
+        "phase": "turn_end",
+        "turn": 2,
+        "reason": {
+          "kind": "completed"
+        }
+      }
+    }
+  ],
+  "mechanical_issues": []
+}

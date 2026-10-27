@@ -1,0 +1,2801 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:share:design-input:2.0:payloads",
+  "description": "SHARE设计输入。跨字段条件见DI30；类型通过不等于业务已获准。",
+  "$defs": {
+    "Evidence": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "public_url"
+            },
+            "url": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^https://[^\\s]+$"
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "kind",
+            "url",
+            "explanation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "source_record"
+            },
+            "source_record_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "source_version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "kind",
+            "source_record_id",
+            "source_version",
+            "explanation"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Material": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "institution_page",
+            "achievement",
+            "other_public"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^https://[^\\s]+$"
+        },
+        "explanation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      },
+      "required": [
+        "kind",
+        "url",
+        "explanation"
+      ],
+      "additionalProperties": false
+    },
+    "ValueChoice": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "source"
+            },
+            "source_record_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "source_version": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "kind",
+            "source_record_id",
+            "source_version"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "manual"
+            },
+            "value": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "array",
+                "null"
+              ]
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Evidence"
+              },
+              "minItems": 1,
+              "maxItems": 5
+            }
+          },
+          "required": [
+            "kind",
+            "value",
+            "evidence"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "PaperDetails": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "paper"
+        },
+        "paper_kind": {
+          "enum": [
+            "article",
+            "conference-paper",
+            "preprint"
+          ]
+        },
+        "doi": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "venue": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "published_on": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "abstract": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 20000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "open_access_url": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^https://[^\\s]+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "paper_kind",
+        "doi",
+        "venue",
+        "published_on",
+        "abstract",
+        "open_access_url"
+      ],
+      "additionalProperties": false
+    },
+    "PatentDetails": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "patent"
+        },
+        "office": {
+          "type": "string",
+          "pattern": "^[A-Z]{2}$"
+        },
+        "application_number": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "publication_numbers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "minItems": 1,
+          "maxItems": 30
+        },
+        "patent_kind": {
+          "enum": [
+            "invention",
+            "utility_model",
+            "design",
+            "unknown"
+          ]
+        },
+        "applied_on": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "granted_on": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "grant_evidence_url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^https://[^\\s]+$"
+        },
+        "legal_status": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "applied_on_precision": {
+          "enum": [
+            "day",
+            "month",
+            "year",
+            "unknown"
+          ]
+        },
+        "granted_on_precision": {
+          "enum": [
+            "day",
+            "month",
+            "year",
+            "unknown"
+          ]
+        },
+        "publication_versions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PatentPublicationVersion"
+          },
+          "minItems": 0,
+          "maxItems": 30
+        }
+      },
+      "required": [
+        "type",
+        "office",
+        "application_number",
+        "publication_numbers",
+        "patent_kind",
+        "applied_on",
+        "granted_on",
+        "grant_evidence_url",
+        "legal_status"
+      ],
+      "additionalProperties": false
+    },
+    "ProjectDetails": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "project"
+        },
+        "funder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "approval_number": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "program": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "start_on": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "end_on": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "planned",
+            "ongoing",
+            "completed",
+            "terminated",
+            "unknown"
+          ]
+        },
+        "amount": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "start_on_precision": {
+          "enum": [
+            "day",
+            "month",
+            "year",
+            "unknown"
+          ]
+        },
+        "end_on_precision": {
+          "enum": [
+            "day",
+            "month",
+            "year",
+            "unknown"
+          ]
+        },
+        "funding_events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FundingEvent"
+          },
+          "minItems": 0,
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "type",
+        "funder",
+        "approval_number",
+        "program",
+        "start_on",
+        "end_on",
+        "status",
+        "amount",
+        "currency"
+      ],
+      "additionalProperties": false
+    },
+    "AwardDetails": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "award"
+        },
+        "award_system": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "award_year": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 9999
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "grade": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "official_entry_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "announcement_url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^https://[^\\s]+$"
+        },
+        "issuer": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "announcement_date": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "announcement_date_precision": {
+          "enum": [
+            "day",
+            "month",
+            "year",
+            "unknown"
+          ]
+        },
+        "release_status": {
+          "enum": [
+            "nominated",
+            "accepted",
+            "publicized",
+            "official",
+            "unknown"
+          ]
+        },
+        "identifier_type": {
+          "enum": [
+            "official",
+            "local",
+            "unknown"
+          ]
+        },
+        "local_sequence": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "award_system",
+        "award_year",
+        "category",
+        "grade",
+        "official_entry_id",
+        "announcement_url"
+      ],
+      "additionalProperties": false
+    },
+    "AchievementTypeDetails": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/PaperDetails"
+        },
+        {
+          "$ref": "#/$defs/PatentDetails"
+        },
+        {
+          "$ref": "#/$defs/ProjectDetails"
+        },
+        {
+          "$ref": "#/$defs/AwardDetails"
+        }
+      ]
+    },
+    "OrganizationRelation": {
+      "type": "object",
+      "properties": {
+        "organization_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "role": {
+          "enum": [
+            "affiliation",
+            "applicant",
+            "rightsholder",
+            "host",
+            "implementer",
+            "completing_organization"
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Evidence"
+          },
+          "minItems": 1,
+          "maxItems": 5
+        }
+      },
+      "required": [
+        "organization_id",
+        "display_name",
+        "role",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "PersonInput": {
+      "type": "object",
+      "properties": {
+        "source_person_key": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "role": {
+          "enum": [
+            "author",
+            "inventor",
+            "individual_applicant",
+            "individual_rightsholder",
+            "principal_investigator",
+            "participant",
+            "recipient"
+          ]
+        },
+        "order": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scholar_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Evidence"
+          },
+          "minItems": 1,
+          "maxItems": 5
+        }
+      },
+      "required": [
+        "source_person_key",
+        "name",
+        "role",
+        "order",
+        "scholar_id",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "AchievementSpec": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "paper",
+            "patent",
+            "project",
+            "award"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "statistical_year": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1000,
+              "maximum": 9999
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "date_precision": {
+          "enum": [
+            "day",
+            "month",
+            "year",
+            "unknown"
+          ]
+        },
+        "data_scope": {
+          "enum": [
+            "real",
+            "simulated"
+          ]
+        },
+        "type_details": {
+          "$ref": "#/$defs/AchievementTypeDetails"
+        },
+        "source_url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^https://[^\\s]+$"
+        },
+        "source_explanation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "people": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PersonInput"
+          },
+          "minItems": 0,
+          "maxItems": 5000
+        },
+        "organizations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OrganizationRelation"
+          },
+          "minItems": 0,
+          "maxItems": 500
+        },
+        "topic_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "keywords": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "minItems": 0,
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "type",
+        "title",
+        "statistical_year",
+        "date_precision",
+        "data_scope",
+        "type_details",
+        "source_url",
+        "source_explanation",
+        "people",
+        "organizations",
+        "topic_ids",
+        "keywords"
+      ],
+      "additionalProperties": false
+    },
+    "ScholarSpec": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "minItems": 0,
+          "maxItems": 50
+        },
+        "biography": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "topic_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "source_author_key": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "orcid": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{4}-\\d{4}-[\\dX]{4}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Evidence"
+          },
+          "minItems": 1,
+          "maxItems": 5
+        }
+      },
+      "required": [
+        "name",
+        "aliases",
+        "biography",
+        "topic_ids",
+        "source_author_key",
+        "orcid",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "FieldPatch": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "field_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "current_value": {},
+          "proposed_value": {},
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Evidence"
+            },
+            "minItems": 1,
+            "maxItems": 5
+          }
+        },
+        "required": [
+          "field_name",
+          "current_value",
+          "proposed_value",
+          "evidence"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 30
+    },
+    "ReviewDecisionPayload": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "const": "link"
+            },
+            "target_type": {
+              "enum": [
+                "achievement",
+                "scholar"
+              ]
+            },
+            "target_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "target_version": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "decision",
+            "target_type",
+            "target_id",
+            "target_version"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "const": "create"
+            },
+            "target_type": {
+              "const": "achievement"
+            },
+            "achievement_spec": {
+              "$ref": "#/$defs/AchievementSpec"
+            }
+          },
+          "required": [
+            "decision",
+            "target_type",
+            "achievement_spec"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "const": "create"
+            },
+            "target_type": {
+              "const": "scholar"
+            },
+            "scholar_spec": {
+              "$ref": "#/$defs/ScholarSpec"
+            }
+          },
+          "required": [
+            "decision",
+            "target_type",
+            "scholar_spec"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "const": "retain_separate"
+            },
+            "candidate_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "minItems": 1,
+              "maxItems": 100
+            },
+            "expected_versions": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minProperties": 1
+            }
+          },
+          "required": [
+            "decision",
+            "candidate_ids",
+            "expected_versions"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "const": "correct"
+            },
+            "target_type": {
+              "enum": [
+                "achievement",
+                "scholar"
+              ]
+            },
+            "target_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "target_version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "patch": {
+              "$ref": "#/$defs/FieldPatch"
+            }
+          },
+          "required": [
+            "decision",
+            "target_type",
+            "target_id",
+            "target_version",
+            "patch"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "enum": [
+                "quarantine",
+                "out_of_scope"
+              ]
+            },
+            "source_record_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "minItems": 1,
+              "maxItems": 1000
+            }
+          },
+          "required": [
+            "decision",
+            "source_record_ids"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "const": "correct"
+            },
+            "target_type": {
+              "enum": [
+                "achievement",
+                "scholar"
+              ]
+            },
+            "target_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "target_version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "governance_proposal": {
+              "$ref": "#/$defs/GovernanceProposal"
+            }
+          },
+          "required": [
+            "decision",
+            "target_type",
+            "target_id",
+            "target_version",
+            "governance_proposal"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ReviewCandidate": {
+      "type": "object",
+      "properties": {
+        "target_type": {
+          "enum": [
+            "achievement",
+            "scholar"
+          ]
+        },
+        "target_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "matched_fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "minItems": 0,
+          "maxItems": 30
+        },
+        "conflicting_fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "minItems": 0,
+          "maxItems": 30
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Evidence"
+          },
+          "minItems": 1,
+          "maxItems": 5
+        }
+      },
+      "required": [
+        "target_type",
+        "target_id",
+        "version",
+        "display_name",
+        "matched_fields",
+        "conflicting_fields",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "ImportIssue": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "field": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "severity": {
+          "enum": [
+            "warning",
+            "error"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "field",
+        "message",
+        "severity"
+      ],
+      "additionalProperties": false
+    },
+    "ImportPreviewRow": {
+      "type": "object",
+      "properties": {
+        "locator": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "raw_fields": {
+          "type": "object"
+        },
+        "mapped_fields": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AchievementSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImportIssue"
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "disposition": {
+          "enum": [
+            "ready",
+            "quarantine",
+            "out_of_scope"
+          ]
+        }
+      },
+      "required": [
+        "locator",
+        "raw_fields",
+        "mapped_fields",
+        "issues",
+        "disposition"
+      ],
+      "additionalProperties": false
+    },
+    "InstitutionRankingRow": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "institution_ranking"
+        },
+        "organization_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "role": {
+          "enum": [
+            "affiliation",
+            "applicant",
+            "rightsholder",
+            "host",
+            "implementer",
+            "completing_organization"
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rank": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "kind",
+        "organization_id",
+        "name",
+        "role",
+        "count",
+        "rank"
+      ],
+      "additionalProperties": false
+    },
+    "TopicDistributionRow": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "topic_distribution"
+        },
+        "topic_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "system": {
+          "enum": [
+            "topic",
+            "moe-2022"
+          ]
+        },
+        "system_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "kind",
+        "topic_id",
+        "name",
+        "system",
+        "system_version",
+        "count"
+      ],
+      "additionalProperties": false
+    },
+    "KeywordTrendRow": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "keyword_trend"
+        },
+        "keyword": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "year": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 9999
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "year_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "keyword_coverage": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "rank": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "kind",
+        "keyword",
+        "year",
+        "count",
+        "year_total",
+        "keyword_coverage",
+        "rank"
+      ],
+      "additionalProperties": false
+    },
+    "StatisticsRow": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/InstitutionRankingRow"
+        },
+        {
+          "$ref": "#/$defs/TopicDistributionRow"
+        },
+        {
+          "$ref": "#/$defs/KeywordTrendRow"
+        }
+      ]
+    },
+    "SearchQuery": {
+      "type": "object",
+      "properties": {
+        "year_from": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 9999
+        },
+        "year_to": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 9999
+        },
+        "topic_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "organization_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "organization_role": {
+          "enum": [
+            "affiliation",
+            "applicant",
+            "rightsholder",
+            "host",
+            "implementer",
+            "completing_organization"
+          ]
+        },
+        "data_scope": {
+          "enum": [
+            "real",
+            "simulated",
+            "mixed"
+          ],
+          "default": "real"
+        },
+        "mode": {
+          "enum": [
+            "achievement",
+            "scholar"
+          ]
+        },
+        "q": {
+          "type": "string",
+          "maxLength": 200,
+          "default": ""
+        },
+        "types": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "paper",
+              "patent",
+              "project",
+              "award"
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 4
+        },
+        "sort": {
+          "enum": [
+            "relevance",
+            "time"
+          ]
+        },
+        "page_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 20
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "StatisticsQuery": {
+      "type": "object",
+      "properties": {
+        "year_from": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 9999
+        },
+        "year_to": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 9999
+        },
+        "topic_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "organization_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "data_scope": {
+          "enum": [
+            "real",
+            "simulated",
+            "mixed"
+          ],
+          "default": "real"
+        },
+        "type": {
+          "enum": [
+            "paper",
+            "patent",
+            "project",
+            "award"
+          ],
+          "default": "paper"
+        },
+        "statistic": {
+          "enum": [
+            "institution_ranking",
+            "topic_distribution",
+            "keyword_trend"
+          ]
+        },
+        "institution_role": {
+          "enum": [
+            "affiliation",
+            "applicant",
+            "rightsholder",
+            "host",
+            "implementer",
+            "completing_organization"
+          ]
+        },
+        "top_n": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 20
+        },
+        "system": {
+          "enum": [
+            "topic",
+            "moe-2022"
+          ]
+        },
+        "system_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "statistic"
+      ],
+      "additionalProperties": false
+    },
+    "GraphQuery": {
+      "type": "object",
+      "properties": {
+        "year_from": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 9999
+        },
+        "year_to": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 9999
+        },
+        "topic_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "organization_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "data_scope": {
+          "enum": [
+            "real",
+            "simulated",
+            "mixed"
+          ],
+          "default": "real"
+        },
+        "data_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "TopicSpec": {
+      "type": "object",
+      "properties": {
+        "system": {
+          "enum": [
+            "topic",
+            "moe-2022"
+          ]
+        },
+        "system_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "parent_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "system",
+        "system_version",
+        "code",
+        "name",
+        "parent_id",
+        "active"
+      ],
+      "additionalProperties": false
+    },
+    "MappingSpec": {
+      "type": "object",
+      "properties": {
+        "source_system": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "source_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "source_code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "target_topic_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "mapping_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "evidence_url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^https://[^\\s]+$"
+        }
+      },
+      "required": [
+        "source_system",
+        "source_version",
+        "source_code",
+        "target_topic_id",
+        "mapping_version",
+        "evidence_url"
+      ],
+      "additionalProperties": false
+    },
+    "SourceSpec": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "kind": {
+          "enum": [
+            "api",
+            "html",
+            "file",
+            "manual_public"
+          ]
+        },
+        "allowed_types": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "paper",
+              "patent",
+              "project",
+              "award"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 4
+        },
+        "entrypoints": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048,
+            "pattern": "^https://[^\\s]+$"
+          },
+          "minItems": 0,
+          "maxItems": 50
+        },
+        "allowed_hosts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "minItems": 0,
+          "maxItems": 50
+        },
+        "use_basis": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "credential_ref": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mapping_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "cron": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "timezone": {
+                  "const": "Asia/Shanghai"
+                }
+              },
+              "required": [
+                "cron",
+                "timezone"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "budget": {
+          "type": "object",
+          "properties": {
+            "requests_per_minute": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "daily_requests": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "timeout_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 120
+            }
+          },
+          "required": [
+            "requests_per_minute",
+            "daily_requests",
+            "timeout_seconds"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "allowed_types",
+        "entrypoints",
+        "allowed_hosts",
+        "use_basis",
+        "credential_ref",
+        "mapping_version",
+        "schedule",
+        "budget"
+      ],
+      "additionalProperties": false
+    },
+    "SourceEnvelope": {
+      "type": "object",
+      "properties": {
+        "source_record_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "source_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "payload": {
+          "type": "object"
+        },
+        "use_basis": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "data_scope": {
+          "enum": [
+            "real",
+            "simulated"
+          ]
+        },
+        "captured_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "source_record_key",
+        "source_version",
+        "payload",
+        "use_basis",
+        "data_scope",
+        "captured_at",
+        "content_hash"
+      ],
+      "additionalProperties": false
+    },
+    "FieldChoices": {
+      "type": "object",
+      "minProperties": 0,
+      "maxProperties": 100,
+      "additionalProperties": {
+        "$ref": "#/$defs/ValueChoice"
+      }
+    },
+    "SourcePartition": {
+      "type": "object",
+      "properties": {
+        "source_record_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        },
+        "achievement_spec": {
+          "$ref": "#/$defs/AchievementSpec"
+        }
+      },
+      "required": [
+        "source_record_ids",
+        "achievement_spec"
+      ],
+      "additionalProperties": false
+    },
+    "ContributionPartition": {
+      "type": "object",
+      "properties": {
+        "source_person_mapping_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 0,
+          "maxItems": 10000
+        },
+        "contribution_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 0,
+          "maxItems": 10000
+        },
+        "scholar_spec": {
+          "$ref": "#/$defs/ScholarSpec"
+        }
+      },
+      "required": [
+        "source_person_mapping_ids",
+        "contribution_ids",
+        "scholar_spec"
+      ],
+      "additionalProperties": false
+    },
+    "PublicSourceReference": {
+      "type": "object",
+      "properties": {
+        "public_url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^https://[^\\s]+$"
+        },
+        "source_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "captured_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "public_url",
+        "source_name",
+        "captured_at"
+      ],
+      "additionalProperties": false
+    },
+    "PublicAchievement": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "type": {
+          "enum": [
+            "paper",
+            "patent",
+            "project",
+            "award"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "statistical_year": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1000,
+              "maximum": 9999
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "date_precision": {
+          "enum": [
+            "day",
+            "month",
+            "year",
+            "unknown"
+          ]
+        },
+        "data_scope": {
+          "enum": [
+            "real",
+            "simulated"
+          ]
+        },
+        "type_details": {
+          "$ref": "#/$defs/AchievementTypeDetails"
+        },
+        "identifiers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "authors_display": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "minItems": 0,
+          "maxItems": 5000
+        },
+        "confirmed_scholars": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "role": {
+                "enum": [
+                  "author",
+                  "inventor",
+                  "individual_applicant",
+                  "individual_rightsholder",
+                  "principal_investigator",
+                  "participant",
+                  "recipient"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "role"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 5000
+        },
+        "organization_relations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "role": {
+                "enum": [
+                  "affiliation",
+                  "applicant",
+                  "rightsholder",
+                  "host",
+                  "implementer",
+                  "completing_organization"
+                ]
+              },
+              "id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "role",
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 500
+        },
+        "classifications": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "system": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "system",
+              "version",
+              "code",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "keywords": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "minItems": 0,
+          "maxItems": 50
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PublicSourceReference"
+          },
+          "minItems": 0,
+          "maxItems": 1000
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "title",
+        "statistical_year",
+        "date_precision",
+        "data_scope",
+        "type_details",
+        "identifiers",
+        "authors_display",
+        "confirmed_scholars",
+        "organization_relations",
+        "classifications",
+        "keywords",
+        "source_refs",
+        "updated_at"
+      ],
+      "additionalProperties": false
+    },
+    "PublicScholar": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "minItems": 0,
+          "maxItems": 50
+        },
+        "biography": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "topic_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "claim_state": {
+          "enum": [
+            "unclaimed",
+            "claimed"
+          ]
+        },
+        "public_updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "aliases",
+        "biography",
+        "topic_ids",
+        "claim_state",
+        "public_updated_at"
+      ],
+      "additionalProperties": false
+    },
+    "GovernanceProposal": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "identity"
+            },
+            "identifier_kind": {
+              "enum": [
+                "doi",
+                "orcid",
+                "application_number",
+                "approval_number",
+                "official_entry_id"
+              ]
+            },
+            "current_value": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "proposed_value": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Evidence"
+              },
+              "minItems": 1,
+              "maxItems": 5
+            }
+          },
+          "required": [
+            "kind",
+            "identifier_kind",
+            "current_value",
+            "proposed_value",
+            "evidence"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "person_relation"
+            },
+            "contribution_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "expected_version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "action": {
+              "enum": [
+                "unlink",
+                "link"
+              ]
+            },
+            "proposed_scholar_id": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Evidence"
+              },
+              "minItems": 1,
+              "maxItems": 5
+            }
+          },
+          "required": [
+            "kind",
+            "contribution_id",
+            "expected_version",
+            "action",
+            "proposed_scholar_id",
+            "evidence"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "organization_relation"
+            },
+            "relation_id": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "organization_id": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "organization_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "role": {
+              "enum": [
+                "affiliation",
+                "applicant",
+                "rightsholder",
+                "host",
+                "implementer",
+                "completing_organization"
+              ]
+            },
+            "action": {
+              "enum": [
+                "add",
+                "remove",
+                "replace"
+              ]
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Evidence"
+              },
+              "minItems": 1,
+              "maxItems": 5
+            }
+          },
+          "required": [
+            "kind",
+            "relation_id",
+            "organization_id",
+            "organization_name",
+            "role",
+            "action",
+            "evidence"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "classification"
+            },
+            "topic_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "action": {
+              "enum": [
+                "add",
+                "remove"
+              ]
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Evidence"
+              },
+              "minItems": 1,
+              "maxItems": 5
+            }
+          },
+          "required": [
+            "kind",
+            "topic_id",
+            "action",
+            "evidence"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "PatentPublicationVersion": {
+      "type": "object",
+      "properties": {
+        "publication_number": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "office": {
+          "type": "string",
+          "pattern": "^[A-Z]{2}$"
+        },
+        "kind_code": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "published_on": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "published_on_precision": {
+          "enum": [
+            "day",
+            "month",
+            "year",
+            "unknown"
+          ]
+        },
+        "source_record_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "is_grant": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "publication_number",
+        "office",
+        "kind_code",
+        "published_on",
+        "published_on_precision",
+        "source_record_id",
+        "is_grant"
+      ],
+      "additionalProperties": false
+    },
+    "FundingEvent": {
+      "type": "object",
+      "properties": {
+        "year": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 9999
+        },
+        "amount": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "funder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "source_record_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Evidence"
+          },
+          "minItems": 1,
+          "maxItems": 5
+        }
+      },
+      "required": [
+        "year",
+        "amount",
+        "currency",
+        "funder",
+        "source_record_id",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "FieldDecision": {
+      "type": "object",
+      "properties": {
+        "target_type": {
+          "enum": [
+            "achievement",
+            "scholar"
+          ]
+        },
+        "target_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "field_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "value": {},
+        "source_type": {
+          "enum": [
+            "source",
+            "manual"
+          ]
+        },
+        "source_record_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "decided_by": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Evidence"
+          },
+          "minItems": 1,
+          "maxItems": 5
+        }
+      },
+      "required": [
+        "target_type",
+        "target_id",
+        "field_name",
+        "value",
+        "source_type",
+        "source_record_version",
+        "decided_by",
+        "version",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "PortalDisplay": {
+      "type": "object",
+      "properties": {
+        "scholar_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "ordered_achievement_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "maxItems": 200
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "scholar_id",
+        "ordered_achievement_ids",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "OrganizationSpec": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "maxItems": 50
+        },
+        "country_code": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Z]{2}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_mappings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "source_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "source_name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              },
+              "source_organization_key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Evidence"
+                },
+                "minItems": 1,
+                "maxItems": 5
+              }
+            },
+            "required": [
+              "source_id",
+              "source_name",
+              "source_organization_key",
+              "evidence"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "name",
+        "aliases",
+        "country_code",
+        "source_mappings"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

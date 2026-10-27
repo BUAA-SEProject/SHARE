@@ -1,0 +1,639 @@
+{
+  "absorbed_ids": {
+    "type": "array",
+    "definition": "See DI rules on its operation",
+    "items": "uuid",
+    "max_items": 100
+  },
+  "account_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "uuid"
+  },
+  "achievement_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "uuid"
+  },
+  "achievement_ids": {
+    "type": "array",
+    "definition": "See DI rules on its operation",
+    "items": "uuid",
+    "max_items": 100
+  },
+  "achievement_spec": {
+    "type": "object",
+    "definition": "type/title/source plus type-specific identity and publication fields in DI06/12; null allowed only for explicitly optional fields",
+    "schema": "payload-schemas.json#/$defs/AchievementSpec"
+  },
+  "action": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "optionality": "Defined per operation, not globally"
+  },
+  "activation_token": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "secret": true
+  },
+  "actor_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "optionality": "Defined per operation, not globally",
+    "format": "uuid"
+  },
+  "administrator": {
+    "type": "boolean",
+    "definition": "See DI rules on its operation"
+  },
+  "batch_size": {
+    "type": "integer",
+    "definition": "See DI rules on its operation",
+    "minimum": 1,
+    "maximum": 1000,
+    "default": 100
+  },
+  "biography": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "max_length": 2000
+  },
+  "case_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "uuid"
+  },
+  "case_type": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "optionality": "Defined per operation, not globally"
+  },
+  "challenge_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "uuid"
+  },
+  "checked_at": {
+    "type": "string",
+    "definition": "<=now, within current proof issuance; cannot backdate expiry extension",
+    "format": "date-time"
+  },
+  "claim_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "uuid"
+  },
+  "claim_status": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "optionality": "Defined per operation, not globally"
+  },
+  "code": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "secret": true
+  },
+  "contact_method": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "enum": [
+      "institution_public_email",
+      "institution_public_phone",
+      "public_institution_confirmation"
+    ]
+  },
+  "contribution_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "uuid"
+  },
+  "contribution_partitions": {
+    "type": "array",
+    "definition": "Each group has source_person_mapping_ids, contribution_ids and scholar fields; complete nonoverlapping partition",
+    "min_items": 2,
+    "items_schema": "payload-schemas.json#/$defs/ContributionPartition"
+  },
+  "contribution_status": {
+    "type": "string",
+    "definition": "confirmed requires link_contributor with scholar_id; this operation removes/rejects an existing link",
+    "enum": [
+      "unresolved",
+      "rejected"
+    ]
+  },
+  "control_channel": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "enum": [
+      "email",
+      "orcid",
+      "manual"
+    ]
+  },
+  "correction_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "optionality": "Defined per operation, not globally",
+    "format": "uuid"
+  },
+  "cursor": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "optionality": "Defined per operation, not globally"
+  },
+  "data_scope": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "enum": [
+      "real",
+      "simulated",
+      "mixed"
+    ],
+    "default": "real",
+    "condition": "write/ingest only real or simulated; mixed is query-only"
+  },
+  "data_version": {
+    "type": "string",
+    "definition": "opaque issued snapshot version string, max128"
+  },
+  "decision": {
+    "type": "string",
+    "definition": "Claim approve/reject/request_supplement; submission/correction approve/reject/request_changes; dispute dismiss/revoke; review link/create/retain_separate/correct/quarantine/out_of_scope"
+  },
+  "decision_payload": {
+    "type": "object",
+    "definition": "See DI rules on its operation",
+    "schema": "payload-schemas.json#/$defs/ReviewDecisionPayload"
+  },
+  "declared_format": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "enum": [
+      "jsonl",
+      "pdf"
+    ]
+  },
+  "delivery_attempt_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "uuid"
+  },
+  "display_name": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "min_length": 1,
+    "max_length": 80
+  },
+  "display_topic_ids": {
+    "type": "array",
+    "definition": "See DI rules on its operation",
+    "items": "uuid",
+    "max_items": 100
+  },
+  "dispute_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "uuid"
+  },
+  "email": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "optionality": "Defined per operation, not globally",
+    "max_length": 254,
+    "format": "email",
+    "condition": "required for register/resend/reset and email channel; omitted for other claim channels"
+  },
+  "evidence": {
+    "type": "array",
+    "definition": "public URL or stored source_record_id+version, explanatory text; Evidence schema",
+    "min_items": 1,
+    "max_items": 5,
+    "items_schema": "payload-schemas.json#/$defs/Evidence"
+  },
+  "evidence_version": {
+    "type": "integer",
+    "definition": "See DI rules on its operation",
+    "minimum": 1
+  },
+  "execution_version": {
+    "type": "integer",
+    "definition": "See DI rules on its operation",
+    "minimum": 1
+  },
+  "expected_binding_version": {
+    "type": "integer",
+    "definition": "See DI rules on its operation",
+    "minimum": 1
+  },
+  "expected_version": {
+    "type": "integer",
+    "definition": "create source/topic/mapping/submission/correction uses0 when no object ID; existing-object mutation requires>=1",
+    "minimum": 0
+  },
+  "expected_versions": {
+    "type": "object",
+    "definition": "map every participating UUID to current integer version; no extra/missing keys"
+  },
+  "field_choices": {
+    "type": "object",
+    "definition": "For every conflicting field: source_record_id+source_version or manual value+evidence; no unspecified conflict allowed",
+    "schema": "payload-schemas.json#/$defs/FieldChoices"
+  },
+  "field_name": {
+    "type": "string",
+    "definition": "whitelisted field path from DI12/DI13; scalar value or one explicit relationship item, not an arbitrary object patch"
+  },
+  "file_bytes": {
+    "type": "binary",
+    "definition": "raw multipart file bytes; no caller-provided server path",
+    "max_bytes": 20971520
+  },
+  "file_ref": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "optionality": "Defined per operation, not globally"
+  },
+  "governance_proposal": {
+    "type": "object",
+    "definition": "See DI rules on its operation",
+    "schema": "payload-schemas.json#/$defs/GovernanceProposal"
+  },
+  "graph_query": {
+    "type": "object",
+    "definition": "optional years/topics/orgs<=20, scope; maximum5000 nodes and200000 edges; display200; version optional on initial request",
+    "schema": "payload-schemas.json#/$defs/GraphQuery"
+  },
+  "mapping_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "uuid"
+  },
+  "mapping_spec": {
+    "type": "object",
+    "definition": "source_system/version/code, target_topic_id, evidence_url, mapping_version; create draft, update only draft",
+    "schema": "payload-schemas.json#/$defs/MappingSpec"
+  },
+  "mapping_status": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "optionality": "Defined per operation, not globally",
+    "enum": [
+      "draft",
+      "approved",
+      "retired"
+    ]
+  },
+  "mapping_version": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "max_length": 64
+  },
+  "materials": {
+    "type": "array",
+    "definition": "See DI rules on its operation",
+    "min_items": 1,
+    "max_items": 5,
+    "items": {
+      "kind": "institution_page|achievement|other_public",
+      "url": "HTTPS, max2048",
+      "explanation": "1..1000 characters"
+    },
+    "items_schema": "payload-schemas.json#/$defs/Material"
+  },
+  "new_password": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "min_length": 12,
+    "max_length": 128,
+    "secret": true
+  },
+  "note": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "min_length": 1,
+    "max_length": 1000
+  },
+  "notification_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "uuid"
+  },
+  "now": {
+    "type": "string",
+    "definition": "server clock supplied only by maintenance worker; public clients cannot set",
+    "format": "date-time"
+  },
+  "old_password": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "secret": true
+  },
+  "operator_id": {
+    "type": "string",
+    "definition": "authenticated deployment operator identity, never trusted from an ordinary HTTP client",
+    "format": "uuid"
+  },
+  "ordered_achievement_ids": {
+    "type": "array",
+    "definition": "See DI rules on its operation",
+    "items": "uuid",
+    "max_items": 200
+  },
+  "page_size": {
+    "type": "integer",
+    "definition": "See DI rules on its operation",
+    "optionality": "Defined per operation, not globally",
+    "minimum": 1,
+    "maximum": 50,
+    "default": 20
+  },
+  "password": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "min_length": 12,
+    "max_length": 128,
+    "secret": true
+  },
+  "patch": {
+    "type": "array",
+    "definition": "explicit field_name, current_value, proposed_value and evidence; fields limited by DI12",
+    "schema": "payload-schemas.json#/$defs/FieldPatch"
+  },
+  "preview_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "uuid"
+  },
+  "public_source_url": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "https-url",
+    "max_length": 2048
+  },
+  "public_visibility_version": {
+    "type": "integer",
+    "definition": "See DI rules on its operation",
+    "minimum": 1
+  },
+  "published": {
+    "type": "boolean",
+    "definition": "See DI rules on its operation"
+  },
+  "q": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "optionality": "Defined per operation, not globally",
+    "max_length": 200,
+    "default": ""
+  },
+  "reason": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "min_length": 1,
+    "max_length": 1000
+  },
+  "record_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "uuid"
+  },
+  "record_type": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "enum": [
+      "submission",
+      "correction"
+    ]
+  },
+  "reset_token": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "secret": true
+  },
+  "retained_partition": {
+    "type": "integer",
+    "definition": "zero-based index into contribution_partitions",
+    "minimum": 0
+  },
+  "scholar_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "uuid"
+  },
+  "scholar_spec": {
+    "type": "object",
+    "definition": "name, source_author_mapping or confirmed ORCID or admin public evidence; display profile fields per DI06",
+    "schema": "payload-schemas.json#/$defs/ScholarSpec"
+  },
+  "scope": {
+    "type": "object",
+    "definition": "source-specific query, allowed years or registered document URL/file; no arbitrary domains"
+  },
+  "search_query": {
+    "type": "object",
+    "definition": "mode, q<=200 default empty, types<=4, years1000..current+1, topic_ids/org_ids<=20, scope real/simulated/mixed, sort relevance/time, page_size1..50, cursor optional; DI20",
+    "schema": "payload-schemas.json#/$defs/SearchQuery"
+  },
+  "source_envelopes": {
+    "type": "array",
+    "definition": "SourceRecord envelopes: stable key, payload, use basis, real/simulated, captured_at, content_hash, source version",
+    "max_items": 1000,
+    "items_schema": "payload-schemas.json#/$defs/SourceEnvelope"
+  },
+  "source_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "uuid"
+  },
+  "source_partitions": {
+    "type": "array",
+    "definition": "Each group has source_record_ids and typed achievement fields; complete nonoverlapping partition of current source mappings",
+    "min_items": 2,
+    "items_schema": "payload-schemas.json#/$defs/SourcePartition"
+  },
+  "source_record_version": {
+    "type": "object",
+    "definition": "source_record_id:uuid and version:integer>=1"
+  },
+  "source_scholar_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "uuid"
+  },
+  "source_spec": {
+    "type": "object",
+    "definition": "DataSource fields in DI06/07; create expected_version=0, update >=1; includes HTTPS allowlist, legal/use basis, secret references, mapping version and schedule",
+    "schema": "payload-schemas.json#/$defs/SourceSpec"
+  },
+  "source_status": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "enum": [
+      "enabled",
+      "disabled",
+      "blocked"
+    ]
+  },
+  "state": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "secret": true
+  },
+  "statistics_query": {
+    "type": "object",
+    "definition": "one achievement type, optional years/topics/orgs, scope, statistic institution_ranking/topic_distribution/keyword_trend, institution_role per type, top_n1..50 default20",
+    "schema": "payload-schemas.json#/$defs/StatisticsQuery"
+  },
+  "status": {
+    "type": "string",
+    "definition": "Account target active/disabled; list filter uses the selected record state enum"
+  },
+  "submission_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "optionality": "Defined per operation, not globally",
+    "format": "uuid"
+  },
+  "survivor_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "uuid"
+  },
+  "system": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "enum": [
+      "topic",
+      "moe-2022"
+    ]
+  },
+  "system_version": {
+    "type": "string",
+    "definition": "explicit published dictionary version; topic-v1 or moe-2022-v1 initially"
+  },
+  "target_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "optionality": "Defined per operation, not globally",
+    "format": "uuid"
+  },
+  "target_scholar_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "uuid"
+  },
+  "target_type": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "enum": [
+      "achievement",
+      "scholar"
+    ]
+  },
+  "target_version": {
+    "type": "integer",
+    "definition": "See DI rules on its operation",
+    "minimum": 1
+  },
+  "task_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "uuid"
+  },
+  "task_status": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "optionality": "Defined per operation, not globally",
+    "enum": [
+      "待执行",
+      "运行中",
+      "重试",
+      "成功",
+      "失败",
+      "已停止"
+    ]
+  },
+  "time_from": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "date-time"
+  },
+  "time_to": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "date-time"
+  },
+  "topic_id": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "format": "uuid"
+  },
+  "topic_spec": {
+    "type": "object",
+    "definition": "id on update, system, system_version, code, name, parent_id nullable, active; no cyclic parent",
+    "schema": "payload-schemas.json#/$defs/TopicSpec"
+  },
+  "unread_only": {
+    "type": "boolean",
+    "definition": "See DI rules on its operation",
+    "optionality": "Defined per operation, not globally"
+  },
+  "username": {
+    "type": "string",
+    "definition": "See DI rules on its operation",
+    "pattern": "^[A-Za-z][A-Za-z0-9_]{2,31}$",
+    "case_insensitive_unique": true
+  },
+  "value_choice": {
+    "type": "object",
+    "definition": "See DI rules on its operation",
+    "schema": "payload-schemas.json#/$defs/ValueChoice"
+  },
+  "organization_role": {
+    "type": "string",
+    "definition": "成果机构过滤所采用的关系类型；缺省时按DI22对成果类型使用默认角色，显式指定时仅允许与所选单一成果类型相容。",
+    "enum": [
+      "affiliation",
+      "applicant",
+      "rightsholder",
+      "host",
+      "implementer",
+      "completing_organization"
+    ]
+  },
+  "severity": {
+    "type": "string",
+    "definition": "复核严重度；用于DI15排序和筛选。",
+    "enum": [
+      "S1",
+      "S2",
+      "S3"
+    ]
+  },
+  "quarantine_reason": {
+    "type": "string",
+    "definition": "来源记录隔离原因代码；按来源与类型聚合返回。",
+    "max_length": 100
+  },
+  "manual_verification_requested_at": {
+    "type": "string",
+    "definition": "人工核实请求时间；服务端记录并用于DI31的24小时约束。",
+    "format": "date-time"
+  },
+  "manual_verification_requested_by": {
+    "type": "string",
+    "definition": "发起人工核实的账号。",
+    "format": "uuid"
+  },
+  "organization_spec": {
+    "type": "object",
+    "definition": "机构规范名、别名、国家/地区和来源映射；保存/合并前需要管理员依据。",
+    "schema": "payload-schemas.json#/$defs/OrganizationSpec"
+  },
+  "organization_ids": {
+    "type": "array",
+    "definition": "待合并或筛选的机构ID集合；合并操作要求完整、无重复集合。",
+    "items": "uuid",
+    "max_items": 100
+  }
+}

@@ -1,0 +1,851 @@
+{
+  "version": "2.0",
+  "cases": [
+    {
+      "id": "AC01",
+      "requirements": [
+        "FR01"
+      ],
+      "original_acceptance": [
+        "AT01"
+      ],
+      "operation": "register",
+      "given": "无账号，SMTP测试替身可用",
+      "when": "合法注册、激活、登录",
+      "then": "pending不能登录；有效激活后active；普通用户没有管理权限",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC02",
+      "requirements": [
+        "FR01",
+        "FR15"
+      ],
+      "original_acceptance": [
+        "AT01",
+        "AT15"
+      ],
+      "operation": "set_account_status",
+      "given": "账号有会话及门户绑定",
+      "when": "管理员禁用后用旧会话写门户",
+      "then": "旧会话拒绝；门户仍公开；恢复须重新登录，不产生第二绑定",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC03",
+      "requirements": [
+        "FR01"
+      ],
+      "original_acceptance": [
+        "AT01"
+      ],
+      "operation": "confirm_password_reset",
+      "given": "已有登录会话和一个有效重置令牌",
+      "when": "重置后重放令牌并使用旧会话",
+      "then": "只第一次改密码；重放拒绝；所有旧会话失效",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC04",
+      "requirements": [
+        "FR01"
+      ],
+      "original_acceptance": [
+        "AT01"
+      ],
+      "operation": "set_admin_role",
+      "given": "只剩一个active管理员",
+      "when": "执行撤角色或自禁",
+      "then": "拒绝且保留管理员；记录管理失败审计",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC05",
+      "requirements": [
+        "FR02",
+        "FR14"
+      ],
+      "original_acceptance": [
+        "AT02",
+        "AT14"
+      ],
+      "operation": "create_collection_task",
+      "given": "OpenAlex未配置Key",
+      "when": "创建采集任务",
+      "then": "来源disabled，拒绝启动且不给出伪成功",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC06",
+      "requirements": [
+        "FR02",
+        "FR03",
+        "FR14"
+      ],
+      "original_acceptance": [
+        "AT02",
+        "AT03",
+        "AT14"
+      ],
+      "operation": "process_batch",
+      "given": "10000条输入分成10批，每批1000条，含重复来源",
+      "when": "同批重放并注入写入失败",
+      "then": "重放不增成果；失败不推进游标；四类计数可核对",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC07",
+      "requirements": [
+        "FR02",
+        "FR14"
+      ],
+      "original_acceptance": [
+        "AT02",
+        "AT14"
+      ],
+      "operation": "stop_collection_task",
+      "given": "旧工作进程正在获取批次",
+      "when": "停止后旧进程提交，再请求恢复",
+      "then": "拒绝旧执行版本；恢复生成新ID且保留父ID和最后进度",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC08",
+      "requirements": [
+        "FR03",
+        "FR04"
+      ],
+      "original_acceptance": [
+        "AT03",
+        "AT04"
+      ],
+      "operation": "process_batch",
+      "given": "无作者论文、缺申请号专利、合并单元格奖项",
+      "when": "执行来源清洗",
+      "then": "论文可入库且无虚构学者；专利待关联；奖项人员单位不冒充完成单位",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC09",
+      "requirements": [
+        "FR04",
+        "FR08"
+      ],
+      "original_acceptance": [
+        "AT04",
+        "AT08"
+      ],
+      "operation": "link_contributor",
+      "given": "两位同名学者与一个只有姓名的来源作者",
+      "when": "人工确认前后分别检索",
+      "then": "确认前不建同名合并/合作边；确认后只关联指定学者",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC10",
+      "requirements": [
+        "FR05"
+      ],
+      "original_acceptance": [
+        "AT05"
+      ],
+      "operation": "approve_classification_mapping",
+      "given": "旧记录使用v1，新映射v2已批准",
+      "when": "新入库，再手动重分类",
+      "then": "新记录用v2；旧记录仍v1直到重分类；人工分类不被覆盖",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC11",
+      "requirements": [
+        "FR06"
+      ],
+      "original_acceptance": [
+        "AT06"
+      ],
+      "operation": "search_achievements",
+      "given": "同一查询存在10个结果",
+      "when": "两页读取期间普通新增一项成果",
+      "then": "原total与顺序不变，无重无漏；新查询可见新增",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC12",
+      "requirements": [
+        "FR06",
+        "FR07",
+        "FR12",
+        "FR13"
+      ],
+      "original_acceptance": [
+        "AT06",
+        "AT07",
+        "AT12",
+        "AT13"
+      ],
+      "operation": "set_publication",
+      "given": "有活动搜索/统计/关系快照",
+      "when": "下架一篇成果后读取旧游标与边",
+      "then": "详情404，旧游标410，旧统计/边不返回；新视图排除该对象",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC13",
+      "requirements": [
+        "FR06",
+        "FR08"
+      ],
+      "original_acceptance": [
+        "AT06",
+        "AT08"
+      ],
+      "operation": "search_scholars",
+      "given": "同名学者、不同机构和3篇代表成果",
+      "when": "按机构与年份联合筛选",
+      "then": "同一成果须满足联合条件；不同ID分行；返回最新2篇代表成果",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC14",
+      "requirements": [
+        "FR09"
+      ],
+      "original_acceptance": [
+        "AT09"
+      ],
+      "operation": "create_claim",
+      "given": "登录账号，门户未绑定",
+      "when": "缺关联材料创建；随后合法创建两次",
+      "then": "缺材料422无申请；合法创建1份未决，重复新键返回已有申请冲突",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC15",
+      "requirements": [
+        "FR09"
+      ],
+      "original_acceptance": [
+        "AT09"
+      ],
+      "operation": "supplement_claim",
+      "given": "当前版本有有效证明和未决申请",
+      "when": "更换材料后旧回调到达",
+      "then": "两个版本各增1、unverified、旧回调拒绝；简介编辑不改证据版本",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC16",
+      "requirements": [
+        "FR09",
+        "FR10"
+      ],
+      "original_acceptance": [
+        "AT09",
+        "AT10"
+      ],
+      "operation": "decide_claim",
+      "given": "待审核证明到期时刻为T",
+      "when": "T前一瞬批准及T时批准分别测试",
+      "then": "T前可继续其他守卫；T时证明无效，转待补充；不能停表",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC17",
+      "requirements": [
+        "FR10",
+        "FR15"
+      ],
+      "original_acceptance": [
+        "AT10",
+        "AT15"
+      ],
+      "operation": "decide_claim",
+      "given": "100个有效申请，同一模拟门户，合格管理员",
+      "when": "100个不同键并发批准，随后同键重放",
+      "then": "1成功99冲突、1绑定、100尝试审计、1批准通知；重放不增副作用",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC18",
+      "requirements": [
+        "FR09",
+        "FR10"
+      ],
+      "original_acceptance": [
+        "AT09",
+        "AT10"
+      ],
+      "operation": "withdraw_claim",
+      "given": "一份待审申请",
+      "when": "撤回与批准并发",
+      "then": "仅先提交者生效，后到请求409；没有已撤回又新建绑定",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC19",
+      "requirements": [
+        "FR11"
+      ],
+      "original_acceptance": [
+        "AT11"
+      ],
+      "operation": "submit_submission",
+      "given": "已绑定用户有补录草稿",
+      "when": "提交、修改冻结稿、管理员批准",
+      "then": "提交前后均不公开；冻结稿不能改；合格批准后发布并记录来源",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC20",
+      "requirements": [
+        "FR11",
+        "FR16"
+      ],
+      "original_acceptance": [
+        "AT11",
+        "AT16"
+      ],
+      "operation": "decide_correction",
+      "given": "管理员人工改过题名",
+      "when": "新来源改变题名并补充未知日期",
+      "then": "题名保持人工值并建冲突，独立未知日期可补充；清除人工值须指定来源版本",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC21",
+      "requirements": [
+        "FR16"
+      ],
+      "original_acceptance": [
+        "AT16"
+      ],
+      "operation": "merge_achievements",
+      "given": "同类型两项成果、各有来源和作者",
+      "when": "按明确保留ID合并",
+      "then": "一个成果计数；旧ID给更正说明；原始来源和历史可追溯",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC22",
+      "requirements": [
+        "FR16"
+      ],
+      "original_acceptance": [
+        "AT16"
+      ],
+      "operation": "split_achievement",
+      "given": "一个误合并成果有4条来源",
+      "when": "遗漏一条分组；然后完整分组",
+      "then": "遗漏时拒绝；完整分组创建新ID，旧ID指向全部新ID且不计数",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC23",
+      "requirements": [
+        "FR04",
+        "FR08",
+        "FR16"
+      ],
+      "original_acceptance": [
+        "AT04",
+        "AT08",
+        "AT16"
+      ],
+      "operation": "merge_scholars",
+      "given": "两个学者都有active绑定",
+      "when": "尝试合并；经独立争议撤销被吸收者绑定后再合并",
+      "then": "先409；条件齐全后只保留原保留ID绑定，无自动转移权限",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC24",
+      "requirements": [
+        "FR08",
+        "FR16"
+      ],
+      "original_acceptance": [
+        "AT08",
+        "AT16"
+      ],
+      "operation": "split_scholar",
+      "given": "原学者已认领，无未决申请或争议",
+      "when": "按完整来源和署名分组拆分",
+      "then": "原ID保留绑定；新ID未认领，旧所有者不能编辑新门户",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC25",
+      "requirements": [
+        "FR16"
+      ],
+      "original_acceptance": [
+        "AT16"
+      ],
+      "operation": "decide_ownership_dispute",
+      "given": "存在open争议和active绑定",
+      "when": "无涉事管理员revoke",
+      "then": "旧编辑权立即失效；历史通过仍保留；公开成果保留；发起人需新申请",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC26",
+      "requirements": [
+        "FR12"
+      ],
+      "original_acceptance": [
+        "AT12"
+      ],
+      "operation": "get_statistics",
+      "given": "一成果两机构、多领域、未知年份及缺关键词记录",
+      "when": "读取排名、领域分布和趋势",
+      "then": "机构各计1全站计1；父领域并集去重；未知单列；覆盖率分母包含缺关键词项",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC27",
+      "requirements": [
+        "FR12"
+      ],
+      "original_acceptance": [
+        "AT12"
+      ],
+      "operation": "get_statistics",
+      "given": "两机构同分，下一机构低分，top_n=2",
+      "when": "取得排名",
+      "then": "rank为1,1；第三名rank3但不越过固定2条截断；顺序按ID",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC28",
+      "requirements": [
+        "FR13"
+      ],
+      "original_acceptance": [
+        "AT13"
+      ],
+      "operation": "get_shortest_path",
+      "given": "A-B、B-C；另有同长A-D-C，ID B小于D",
+      "when": "查询A到C，再过滤去除B-C/D-C",
+      "then": "先A-B-C两跳且证据可读；随后found=false；A到A为0跳",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC29",
+      "requirements": [
+        "FR13"
+      ],
+      "original_acceptance": [
+        "AT13"
+      ],
+      "operation": "get_shortest_path",
+      "given": "5001节点或200001边；另有250节点长路径",
+      "when": "分别查询",
+      "then": "超规模422；范围内长路径完整列表，graph_omitted=true，不截断成伪最短",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC30",
+      "requirements": [
+        "FR15"
+      ],
+      "original_acceptance": [
+        "AT15"
+      ],
+      "operation": "retry_dead_letter",
+      "given": "批准已提交，SMTP故障",
+      "when": "首次及5次重试失败后人工重发",
+      "then": "绑定不回滚；站内通知唯一；dead可见；重发不重复批准",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC31",
+      "requirements": [
+        "FR15"
+      ],
+      "original_acceptance": [
+        "AT15"
+      ],
+      "operation": "query_audit",
+      "given": "含验证码、密码、令牌的正常测试流程",
+      "when": "管理员与普通账号分别查日志",
+      "then": "管理员能查动作及版本，普通用户403；秘密和证明正文均不在日志",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC32",
+      "requirements": [
+        "FR02",
+        "FR03"
+      ],
+      "original_acceptance": [
+        "AT02",
+        "AT03"
+      ],
+      "operation": "preview_import",
+      "given": "包含内部地址URL或超大/图片PDF",
+      "when": "预览或后台补全",
+      "then": "拒绝网络访问内部地址；超限413；图片PDF明确不支持；无任意文件执行",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC33",
+      "requirements": [
+        "FR06",
+        "FR12",
+        "FR13"
+      ],
+      "original_acceptance": [
+        "AT06",
+        "AT12",
+        "AT13"
+      ],
+      "operation": "get_statistics",
+      "given": "公开对象下架后旧数据投影尚未重建",
+      "when": "查询统计和关系网络",
+      "then": "503 VIEW_REBUILDING，不返回旧聚合；60秒内新版本恢复，否则告警",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC34",
+      "requirements": [
+        "FR01",
+        "FR10",
+        "FR11",
+        "FR16"
+      ],
+      "original_acceptance": [
+        "AT01",
+        "AT10",
+        "AT11",
+        "AT16"
+      ],
+      "operation": "decide_claim",
+      "given": "旧请求已成功，但操作者权限已撤销",
+      "when": "重放原幂等键",
+      "then": "身份权限检查先执行，401/403，不返回旧敏感数据",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC35",
+      "requirements": [
+        "FR02",
+        "FR14"
+      ],
+      "original_acceptance": [
+        "AT02",
+        "AT14"
+      ],
+      "operation": "resume_collection_task",
+      "given": "运行进程崩溃、游标已过期",
+      "when": "重启恢复",
+      "then": "旧任务终结，新任务从记录时间前7天或分片开头重拉，重复不新建实体",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC36",
+      "requirements": [
+        "FR01",
+        "FR15"
+      ],
+      "original_acceptance": [
+        "AT01",
+        "AT15"
+      ],
+      "operation": "get_session",
+      "given": "备份后的账号/绑定已被撤销",
+      "when": "隔离恢复并准备上线",
+      "then": "重放安全撤销审计；不可用则全部会话失效并冻结编辑，不恢复旧权限",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC37",
+      "requirements": [
+        "FR03",
+        "FR04",
+        "FR16"
+      ],
+      "original_acceptance": [
+        "AT03",
+        "AT04",
+        "AT16"
+      ],
+      "operation": "resolve_review_case",
+      "given": "待复核需要create/link/correct",
+      "when": "缺分支载荷后再补齐正确载荷",
+      "then": "缺载荷422无变更；正确载荷只处理指定对象，返回确定候选/结果",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC38",
+      "requirements": [
+        "FR16"
+      ],
+      "original_acceptance": [
+        "AT16"
+      ],
+      "operation": "set_manual_override",
+      "given": "已有来源题名",
+      "when": "管理员写人工值、后续自动更新、再明确解除",
+      "then": "人工字段冻结，其他字段照常更新；清除采用明确来源版本",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC39",
+      "requirements": [
+        "FR15"
+      ],
+      "original_acceptance": [
+        "AT15"
+      ],
+      "operation": "retry_dead_letter",
+      "given": "同一事件两名接收人，一人已发送一人死信",
+      "when": "按死信attempt_id重发",
+      "then": "只重新发送失败收件人，站内通知和业务决定不增加",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC40",
+      "requirements": [
+        "FR02",
+        "FR03"
+      ],
+      "original_acceptance": [
+        "AT02",
+        "AT03"
+      ],
+      "operation": "create_collection_task",
+      "given": "文件上传并预览，随后更换文件或映射",
+      "when": "无预览/过期/哈希或映射改变分别创建",
+      "then": "无预览422，过期410，变更409；正确绑定才创建任务",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC41",
+      "requirements": [
+        "FR03",
+        "FR04",
+        "FR08",
+        "FR16"
+      ],
+      "original_acceptance": [
+        "AT03",
+        "AT04",
+        "AT08",
+        "AT16"
+      ],
+      "operation": "reject_candidate",
+      "given": "待复核成果和候选学者",
+      "when": "管理员拒绝",
+      "then": "状态rejected，公开查询统计不含，原始依据保留",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC42",
+      "requirements": [
+        "FR09",
+        "FR10"
+      ],
+      "original_acceptance": [
+        "AT09",
+        "AT10"
+      ],
+      "operation": "record_manual_proof",
+      "given": "已提交，材料齐全，申请未撤回",
+      "when": "管理员直接登记有效人工证明",
+      "then": "一次事务进入待审核，version只加1，evidence_version不变，审计一次",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC43",
+      "requirements": [
+        "FR06",
+        "FR08"
+      ],
+      "original_acceptance": [
+        "AT06",
+        "AT08"
+      ],
+      "operation": "search_scholars",
+      "given": "旧学者/门户成果游标",
+      "when": "改变查询参数或损坏游标",
+      "then": "参数变化409，损坏400，过期410，三种查询规则一致",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC44",
+      "requirements": [
+        "FR04",
+        "FR08",
+        "FR16"
+      ],
+      "original_acceptance": [
+        "AT04",
+        "AT08",
+        "AT16"
+      ],
+      "operation": "merge_scholars",
+      "given": "两个允许合并学者的姓名/简介不同",
+      "when": "未明确字段选择再提供完整选择",
+      "then": "未选择拒绝；明确后唯一结果，别名/领域规则可追踪",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC45",
+      "requirements": [
+        "FR05"
+      ],
+      "original_acceptance": [
+        "AT05"
+      ],
+      "operation": "retire_classification_mapping",
+      "given": "approved映射",
+      "when": "退役后尝试新任务",
+      "then": "新任务拒绝使用retired，旧记录保留版本和依据",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC46",
+      "requirements": [
+        "FR07",
+        "FR15"
+      ],
+      "original_acceptance": [
+        "AT07",
+        "AT15"
+      ],
+      "operation": "get_achievement",
+      "given": "成果有私有字段决定和质量备注",
+      "when": "公众与管理员分别查看",
+      "then": "公众只得到PublicAchievement，管理员可用授权治理入口查内部字段",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC47",
+      "requirements": [
+        "FR01"
+      ],
+      "original_acceptance": [
+        "AT01"
+      ],
+      "operation": "expire_pending_accounts",
+      "given": "pending超过24小时，没有业务关联",
+      "when": "清理后重新注册同用户名邮箱",
+      "then": "清理释放唯一性，旧激活令牌无效，保留最小审计",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC48",
+      "requirements": [
+        "FR11",
+        "FR16"
+      ],
+      "original_acceptance": [
+        "AT11",
+        "AT16"
+      ],
+      "operation": "save_correction",
+      "given": "修改目标与版本必需",
+      "when": "缺target_id或错误创建/更新版本",
+      "then": "422，不能产生无目标更正或不明确的更新",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC49",
+      "requirements": [
+        "FR04",
+        "FR05",
+        "FR11",
+        "FR16"
+      ],
+      "original_acceptance": [
+        "AT04",
+        "AT05",
+        "AT11",
+        "AT16"
+      ],
+      "operation": "submit_governance_issue",
+      "given": "本人被错误关联论文",
+      "when": "提出解除本人关联异议，其他管理员核实处理",
+      "then": "提交不直接删除关联；本人不可自审；依据不足保留并解释，确认错误后仅撤除指定关联并失效旧公开视图",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC50",
+      "requirements": [
+        "FR11",
+        "FR16"
+      ],
+      "original_acceptance": [
+        "AT11",
+        "AT16"
+      ],
+      "operation": "submit_governance_issue",
+      "given": "现有DOI A被确认录错",
+      "when": "提交建议A到B后管理员读取复核单",
+      "then": "回读包含原值A、建议B、依据及提交人；批准只改目标字段，审计关联提案",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC51",
+      "requirements": [
+        "FR12"
+      ],
+      "original_acceptance": [
+        "AT12"
+      ],
+      "operation": "get_statistics",
+      "given": "两关键词同数，下一词较少",
+      "when": "查询年度热词top_n=2",
+      "then": "前两项均rank1，下一项rank3且不越过固定2条边界",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC52",
+      "requirements": [
+        "FR06",
+        "FR08"
+      ],
+      "original_acceptance": [
+        "AT06",
+        "AT08"
+      ],
+      "operation": "search_scholars",
+      "given": "同一查询Schema供不同操作使用",
+      "when": "省略mode或在学者检索传achievement",
+      "then": "均422；正确模式才返回相应结果类型",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC53",
+      "requirements": [
+        "FR04",
+        "FR16"
+      ],
+      "original_acceptance": [
+        "AT04",
+        "AT16"
+      ],
+      "operation": "merge_achievements",
+      "given": "两条重复记录非身份字段无冲突",
+      "when": "提供空field_choices合并",
+      "then": "允许空对象；存在冲突时缺对应选择422",
+      "status": "not_executed"
+    },
+    {
+      "id": "AC54",
+      "requirements": [
+        "FR02",
+        "FR14"
+      ],
+      "original_acceptance": [
+        "AT02",
+        "AT14"
+      ],
+      "operation": "save_source",
+      "given": "创建Crossref及未配置Key的OpenAlex",
+      "when": "创建后自动计划及手动启动",
+      "then": "新来源均disabled，启用Crossref后才可采集；OpenAlex缺凭据不能启用",
+      "status": "not_executed"
+    }
+  ]
+}

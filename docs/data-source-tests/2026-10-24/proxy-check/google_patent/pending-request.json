@@ -1,0 +1,9 @@
+{
+  "label": "page1",
+  "started_at": "2026-10-23T16:31:44.208399+00:00",
+  "method": "GET",
+  "url": "https://patents.google.com/patent/US10123456B2/en",
+  "params": null,
+  "body": null,
+  "transport": "explicit configured proxy"
+}

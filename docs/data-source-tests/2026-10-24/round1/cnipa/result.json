@@ -1,0 +1,42 @@
+{
+  "source": "cnipa",
+  "requests": [
+    {
+      "label": "robots",
+      "started_at": "2026-10-23T16:27:19.517532+00:00",
+      "method": "GET",
+      "url": "https://pss-system.cponline.cnipa.gov.cn/robots.txt",
+      "params": null,
+      "body": null,
+      "status": 200,
+      "final_url": "https://pss-system.cponline.cnipa.gov.cn/robots.txt",
+      "content_type": "text/html",
+      "bytes": 8160,
+      "truncated": false,
+      "sha256": "73518fe5d2b4bf151d91976fdda6748b11d2abf80a8e17b99a08abe9484928c5",
+      "file": "robots.html",
+      "headers": {},
+      "elapsed_seconds": 1.953
+    },
+    {
+      "label": "page1",
+      "started_at": "2026-10-23T16:27:22.664460+00:00",
+      "method": "GET",
+      "url": "https://pss-system.cponline.cnipa.gov.cn/",
+      "params": null,
+      "body": null,
+      "status": 412,
+      "final_url": "https://pss-system.cponline.cnipa.gov.cn/",
+      "content_type": "text/html; charset=utf-8",
+      "bytes": 2444,
+      "truncated": false,
+      "sha256": "6d58dd68994b3804a513be2677d7687dc4a224ccda521c28cca6b774beb33b91",
+      "file": "page1.html",
+      "headers": {},
+      "elapsed_seconds": 1.609
+    }
+  ],
+  "sample_count": 0,
+  "samples": [],
+  "notes": []
+}

@@ -1,0 +1,15 @@
+# Local credentials and tool configuration
+.dsh/
+
+# Temporary renders, caches, and Python bytecode
+tmp/
+__pycache__/
+**/__pycache__/
+*.pyc
+
+# Editor and Office lock files
+~$*
+*.swp
+
+# Local cleanup backups are kept outside the workspace; do not add them if copied here.
+*-cleanup-backup-*/

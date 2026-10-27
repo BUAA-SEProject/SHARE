@@ -1,0 +1,167 @@
+{
+  "source": "arxiv",
+  "requests": [
+    {
+      "label": "page1",
+      "started_at": "2026-10-23T16:26:59.555131+00:00",
+      "method": "GET",
+      "url": "https://export.arxiv.org/api/query",
+      "params": {
+        "search_query": "cat:cs.SE",
+        "start": 0,
+        "max_results": 5,
+        "sortBy": "submittedDate",
+        "sortOrder": "descending"
+      },
+      "body": null,
+      "status": 200,
+      "final_url": "https://export.arxiv.org/api/query?search_query=cat%3Acs.SE&start=0&max_results=5&sortBy=submittedDate&sortOrder=descending",
+      "content_type": "application/atom+xml; charset=utf-8",
+      "bytes": 13155,
+      "truncated": false,
+      "sha256": "ce9012c5aceaf1a80fb787f69d157594f498d39d15e7a72a6badd1bf5da7271b",
+      "file": "page1.xml",
+      "headers": {},
+      "elapsed_seconds": 4.171
+    },
+    {
+      "label": "page2",
+      "started_at": "2026-10-23T16:27:06.726487+00:00",
+      "method": "GET",
+      "url": "https://export.arxiv.org/api/query",
+      "params": {
+        "search_query": "cat:cs.SE",
+        "start": 5,
+        "max_results": 5,
+        "sortBy": "submittedDate",
+        "sortOrder": "descending"
+      },
+      "body": null,
+      "status": 200,
+      "final_url": "https://export.arxiv.org/api/query?search_query=cat%3Acs.SE&start=5&max_results=5&sortBy=submittedDate&sortOrder=descending",
+      "content_type": "application/atom+xml; charset=utf-8",
+      "bytes": 13289,
+      "truncated": false,
+      "sha256": "b95056a29c481c8f156983fc62e1f4ed4cf1c5a16590464b8821d7622e5997cd",
+      "file": "page2.xml",
+      "headers": {},
+      "elapsed_seconds": 2.0
+    }
+  ],
+  "sample_count": 10,
+  "samples": [
+    {
+      "id": "http://arxiv.org/abs/2610.31588v1",
+      "title": "VERA: A Responsible AI Dashboard for Assessing LLM Deployments in Light of the EU AI Act",
+      "published": "2026-10-22T17:23:39Z",
+      "authors": [
+        "Robin Quériaux",
+        "Solveig Bachellery",
+        "Léa Déléris",
+        "Saurabhsingh Rajput",
+        "Mariam Barry",
+        "Tushar Sharma",
+        "Jérôme Lebecq"
+      ]
+    },
+    {
+      "id": "http://arxiv.org/abs/2610.31552v1",
+      "title": "CAMGen: A Core Change-Aware Multi-View Framework for Commit Message Generation",
+      "published": "2026-10-22T16:55:56Z",
+      "authors": [
+        "Bo Xiong",
+        "Weisheng Chen",
+        "Zongen Ren",
+        "Yifeng Zhu",
+        "Xutian Li",
+        "Runbang Yan",
+        "Chong Wang",
+        "Peng Liang"
+      ]
+    },
+    {
+      "id": "http://arxiv.org/abs/2610.31461v1",
+      "title": "Adaptive Skill Granularity for Coding Agents: Runtime Routing and Macro-to-Micro Recovery",
+      "published": "2026-10-22T15:55:18Z",
+      "authors": [
+        "Dingxuan Zhang",
+        "Yanhui Jiang",
+        "Jun Wang",
+        "Hefeng Zhou"
+      ]
+    },
+    {
+      "id": "http://arxiv.org/abs/2610.31444v1",
+      "title": "Procrustes-Bering-Sheaft: Automated Model Discovery and Virtual Crash Tests for Microservices",
+      "published": "2026-10-22T15:40:25Z",
+      "authors": [
+        "Anatoly A. Krasnovsky"
+      ]
+    },
+    {
+      "id": "http://arxiv.org/abs/2610.31443v1",
+      "title": "ConQEC: Concolic Testing for Quantum Error-Correcting Code Implementations",
+      "published": "2026-10-22T15:40:04Z",
+      "authors": [
+        "Zihao Li",
+        "Ji Guan",
+        "Mingsheng Ying"
+      ]
+    },
+    {
+      "id": "http://arxiv.org/abs/2610.31351v1",
+      "title": "Automating Feature Flag Cleanup at Scale with Multi-Agent LLM Systems: An Industrial Experience at DoorDash",
+      "published": "2026-10-22T14:32:23Z",
+      "authors": [
+        "Atharv Chandratre",
+        "Jai Datar"
+      ]
+    },
+    {
+      "id": "http://arxiv.org/abs/2610.31342v1",
+      "title": "Typed Template Fuzzing",
+      "published": "2026-10-22T14:26:20Z",
+      "authors": [
+        "Lu Maltsis",
+        "Dominik Winterer"
+      ]
+    },
+    {
+      "id": "http://arxiv.org/abs/2610.31306v1",
+      "title": "Superintelligent Software Engineering: Governance That Scales with Capability",
+      "published": "2026-10-22T14:04:13Z",
+      "authors": [
+        "Mohammad Mehdi Gholinejad"
+      ]
+    },
+    {
+      "id": "http://arxiv.org/abs/2610.31280v1",
+      "title": "Beyond Accuracy: Disentangling Decomposition from Typed-State Quality Assurance in Multi-Agent LLM Pipelines",
+      "published": "2026-10-22T13:46:20Z",
+      "authors": [
+        "Maria Gabriela Alves Zuppardo",
+        "Vinicius Cardoso Garcia"
+      ]
+    },
+    {
+      "id": "http://arxiv.org/abs/2610.31118v1",
+      "title": "ProductWebBench: Evaluating Website Continuity Beyond Task Completion",
+      "published": "2026-10-22T11:33:00Z",
+      "authors": [
+        "Jiajun Wu",
+        "Jian Yang",
+        "Yaxin Du",
+        "Shukai Liu",
+        "Linzheng Chai",
+        "Tuney Zheng",
+        "Wei Zhang",
+        "Haitao Yang",
+        "Yan Bai",
+        "Yihang Lou",
+        "Xianglong Liu",
+        "Bryan Dai"
+      ]
+    }
+  ],
+  "notes": []
+}

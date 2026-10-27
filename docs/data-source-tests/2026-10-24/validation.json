@@ -1,0 +1,136 @@
+{
+  "normalized_source_records": 487,
+  "by_source": {
+    "openalex": 5,
+    "crossref": 10,
+    "arxiv": 10,
+    "europepmc": 10,
+    "nsf": 10,
+    "nih": 10,
+    "nobel": 10,
+    "nju_projects": 18,
+    "ahpu_projects": 2,
+    "dicp_patents": 59,
+    "nhri_patents": 64,
+    "most_award": 108,
+    "cie_award": 169,
+    "google_patents": 2
+  },
+  "by_kind": {
+    "paper": 35,
+    "project": 40,
+    "award": 287,
+    "patent": 125
+  },
+  "checks": {
+    "openalex": {
+      "records": 5,
+      "unique_ids": 5,
+      "page_http": [
+        200,
+        401
+      ],
+      "duplicate_ids": 0
+    },
+    "crossref": {
+      "records": 10,
+      "unique_ids": 10,
+      "page_http": [
+        200,
+        200
+      ],
+      "duplicate_ids": 0
+    },
+    "arxiv": {
+      "records": 10,
+      "unique_ids": 10,
+      "page_http": [
+        200,
+        200
+      ],
+      "duplicate_ids": 0
+    },
+    "europepmc": {
+      "records": 10,
+      "unique_ids": 10,
+      "page_http": [
+        200,
+        200
+      ],
+      "duplicate_ids": 0
+    },
+    "nsf": {
+      "records": 10,
+      "unique_ids": 10,
+      "page_http": [
+        200,
+        200
+      ],
+      "duplicate_ids": 0
+    },
+    "nih": {
+      "records": 10,
+      "unique_ids": 10,
+      "page_http": [
+        200,
+        200
+      ],
+      "duplicate_ids": 0
+    },
+    "nobel": {
+      "records": 10,
+      "unique_ids": 10,
+      "page_http": [
+        200,
+        200
+      ],
+      "duplicate_ids": 0
+    },
+    "nju_projects": {
+      "initial_candidates": 18,
+      "normalized_source_records": 18
+    },
+    "ahpu_projects": {
+      "initial_candidates": 2,
+      "normalized_source_records": 2
+    },
+    "dicp_patents": {
+      "initial_candidates": 57,
+      "normalized_source_records": 59,
+      "parser_note": "Reparsed cached table: accept X check digits; retain all 59 seven-column grant rows; 2 publication numbers lack kind codes (rows 85,84). Six-column rows excluded."
+    },
+    "nhri_patents": {
+      "initial_candidates": 64,
+      "normalized_source_records": 64,
+      "duplicate_publication_numbers": {
+        "CN109580514B": 2,
+        "CN110147646B": 2
+      }
+    },
+    "most_award": {
+      "records": 108,
+      "unique_codes": 108
+    },
+    "cie_award": {
+      "project_awards": 169,
+      "excluded_personal_awards": 18,
+      "categories": {
+        "自然科学奖": 24,
+        "技术发明奖": 30,
+        "科技进步奖": 115
+      },
+      "grades": {
+        "一等奖": 40,
+        "二等奖": 54,
+        "三等奖": 75
+      },
+      "missing_separate_organization_column": 24
+    },
+    "google_patents": {
+      "valid_detail_pages": 2,
+      "network": "Windows configured proxy 127.0.0.1:7897",
+      "parser_correction": "Use DC.title; page has no inventionTitle itemprop. Reparsed saved responses without repeating the requests."
+    }
+  },
+  "scope": "Source-level records; not a cross-source deduplicated production database. Records with missing application IDs remain pending."
+}

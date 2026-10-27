@@ -1,0 +1,169 @@
+{
+  "status": "passed",
+  "operations": 92,
+  "fields": 110,
+  "rules": 31,
+  "functional_requirements": 16,
+  "use_cases": 12,
+  "acceptance_scenarios": 54,
+  "schemas": 40,
+  "schema_examples": 31,
+  "scenario_execution": "not_executed; requirements only",
+  "checks": [
+    {
+      "schema": "PaperDetails",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "PaperDetails",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "PatentDetails",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "PatentDetails",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "ProjectDetails",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "ProjectDetails",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "AwardDetails",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "AwardDetails",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "InstitutionRankingRow",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "InstitutionRankingRow",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "TopicDistributionRow",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "TopicDistributionRow",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "KeywordTrendRow",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "KeywordTrendRow",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "ReviewDecisionPayload",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "ReviewDecisionPayload",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "ValueChoice",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "ValueChoice",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "ImportPreviewRow",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "ImportPreviewRow",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "SearchQuery",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "SearchQuery",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "GovernanceProposal",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "GovernanceProposal",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "PublicScholar",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "PublicScholar",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "ReviewDecisionPayload",
+      "kind": "invalid_rejected",
+      "passed": true
+    },
+    {
+      "schema": "InstitutionRankingRow",
+      "kind": "invalid_rejected",
+      "passed": true
+    },
+    {
+      "schema": "PaperDetails",
+      "kind": "invalid_rejected",
+      "passed": true
+    },
+    {
+      "schema": "PublicScholar",
+      "kind": "invalid_rejected",
+      "passed": true
+    },
+    {
+      "schema": "ValueChoice",
+      "kind": "invalid_rejected",
+      "passed": true
+    }
+  ]
+}

@@ -1,0 +1,108 @@
+{
+  "documents": [
+    {
+      "file": "01-SRS-01组-自定义名称8.pdf",
+      "pages": 10,
+      "text_characters": 11015,
+      "page_prefix": "00"
+    },
+    {
+      "file": "01-团队信息与课堂评审记录-01组-自定义名称8.pdf",
+      "pages": 3,
+      "text_characters": 2709,
+      "page_prefix": "01"
+    },
+    {
+      "file": "01-需求分析报告-01组-自定义名称8.pdf",
+      "pages": 11,
+      "text_characters": 6859,
+      "page_prefix": "02"
+    },
+    {
+      "file": "01-需求调研报告-01组-自定义名称8.pdf",
+      "pages": 4,
+      "text_characters": 4847,
+      "page_prefix": "03"
+    },
+    {
+      "file": "02-AI使用声明与双组对比记录-01组-自定义名称8.pdf",
+      "pages": 3,
+      "text_characters": 3243,
+      "page_prefix": "04"
+    },
+    {
+      "file": "02-SPEC-01组-自定义名称8.pdf",
+      "pages": 8,
+      "text_characters": 11201,
+      "page_prefix": "05"
+    },
+    {
+      "file": "02-调研支撑材料与公开用户研究-01组-自定义名称8.pdf",
+      "pages": 6,
+      "text_characters": 7578,
+      "page_prefix": "06"
+    },
+    {
+      "file": "03-修改说明与版本记录表-01组-自定义名称8.pdf",
+      "pages": 2,
+      "text_characters": 2010,
+      "page_prefix": "07"
+    },
+    {
+      "file": "03-访谈提纲与问卷记录表-01组-自定义名称8.pdf",
+      "pages": 4,
+      "text_characters": 4090,
+      "page_prefix": "08"
+    },
+    {
+      "file": "03-需求模型与追踪矩阵-01组-自定义名称8.pdf",
+      "pages": 11,
+      "text_characters": 6661,
+      "page_prefix": "09"
+    },
+    {
+      "file": "04-提交材料自查清单-01组-自定义名称8.pdf",
+      "pages": 2,
+      "text_characters": 1634,
+      "page_prefix": "10"
+    },
+    {
+      "file": "04-认领认证接口与规模验收-01组-自定义名称8.pdf",
+      "pages": 6,
+      "text_characters": 7909,
+      "page_prefix": "11"
+    },
+    {
+      "file": "07-修改说明与版本记录表-01组-自定义名称8.pdf",
+      "pages": 2,
+      "text_characters": 1198,
+      "page_prefix": "12"
+    },
+    {
+      "file": "08-AI使用声明-01组-自定义名称8.pdf",
+      "pages": 2,
+      "text_characters": 2407,
+      "page_prefix": "13"
+    },
+    {
+      "file": "09-提交材料自查清单-01组-自定义名称8.pdf",
+      "pages": 1,
+      "text_characters": 876,
+      "page_prefix": "14"
+    },
+    {
+      "file": "SHARE-系统设计输入说明.pdf",
+      "pages": 33,
+      "text_characters": 34166,
+      "page_prefix": "15"
+    }
+  ],
+  "total_pages": 108,
+  "bounds_issues": [],
+  "render_method": "Microsoft Word PDF export; PyMuPDF pages; visual review recorded separately",
+  "status": "passed",
+  "word_documents": 16,
+  "embedded_current_images": 17,
+  "visual_review": "All pages inspected in contact sheets; updated claim/search diagrams and landscape supplement checked at full page; no clipping or overlap observed",
+  "business_scenarios_executed": false
+}

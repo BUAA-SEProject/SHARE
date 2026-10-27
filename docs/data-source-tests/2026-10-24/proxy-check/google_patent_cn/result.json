@@ -1,0 +1,26 @@
+{
+  "source": "google_patent_cn",
+  "requests": [
+    {
+      "label": "page1",
+      "started_at": "2026-10-23T16:34:45.843482+00:00",
+      "method": "GET",
+      "url": "https://patents.google.com/patent/CN108794662B/zh",
+      "params": null,
+      "body": null,
+      "transport": "explicit configured proxy",
+      "status": 200,
+      "final_url": "https://patents.google.com/patent/CN108794662B/zh",
+      "content_type": "text/html",
+      "bytes": 126338,
+      "truncated": false,
+      "sha256": "e63d2d3a8a7500120900dc4690730390d1c2c64fc809bb0fa89903535744f853",
+      "file": "page1.html",
+      "headers": {},
+      "elapsed_seconds": 2.0
+    }
+  ],
+  "sample_count": 0,
+  "samples": [],
+  "notes": []
+}

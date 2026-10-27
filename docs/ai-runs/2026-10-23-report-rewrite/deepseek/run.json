@@ -1,0 +1,21 @@
+{
+  "dshVersion": "0.2.1-rc.2",
+  "cwd": "D:\\Code\\SHARE",
+  "exitCode": 0,
+  "finishedAt": "2026-10-24T00:06:22.6350634+08:00",
+  "startedAt": "2026-10-24T00:00:37.1796090+08:00",
+  "sessionId": "session-488c0233-a4fd-4a38-9751-aab13c0523dc",
+  "observedFields": {
+    "preset": [
+      "read-only"
+    ],
+    "provider": [
+      "deepseek-official",
+      "session-title-first-prompt-llm"
+    ],
+    "model": [
+      "deepseek-flash"
+    ]
+  },
+  "validation": "exit 0; completed; final; preset checked in persistent session"
+}

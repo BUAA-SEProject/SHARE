@@ -1,0 +1,22 @@
+{
+  "source": "patentsview",
+  "requests": [
+    {
+      "label": "page1",
+      "started_at": "2026-10-23T16:27:09.575146+00:00",
+      "method": "GET",
+      "url": "https://search.patentsview.org/api/v1/patent/",
+      "params": {
+        "q": "{\"_gte\": {\"patent_date\": \"2025-01-01\"}}",
+        "f": "[\"patent_id\", \"patent_title\", \"patent_date\"]",
+        "o": "{\"size\": 5}"
+      },
+      "body": null,
+      "error": "ConnectionError: HTTPSConnectionPool(host='search.patentsview.org', port=443): Max retries exceeded with url: /api/v1/patent/?q=%7B%22_gte%22%3A+%7B%22patent_date%22%3A+%222025-01-01%22%7D%7D&f=%5B%22patent_id%22%2C+%22patent_title%22%2C+%22patent_date%22%5D&o=%7B%22size%22%3A+5%7D (Caused by NameResolutionError(\"<u",
+      "elapsed_seconds": 0.031
+    }
+  ],
+  "sample_count": 0,
+  "samples": [],
+  "notes": []
+}

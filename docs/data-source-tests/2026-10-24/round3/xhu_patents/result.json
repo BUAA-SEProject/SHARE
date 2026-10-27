@@ -1,0 +1,44 @@
+{
+  "source": "xhu_patents",
+  "requests": [
+    {
+      "label": "robots",
+      "started_at": "2026-10-23T16:31:48.641677+00:00",
+      "method": "GET",
+      "url": "https://hkht.xhu.edu.cn/robots.txt",
+      "params": null,
+      "body": null,
+      "transport": "requests default environment",
+      "status": 404,
+      "final_url": "https://hkht.xhu.edu.cn/robots.txt",
+      "content_type": "text/html; charset=iso-8859-1",
+      "bytes": 196,
+      "truncated": false,
+      "sha256": "80c3fe2ae1062abf56456f52518bd670f9ec3917b7f85e152b347ac6b6faf880",
+      "file": "robots.html",
+      "headers": {},
+      "elapsed_seconds": 2.156
+    },
+    {
+      "label": "document",
+      "started_at": "2026-10-23T16:31:51.988580+00:00",
+      "method": "GET",
+      "url": "https://hkht.xhu.edu.cn/_t868/6a/92/c10567a223890/page.htm",
+      "params": null,
+      "body": null,
+      "transport": "requests default environment",
+      "status": 412,
+      "final_url": "https://hkht.xhu.edu.cn/_t868/6a/92/c10567a223890/page.htm",
+      "content_type": "text/html; charset=utf-8",
+      "bytes": 2704,
+      "truncated": false,
+      "sha256": "5503612e7fd26ccd88c4b607b758e70bb644b7aec6c91b42dc3603a633bdd85c",
+      "file": "document.html",
+      "headers": {},
+      "elapsed_seconds": 1.594
+    }
+  ],
+  "sample_count": 0,
+  "samples": [],
+  "notes": []
+}

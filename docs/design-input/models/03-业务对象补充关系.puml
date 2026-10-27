@@ -1,0 +1,72 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 18
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam ArrowColor #355C4D
+skinparam stateBackgroundColor #EDF3EC
+skinparam classBackgroundColor #EDF3EC
+hide empty description
+left to right direction
+class "账号" as Account {
+  用户名 / 邮箱 / 角色
+  pending | active | disabled
+  +激活()
+  +禁用与恢复()
+}
+class "学者" as Scholar {
+  姓名 / 来源映射
+  candidate | published | hidden | merged | rejected
+  +确认人员关联()
+}
+class "门户绑定" as Binding {
+  active | revoked
+  版本 / 审批申请ID
+}
+class "补录单" as Submission {
+  状态 / 材料 / 版本
+  +送审()
+  +审批()
+}
+class "成果" as Achievement {
+  类型 / 发布状态 / 来源
+  +发布与下架()
+}
+class "更正单" as Correction {
+  目标版本 / 字段补丁
+  +核对当前数据()
+}
+class "复核单" as ReviewCase {
+  类型 / 目标 / 状态
+  原因 / 版本 / 决定
+  +记录审核依据()
+}
+class "字段决定" as Decision {
+  字段 / 值 / 来源依据
+  人工或来源 / 决定人 / 版本
+}
+class "分类关联" as Classification {
+  领域ID / 体系版本
+  映射版本 / 依据 / 状态
+}
+class "站内通知" as Notification {
+  事件ID / 接收账号
+  已读时间
+}
+Account "1" -- "0..*" Binding
+Scholar "1" -- "0..*" Binding
+Account "1" -- "0..*" Submission
+Submission "0..*" -- "0..1" Achievement : 审批结果
+Account "1" -- "0..*" Correction
+Correction "0..*" -- "1" Achievement : 目标
+Correction "0..*" -- "0..1" Scholar : 目标学者
+Achievement "1" -- "0..*" Decision
+Scholar "1" -- "0..*" Decision
+Achievement "1" -- "0..*" Classification
+Account "1" -- "0..*" Notification
+Account "1" -- "0..*" ReviewCase : 提交或审核
+ReviewCase "0..*" -- "0..1" Achievement : 目标成果
+ReviewCase "0..*" -- "0..1" Scholar : 目标学者
+ReviewCase "1" -- "0..*" Notification
+note bottom of Binding : 每学者至多1个有效绑定\n合并和拆分不得自动转移权限
+@enduml

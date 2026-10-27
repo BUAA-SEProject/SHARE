@@ -1,0 +1,9 @@
+{
+  "label": "document",
+  "started_at": "2026-10-23T16:31:56.382186+00:00",
+  "method": "GET",
+  "url": "https://www.cie.org.cn/static/upload/file/20260126/1769413358189994.pdf",
+  "params": null,
+  "body": null,
+  "transport": "requests default environment"
+}

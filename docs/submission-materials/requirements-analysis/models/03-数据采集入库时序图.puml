@@ -1,0 +1,58 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 16
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam ArrowColor #355C4D
+skinparam classBackgroundColor #EDF3EC
+skinparam participantBackgroundColor #EDF3EC
+skinparam sequenceMessageAlign center
+hide empty members
+actor 管理员 as A
+boundary 任务入口 as UI
+control 采集协调 as C
+participant 外部来源 as X
+control 清洗与消歧 as N
+database 业务存储 as DB
+control 发布投影 as P
+A -> UI : 创建来源与范围
+UI -> C : 校验来源登记与取得依据
+C -> DB : 建立待执行任务
+loop 每个批次（新批次清零重试数）
+ C -> X : 获取当前游标页
+ X --> C : 状态、类型、载荷
+ loop 临时错误且同批重试数小于3
+  C -> C : 2/4/8秒退避并服从Retry-After
+  C -> X : 重试同一游标（最多3次）
+  X --> C : 重试结果
+ end
+ break 授权/结构错误或重试耗尽
+  C -> DB : 标记失败；不推进水位
+ end
+ C -> N : 响应结构校验后清洗、主标识去重
+ N --> C : 规范记录、重复项、隔离项与理由
+ C -> DB : 原子提交批次（重检状态及租约）
+ alt 已停止或版本失效
+  DB --> C : 拒绝迟到提交
+  break 任务终止
+   C -> C : 保留此前已提交数据
+  end
+ else 批次写入失败
+  DB --> C : 回滚数据、水位及发布事件
+  break 保存失败状态
+   C -> DB : 标记失败；恢复需新任务引用父任务
+  end
+ else 提交成功
+  DB -> DB : 来源/规范映射/更新记录/游标/发布事件同事务
+  DB --> C : 已保存、计数
+  P -> DB : 读取已提交发布事件
+  P -> P : 幂等更新索引（60秒内）及统计（24小时内）
+ end
+end
+C -> DB : 全部页完成后标记成功，保留隔离计数
+C --> UI : 展示保存与发布状态、异常汇总
+note over C,DB
+初次尝试+最多3次重试；同稳定键同哈希重放不新增实体。
+停止撤销租约；恢复使用新任务及最后已提交游标。
+end note
+@enduml

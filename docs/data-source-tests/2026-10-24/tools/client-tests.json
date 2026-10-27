@@ -1,0 +1,71 @@
+[
+  {
+    "package": "habanero",
+    "version": "2.9.2",
+    "started_at": "2026-10-23T16:34:35.529472+00:00",
+    "samples": [
+      {
+        "id": "10.3403/30404175",
+        "title": [
+          "Software and systems engineering. Certification of software and systems engineering professionals"
+        ]
+      },
+      {
+        "id": "10.3403/30404175u",
+        "title": [
+          "Software and systems engineering. Certification of software and systems engineering professionals"
+        ]
+      },
+      {
+        "id": "10.1201/9780203496091-18",
+        "title": [
+          "ENGINEERING FOUNDATIONS OF SOFTWARE ENGINEERING"
+        ]
+      }
+    ],
+    "status": "passed",
+    "elapsed_seconds": 1.828
+  },
+  {
+    "package": "pyalex",
+    "version": "0.21",
+    "started_at": "2026-10-23T16:34:37.353804+00:00",
+    "samples": [
+      {
+        "id": "https://openalex.org/W4234822591",
+        "title": "Software Engineering"
+      },
+      {
+        "id": "https://openalex.org/W1717525145",
+        "title": "Software engineering with Ada"
+      },
+      {
+        "id": "https://openalex.org/W1998167229",
+        "title": "On \"Software engineering\""
+      }
+    ],
+    "status": "passed",
+    "elapsed_seconds": 3.282
+  },
+  {
+    "package": "arxiv",
+    "version": "4.0.1",
+    "started_at": "2026-10-23T16:34:40.646810+00:00",
+    "samples": [
+      {
+        "id": "http://arxiv.org/abs/2012.14086v1",
+        "title": "A Kubernetes Controller for Managing the Availability of Elastic Microservice Based Stateful Applications"
+      },
+      {
+        "id": "http://arxiv.org/abs/1904.08007v1",
+        "title": "Metamorphic Testing for Quality Assurance of Protein Function Prediction Tools"
+      },
+      {
+        "id": "http://arxiv.org/abs/1905.02258v1",
+        "title": "Toward Human-Like Summaries Generated from Heterogeneous Software Artefacts"
+      }
+    ],
+    "status": "passed",
+    "elapsed_seconds": 2.391
+  }
+]

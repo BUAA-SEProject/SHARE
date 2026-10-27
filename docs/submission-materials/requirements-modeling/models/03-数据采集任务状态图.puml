@@ -1,0 +1,41 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 17
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam ArrowColor #355C4D
+skinparam roundcorner 8
+skinparam activityBackgroundColor #EDF3EC
+skinparam activityBorderColor #52735E
+skinparam stateBackgroundColor #EDF3EC
+skinparam stateBorderColor #52735E
+skinparam noteBackgroundColor #FFF7DF
+skinparam noteBorderColor #C7AC64
+skinparam sequenceMessageAlign center
+hide empty description
+state "可停止状态" as Active {
+  state "待执行" as Queued
+  state "运行中" as Running
+  state "重试" as Retry
+  [*] --> Queued
+  Queued --> Running : 调度并取得任务租约
+  Running --> Retry : 超时／5xx／429且预算允许\nretry_count < 3
+  Retry --> Running : 2/4/8秒退避加抖动\n更长Retry-After优先
+  Running --> Running : 合法批次原子提交\n数据＋计数＋游标＋索引outbox
+}
+state "成功" as Done
+state "失败" as Failed
+state "已停止" as Stopped
+[*] --> Active
+Running --> Done : 全部页处理完成\n单列隔离数量
+Running --> Failed : 401/403、许可撤销、结构错误\n或重试预算耗尽
+Active --> Stopped : 管理员停止\n任务版本递增／租约撤销
+Done --> [*]
+Failed --> [*]
+Stopped --> [*]
+note bottom of Active
+每批提交前重检状态与租约；失败不推进水位
+202验证页、200外壳不算成果响应
+停止／失败后新任务引用父任务与已提交游标
+end note
+@enduml

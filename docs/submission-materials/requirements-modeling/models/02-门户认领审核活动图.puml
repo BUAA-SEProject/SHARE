@@ -1,0 +1,67 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 18
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam ArrowColor #355C4D
+skinparam activityBackgroundColor #EDF3EC
+skinparam activityBorderColor #52735E
+skinparam activityDiamondBackgroundColor #FFFFFF
+skinparam activityDiamondBorderColor #52735E
+skinparam noteBackgroundColor #FFF7DF
+skinparam noteBorderColor #C7AC64
+skinparam nodesep 25
+skinparam ranksep 25
+(*) --> "申请人：登录并提交\nPOST /api/v1/claims" as Apply
+if "门户已绑定?" then
+  -->[是] "系统：409，给出争议入口\n不创建覆盖所有者的申请" as AlreadyBound
+  AlreadyBound --> (*)
+else
+  -->[否] "系统：保存申请、公开材料\n及当前证据版本" as Created
+endif
+Created --> "控制验证\n邮箱验证码／ORCID授权码\n或管理员替代核实" as Verify
+note left
+邮箱6位码，5分钟有效且限次
+ORCID核验账号、state、证据版本
+控制证明7天有效，批准时再检查
+详细外部交互见模型05
+end note
+if "当前证明有效\n且材料齐全?" then
+  -->[是] "待审核：非申请人管理员\n核对公开学术关联并决定" as Review
+else
+  -->[否] "待补充：说明缺项或过期原因" as Supplement
+  Supplement -->[补正] "申请人提交补正\n版本加1，控制置未验证\n旧挑战与证明失效" as Amend
+  Amend -up-> Verify
+endif
+Review --> "人工决定" as Decision
+if "要求补充?" then
+  -->[是] Supplement
+else
+  if "明确驳回?" then
+    -->[是] "已驳回：保存人工理由" as Rejected
+    Rejected --> (*)
+  else
+    -->[批准] "系统：事务内重检证明\n锁定门户，检查active绑定" as Guard
+note right
+本图沿当前版本的未决申请展开
+所有未决状态均可撤回
+版本冲突或已终局时返回409
+结束该次操作，不进入批准分支
+完整守卫与终态见模型04及SP04
+end note
+    if "证明有效且门户空闲?" then
+      -->[是] "已通过：绑定、决定、审计\n及通知outbox原子提交" as Approved
+      Approved --> (*)
+    else
+      if "证明已失效?" then
+        -->[是] Supplement
+      else
+        -->[绑定冲突] "409：保留待审核与冲突标记\n记录失败尝试，不自动驳回" as Conflict
+        Conflict -right-> Review
+      endif
+    endif
+  endif
+endif
+Supplement -left->[申请人撤回] "已撤回：使迟到操作失效" as Withdrawn
+Withdrawn --> (*)
+@enduml

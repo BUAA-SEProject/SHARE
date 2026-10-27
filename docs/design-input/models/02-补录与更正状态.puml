@@ -1,0 +1,34 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 18
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam ArrowColor #355C4D
+skinparam stateBackgroundColor #EDF3EC
+skinparam classBackgroundColor #EDF3EC
+hide empty description
+state "草稿 draft" as Draft
+state "已提交 submitted" as Submitted
+state "待补正 needs_changes" as Changes
+state "已批准 approved" as Approved
+state "已驳回 rejected" as Rejected
+state "已撤回 withdrawn" as Withdrawn
+[*] --> Draft
+Draft --> Draft : 本人编辑 / 版本匹配
+Draft --> Submitted : 本人送审 / 必填字段齐全
+Submitted --> Changes : 非提交人管理员要求补充
+Changes --> Changes : 本人编辑 / 版本匹配
+Changes --> Submitted : 本人重新送审
+Submitted --> Approved : 非提交人管理员批准\n绑定仍有效、目标版本匹配
+Submitted --> Rejected : 非提交人管理员驳回并说明理由
+Draft --> Withdrawn : 本人撤回
+Submitted --> Withdrawn : 本人撤回
+Changes --> Withdrawn : 本人撤回
+note bottom of Submitted
+送审后冻结内容；审批与撤回只有先提交者生效
+绑定失效或目标变更时不得直接批准
+end note
+Approved --> [*]
+Rejected --> [*]
+Withdrawn --> [*]
+@enduml

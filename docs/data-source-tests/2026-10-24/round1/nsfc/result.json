@@ -1,0 +1,27 @@
+{
+  "source": "nsfc",
+  "requests": [
+    {
+      "label": "robots",
+      "started_at": "2026-10-23T16:27:11.734837+00:00",
+      "method": "GET",
+      "url": "https://kd.nsfc.cn/robots.txt",
+      "params": null,
+      "body": null,
+      "status": 200,
+      "final_url": "https://kd.nsfc.cn/robots.txt",
+      "content_type": "text/plain",
+      "bytes": 23,
+      "truncated": false,
+      "sha256": "edfe7825748fe66b6c145260c350c684cda3cd03896b37227f4d8a47095627a1",
+      "file": "robots.html",
+      "headers": {},
+      "elapsed_seconds": 1.594
+    }
+  ],
+  "sample_count": 0,
+  "samples": [],
+  "notes": [
+    "robots.txt disallows requested path; skipped page"
+  ]
+}

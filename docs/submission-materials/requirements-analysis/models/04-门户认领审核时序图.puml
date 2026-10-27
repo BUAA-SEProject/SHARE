@@ -1,0 +1,55 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 16
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam ArrowColor #355C4D
+skinparam classBackgroundColor #EDF3EC
+skinparam participantBackgroundColor #EDF3EC
+skinparam sequenceMessageAlign center
+hide empty members
+actor 申请人 as U
+boundary 认领页面 as UI
+control 认领服务 as C
+participant 控制验证适配器 as V
+actor 管理员 as A
+database 业务存储 as DB
+U -> UI : 提交目标门户及关联材料
+UI -> C : 创建申请（登录、幂等键）
+C -> DB : 校验未绑定并保存已提交申请
+C -> V : 发起邮箱/ORCID/人工控制核实
+V --> C : 控制结果、账号、申请与证据版本
+alt 失败、缺项或过期
+ C -> DB : 待补充；不写人工驳回
+ U -> C : 补正（expected_version）
+ C -> DB : 同事务版本加1、置unverified、转验证中
+ C -> V : 新版本重新验证；旧回调拒绝
+ V --> C : 新版本结果
+end
+break 证明仍无效或申请已撤回
+ C --> UI : 待补充或撤回；无绑定
+end
+C -> DB : 当前版本证明有效且材料齐全→待审核
+A -> C : 人工决定、理由、版本、幂等键
+C -> DB : 查幂等结果；校验非自审及当前状态版本
+alt 明确驳回或要求补充
+ C -> DB : 保存人工决定与审计；不建立绑定
+else 人工批准
+ C -> DB : 同事务锁门户、重检7天证明及版本
+ alt 已占用
+  DB -> DB : 保留待审核、冲突标记及失败尝试审计
+  DB --> C : 409 PORTAL_ALREADY_CLAIMED
+ else 已撤回、版本冲突或证明无效
+  DB --> C : 拒绝；到期转待补充，不绑定
+ else 守卫均满足
+  DB -> DB : 已通过 + 唯一active绑定 + 审计 + outbox
+  DB --> C : 提交成功
+ end
+end
+C --> UI : 决定/冲突及理由
+note over C,DB
+同键同体返回原结果，不增加副作用；不同体409。
+通知在提交后发送，失败重试不回滚审批。
+撤回与批准仅先提交者生效；系统不得自动批准或驳回。
+end note
+@enduml

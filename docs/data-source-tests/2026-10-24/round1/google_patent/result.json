@@ -1,0 +1,28 @@
+{
+  "source": "google_patent",
+  "requests": [
+    {
+      "label": "robots",
+      "started_at": "2026-10-23T16:27:09.606397+00:00",
+      "method": "GET",
+      "url": "https://patents.google.com/robots.txt",
+      "params": null,
+      "body": null,
+      "error": "ConnectTimeout: HTTPSConnectionPool(host='patents.google.com', port=443): Max retries exceeded with url: /robots.txt (Caused by ConnectTimeoutError(<urllib3.connection.HTTPSConnection object at 0x00000000046A8230>, 'Connection to patents.google.com timed out. (connect timeout=10)'))",
+      "elapsed_seconds": 60.094
+    },
+    {
+      "label": "page1",
+      "started_at": "2026-10-23T16:28:10.901244+00:00",
+      "method": "GET",
+      "url": "https://patents.google.com/patent/US10123456B2/en",
+      "params": null,
+      "body": null,
+      "error": "ConnectTimeout: HTTPSConnectionPool(host='patents.google.com', port=443): Max retries exceeded with url: /patent/US10123456B2/en (Caused by ConnectTimeoutError(<urllib3.connection.HTTPSConnection object at 0x00000000057010A0>, 'Connection to patents.google.com timed out. (connect timeout=10)'))",
+      "elapsed_seconds": 60.063
+    }
+  ],
+  "sample_count": 0,
+  "samples": [],
+  "notes": []
+}

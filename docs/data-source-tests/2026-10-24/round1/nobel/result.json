@@ -1,0 +1,633 @@
+{
+  "source": "nobel",
+  "requests": [
+    {
+      "label": "page1",
+      "started_at": "2026-10-23T16:27:08.657896+00:00",
+      "method": "GET",
+      "url": "https://api.nobelprize.org/2.1/nobelPrizes",
+      "params": {
+        "nobelPrizeCategory": "phy",
+        "limit": 5,
+        "offset": 0
+      },
+      "body": null,
+      "status": 200,
+      "final_url": "https://api.nobelprize.org/2.1/nobelPrizes?nobelPrizeCategory=phy&limit=5&offset=0",
+      "content_type": "application/json;charset=utf-8",
+      "bytes": 7204,
+      "truncated": false,
+      "sha256": "3cfa5f0a735195ebcc036d60eef46208851d6310b0d6fb54f7ac300a904baa00",
+      "file": "page1.json",
+      "headers": {},
+      "elapsed_seconds": 2.547
+    },
+    {
+      "label": "page2",
+      "started_at": "2026-10-23T16:27:12.396624+00:00",
+      "method": "GET",
+      "url": "https://api.nobelprize.org/2.1/nobelPrizes",
+      "params": {
+        "nobelPrizeCategory": "phy",
+        "limit": 5,
+        "offset": 5
+      },
+      "body": null,
+      "status": 200,
+      "final_url": "https://api.nobelprize.org/2.1/nobelPrizes?nobelPrizeCategory=phy&limit=5&offset=5",
+      "content_type": "application/json;charset=utf-8",
+      "bytes": 5859,
+      "truncated": false,
+      "sha256": "53bf25ca404bc5949a2e0b4427260ab745a483cc714b7bf8e47061a618efe803",
+      "file": "page2.json",
+      "headers": {},
+      "elapsed_seconds": 2.438
+    }
+  ],
+  "sample_count": 10,
+  "samples": [
+    {
+      "awardYear": "1901",
+      "category": {
+        "en": "Physics",
+        "no": "Fysikk",
+        "se": "Fysik"
+      },
+      "categoryFullName": {
+        "en": "The Nobel Prize in Physics",
+        "no": "Nobelprisen i fysikk",
+        "se": "Nobelpriset i fysik"
+      },
+      "dateAwarded": "1901-11-12",
+      "prizeAmount": 150782,
+      "prizeAmountAdjusted": 10892857,
+      "links": [
+        {
+          "rel": "nobelPrize",
+          "href": "https://api.nobelprize.org/2/nobelPrize/phy/1901",
+          "action": "GET",
+          "types": "application/json"
+        }
+      ],
+      "laureates": [
+        {
+          "id": "1",
+          "knownName": {
+            "en": "Wilhelm Conrad Röntgen"
+          },
+          "fullName": {
+            "en": "Wilhelm Conrad Röntgen"
+          },
+          "portion": "1",
+          "sortOrder": "1",
+          "motivation": {
+            "en": "in recognition of the extraordinary services he has rendered by the discovery of the remarkable rays subsequently named after him",
+            "se": "såsom ett erkännande av den utomordentliga förtjänst han inlagt genom upptäckten av de egendomliga strålar, som sedermera uppkallats efter honom"
+          },
+          "links": [
+            {
+              "rel": "laureate",
+              "href": "https://api.nobelprize.org/2/laureate/1",
+              "action": "GET",
+              "types": "application/json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "awardYear": "1902",
+      "category": {
+        "en": "Physics",
+        "no": "Fysikk",
+        "se": "Fysik"
+      },
+      "categoryFullName": {
+        "en": "The Nobel Prize in Physics",
+        "no": "Nobelprisen i fysikk",
+        "se": "Nobelpriset i fysik"
+      },
+      "dateAwarded": "1902-11-11",
+      "prizeAmount": 141847,
+      "prizeAmountAdjusted": 10247371,
+      "links": [
+        {
+          "rel": "nobelPrize",
+          "href": "https://api.nobelprize.org/2/nobelPrize/phy/1902",
+          "action": "GET",
+          "types": "application/json"
+        }
+      ],
+      "laureates": [
+        {
+          "id": "2",
+          "knownName": {
+            "en": "Hendrik A. Lorentz"
+          },
+          "fullName": {
+            "en": "Hendrik Antoon Lorentz"
+          },
+          "portion": "1/2",
+          "sortOrder": "1",
+          "motivation": {
+            "en": "in recognition of the extraordinary service they rendered by their researches into the influence of magnetism upon radiation phenomena",
+            "se": "såsom ett erkännande av den utomordentliga förtjänst de inlagt genom sina undersökningar över magnetismens inflytande på strålningsfenomenen"
+          },
+          "links": [
+            {
+              "rel": "laureate",
+              "href": "https://api.nobelprize.org/2/laureate/2",
+              "action": "GET",
+              "types": "application/json"
+            }
+          ]
+        },
+        {
+          "id": "3",
+          "knownName": {
+            "en": "Pieter Zeeman"
+          },
+          "fullName": {
+            "en": "Pieter Zeeman"
+          },
+          "portion": "1/2",
+          "sortOrder": "2",
+          "motivation": {
+            "en": "in recognition of the extraordinary service they rendered by their researches into the influence of magnetism upon radiation phenomena",
+            "se": "såsom ett erkännande av den utomordentliga förtjänst de inlagt genom sina undersökningar över magnetismens inflytande på strålningsfenomenen"
+          },
+          "links": [
+            {
+              "rel": "laureate",
+              "href": "https://api.nobelprize.org/2/laureate/3",
+              "action": "GET",
+              "types": "application/json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "awardYear": "1903",
+      "category": {
+        "en": "Physics",
+        "no": "Fysikk",
+        "se": "Fysik"
+      },
+      "categoryFullName": {
+        "en": "The Nobel Prize in Physics",
+        "no": "Nobelprisen i fysikk",
+        "se": "Nobelpriset i fysik"
+      },
+      "dateAwarded": "1903-11-12",
+      "prizeAmount": 141358,
+      "prizeAmountAdjusted": 9911690,
+      "links": [
+        {
+          "rel": "nobelPrize",
+          "href": "https://api.nobelprize.org/2/nobelPrize/phy/1903",
+          "action": "GET",
+          "types": "application/json"
+        }
+      ],
+      "laureates": [
+        {
+          "id": "4",
+          "knownName": {
+            "en": "Henri Becquerel"
+          },
+          "fullName": {
+            "en": "Antoine Henri Becquerel"
+          },
+          "portion": "1/2",
+          "sortOrder": "1",
+          "motivation": {
+            "en": "in recognition of the extraordinary services he has rendered by his discovery of spontaneous radioactivity",
+            "se": "såsom ett erkännande av den utomordentliga förtjänst han inlagt genom upptäckten av den spontana radioaktiviteten"
+          },
+          "links": [
+            {
+              "rel": "laureate",
+              "href": "https://api.nobelprize.org/2/laureate/4",
+              "action": "GET",
+              "types": "application/json"
+            }
+          ]
+        },
+        {
+          "id": "5",
+          "knownName": {
+            "en": "Pierre Curie"
+          },
+          "fullName": {
+            "en": "Pierre Curie"
+          },
+          "portion": "1/4",
+          "sortOrder": "2",
+          "motivation": {
+            "en": "in recognition of the extraordinary services they have rendered by their joint researches on the radiation phenomena discovered by Professor Henri Becquerel",
+            "se": "såsom ett erkännande av den utomordentliga förtjänst de inlagt genom sina gemensamt utförda arbeten rörande de av Professor Henri Becquerel upptäckta strålningsfenomenen"
+          },
+          "links": [
+            {
+              "rel": "laureate",
+              "href": "https://api.nobelprize.org/2/laureate/5",
+              "action": "GET",
+              "types": "application/json"
+            }
+          ]
+        },
+        {
+          "id": "6",
+          "knownName": {
+            "en": "Marie Curie"
+          },
+          "fullName": {
+            "en": "Marie Curie, née Skłodowska"
+          },
+          "portion": "1/4",
+          "sortOrder": "3",
+          "motivation": {
+            "en": "in recognition of the extraordinary services they have rendered by their joint researches on the radiation phenomena discovered by Professor Henri Becquerel",
+            "se": "såsom ett erkännande av den utomordentliga förtjänst de inlagt genom sina gemensamt utförda arbeten rörande de av Professor Henri Becquerel upptäckta strålningsfenomenen"
+          },
+          "links": [
+            {
+              "rel": "laureate",
+              "href": "https://api.nobelprize.org/2/laureate/6",
+              "action": "GET",
+              "types": "application/json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "awardYear": "1904",
+      "category": {
+        "en": "Physics",
+        "no": "Fysikk",
+        "se": "Fysik"
+      },
+      "categoryFullName": {
+        "en": "The Nobel Prize in Physics",
+        "no": "Nobelprisen i fysikk",
+        "se": "Nobelpriset i fysik"
+      },
+      "dateAwarded": "1904-11-08",
+      "prizeAmount": 140859,
+      "prizeAmountAdjusted": 9876702,
+      "links": [
+        {
+          "rel": "nobelPrize",
+          "href": "https://api.nobelprize.org/2/nobelPrize/phy/1904",
+          "action": "GET",
+          "types": "application/json"
+        }
+      ],
+      "laureates": [
+        {
+          "id": "8",
+          "knownName": {
+            "en": "Lord Rayleigh"
+          },
+          "fullName": {
+            "en": "Lord Rayleigh (John William Strutt)"
+          },
+          "portion": "1",
+          "sortOrder": "1",
+          "motivation": {
+            "en": "for his investigations of the densities of the most important gases and for his discovery of argon in connection with these studies",
+            "se": "för hans undersökningar rörande de viktigaste gasernas täthet samt hans i sammanhang med dessa undersökningar gjorda upptäckt av argon"
+          },
+          "links": [
+            {
+              "rel": "laureate",
+              "href": "https://api.nobelprize.org/2/laureate/8",
+              "action": "GET",
+              "types": "application/json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "awardYear": "1905",
+      "category": {
+        "en": "Physics",
+        "no": "Fysikk",
+        "se": "Fysik"
+      },
+      "categoryFullName": {
+        "en": "The Nobel Prize in Physics",
+        "no": "Nobelprisen i fysikk",
+        "se": "Nobelpriset i fysik"
+      },
+      "dateAwarded": "1905-11-09",
+      "prizeAmount": 138089,
+      "prizeAmountAdjusted": 9682476,
+      "links": [
+        {
+          "rel": "nobelPrize",
+          "href": "https://api.nobelprize.org/2/nobelPrize/phy/1905",
+          "action": "GET",
+          "types": "application/json"
+        }
+      ],
+      "laureates": [
+        {
+          "id": "9",
+          "knownName": {
+            "en": "Philipp Lenard"
+          },
+          "fullName": {
+            "en": "Philipp Eduard Anton von Lenard"
+          },
+          "portion": "1",
+          "sortOrder": "1",
+          "motivation": {
+            "en": "for his work on cathode rays",
+            "se": "för hans arbeten över katodstrålarna"
+          },
+          "links": [
+            {
+              "rel": "laureate",
+              "href": "https://api.nobelprize.org/2/laureate/9",
+              "action": "GET",
+              "types": "application/json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "awardYear": "1906",
+      "category": {
+        "en": "Physics",
+        "no": "Fysikk",
+        "se": "Fysik"
+      },
+      "categoryFullName": {
+        "en": "The Nobel Prize in Physics",
+        "no": "Nobelprisen i fysikk",
+        "se": "Nobelpriset i fysik"
+      },
+      "dateAwarded": "1906-11-12",
+      "prizeAmount": 138536,
+      "prizeAmountAdjusted": 9436281,
+      "links": [
+        {
+          "rel": "nobelPrize",
+          "href": "https://api.nobelprize.org/2/nobelPrize/phy/1906",
+          "action": "GET",
+          "types": "application/json"
+        }
+      ],
+      "laureates": [
+        {
+          "id": "10",
+          "knownName": {
+            "en": "J.J. Thomson"
+          },
+          "fullName": {
+            "en": "Joseph John Thomson"
+          },
+          "portion": "1",
+          "sortOrder": "1",
+          "motivation": {
+            "en": "in recognition of the great merits of his theoretical and experimental investigations on the conduction of electricity by gases",
+            "se": "såsom ett erkännande av den stora förtjänst han inlagt genom sina teoretiska och experimentella undersökningar över elektricitetens gång genom gaser"
+          },
+          "links": [
+            {
+              "rel": "laureate",
+              "href": "https://api.nobelprize.org/2/laureate/10",
+              "action": "GET",
+              "types": "application/json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "awardYear": "1907",
+      "category": {
+        "en": "Physics",
+        "no": "Fysikk",
+        "se": "Fysik"
+      },
+      "categoryFullName": {
+        "en": "The Nobel Prize in Physics",
+        "no": "Nobelprisen i fysikk",
+        "se": "Nobelpriset i fysik"
+      },
+      "dateAwarded": "1907-11-12",
+      "prizeAmount": 138796,
+      "prizeAmountAdjusted": 8942964,
+      "links": [
+        {
+          "rel": "nobelPrize",
+          "href": "https://api.nobelprize.org/2/nobelPrize/phy/1907",
+          "action": "GET",
+          "types": "application/json"
+        }
+      ],
+      "laureates": [
+        {
+          "id": "11",
+          "knownName": {
+            "en": "Albert A. Michelson"
+          },
+          "fullName": {
+            "en": "Albert Abraham Michelson"
+          },
+          "portion": "1",
+          "sortOrder": "1",
+          "motivation": {
+            "en": "for his optical precision instruments and the spectroscopic and metrological investigations carried out with their aid",
+            "se": "för hans optiska precisionsinstrument och hans därmed utförda spektroskopiska och metrologiska undersökningar"
+          },
+          "links": [
+            {
+              "rel": "laureate",
+              "href": "https://api.nobelprize.org/2/laureate/11",
+              "action": "GET",
+              "types": "application/json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "awardYear": "1908",
+      "category": {
+        "en": "Physics",
+        "no": "Fysikk",
+        "se": "Fysik"
+      },
+      "categoryFullName": {
+        "en": "The Nobel Prize in Physics",
+        "no": "Nobelprisen i fysikk",
+        "se": "Nobelpriset i fysik"
+      },
+      "dateAwarded": "1908-11-10",
+      "prizeAmount": 139800,
+      "prizeAmountAdjusted": 9007654,
+      "links": [
+        {
+          "rel": "nobelPrize",
+          "href": "https://api.nobelprize.org/2/nobelPrize/phy/1908",
+          "action": "GET",
+          "types": "application/json"
+        }
+      ],
+      "laureates": [
+        {
+          "id": "12",
+          "knownName": {
+            "en": "Gabriel Lippmann"
+          },
+          "fullName": {
+            "en": "Gabriel Lippmann"
+          },
+          "portion": "1",
+          "sortOrder": "1",
+          "motivation": {
+            "en": "for his method of reproducing colours photographically based on the phenomenon of interference",
+            "se": "för hans på interferensfenomenet grundade metod att fotografiskt återgiva färger"
+          },
+          "links": [
+            {
+              "rel": "laureate",
+              "href": "https://api.nobelprize.org/2/laureate/12",
+              "action": "GET",
+              "types": "application/json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "awardYear": "1909",
+      "category": {
+        "en": "Physics",
+        "no": "Fysikk",
+        "se": "Fysik"
+      },
+      "categoryFullName": {
+        "en": "The Nobel Prize in Physics",
+        "no": "Nobelprisen i fysikk",
+        "se": "Nobelpriset i fysik"
+      },
+      "dateAwarded": "1909-11-09",
+      "prizeAmount": 139800,
+      "prizeAmountAdjusted": 9007654,
+      "links": [
+        {
+          "rel": "nobelPrize",
+          "href": "https://api.nobelprize.org/2/nobelPrize/phy/1909",
+          "action": "GET",
+          "types": "application/json"
+        }
+      ],
+      "laureates": [
+        {
+          "id": "13",
+          "knownName": {
+            "en": "Guglielmo Marconi"
+          },
+          "fullName": {
+            "en": "Guglielmo Marconi"
+          },
+          "portion": "1/2",
+          "sortOrder": "1",
+          "motivation": {
+            "en": "in recognition of their contributions to the development of wireless telegraphy",
+            "se": "såsom ett erkännande av deras förtjänster om den trådlösa telegrafiens utveckling"
+          },
+          "links": [
+            {
+              "rel": "laureate",
+              "href": "https://api.nobelprize.org/2/laureate/13",
+              "action": "GET",
+              "types": "application/json"
+            }
+          ]
+        },
+        {
+          "id": "14",
+          "knownName": {
+            "en": "Ferdinand Braun"
+          },
+          "fullName": {
+            "en": "Karl Ferdinand Braun"
+          },
+          "portion": "1/2",
+          "sortOrder": "2",
+          "motivation": {
+            "en": "in recognition of their contributions to the development of wireless telegraphy",
+            "se": "såsom ett erkännande av deras förtjänster om den trådlösa telegrafiens utveckling"
+          },
+          "links": [
+            {
+              "rel": "laureate",
+              "href": "https://api.nobelprize.org/2/laureate/14",
+              "action": "GET",
+              "types": "application/json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "awardYear": "1910",
+      "category": {
+        "en": "Physics",
+        "no": "Fysikk",
+        "se": "Fysik"
+      },
+      "categoryFullName": {
+        "en": "The Nobel Prize in Physics",
+        "no": "Nobelprisen i fysikk",
+        "se": "Nobelpriset i fysik"
+      },
+      "dateAwarded": "1910-11-05",
+      "prizeAmount": 140703,
+      "prizeAmountAdjusted": 9065837,
+      "links": [
+        {
+          "rel": "nobelPrize",
+          "href": "https://api.nobelprize.org/2/nobelPrize/phy/1910",
+          "action": "GET",
+          "types": "application/json"
+        }
+      ],
+      "laureates": [
+        {
+          "id": "15",
+          "knownName": {
+            "en": "Johannes Diderik van der Waals"
+          },
+          "fullName": {
+            "en": "Johannes Diderik van der Waals"
+          },
+          "portion": "1",
+          "sortOrder": "1",
+          "motivation": {
+            "en": "for his work on the equation of state for gases and liquids",
+            "se": "för hans arbeten angående gasers och vätskors tillståndsekvation"
+          },
+          "links": [
+            {
+              "rel": "laureate",
+              "href": "https://api.nobelprize.org/2/laureate/15",
+              "action": "GET",
+              "types": "application/json"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "notes": []
+}

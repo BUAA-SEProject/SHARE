@@ -1,0 +1,44 @@
+{
+  "source": "google_patent",
+  "requests": [
+    {
+      "label": "robots",
+      "started_at": "2026-10-23T16:31:41.042981+00:00",
+      "method": "GET",
+      "url": "https://patents.google.com/robots.txt",
+      "params": null,
+      "body": null,
+      "transport": "explicit configured proxy",
+      "status": 200,
+      "final_url": "https://patents.google.com/robots.txt",
+      "content_type": "text/plain",
+      "bytes": 88,
+      "truncated": false,
+      "sha256": "e813352b5c62e3e9cd1d2afa04a66ef89b2b518bf65e1a8582e644f2c7c4a756",
+      "file": "robots.html",
+      "headers": {},
+      "elapsed_seconds": 1.969
+    },
+    {
+      "label": "page1",
+      "started_at": "2026-10-23T16:31:44.208399+00:00",
+      "method": "GET",
+      "url": "https://patents.google.com/patent/US10123456B2/en",
+      "params": null,
+      "body": null,
+      "transport": "explicit configured proxy",
+      "status": 200,
+      "final_url": "https://patents.google.com/patent/US10123456B2/en",
+      "content_type": "text/html",
+      "bytes": 216392,
+      "truncated": false,
+      "sha256": "1ca4cd965ac74bd68fd1866a36ebad22eeeb3e6e41a9dc041182a9ffb1390802",
+      "file": "page1.html",
+      "headers": {},
+      "elapsed_seconds": 2.031
+    }
+  ],
+  "sample_count": 0,
+  "samples": [],
+  "notes": []
+}

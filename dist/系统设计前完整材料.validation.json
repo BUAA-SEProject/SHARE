@@ -1,0 +1,12 @@
+{
+  "files": 289,
+  "hashes": 289,
+  "local_links": 217,
+  "office_files": 21,
+  "model_pairs": 31,
+  "status": "passed",
+  "archive": "01组-自定义名称8-系统设计前完整材料.zip",
+  "sha256": "9ea59907f137c40f19e064e8411a0d5b3bd2369cde8fd592679ea9cdb9b5b530",
+  "bytes": 10239047,
+  "scope": "packaged file integrity, references, Office XML and model pairs; no application test"
+}

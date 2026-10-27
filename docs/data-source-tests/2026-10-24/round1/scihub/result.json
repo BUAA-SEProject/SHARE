@@ -1,0 +1,47 @@
+{
+  "source": "scihub",
+  "requests": [
+    {
+      "label": "robots",
+      "started_at": "2026-10-23T16:27:17.785370+00:00",
+      "method": "GET",
+      "url": "https://sci-hub.ru/robots.txt",
+      "params": null,
+      "body": null,
+      "status": 200,
+      "final_url": "https://sci-hub.ru/robots.txt",
+      "content_type": "text/plain",
+      "bytes": 13,
+      "truncated": false,
+      "sha256": "d9066d29c1dfed62e1bbde2c102079a5ccc0c1e9f669644fd89fd652cdc156bb",
+      "file": "robots.html",
+      "headers": {},
+      "elapsed_seconds": 2.36
+    },
+    {
+      "label": "page1",
+      "started_at": "2026-10-23T16:27:21.333965+00:00",
+      "method": "GET",
+      "url": "https://sci-hub.ru/",
+      "params": null,
+      "body": null,
+      "status": 200,
+      "final_url": "https://sci-hub.ru/",
+      "content_type": "text/html; charset=UTF-8",
+      "bytes": 172488,
+      "truncated": false,
+      "sha256": "9ec667168b3b45d5b86feee4248e1df1c8a7066e8da2175f1f38cf5b206458c9",
+      "file": "page1.html",
+      "headers": {},
+      "elapsed_seconds": 3.453
+    }
+  ],
+  "sample_count": 0,
+  "samples": [],
+  "notes": [
+    {
+      "page_title": "Sci-Hub",
+      "landing_only": true
+    }
+  ]
+}

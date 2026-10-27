@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0",
+  "status": "not_generated",
+  "dataset_version": null,
+  "built_at": null,
+  "generator_sha256": null,
+  "cleaner_sha256": null,
+  "index_version": null,
+  "files": [],
+  "targets": {
+    "published_total_min": 1000000,
+    "paper_min": 950000,
+    "patent_min": 30000,
+    "project_min": 15000,
+    "award_min": 5000
+  },
+  "actual": {
+    "published_total": null,
+    "by_type": null,
+    "real_count": null,
+    "synthetic_count": null,
+    "source_record_count": null,
+    "relation_edge_count": null,
+    "quarantined_count": null
+  },
+  "checks": {
+    "db_index_id_sets_equal": null,
+    "provenance_sample_size": 100,
+    "provenance_sample_passed": null
+  },
+  "note": "允许全模拟容量集，逐条标记；本模板不含实测结果"
+}

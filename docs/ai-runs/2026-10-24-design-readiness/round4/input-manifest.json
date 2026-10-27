@@ -1,0 +1,90 @@
+[
+  {
+    "sha256": "BA7AD8877FA1763B888CC9C3DB93141C6BAC06C74659FDCB1EF53B7941393CE5",
+    "path": "docs\\design-input\\00-设计输入与阅读顺序.md"
+  },
+  {
+    "sha256": "645E9DE66131EEA97BDA691D76BC7925FB3880B8BBACC96FACCB5C271E3EFDB7",
+    "path": "docs\\design-input\\01-业务范围与账号权限.md"
+  },
+  {
+    "sha256": "2BA995DD746845C6F1A0F28242BA52BCC2CD9E66857768A6CBB57DB387A5BB03",
+    "path": "docs\\design-input\\02-数据字典与来源接入.md"
+  },
+  {
+    "sha256": "E8F151863084614A59638F09CB2309D13BA06B13DAD1938D851359C1382A934C",
+    "path": "docs\\design-input\\03-发布与治理规则.md"
+  },
+  {
+    "sha256": "860AE8AC338BD9DE32661AC5BC77BDFD5B5DD6F845A6382910E0B7F9E2831B7E",
+    "path": "docs\\design-input\\04-交互与业务操作.md"
+  },
+  {
+    "sha256": "5E972483157FBA02868CD20FB15DF5AB6E69FBBEB5E8C7F89D377E2978F72828",
+    "path": "docs\\design-input\\05-检索统计与合作网络.md"
+  },
+  {
+    "sha256": "92673ED7953E490E261AA8B380E5A19CF5BCD37A1E87B3FB15F2F5629AB38DB6",
+    "path": "docs\\design-input\\06-运行与验收.md"
+  },
+  {
+    "sha256": "244D70EE75569C658386072C962B1218532F36F02E856E514CFBB8E43D62E831",
+    "path": "docs\\design-input\\07-覆盖与决策记录.md"
+  },
+  {
+    "sha256": "162D7AC748AF328D08F456BA173656C8C0B860FAEF74F4138A81672155092DBE",
+    "path": "docs\\design-input\\08-结构化数据与操作载荷.md"
+  },
+  {
+    "sha256": "B234B3052BA24F2EFD7C8D56C6BED48187029CAF9C90A4E396A3FE6DA171B7AA",
+    "path": "docs\\design-input\\validation.json"
+  },
+  {
+    "sha256": "97AC5CFEC78ACA5F8DD5432A1DD5A953006D81B7F1250A563C5D9B0553FC1C51",
+    "path": "docs\\design-input\\contracts\\acceptance.json"
+  },
+  {
+    "sha256": "EAD6E1469F3A72DE86C14B6F61C1E191BAABE3454FC83BC5F1BF9FE9A86E0DCA",
+    "path": "docs\\design-input\\contracts\\coverage.json"
+  },
+  {
+    "sha256": "7FC782FA082939E7A4DF654C49A7AF0D2D1423D0158A19A5CB43B896CCA0CCE7",
+    "path": "docs\\design-input\\contracts\\fields.json"
+  },
+  {
+    "sha256": "C106E2AAEA07A2FCA5C9C362A821C8CDD7F9E886A08AA65EB3A572631BDE720E",
+    "path": "docs\\design-input\\contracts\\operations.json"
+  },
+  {
+    "sha256": "67C5A4ACA8C0E389D5C833CE4F33999C99BDE9C4BBC59CBC5484D0FA99771B03",
+    "path": "docs\\design-input\\contracts\\payload-schemas.json"
+  },
+  {
+    "sha256": "BA8C95115F9ECC0328FCC80EBCDFB1E77A6D735FF90456421BF1972E9138A660",
+    "path": "docs\\design-input\\contracts\\responses.json"
+  },
+  {
+    "sha256": "9D3312C33B6DDD89FA72B9A6356A2CD88FA15E28EDBB1CDC4B9761C371E48B98",
+    "path": "docs\\design-input\\contracts\\states.json"
+  },
+  {
+    "sha256": "6B05E23E87E3A7332BBFCD45C58FFD948612D7586BCBB071B7198E835B0A9E25",
+    "path": "docs\\design-input\\models\\01-成果发布状态.puml"
+  },
+  {
+    "sha256": "131261E033B5E4FFE624B67AC3C35FB20EE2E020F61C2B9FCCD817839238A2B4",
+    "path": "docs\\design-input\\models\\02-补录与更正状态.puml"
+  },
+  {
+    "sha256": "C1EACBEEE43CF42DB1B7110814D4AFB8A52CCCD1240AD29EC6F1653AF09DF293",
+    "path": "docs\\design-input\\models\\03-业务对象补充关系.puml"
+  },
+  {
+    "sha256": "90DDD0C6536A61CB5C63BDEE011B75DF5F15A00166CB1898EEA9EA8FBE340C83",
+    "path": "docs\\design-input\\models\\04-下架与公开快照交互.puml"
+  },
+  {
+    "sha256": "A4F722CA95332051FA207425703A79B0E4FE8F2FE49F18542AB81A7B6081C764",
+    "path": "docs\\design-input\\models\\README.md"
+  }
+]

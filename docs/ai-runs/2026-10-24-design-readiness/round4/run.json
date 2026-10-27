@@ -1,0 +1,14 @@
+{
+  "exitCode": 0,
+  "completion": "completed",
+  "dshVersion": "0.2.1-rc.2",
+  "finishedAt": "2026-10-24T01:34:14.1423073+08:00",
+  "startedAt": "2026-10-24T01:32:26.7518138+08:00",
+  "sessionId": "session-f95c237c-abfd-4cdc-abf3-386825f0901f",
+  "cwd": "D:\\Code\\SHARE",
+  "provider": "deepseek-official",
+  "model": "deepseek-flash",
+  "permissionPreset": "read-only",
+  "modelVerification": "persistent session request config and route fields inspected",
+  "elapsedSeconds": 107.39
+}

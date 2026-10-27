@@ -1,0 +1,29 @@
+{
+  "source": "semanticscholar",
+  "requests": [
+    {
+      "label": "page1",
+      "started_at": "2026-10-23T16:27:00.398489+00:00",
+      "method": "GET",
+      "url": "https://api.semanticscholar.org/graph/v1/paper/search",
+      "params": {
+        "query": "software engineering",
+        "limit": 5,
+        "fields": "title,year,authors,externalIds,openAccessPdf"
+      },
+      "body": null,
+      "status": 429,
+      "final_url": "https://api.semanticscholar.org/graph/v1/paper/search?query=software+engineering&limit=5&fields=title%2Cyear%2Cauthors%2CexternalIds%2CopenAccessPdf",
+      "content_type": "application/json",
+      "bytes": 174,
+      "truncated": false,
+      "sha256": "65ab993d12c5c2cc9b68e6da2bb79b326930283e520363ffcdc145f88cd5a148",
+      "file": "page1.json",
+      "headers": {},
+      "elapsed_seconds": 2.032
+    }
+  ],
+  "sample_count": 0,
+  "samples": [],
+  "notes": []
+}

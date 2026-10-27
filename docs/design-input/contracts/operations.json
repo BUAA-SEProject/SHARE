@@ -1,0 +1,2862 @@
+{
+  "operations": [
+    {
+      "id": "register",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "actor": "visitor",
+      "input_fields": [
+        "username",
+        "password",
+        "email",
+        "display_name"
+      ],
+      "output": "AccountPending",
+      "rules": [
+        "DI02"
+      ],
+      "success": "创建pending并发送激活邮件；用户名邮箱暂留24小时",
+      "exceptions": "409 duplicate; 422 invalid; 429 rate; 503 smtp_unavailable",
+      "mutates": true,
+      "required_inputs": [
+        "username",
+        "password",
+        "email",
+        "display_name"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "activate_account",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "actor": "token_holder",
+      "input_fields": [
+        "activation_token"
+      ],
+      "output": "AccountActive",
+      "rules": [
+        "DI02"
+      ],
+      "success": "一次消费令牌，账号active",
+      "exceptions": "410 expired; 409 used; 422 invalid",
+      "mutates": true,
+      "required_inputs": [
+        "activation_token"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "resend_activation",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "actor": "visitor",
+      "input_fields": [
+        "email"
+      ],
+      "output": "Acknowledgement",
+      "rules": [
+        "DI02"
+      ],
+      "success": "满足限速后替换激活令牌并发送邮件；不暴露账号是否存在",
+      "exceptions": "429 rate; 503 smtp_unavailable",
+      "mutates": true,
+      "required_inputs": [
+        "email"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "login",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "actor": "visitor",
+      "input_fields": [
+        "username",
+        "password"
+      ],
+      "output": "SessionView",
+      "rules": [
+        "DI02"
+      ],
+      "success": "建立会话并限制最多5个会话",
+      "exceptions": "401 invalid_credentials; 403 pending_or_disabled; 429 locked",
+      "mutates": true,
+      "required_inputs": [
+        "username",
+        "password"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_session",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "actor": "authenticated",
+      "input_fields": [],
+      "output": "SessionView",
+      "rules": [
+        "DI02",
+        "DI04"
+      ],
+      "success": "返回当前账号、角色、到期时间及有效绑定摘要",
+      "exceptions": "401 expired_or_disabled",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "logout",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "actor": "authenticated",
+      "input_fields": [],
+      "output": "Acknowledgement",
+      "rules": [
+        "DI02"
+      ],
+      "success": "撤销当前会话",
+      "exceptions": "401 invalid_session",
+      "mutates": true,
+      "required_inputs": [],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "change_password",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "actor": "self",
+      "input_fields": [
+        "old_password",
+        "new_password"
+      ],
+      "output": "Acknowledgement",
+      "rules": [
+        "DI02",
+        "DI03"
+      ],
+      "success": "修改密码并撤销全部会话",
+      "exceptions": "401 wrong_password; 422 invalid",
+      "mutates": true,
+      "required_inputs": [
+        "old_password",
+        "new_password"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "request_password_reset",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "actor": "visitor",
+      "input_fields": [
+        "email"
+      ],
+      "output": "Acknowledgement",
+      "rules": [
+        "DI03"
+      ],
+      "success": "统一应答，给符合条件账号发送15分钟令牌",
+      "exceptions": "429 rate; 503 smtp_unavailable",
+      "mutates": true,
+      "required_inputs": [
+        "email"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "confirm_password_reset",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "actor": "token_holder",
+      "input_fields": [
+        "reset_token",
+        "new_password"
+      ],
+      "output": "Acknowledgement",
+      "rules": [
+        "DI03"
+      ],
+      "success": "一次消费并撤销全部会话",
+      "exceptions": "410 expired; 409 used; 403 disabled",
+      "mutates": true,
+      "required_inputs": [
+        "reset_token",
+        "new_password"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "set_account_status",
+      "requirements": [
+        "FR01",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC01",
+        "UC12"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "account_id",
+        "expected_version",
+        "status",
+        "reason"
+      ],
+      "output": "AccountView",
+      "rules": [
+        "DI01",
+        "DI03"
+      ],
+      "success": "禁用/恢复账号，禁用撤销会话，保留公开门户",
+      "exceptions": "403 self_or_last_admin; 409 version",
+      "mutates": true,
+      "required_inputs": [
+        "account_id",
+        "expected_version",
+        "status",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "set_admin_role",
+      "requirements": [
+        "FR01",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC01",
+        "UC12"
+      ],
+      "actor": "deployment_operator",
+      "input_fields": [
+        "account_id",
+        "expected_version",
+        "administrator",
+        "operator_id",
+        "reason"
+      ],
+      "output": "AccountView",
+      "rules": [
+        "DI01"
+      ],
+      "success": "受限维护命令授予或收回角色并留审计",
+      "exceptions": "403 last_admin; 409 version",
+      "mutates": true,
+      "required_inputs": [
+        "account_id",
+        "expected_version",
+        "administrator",
+        "operator_id",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "list_sources",
+      "requirements": [
+        "FR02"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "page_size",
+        "cursor"
+      ],
+      "output": "SourcePage",
+      "rules": [
+        "DI07",
+        "DI09"
+      ],
+      "success": "返回来源条件和最近执行情况",
+      "exceptions": "422 invalid; 400 invalid_cursor",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [
+        "page_size",
+        "cursor"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "save_source",
+      "requirements": [
+        "FR02",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "source_id",
+        "source_spec",
+        "expected_version",
+        "reason"
+      ],
+      "output": "DataSource",
+      "rules": [
+        "DI07",
+        "DI09"
+      ],
+      "success": "source_id为空且版本0为创建；有ID且版本>=1为更新；密钥只存引用；新建一律disabled，仅显式启用后允许计划及手动采集；更新不改变状态",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "source_spec",
+        "expected_version",
+        "reason"
+      ],
+      "optional_inputs": [
+        "source_id"
+      ],
+      "conditional_inputs": [
+        "create expected_version=0, update expected_version>=1 and explicit object ID"
+      ]
+    },
+    {
+      "id": "set_source_status",
+      "requirements": [
+        "FR02",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "source_id",
+        "expected_version",
+        "source_status",
+        "reason"
+      ],
+      "output": "DataSource",
+      "rules": [
+        "DI07",
+        "DI09"
+      ],
+      "success": "禁用时停止当前任务；启用须准入条件满足",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "source_id",
+        "expected_version",
+        "source_status",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "preview_import",
+      "requirements": [
+        "FR02",
+        "FR03"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "source_id",
+        "file_ref",
+        "mapping_version",
+        "data_scope"
+      ],
+      "output": "ImportPreview",
+      "rules": [
+        "DI09"
+      ],
+      "success": "验证文件并预览最多20条，不写公开成果",
+      "exceptions": "413 oversized; 422 unsupported_or_invalid; 403 unauthorized",
+      "mutates": true,
+      "required_inputs": [
+        "source_id",
+        "file_ref",
+        "mapping_version",
+        "data_scope"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "create_collection_task",
+      "requirements": [
+        "FR02",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "source_id",
+        "scope",
+        "batch_size",
+        "data_scope",
+        "preview_id",
+        "mapping_version"
+      ],
+      "output": "CollectionTask",
+      "rules": [
+        "DI09"
+      ],
+      "success": "文件任务须有未过期预览并校验文件哈希/来源/映射；API任务无preview_id；创建待执行任务",
+      "exceptions": "409 active_source_task_or_preview_changed; 422 disabled_source; 410 preview_expired; 503 missing_configuration",
+      "mutates": true,
+      "required_inputs": [
+        "source_id",
+        "scope",
+        "batch_size",
+        "data_scope",
+        "mapping_version"
+      ],
+      "optional_inputs": [
+        "preview_id"
+      ],
+      "conditional_inputs": [
+        "preview_id required iff source acquisition method is file; data_scope is real or simulated, never mixed"
+      ]
+    },
+    {
+      "id": "get_collection_task",
+      "requirements": [
+        "FR02",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "task_id"
+      ],
+      "output": "CollectionTask",
+      "rules": [
+        "DI09"
+      ],
+      "success": "返回状态、四类计数、进度和错误",
+      "exceptions": "404 missing",
+      "mutates": false,
+      "required_inputs": [
+        "task_id"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "stop_collection_task",
+      "requirements": [
+        "FR02",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "task_id",
+        "expected_version",
+        "reason"
+      ],
+      "output": "CollectionTask",
+      "rules": [
+        "DI09"
+      ],
+      "success": "待执行/运行中/重试转已停止，撤销执行版本",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "task_id",
+        "expected_version",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "resume_collection_task",
+      "requirements": [
+        "FR02",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "task_id",
+        "expected_version"
+      ],
+      "output": "CollectionTask",
+      "rules": [
+        "DI09"
+      ],
+      "success": "仅失败/已停止可恢复，新任务引用父任务和最后进度",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "task_id",
+        "expected_version"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "process_batch",
+      "requirements": [
+        "FR03",
+        "FR04",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "actor": "source_worker",
+      "input_fields": [
+        "task_id",
+        "execution_version",
+        "source_envelopes",
+        "cursor"
+      ],
+      "output": "BatchResult",
+      "rules": [
+        "DI08",
+        "DI09",
+        "DI13"
+      ],
+      "success": "原子提交规范数据、来源、计数、进度和发布待办",
+      "exceptions": "409 stopped_or_stale_execution; 503 storage_failure",
+      "mutates": true,
+      "required_inputs": [
+        "task_id",
+        "execution_version",
+        "source_envelopes"
+      ],
+      "optional_inputs": [
+        "cursor"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "list_review_cases",
+      "requirements": [
+        "FR03",
+        "FR04",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "case_type",
+        "severity",
+        "page_size",
+        "cursor"
+      ],
+      "output": "ReviewCasePage",
+      "rules": [
+        "DI15"
+      ],
+      "success": "按严重度、创建时间、ID列待复核项",
+      "exceptions": "422 invalid",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [
+        "severity",
+        "case_type",
+        "page_size",
+        "cursor"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "resolve_review_case",
+      "requirements": [
+        "FR03",
+        "FR04",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "case_id",
+        "expected_version",
+        "decision",
+        "decision_payload",
+        "evidence",
+        "reason"
+      ],
+      "output": "ReviewCase",
+      "rules": [
+        "DI13",
+        "DI15"
+      ],
+      "success": "按schema校验分支载荷，核对发布条件，保存选择及依据，必要时建立学者或成果",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "case_id",
+        "expected_version",
+        "decision",
+        "decision_payload",
+        "evidence",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "create_scholar",
+      "requirements": [
+        "FR04",
+        "FR08"
+      ],
+      "use_cases": [
+        "UC03",
+        "UC06"
+      ],
+      "actor": "admin_or_source_worker",
+      "input_fields": [
+        "scholar_spec",
+        "evidence"
+      ],
+      "output": "Scholar",
+      "rules": [
+        "DI10"
+      ],
+      "success": "按强来源标识或管理员确认建立候选，满足公开条件才发布",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "scholar_spec",
+        "evidence"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "link_contributor",
+      "requirements": [
+        "FR04",
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "contribution_id",
+        "scholar_id",
+        "expected_version",
+        "evidence",
+        "reason"
+      ],
+      "output": "Contribution",
+      "rules": [
+        "DI10",
+        "DI13"
+      ],
+      "success": "确认来源人员与学者关系并更新门户/网络",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "contribution_id",
+        "scholar_id",
+        "expected_version",
+        "evidence",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "save_topic",
+      "requirements": [
+        "FR05"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "topic_id",
+        "topic_spec",
+        "expected_version",
+        "reason"
+      ],
+      "output": "Topic",
+      "rules": [
+        "DI15"
+      ],
+      "success": "校验体系版本和无环父关系后保存",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "topic_spec",
+        "expected_version",
+        "reason"
+      ],
+      "optional_inputs": [
+        "topic_id"
+      ],
+      "conditional_inputs": [
+        "create expected_version=0, update expected_version>=1 and explicit object ID"
+      ]
+    },
+    {
+      "id": "save_classification_mapping",
+      "requirements": [
+        "FR05"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "mapping_id",
+        "mapping_spec",
+        "expected_version",
+        "reason"
+      ],
+      "output": "Mapping",
+      "rules": [
+        "DI15"
+      ],
+      "success": "保存draft；批准后供新数据使用，旧记录分类不变",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "mapping_spec",
+        "expected_version",
+        "reason"
+      ],
+      "optional_inputs": [
+        "mapping_id"
+      ],
+      "conditional_inputs": [
+        "create expected_version=0, update expected_version>=1 and explicit object ID"
+      ]
+    },
+    {
+      "id": "approve_classification_mapping",
+      "requirements": [
+        "FR05"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "mapping_id",
+        "expected_version",
+        "reason"
+      ],
+      "output": "Mapping",
+      "rules": [
+        "DI15"
+      ],
+      "success": "draft转approved，旧版可retired；不自动重写存量",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "mapping_id",
+        "expected_version",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "reclassify_records",
+      "requirements": [
+        "FR05",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "mapping_id",
+        "achievement_ids",
+        "reason"
+      ],
+      "output": "ReclassificationTask",
+      "rules": [
+        "DI15"
+      ],
+      "success": "后台重分类非人工冻结项，完成后切换公开版本",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "mapping_id",
+        "achievement_ids",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "search_achievements",
+      "requirements": [
+        "FR06"
+      ],
+      "use_cases": [
+        "UC04"
+      ],
+      "actor": "public",
+      "input_fields": [
+        "search_query"
+      ],
+      "output": "AchievementSearchResult",
+      "rules": [
+        "DI20",
+        "DI21"
+      ],
+      "success": "先过滤后按SPEC排序，精确total和10分钟快照；search_query.mode必填且只能为achievement，不匹配422",
+      "exceptions": "422 invalid; 400 bad_cursor; 409 query_changed; 410 expired_or_revoked",
+      "mutates": false,
+      "required_inputs": [
+        "search_query"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "search_scholars",
+      "requirements": [
+        "FR06",
+        "FR08"
+      ],
+      "use_cases": [
+        "UC04"
+      ],
+      "actor": "public",
+      "input_fields": [
+        "search_query"
+      ],
+      "output": "ScholarSearchResult",
+      "rules": [
+        "DI20",
+        "DI21"
+      ],
+      "success": "不同学者ID分行，代表成果为最新2项；search_query.mode必填且只能为scholar，不匹配422",
+      "exceptions": "422 invalid; 400 bad_cursor; 409 query_changed; 410 expired_or_revoked",
+      "mutates": false,
+      "required_inputs": [
+        "search_query"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_achievement",
+      "requirements": [
+        "FR07"
+      ],
+      "use_cases": [
+        "UC05"
+      ],
+      "actor": "public",
+      "input_fields": [
+        "achievement_id",
+        "data_scope"
+      ],
+      "output": "AchievementDetailOrRedirect",
+      "rules": [
+        "DI11",
+        "DI20"
+      ],
+      "success": "返回公开详情或合并拆分说明",
+      "exceptions": "404 hidden_or_missing",
+      "mutates": false,
+      "required_inputs": [
+        "achievement_id",
+        "data_scope"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_scholar",
+      "requirements": [
+        "FR08"
+      ],
+      "use_cases": [
+        "UC06"
+      ],
+      "actor": "public",
+      "input_fields": [
+        "scholar_id",
+        "data_scope"
+      ],
+      "output": "ScholarDetailOrRedirect",
+      "rules": [
+        "DI10",
+        "DI20"
+      ],
+      "success": "返回公开门户及四类成果入口",
+      "exceptions": "404 hidden_or_missing",
+      "mutates": false,
+      "required_inputs": [
+        "scholar_id",
+        "data_scope"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "list_scholar_achievements",
+      "requirements": [
+        "FR08"
+      ],
+      "use_cases": [
+        "UC06"
+      ],
+      "actor": "public",
+      "input_fields": [
+        "scholar_id",
+        "search_query"
+      ],
+      "output": "AchievementSearchResult",
+      "rules": [
+        "DI20",
+        "DI21"
+      ],
+      "success": "仅已确认关联且已发布成果；沿用查询范围；search_query.mode必填且只能为achievement，不匹配422",
+      "exceptions": "404 hidden; 400 bad_cursor; 409 query_changed; 410 expired_or_revoked",
+      "mutates": false,
+      "required_inputs": [
+        "scholar_id",
+        "search_query"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "edit_portal",
+      "requirements": [
+        "FR11"
+      ],
+      "use_cases": [
+        "UC09"
+      ],
+      "actor": "active_owner",
+      "input_fields": [
+        "scholar_id",
+        "expected_version",
+        "biography",
+        "display_topic_ids",
+        "ordered_achievement_ids"
+      ],
+      "output": "Scholar",
+      "rules": [
+        "DI12"
+      ],
+      "success": "仅修改本人展示信息，不改全局成果归属",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "scholar_id",
+        "expected_version",
+        "biography",
+        "display_topic_ids",
+        "ordered_achievement_ids"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "create_claim",
+      "requirements": [
+        "FR09"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "actor": "authenticated",
+      "input_fields": [
+        "scholar_id",
+        "control_channel",
+        "materials",
+        "email"
+      ],
+      "output": "ClaimApplication",
+      "rules": [
+        "DI18"
+      ],
+      "success": "创建已提交/unverified，两个版本均为1",
+      "exceptions": "409 bound_or_existing_pending; 422 missing_materials",
+      "mutates": true,
+      "required_inputs": [
+        "scholar_id",
+        "control_channel",
+        "materials"
+      ],
+      "optional_inputs": [
+        "email"
+      ],
+      "conditional_inputs": [
+        "email required iff control_channel=email"
+      ]
+    },
+    {
+      "id": "get_claim",
+      "requirements": [
+        "FR09",
+        "FR10"
+      ],
+      "use_cases": [
+        "UC07",
+        "UC08"
+      ],
+      "actor": "self_or_reviewer",
+      "input_fields": [
+        "claim_id"
+      ],
+      "output": "ClaimApplication",
+      "rules": [
+        "DI18"
+      ],
+      "success": "返回双状态、两个版本、有效期、材料和下一步",
+      "exceptions": "404 private_or_missing",
+      "mutates": false,
+      "required_inputs": [
+        "claim_id"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "list_claims",
+      "requirements": [
+        "FR09",
+        "FR10"
+      ],
+      "use_cases": [
+        "UC07",
+        "UC08"
+      ],
+      "actor": "self_or_admin",
+      "input_fields": [
+        "claim_status",
+        "page_size",
+        "cursor"
+      ],
+      "output": "ClaimPage",
+      "rules": [
+        "DI18"
+      ],
+      "success": "本人全部申请，管理员待办排除自审项",
+      "exceptions": "403 invalid_scope",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [
+        "claim_status",
+        "page_size",
+        "cursor"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "request_email_challenge",
+      "requirements": [
+        "FR09"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "actor": "claim_owner",
+      "input_fields": [
+        "claim_id",
+        "email",
+        "evidence_version"
+      ],
+      "output": "ChallengeView",
+      "rules": [
+        "DI18"
+      ],
+      "success": "校验机构域名，创建5分钟验证码挑战",
+      "exceptions": "422 domain_not_allowed; 429 rate; 503 smtp_unavailable",
+      "mutates": true,
+      "required_inputs": [
+        "claim_id",
+        "email",
+        "evidence_version"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "verify_email_challenge",
+      "requirements": [
+        "FR09"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "actor": "claim_owner",
+      "input_fields": [
+        "claim_id",
+        "challenge_id",
+        "code",
+        "evidence_version"
+      ],
+      "output": "ClaimApplication",
+      "rules": [
+        "DI18"
+      ],
+      "success": "一次消费，写7天证明；材料齐全则待审核",
+      "exceptions": "410 expired; 422 wrong_code; 409 stale_or_used",
+      "mutates": true,
+      "required_inputs": [
+        "claim_id",
+        "challenge_id",
+        "code",
+        "evidence_version"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "start_orcid",
+      "requirements": [
+        "FR09"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "actor": "claim_owner",
+      "input_fields": [
+        "claim_id",
+        "evidence_version"
+      ],
+      "output": "AuthorizationRedirect",
+      "rules": [
+        "DI18"
+      ],
+      "success": "建立10分钟state并跳转授权",
+      "exceptions": "409 terminal; 503 channel_unavailable",
+      "mutates": true,
+      "required_inputs": [
+        "claim_id",
+        "evidence_version"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "complete_orcid",
+      "requirements": [
+        "FR09"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "actor": "same_logged_in_account",
+      "input_fields": [
+        "state",
+        "code"
+      ],
+      "output": "ClaimApplication",
+      "rules": [
+        "DI18"
+      ],
+      "success": "抢占state、事务外换码、重检版本后保存控制证明",
+      "exceptions": "401 logged_out; 403 account_mismatch; 410 expired; 409 used_or_stale; 503 upstream",
+      "mutates": true,
+      "required_inputs": [
+        "state",
+        "code"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "record_manual_proof",
+      "requirements": [
+        "FR09",
+        "FR10"
+      ],
+      "use_cases": [
+        "UC07",
+        "UC08"
+      ],
+      "actor": "non_applicant_admin",
+      "input_fields": [
+        "claim_id",
+        "evidence_version",
+        "contact_method",
+        "public_source_url",
+        "checked_at",
+        "note",
+        "expected_version"
+      ],
+      "output": "ClaimApplication",
+      "rules": [
+        "DI18"
+      ],
+      "success": "服务端记录核实人，材料完整则进入待审核",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "claim_id",
+        "evidence_version",
+        "contact_method",
+        "public_source_url",
+        "checked_at",
+        "note",
+        "expected_version"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "supplement_claim",
+      "requirements": [
+        "FR09"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "actor": "claim_owner",
+      "input_fields": [
+        "claim_id",
+        "expected_version",
+        "control_channel",
+        "materials",
+        "email"
+      ],
+      "output": "ClaimApplication",
+      "rules": [
+        "DI18"
+      ],
+      "success": "材料变化时两个版本各加1，旧证明失效并回验证中",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "claim_id",
+        "expected_version",
+        "control_channel",
+        "materials"
+      ],
+      "optional_inputs": [
+        "email"
+      ],
+      "conditional_inputs": [
+        "email required iff control_channel=email"
+      ]
+    },
+    {
+      "id": "withdraw_claim",
+      "requirements": [
+        "FR09"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "actor": "claim_owner",
+      "input_fields": [
+        "claim_id",
+        "expected_version"
+      ],
+      "output": "ClaimApplication",
+      "rules": [
+        "DI18"
+      ],
+      "success": "未决申请转已撤回，迟到操作拒绝",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "claim_id",
+        "expected_version"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "decide_claim",
+      "requirements": [
+        "FR10",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC08",
+        "UC12"
+      ],
+      "actor": "non_applicant_admin",
+      "input_fields": [
+        "claim_id",
+        "expected_version",
+        "decision",
+        "reason"
+      ],
+      "output": "ClaimApplication",
+      "rules": [
+        "DI18",
+        "DI19"
+      ],
+      "success": "批准需有效证明及唯一门户绑定；其他决定有理由",
+      "exceptions": "403 self_review; 409 proof_or_version_or_ownership_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "claim_id",
+        "expected_version",
+        "decision",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "create_ownership_dispute",
+      "requirements": [
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "authenticated",
+      "input_fields": [
+        "scholar_id",
+        "expected_binding_version",
+        "materials",
+        "reason"
+      ],
+      "output": "OwnershipDispute",
+      "rules": [
+        "DI14",
+        "DI18"
+      ],
+      "success": "创建open争议，旧绑定暂有效",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "scholar_id",
+        "expected_binding_version",
+        "materials",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "withdraw_ownership_dispute",
+      "requirements": [
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "dispute_owner",
+      "input_fields": [
+        "dispute_id",
+        "expected_version"
+      ],
+      "output": "OwnershipDispute",
+      "rules": [
+        "DI18"
+      ],
+      "success": "open转withdrawn，不改变绑定",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "dispute_id",
+        "expected_version"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "decide_ownership_dispute",
+      "requirements": [
+        "FR16",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC03",
+        "UC12"
+      ],
+      "actor": "uninvolved_admin",
+      "input_fields": [
+        "dispute_id",
+        "expected_binding_version",
+        "decision",
+        "reason"
+      ],
+      "output": "OwnershipDispute",
+      "rules": [
+        "DI14",
+        "DI18"
+      ],
+      "success": "dismiss或revoke；撤销收回权限而不转移",
+      "exceptions": "403 involved; 409 stale_binding",
+      "mutates": true,
+      "required_inputs": [
+        "dispute_id",
+        "expected_binding_version",
+        "decision",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "save_submission",
+      "requirements": [
+        "FR11"
+      ],
+      "use_cases": [
+        "UC09"
+      ],
+      "actor": "active_owner",
+      "input_fields": [
+        "scholar_id",
+        "submission_id",
+        "expected_version",
+        "achievement_spec",
+        "materials"
+      ],
+      "output": "Submission",
+      "rules": [
+        "DI12"
+      ],
+      "success": "创建或编辑draft/needs_changes，不发布",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "scholar_id",
+        "expected_version",
+        "achievement_spec",
+        "materials"
+      ],
+      "optional_inputs": [
+        "submission_id"
+      ],
+      "conditional_inputs": [
+        "create expected_version=0, update expected_version>=1 and explicit object ID"
+      ]
+    },
+    {
+      "id": "submit_submission",
+      "requirements": [
+        "FR11"
+      ],
+      "use_cases": [
+        "UC09"
+      ],
+      "actor": "submission_owner",
+      "input_fields": [
+        "submission_id",
+        "expected_version"
+      ],
+      "output": "Submission",
+      "rules": [
+        "DI12"
+      ],
+      "success": "校验材料，进入submitted并冻结内容",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "submission_id",
+        "expected_version"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "withdraw_submission",
+      "requirements": [
+        "FR11"
+      ],
+      "use_cases": [
+        "UC09"
+      ],
+      "actor": "submission_owner",
+      "input_fields": [
+        "submission_id",
+        "expected_version"
+      ],
+      "output": "Submission",
+      "rules": [
+        "DI12"
+      ],
+      "success": "未决单转withdrawn",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "submission_id",
+        "expected_version"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "decide_submission",
+      "requirements": [
+        "FR11",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC09",
+        "UC12"
+      ],
+      "actor": "non_submitter_admin",
+      "input_fields": [
+        "submission_id",
+        "expected_version",
+        "decision",
+        "reason"
+      ],
+      "output": "Submission",
+      "rules": [
+        "DI11",
+        "DI12"
+      ],
+      "success": "approve发布或关联成果，reject终结，request_changes待补正",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "submission_id",
+        "expected_version",
+        "decision",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "save_correction",
+      "requirements": [
+        "FR11",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC09",
+        "UC03"
+      ],
+      "actor": "active_owner",
+      "input_fields": [
+        "target_type",
+        "correction_id",
+        "expected_version",
+        "target_id",
+        "target_version",
+        "patch",
+        "materials"
+      ],
+      "output": "Correction",
+      "rules": [
+        "DI12",
+        "DI13"
+      ],
+      "success": "建立/编辑草稿，明确目标和字段修改",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "target_type",
+        "expected_version",
+        "target_id",
+        "target_version",
+        "patch",
+        "materials"
+      ],
+      "optional_inputs": [
+        "correction_id"
+      ],
+      "conditional_inputs": [
+        "create expected_version=0, update expected_version>=1 and explicit object ID"
+      ]
+    },
+    {
+      "id": "submit_correction",
+      "requirements": [
+        "FR11",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC09",
+        "UC03"
+      ],
+      "actor": "correction_owner",
+      "input_fields": [
+        "correction_id",
+        "expected_version"
+      ],
+      "output": "Correction",
+      "rules": [
+        "DI12"
+      ],
+      "success": "进入submitted，冻结目标版本和证据",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "correction_id",
+        "expected_version"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "withdraw_correction",
+      "requirements": [
+        "FR11",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC09",
+        "UC03"
+      ],
+      "actor": "correction_owner",
+      "input_fields": [
+        "correction_id",
+        "expected_version"
+      ],
+      "output": "Correction",
+      "rules": [
+        "DI12"
+      ],
+      "success": "未决单转withdrawn",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "correction_id",
+        "expected_version"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "decide_correction",
+      "requirements": [
+        "FR11",
+        "FR16",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC09",
+        "UC03",
+        "UC12"
+      ],
+      "actor": "non_submitter_admin",
+      "input_fields": [
+        "correction_id",
+        "expected_version",
+        "target_version",
+        "decision",
+        "reason"
+      ],
+      "output": "Correction",
+      "rules": [
+        "DI12",
+        "DI13"
+      ],
+      "success": "重检目标版本后应用字段级决定，保存ChangeRecord",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "correction_id",
+        "expected_version",
+        "target_version",
+        "decision",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_submission_or_correction",
+      "requirements": [
+        "FR11",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC09",
+        "UC03"
+      ],
+      "actor": "self_or_reviewer",
+      "input_fields": [
+        "record_type",
+        "record_id"
+      ],
+      "output": "SubmissionOrCorrection",
+      "rules": [
+        "DI12"
+      ],
+      "success": "读取材料、状态、原因和版本",
+      "exceptions": "404 private_or_missing",
+      "mutates": false,
+      "required_inputs": [
+        "record_type",
+        "record_id"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "list_submissions_and_corrections",
+      "requirements": [
+        "FR11",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC09",
+        "UC03"
+      ],
+      "actor": "self_or_admin",
+      "input_fields": [
+        "record_type",
+        "status",
+        "page_size",
+        "cursor"
+      ],
+      "output": "SubmissionPage",
+      "rules": [
+        "DI12"
+      ],
+      "success": "本人记录或管理员待办",
+      "exceptions": "403 invalid_scope",
+      "mutates": false,
+      "required_inputs": [
+        "record_type"
+      ],
+      "optional_inputs": [
+        "status",
+        "page_size",
+        "cursor"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "set_publication",
+      "requirements": [
+        "FR07",
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "target_type",
+        "target_id",
+        "expected_version",
+        "published",
+        "reason"
+      ],
+      "output": "PublicationResult",
+      "rules": [
+        "DI10",
+        "DI11",
+        "DI21"
+      ],
+      "success": "published=false仅published转hidden；published=true允许candidate/pending_review满足DI10/DI11发布条件后转published，或hidden复核后恢复；rejected/merged/split拒绝；可见性变化按DI21处理",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "target_type",
+        "target_id",
+        "expected_version",
+        "published",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "merge_achievements",
+      "requirements": [
+        "FR04",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "survivor_id",
+        "absorbed_ids",
+        "expected_versions",
+        "field_choices",
+        "reason"
+      ],
+      "output": "MergeResult",
+      "rules": [
+        "DI13",
+        "DI14"
+      ],
+      "success": "类型及范围一致，原子迁移来源关系，旧ID返回更正说明",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "survivor_id",
+        "absorbed_ids",
+        "expected_versions",
+        "field_choices",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "split_achievement",
+      "requirements": [
+        "FR04",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "achievement_id",
+        "expected_version",
+        "source_partitions",
+        "field_choices",
+        "reason"
+      ],
+      "output": "SplitResult",
+      "rules": [
+        "DI14"
+      ],
+      "success": "完整不重叠分组生成新成果，旧ID变split",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "achievement_id",
+        "expected_version",
+        "source_partitions",
+        "field_choices",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "merge_scholars",
+      "requirements": [
+        "FR04",
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "uninvolved_admin",
+      "input_fields": [
+        "survivor_id",
+        "absorbed_ids",
+        "expected_versions",
+        "field_choices",
+        "reason"
+      ],
+      "output": "MergeResult",
+      "rules": [
+        "DI14"
+      ],
+      "success": "被吸收者无active绑定且无未决认领/争议；按明确字段选择合并",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "survivor_id",
+        "absorbed_ids",
+        "expected_versions",
+        "field_choices",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "split_scholar",
+      "requirements": [
+        "FR04",
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "uninvolved_admin",
+      "input_fields": [
+        "scholar_id",
+        "expected_version",
+        "contribution_partitions",
+        "retained_partition",
+        "reason"
+      ],
+      "output": "SplitResult",
+      "rules": [
+        "DI14"
+      ],
+      "success": "旧ID保留绑定，新ID全部未认领",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "scholar_id",
+        "expected_version",
+        "contribution_partitions",
+        "retained_partition",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "clear_manual_override",
+      "requirements": [
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "target_type",
+        "target_id",
+        "field_name",
+        "expected_version",
+        "source_record_version",
+        "reason"
+      ],
+      "output": "AdminAchievementOrScholar",
+      "rules": [
+        "DI13"
+      ],
+      "success": "明确选用来源版本后解除该字段人工冻结",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "target_type",
+        "target_id",
+        "field_name",
+        "expected_version",
+        "source_record_version",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_statistics",
+      "requirements": [
+        "FR12"
+      ],
+      "use_cases": [
+        "UC10"
+      ],
+      "actor": "public",
+      "input_fields": [
+        "statistics_query"
+      ],
+      "output": "StatisticsResult",
+      "rules": [
+        "DI21",
+        "DI22"
+      ],
+      "success": "返回计数、排名、缺失量、覆盖率、版本和截止日期",
+      "exceptions": "422 invalid; 503 view_rebuilding",
+      "mutates": false,
+      "required_inputs": [
+        "statistics_query"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_collaboration_graph",
+      "requirements": [
+        "FR12",
+        "FR13"
+      ],
+      "use_cases": [
+        "UC10",
+        "UC11"
+      ],
+      "actor": "public",
+      "input_fields": [
+        "graph_query"
+      ],
+      "output": "GraphResult",
+      "rules": [
+        "DI21",
+        "DI23"
+      ],
+      "success": "完整图计数，确定性选择最多200展示节点",
+      "exceptions": "422 range_too_large; 503 view_rebuilding",
+      "mutates": false,
+      "required_inputs": [
+        "graph_query"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_shortest_path",
+      "requirements": [
+        "FR13"
+      ],
+      "use_cases": [
+        "UC11"
+      ],
+      "actor": "public",
+      "input_fields": [
+        "source_scholar_id",
+        "target_scholar_id",
+        "graph_query"
+      ],
+      "output": "PathResult",
+      "rules": [
+        "DI21",
+        "DI23"
+      ],
+      "success": "完整过滤子图上BFS；过长路径返回完整列表",
+      "exceptions": "422 RANGE_TOO_LARGE; 422 ENDPOINT_OUTSIDE_SCOPE; 503 VIEW_REBUILDING",
+      "mutates": false,
+      "required_inputs": [
+        "source_scholar_id",
+        "target_scholar_id",
+        "graph_query"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_edge_evidence",
+      "requirements": [
+        "FR13"
+      ],
+      "use_cases": [
+        "UC11"
+      ],
+      "actor": "public",
+      "input_fields": [
+        "source_scholar_id",
+        "target_scholar_id",
+        "data_version",
+        "public_visibility_version",
+        "page_size",
+        "cursor"
+      ],
+      "output": "AchievementPage",
+      "rules": [
+        "DI21",
+        "DI23"
+      ],
+      "success": "返回构成边权的去重论文",
+      "exceptions": "410 version_revoked; 422 invalid",
+      "mutates": false,
+      "required_inputs": [
+        "source_scholar_id",
+        "target_scholar_id",
+        "data_version",
+        "public_visibility_version"
+      ],
+      "optional_inputs": [
+        "page_size",
+        "cursor"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "list_notifications",
+      "requirements": [
+        "FR09",
+        "FR10",
+        "FR11",
+        "FR15",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC07",
+        "UC08",
+        "UC09",
+        "UC12",
+        "UC03"
+      ],
+      "actor": "self",
+      "input_fields": [
+        "unread_only",
+        "page_size",
+        "cursor"
+      ],
+      "output": "NotificationPage",
+      "rules": [
+        "DI19"
+      ],
+      "success": "返回本人站内通知与未读数",
+      "exceptions": "401 logged_out",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [
+        "unread_only",
+        "page_size",
+        "cursor"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "read_notification",
+      "requirements": [
+        "FR15"
+      ],
+      "use_cases": [
+        "UC12"
+      ],
+      "actor": "self",
+      "input_fields": [
+        "notification_id"
+      ],
+      "output": "Notification",
+      "rules": [
+        "DI19"
+      ],
+      "success": "首次写read_at，重复标读不增副作用",
+      "exceptions": "404 private_or_missing",
+      "mutates": true,
+      "required_inputs": [
+        "notification_id"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "retry_dead_letter",
+      "requirements": [
+        "FR15"
+      ],
+      "use_cases": [
+        "UC12"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "delivery_attempt_id",
+        "reason"
+      ],
+      "output": "DeliveryAttempt",
+      "rules": [
+        "DI19"
+      ],
+      "success": "重发该事件该收件人的死信，不重复业务操作或其他收件人投递",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "delivery_attempt_id",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "query_audit",
+      "requirements": [
+        "FR15"
+      ],
+      "use_cases": [
+        "UC12"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "actor_id",
+        "target_id",
+        "action",
+        "time_from",
+        "time_to",
+        "page_size",
+        "cursor"
+      ],
+      "output": "AuditPage",
+      "rules": [
+        "DI19"
+      ],
+      "success": "只读分页返回最小化审计内容",
+      "exceptions": "422 date_range; 403 unauthorized",
+      "mutates": false,
+      "required_inputs": [
+        "time_from",
+        "time_to"
+      ],
+      "optional_inputs": [
+        "actor_id",
+        "target_id",
+        "action",
+        "page_size",
+        "cursor"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "list_topics",
+      "requirements": [
+        "FR05",
+        "FR06"
+      ],
+      "use_cases": [
+        "UC03",
+        "UC04"
+      ],
+      "actor": "public",
+      "input_fields": [
+        "system",
+        "system_version"
+      ],
+      "output": "TopicPage",
+      "rules": [
+        "DI15",
+        "DI20"
+      ],
+      "success": "返回指定体系生效的分类树及未分类选项",
+      "exceptions": "422 unknown_system",
+      "mutates": false,
+      "required_inputs": [
+        "system",
+        "system_version"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "search_organizations",
+      "requirements": [
+        "FR06",
+        "FR12"
+      ],
+      "use_cases": [
+        "UC04",
+        "UC10"
+      ],
+      "actor": "public",
+      "input_fields": [
+        "q",
+        "page_size",
+        "cursor"
+      ],
+      "output": "OrganizationPage",
+      "rules": [
+        "DI20",
+        "DI22"
+      ],
+      "success": "公开机构名称检索，仅返回已确认字典项",
+      "exceptions": "422 invalid",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [
+        "q",
+        "page_size",
+        "cursor"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_capabilities",
+      "requirements": [
+        "FR01",
+        "FR09"
+      ],
+      "use_cases": [
+        "UC01",
+        "UC07"
+      ],
+      "actor": "public",
+      "input_fields": [],
+      "output": "Capabilities",
+      "rules": [
+        "DI24"
+      ],
+      "success": "返回注册/邮箱认领/ORCID/人工渠道是否开放，不返回配置或凭据",
+      "exceptions": "503 core_dependency",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "list_accounts",
+      "requirements": [
+        "FR01",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC01",
+        "UC12"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "q",
+        "status",
+        "page_size",
+        "cursor"
+      ],
+      "output": "AccountPage",
+      "rules": [
+        "DI01",
+        "DI04"
+      ],
+      "success": "查询用户名/显示名及状态，不返回凭据摘要",
+      "exceptions": "403 unauthorized",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [
+        "q",
+        "status",
+        "page_size",
+        "cursor"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "list_collection_tasks",
+      "requirements": [
+        "FR02",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "source_id",
+        "task_status",
+        "page_size",
+        "cursor"
+      ],
+      "output": "CollectionTaskPage",
+      "rules": [
+        "DI09"
+      ],
+      "success": "按创建时间降序、ID升序查询任务",
+      "exceptions": "422 invalid",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [
+        "source_id",
+        "task_status",
+        "page_size",
+        "cursor"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_review_case",
+      "requirements": [
+        "FR03",
+        "FR04",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "self_or_reviewer",
+      "input_fields": [
+        "case_id"
+      ],
+      "output": "ReviewCase",
+      "rules": [
+        "DI15"
+      ],
+      "success": "提交者只读本人提案、状态和公开决定，内部candidates为空且evidence只含本人材料；无利益冲突管理员读取完整依据；其他人404",
+      "exceptions": "404 missing",
+      "mutates": false,
+      "required_inputs": [
+        "case_id"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "list_mappings",
+      "requirements": [
+        "FR05"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "system",
+        "mapping_status",
+        "page_size",
+        "cursor"
+      ],
+      "output": "MappingPage",
+      "rules": [
+        "DI15"
+      ],
+      "success": "返回映射版本、状态和依据",
+      "exceptions": "422 invalid",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [
+        "system",
+        "mapping_status",
+        "page_size",
+        "cursor"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_reclassification_task",
+      "requirements": [
+        "FR05",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "task_id"
+      ],
+      "output": "ReclassificationTask",
+      "rules": [
+        "DI15"
+      ],
+      "success": "读取进度、人工冻结跳过项和错误",
+      "exceptions": "404 missing",
+      "mutates": false,
+      "required_inputs": [
+        "task_id"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "list_disputes",
+      "requirements": [
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "self_or_admin",
+      "input_fields": [
+        "status",
+        "page_size",
+        "cursor"
+      ],
+      "output": "DisputePage",
+      "rules": [
+        "DI18"
+      ],
+      "success": "本人争议或管理员待办，审查人回避双方",
+      "exceptions": "403 unauthorized",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [
+        "status",
+        "page_size",
+        "cursor"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_dispute",
+      "requirements": [
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "self_or_reviewer",
+      "input_fields": [
+        "dispute_id"
+      ],
+      "output": "OwnershipDispute",
+      "rules": [
+        "DI18"
+      ],
+      "success": "读取争议依据、状态及当前绑定版本",
+      "exceptions": "404 private_or_missing",
+      "mutates": false,
+      "required_inputs": [
+        "dispute_id"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "list_dead_letters",
+      "requirements": [
+        "FR15"
+      ],
+      "use_cases": [
+        "UC12"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "page_size",
+        "cursor"
+      ],
+      "output": "DeliveryAttemptPage",
+      "rules": [
+        "DI19"
+      ],
+      "success": "列出需重发的邮件事件、失败原因和尝试次数",
+      "exceptions": "403 unauthorized",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [
+        "page_size",
+        "cursor"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "upload_import_file",
+      "requirements": [
+        "FR02",
+        "FR03"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "file_bytes",
+        "declared_format"
+      ],
+      "output": "StoredImportFile",
+      "rules": [
+        "DI09"
+      ],
+      "success": "校验大小和格式，保存私有文件并返回引用/哈希/大小/格式",
+      "exceptions": "413 oversized; 422 invalid_format",
+      "mutates": true,
+      "required_inputs": [
+        "file_bytes",
+        "declared_format"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "set_manual_override",
+      "requirements": [
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "target_type",
+        "target_id",
+        "field_name",
+        "value_choice",
+        "evidence",
+        "expected_version",
+        "reason"
+      ],
+      "output": "AdminAchievementOrScholar",
+      "rules": [
+        "DI13"
+      ],
+      "success": "显式采用来源版本或人工值；主标识冲突不能绕过复核",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "target_type",
+        "target_id",
+        "field_name",
+        "value_choice",
+        "evidence",
+        "expected_version",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "reject_candidate",
+      "requirements": [
+        "FR03",
+        "FR04",
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "target_type",
+        "target_id",
+        "expected_version",
+        "reason"
+      ],
+      "output": "CandidateResult",
+      "rules": [
+        "DI10",
+        "DI11"
+      ],
+      "success": "pending_review成果或candidate学者转rejected，保留来源，禁止公开",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "target_type",
+        "target_id",
+        "expected_version",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "set_contribution_status",
+      "requirements": [
+        "FR04",
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "contribution_id",
+        "expected_version",
+        "contribution_status",
+        "evidence",
+        "reason"
+      ],
+      "output": "Contribution",
+      "rules": [
+        "DI10",
+        "DI13"
+      ],
+      "success": "仅将已有人员关联设为unresolved或rejected并清空scholar_id；confirmed须另走link_contributor",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "contribution_id",
+        "expected_version",
+        "contribution_status",
+        "evidence",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "retire_classification_mapping",
+      "requirements": [
+        "FR05"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "mapping_id",
+        "expected_version",
+        "reason"
+      ],
+      "output": "Mapping",
+      "rules": [
+        "DI15"
+      ],
+      "success": "approved转retired，禁止新任务使用，旧数据可追溯",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "mapping_id",
+        "expected_version",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "expire_pending_accounts",
+      "requirements": [
+        "FR01",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC01",
+        "UC12"
+      ],
+      "actor": "maintenance_worker",
+      "input_fields": [
+        "now"
+      ],
+      "output": "MaintenanceResult",
+      "rules": [
+        "DI02"
+      ],
+      "success": "只清理超过24小时且仍pending无业务关联的账号，释放用户名邮箱，失效全部激活令牌",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "now"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "submit_governance_issue",
+      "requirements": [
+        "FR04",
+        "FR05",
+        "FR11",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03",
+        "UC09"
+      ],
+      "actor": "active_owner",
+      "input_fields": [
+        "target_type",
+        "target_id",
+        "target_version",
+        "governance_proposal",
+        "materials",
+        "reason"
+      ],
+      "output": "ReviewCase",
+      "rules": [
+        "DI12",
+        "DI13",
+        "DI15",
+        "DI30"
+      ],
+      "success": "关联本人门户的对象才可提交；记录申请人供审核回避，不立即改变公开内容",
+      "exceptions": "422 invalid_input; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "target_type",
+        "target_id",
+        "target_version",
+        "governance_proposal",
+        "materials",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "save_organization",
+      "requirements": [
+        "FR04",
+        "FR12",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "organization_spec",
+        "expected_version",
+        "reason"
+      ],
+      "output": "Organization",
+      "rules": [
+        "DI06",
+        "DI13",
+        "DI14"
+      ],
+      "success": "创建或更新机构规范名及来源映射，版本递增并记录审计",
+      "exceptions": "422 invalid; 409 version_conflict_or_duplicate",
+      "mutates": true,
+      "required_inputs": [
+        "organization_spec",
+        "expected_version",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "merge_organizations",
+      "requirements": [
+        "FR04",
+        "FR12",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "organization_ids",
+        "survivor_id",
+        "expected_version",
+        "reason"
+      ],
+      "output": "MergeResult",
+      "rules": [
+        "DI06",
+        "DI14"
+      ],
+      "success": "迁移关系并保留旧ID重定向，统计和检索切换到保留机构",
+      "exceptions": "422 invalid; 409 version_or_state_conflict",
+      "mutates": true,
+      "required_inputs": [
+        "organization_ids",
+        "survivor_id",
+        "expected_version",
+        "reason"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    }
+  ]
+}

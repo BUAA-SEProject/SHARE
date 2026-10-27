@@ -1,0 +1,53 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 17
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam ArrowColor #355C4D
+skinparam roundcorner 8
+skinparam activityBackgroundColor #EDF3EC
+skinparam activityBorderColor #52735E
+skinparam stateBackgroundColor #EDF3EC
+skinparam stateBorderColor #52735E
+skinparam noteBackgroundColor #FFF7DF
+skinparam noteBorderColor #C7AC64
+skinparam sequenceMessageAlign center
+hide empty description
+state "未决申请" as Open {
+  state "已提交" as Submitted
+  state "验证中" as Verifying
+  state "待补充" as Supplement
+  state "待审核" as Review
+  [*] --> Submitted
+  Submitted --> Verifying : 开始控制验证
+  Verifying --> Review : 人工核实完成\n记录manual_requested_at且证据版本匹配
+  Submitted --> Review : 管理员登记人工核实\n材料完整且双版本匹配
+  Supplement --> Review : 当前证据版本人工核实\n材料完整且双版本匹配
+  Verifying --> Review : 当前版本证明有效\n且材料完整
+  Verifying --> Supplement : 失败、缺项或过期
+  Supplement --> Verifying : 补正；证据版本加1\n控制状态置unverified
+  Review --> Verifying : 主动补正；版本加1\n旧证明失效
+  Review --> Supplement : 人工要求补充\n或证明过期置expired
+  Review --> Review : 门户已被占用：409\n冲突标记＋尝试审计
+}
+state "已通过" as Approved
+state "已驳回" as Rejected
+state "已撤回" as Withdrawn
+[*] --> Open
+Review --> Approved : 人工批准、非自审、版本匹配\n证明有效、唯一绑定同事务
+Review --> Rejected : 人工明确驳回并说明理由
+Open --> Withdrawn : 申请人撤回且版本匹配\n先提交者生效
+Approved --> [*]
+Rejected --> [*]
+Withdrawn --> [*]
+note bottom of Open
+claim_status与control_status分别保存
+证明7天有效，进入待审与批准时均检查
+系统服务身份不得批准或驳回
+旧版本及撤回后的迟到回调不生效
+end note
+note bottom of Approved
+这是历史审批终态，后续治理撤销的是绑定
+权限只取active绑定；新候选须新申请
+end note
+@enduml

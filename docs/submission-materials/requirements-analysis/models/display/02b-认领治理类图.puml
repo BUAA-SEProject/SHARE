@@ -1,0 +1,41 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 21
+skinparam sequenceMessageFontSize 26
+skinparam sequenceParticipantFontSize 24
+skinparam sequenceGroupFontSize 22
+skinparam sequenceGroupHeaderFontSize 22
+skinparam noteFontSize 21
+hide footbox
+skinparam shadowing false
+skinparam classBackgroundColor #EDF3EC
+skinparam participantBackgroundColor #EDF3EC
+skinparam ArrowColor #355C4D
+hide empty members
+left to right direction
+class "账号" as A {
+ id、角色
+}
+class "学者门户" as S {
+ scholarId
+}
+class "认领申请" as C {
+ 双状态、申请版本、证据版本
+ +supplement()
+ +withdraw()
+}
+class "控制证明" as P {
+ 渠道、版本、到期时间
+ +isValid()
+}
+class "所有者绑定" as B {
+ active / revoked、版本
+ +revoke()
+}
+A "1" -- "0..*" C : 申请
+S "1" -- "0..*" C : 目标
+C "1" *-- "0..*" P
+C "1" -- "0..1" B
+S "1" -- "0..*" B : 历史
+note bottom of B : 每门户至多1个active；撤销保留历史申请
+@enduml

@@ -1,0 +1,39 @@
+{
+  "version": "1.6",
+  "packages": [
+    {
+      "file": "01组-自定义名称8-需求调研成果.zip",
+      "bytes": 4569417,
+      "sha256": "ea027d33a2179580103dfc351e92174382b70dc3e6e1c7aa29d85a02bfa10e49",
+      "files": 153,
+      "extracted_and_hash_verified": true,
+      "relative_references_checked": 231,
+      "office_packages_checked": 10,
+      "version": "1.6",
+      "status": "passed",
+      "scope": "本地材料与引用检查，非系统功能验收或外部上传",
+      "assignment": "需求调研",
+      "primary_word_count": 3,
+      "common_word_count": 4,
+      "ppt_count": 1,
+      "models": 28
+    },
+    {
+      "file": "01组-自定义名称8-需求建模成果.zip",
+      "bytes": 5595134,
+      "sha256": "bcb39fac0d45b77412ca403507d0c2b0a8b10cda34b05946a6b4e6bb754d6a85",
+      "files": 154,
+      "extracted_and_hash_verified": true,
+      "relative_references_checked": 232,
+      "office_packages_checked": 11,
+      "version": "1.6",
+      "status": "passed",
+      "scope": "本地材料与引用检查，非系统功能验收或外部上传",
+      "assignment": "需求建模",
+      "primary_word_count": 4,
+      "common_word_count": 4,
+      "ppt_count": 1,
+      "models": 28
+    }
+  ]
+}

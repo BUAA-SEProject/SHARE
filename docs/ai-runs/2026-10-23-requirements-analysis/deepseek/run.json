@@ -1,0 +1,12 @@
+{
+  "cwd": "D:\\Code\\SHARE",
+  "dshVersion": "0.2.1-rc.2",
+  "exitCode": 0,
+  "finishedAt": "2026-10-23T23:40:21.9747793+08:00",
+  "startedAt": "2026-10-23T23:33:38.9227906+08:00",
+  "sessionId": "session-0986d0a3-919d-4c0d-93be-b55937708e31",
+  "provider": "deepseek-official",
+  "model": "deepseek-flash",
+  "permissionPreset": "read-only",
+  "verification": "exitCode=0; turn_end=completed; final present; stderr activation error absent; model and preset checked in persistent session"
+}

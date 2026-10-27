@@ -1,0 +1,54 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 16
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam ArrowColor #355C4D
+skinparam classBackgroundColor #EDF3EC
+skinparam participantBackgroundColor #EDF3EC
+skinparam sequenceMessageAlign center
+hide empty members
+top to bottom direction
+abstract class "学术成果" as Achievement {
+  id: UUID
+  title: String
+  statisticalYear: Integer [0..1]
+  dataScope: real | simulated
+  +isPublishable(): Boolean
+}
+class "采集任务" as CollectionTask {
+  id: UUID
+  state: TaskState
+  cursor: String
+  leaseVersion: Integer
+  +requestStop()
+  +commitBatch()
+}
+class "来源记录" as SourceRecord {
+  stableKey: String
+  payloadHash: String
+  qualityStatus: String
+  ruleVersion: String
+  +normalize()
+}
+class "更新记录" as ChangeRecord {
+  targetId: UUID
+  beforeAfterVersion: String
+  reason: String
+  +traceHistory()
+}
+class "数据源登记" as DataSource {
+  id: UUID
+  licenseBasis: String
+  accessBudget: String
+  mappingVersion: String
+  reviewedAt: DateTime
+  +canCollect(): Boolean
+}
+CollectionTask "0..*" -- "0..*" SourceRecord : 批次处理与重放
+Achievement "0..1" -- "1..*" SourceRecord : 当前规范映射
+Achievement "0..1" -- "0..*" ChangeRecord : 成果更新
+CollectionTask "0..1" -- "0..*" ChangeRecord : 采集引发
+DataSource "1" -- "0..*" CollectionTask
+DataSource "1" -- "0..*" SourceRecord
+@enduml

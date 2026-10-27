@@ -1,0 +1,897 @@
+{
+  "source": "crossref",
+  "requests": [
+    {
+      "label": "page1",
+      "started_at": "2026-10-23T16:26:52.930625+00:00",
+      "method": "GET",
+      "url": "https://api.crossref.org/works",
+      "params": {
+        "query": "software engineering",
+        "filter": "type:journal-article",
+        "rows": 5,
+        "cursor": "*"
+      },
+      "body": null,
+      "status": 200,
+      "final_url": "https://api.crossref.org/works?query=software+engineering&filter=type%3Ajournal-article&rows=5&cursor=%2A",
+      "content_type": "application/json",
+      "bytes": 25327,
+      "truncated": false,
+      "sha256": "0f8c1832709e2f5553f0a37e0e06c75679968288ba38cd858d8e3cb623137418",
+      "file": "page1.json",
+      "headers": {
+        "x-rate-limit-limit": "1",
+        "x-rate-limit-interval": "1s"
+      },
+      "elapsed_seconds": 3.14
+    },
+    {
+      "label": "page2",
+      "started_at": "2026-10-23T16:26:57.279002+00:00",
+      "method": "GET",
+      "url": "https://api.crossref.org/works",
+      "params": {
+        "query": "software engineering",
+        "filter": "type:journal-article",
+        "rows": 5,
+        "cursor": "MTAyNzU2Njc1NDAwMCwxMC4xMDE2JTJGMDAwOS0yNTA5JTI4NjclMjk4MDEwNy02"
+      },
+      "body": null,
+      "status": 200,
+      "final_url": "https://api.crossref.org/works?query=software+engineering&filter=type%3Ajournal-article&rows=5&cursor=MTAyNzU2Njc1NDAwMCwxMC4xMDE2JTJGMDAwOS0yNTA5JTI4NjclMjk4MDEwNy02",
+      "content_type": "application/json",
+      "bytes": 26702,
+      "truncated": false,
+      "sha256": "c102081fcfcc549cb4e99a0928dd1862ca5bd8fd94197ad19327fe600b33108e",
+      "file": "page2.json",
+      "headers": {
+        "x-rate-limit-limit": "1",
+        "x-rate-limit-interval": "1s"
+      },
+      "elapsed_seconds": 3.11
+    }
+  ],
+  "sample_count": 10,
+  "samples": [
+    {
+      "id": "10.1067/mai.2001.111929",
+      "title": [
+        "Bronchial mucosa produced by tissue engineering: A new tool to study cellular interactions in asthma"
+      ],
+      "type": "journal-article",
+      "date": {
+        "date-parts": [
+          [
+            2001,
+            1
+          ]
+        ]
+      },
+      "authors": [
+        {
+          "given": "Jamila",
+          "family": "Chakir",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "Nathalie",
+          "family": "Pagé",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "Qutayba",
+          "family": "Hamid",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "Michel",
+          "family": "Laviolette",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "Louis Philippe",
+          "family": "Boulet",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "Mahmoud",
+          "family": "Rouabhia",
+          "ORCID": null,
+          "affiliation": []
+        }
+      ],
+      "publisher": "Elsevier BV",
+      "license": [
+        {
+          "start": {
+            "date-parts": [
+              [
+                2001,
+                1,
+                1
+              ]
+            ],
+            "date-time": "2001-01-01T00:00:00Z",
+            "timestamp": 978307200000
+          },
+          "content-version": "tdm",
+          "delay-in-days": 0,
+          "URL": "https://www.elsevier.com/tdm/userlicense/1.0/"
+        },
+        {
+          "start": {
+            "date-parts": [
+              [
+                2001,
+                1,
+                1
+              ]
+            ],
+            "date-time": "2001-01-01T00:00:00Z",
+            "timestamp": 978307200000
+          },
+          "content-version": "tdm",
+          "delay-in-days": 0,
+          "URL": "https://www.elsevier.com/legal/tdmrep-license"
+        }
+      ],
+      "links": [
+        {
+          "URL": "https://api.elsevier.com/content/article/PII:S0091674901404192?httpAccept=text/xml",
+          "content-type": "text/xml",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        },
+        {
+          "URL": "https://api.elsevier.com/content/article/PII:S0091674901404192?httpAccept=text/plain",
+          "content-type": "text/plain",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        }
+      ]
+    },
+    {
+      "id": "10.1067/mhj.2001.112487",
+      "title": [
+        "Different expressivity of a ventricular essential myosin light chain gene Ala57Gly mutation in familial hypertrophic cardiomyopathy"
+      ],
+      "type": "journal-article",
+      "date": {
+        "date-parts": [
+          [
+            2001,
+            2
+          ]
+        ]
+      },
+      "authors": [
+        {
+          "given": "Won-Ha",
+          "family": "Lee",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "Tae Hong",
+          "family": "Hwang",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "Akinori",
+          "family": "Kimura",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "Seung Woo",
+          "family": "Park",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "Manatsu",
+          "family": "Satoh",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "Hirofumi",
+          "family": "Nishi",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "Haruhito",
+          "family": "Harada",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "Junji",
+          "family": "Toyama",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "Jeong-Euy",
+          "family": "Park",
+          "ORCID": null,
+          "affiliation": []
+        }
+      ],
+      "publisher": "Elsevier BV",
+      "license": [
+        {
+          "start": {
+            "date-parts": [
+              [
+                2001,
+                2,
+                1
+              ]
+            ],
+            "date-time": "2001-02-01T00:00:00Z",
+            "timestamp": 980985600000
+          },
+          "content-version": "tdm",
+          "delay-in-days": 0,
+          "URL": "https://www.elsevier.com/tdm/userlicense/1.0/"
+        },
+        {
+          "start": {
+            "date-parts": [
+              [
+                2001,
+                2,
+                1
+              ]
+            ],
+            "date-time": "2001-02-01T00:00:00Z",
+            "timestamp": 980985600000
+          },
+          "content-version": "tdm",
+          "delay-in-days": 0,
+          "URL": "https://www.elsevier.com/legal/tdmrep-license"
+        }
+      ],
+      "links": [
+        {
+          "URL": "https://api.elsevier.com/content/article/PII:S0002870301614248?httpAccept=text/xml",
+          "content-type": "text/xml",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        },
+        {
+          "URL": "https://api.elsevier.com/content/article/PII:S0002870301614248?httpAccept=text/plain",
+          "content-type": "text/plain",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        }
+      ]
+    },
+    {
+      "id": "10.1007/s002230001134",
+      "title": [
+        "Bioglass ®45S5 Stimulates Osteoblast Turnover and Enhances Bone Formation In Vitro: Implications and Applications for Bone Tissue Engineering"
+      ],
+      "type": "journal-article",
+      "date": {
+        "date-parts": [
+          [
+            2000,
+            10
+          ]
+        ]
+      },
+      "authors": [
+        {
+          "given": "I. D.",
+          "family": "Xynos",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "M. V. J.",
+          "family": "Hukkanen",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "J. J.",
+          "family": "Batten",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "L. D.",
+          "family": "Buttery",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "L. L.",
+          "family": "Hench",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "J. M.",
+          "family": "Polak",
+          "ORCID": null,
+          "affiliation": []
+        }
+      ],
+      "publisher": "Springer Science and Business Media LLC",
+      "license": [
+        {
+          "start": {
+            "date-parts": [
+              [
+                2000,
+                10,
+                1
+              ]
+            ],
+            "date-time": "2000-10-01T00:00:00Z",
+            "timestamp": 970358400000
+          },
+          "content-version": "tdm",
+          "delay-in-days": 0,
+          "URL": "http://www.springer.com/tdm"
+        }
+      ],
+      "links": [
+        {
+          "URL": "http://link.springer.com/content/pdf/10.1007/s002230001134.pdf",
+          "content-type": "application/pdf",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        },
+        {
+          "URL": "http://link.springer.com/article/10.1007/s002230001134/fulltext.html",
+          "content-type": "text/html",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        },
+        {
+          "URL": "http://link.springer.com/content/pdf/10.1007/s002230001134",
+          "content-type": "unspecified",
+          "content-version": "vor",
+          "intended-application": "similarity-checking"
+        }
+      ]
+    },
+    {
+      "id": "10.1007/s002679900253",
+      "title": [
+        "Future Land Use and Concerns About the Idaho National Engineering and Environmental Laboratory: A Survey of Urban Dwellers"
+      ],
+      "type": "journal-article",
+      "date": {
+        "date-parts": [
+          [
+            1999,
+            11,
+            1
+          ]
+        ]
+      },
+      "authors": [
+        {
+          "given": "Joanna",
+          "family": "Burger",
+          "ORCID": null,
+          "affiliation": []
+        }
+      ],
+      "publisher": "Springer Science and Business Media LLC",
+      "license": [
+        {
+          "start": {
+            "date-parts": [
+              [
+                1999,
+                11,
+                1
+              ]
+            ],
+            "date-time": "1999-11-01T00:00:00Z",
+            "timestamp": 941414400000
+          },
+          "content-version": "tdm",
+          "delay-in-days": 0,
+          "URL": "http://www.springer.com/tdm"
+        }
+      ],
+      "links": [
+        {
+          "URL": "http://link.springer.com/content/pdf/10.1007/s002679900253.pdf",
+          "content-type": "application/pdf",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        },
+        {
+          "URL": "http://link.springer.com/article/10.1007/s002679900253/fulltext.html",
+          "content-type": "text/html",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        },
+        {
+          "URL": "http://link.springer.com/content/pdf/10.1007/s002679900253",
+          "content-type": "unspecified",
+          "content-version": "vor",
+          "intended-application": "similarity-checking"
+        }
+      ]
+    },
+    {
+      "id": "10.1016/0009-2509(67)80107-6",
+      "title": [
+        "An analogue computer solution for transient diffusion in two-phase systems with bulk flow and concentration dependent diffusion coefficient"
+      ],
+      "type": "journal-article",
+      "date": {
+        "date-parts": [
+          [
+            1967,
+            1
+          ]
+        ]
+      },
+      "authors": [],
+      "publisher": "Elsevier BV",
+      "license": [
+        {
+          "start": {
+            "date-parts": [
+              [
+                1967,
+                1,
+                1
+              ]
+            ],
+            "date-time": "1967-01-01T00:00:00Z",
+            "timestamp": -94694400000
+          },
+          "content-version": "tdm",
+          "delay-in-days": 0,
+          "URL": "https://www.elsevier.com/tdm/userlicense/1.0/"
+        },
+        {
+          "start": {
+            "date-parts": [
+              [
+                1967,
+                1,
+                1
+              ]
+            ],
+            "date-time": "1967-01-01T00:00:00Z",
+            "timestamp": -94694400000
+          },
+          "content-version": "tdm",
+          "delay-in-days": 0,
+          "URL": "https://www.elsevier.com/legal/tdmrep-license"
+        }
+      ],
+      "links": [
+        {
+          "URL": "https://api.elsevier.com/content/article/PII:0009250967801076?httpAccept=text/xml",
+          "content-type": "text/xml",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        },
+        {
+          "URL": "https://api.elsevier.com/content/article/PII:0009250967801076?httpAccept=text/plain",
+          "content-type": "text/plain",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        }
+      ]
+    },
+    {
+      "id": "10.1016/0009-2509(67)80158-1",
+      "title": [
+        "Correlation of flooding in pulsed, perforated-plate extraction columns"
+      ],
+      "type": "journal-article",
+      "date": {
+        "date-parts": [
+          [
+            1967,
+            7
+          ]
+        ]
+      },
+      "authors": [
+        {
+          "given": "R.A.",
+          "family": "McAllister",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "W.S.",
+          "family": "Groenier",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "A.D.",
+          "family": "Ryon",
+          "ORCID": null,
+          "affiliation": []
+        }
+      ],
+      "publisher": "Elsevier BV",
+      "license": [
+        {
+          "start": {
+            "date-parts": [
+              [
+                1967,
+                7,
+                1
+              ]
+            ],
+            "date-time": "1967-07-01T00:00:00Z",
+            "timestamp": -79056000000
+          },
+          "content-version": "tdm",
+          "delay-in-days": 0,
+          "URL": "https://www.elsevier.com/tdm/userlicense/1.0/"
+        },
+        {
+          "start": {
+            "date-parts": [
+              [
+                1967,
+                7,
+                1
+              ]
+            ],
+            "date-time": "1967-07-01T00:00:00Z",
+            "timestamp": -79056000000
+          },
+          "content-version": "tdm",
+          "delay-in-days": 0,
+          "URL": "https://www.elsevier.com/legal/tdmrep-license"
+        }
+      ],
+      "links": [
+        {
+          "URL": "https://api.elsevier.com/content/article/PII:0009250967801581?httpAccept=text/xml",
+          "content-type": "text/xml",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        },
+        {
+          "URL": "https://api.elsevier.com/content/article/PII:0009250967801581?httpAccept=text/plain",
+          "content-type": "text/plain",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        }
+      ]
+    },
+    {
+      "id": "10.1016/0009-2509(67)80163-5",
+      "title": [
+        "The behavior of distributed systems with complex reactions and diffusion in the regime of transport limitation"
+      ],
+      "type": "journal-article",
+      "date": {
+        "date-parts": [
+          [
+            1967,
+            7
+          ]
+        ]
+      },
+      "authors": [
+        {
+          "given": "George R.",
+          "family": "Gavalas",
+          "ORCID": null,
+          "affiliation": []
+        }
+      ],
+      "publisher": "Elsevier BV",
+      "license": [
+        {
+          "start": {
+            "date-parts": [
+              [
+                1967,
+                7,
+                1
+              ]
+            ],
+            "date-time": "1967-07-01T00:00:00Z",
+            "timestamp": -79056000000
+          },
+          "content-version": "tdm",
+          "delay-in-days": 0,
+          "URL": "https://www.elsevier.com/tdm/userlicense/1.0/"
+        },
+        {
+          "start": {
+            "date-parts": [
+              [
+                1967,
+                7,
+                1
+              ]
+            ],
+            "date-time": "1967-07-01T00:00:00Z",
+            "timestamp": -79056000000
+          },
+          "content-version": "tdm",
+          "delay-in-days": 0,
+          "URL": "https://www.elsevier.com/legal/tdmrep-license"
+        }
+      ],
+      "links": [
+        {
+          "URL": "https://api.elsevier.com/content/article/PII:0009250967801635?httpAccept=text/xml",
+          "content-type": "text/xml",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        },
+        {
+          "URL": "https://api.elsevier.com/content/article/PII:0009250967801635?httpAccept=text/plain",
+          "content-type": "text/plain",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        }
+      ]
+    },
+    {
+      "id": "10.1016/0009-2509(67)80176-3",
+      "title": [
+        "Properties of dynamic foam columns"
+      ],
+      "type": "journal-article",
+      "date": {
+        "date-parts": [
+          [
+            1967,
+            8
+          ]
+        ]
+      },
+      "authors": [
+        {
+          "given": "Eliezer",
+          "family": "Rubin",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "Charles R.",
+          "family": "LaMantia",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "Elmer L.",
+          "family": "Gaden",
+          "ORCID": null,
+          "affiliation": []
+        }
+      ],
+      "publisher": "Elsevier BV",
+      "license": [
+        {
+          "start": {
+            "date-parts": [
+              [
+                1967,
+                8,
+                1
+              ]
+            ],
+            "date-time": "1967-08-01T00:00:00Z",
+            "timestamp": -76377600000
+          },
+          "content-version": "tdm",
+          "delay-in-days": 0,
+          "URL": "https://www.elsevier.com/tdm/userlicense/1.0/"
+        },
+        {
+          "start": {
+            "date-parts": [
+              [
+                1967,
+                8,
+                1
+              ]
+            ],
+            "date-time": "1967-08-01T00:00:00Z",
+            "timestamp": -76377600000
+          },
+          "content-version": "tdm",
+          "delay-in-days": 0,
+          "URL": "https://www.elsevier.com/legal/tdmrep-license"
+        }
+      ],
+      "links": [
+        {
+          "URL": "https://api.elsevier.com/content/article/PII:0009250967801763?httpAccept=text/xml",
+          "content-type": "text/xml",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        },
+        {
+          "URL": "https://api.elsevier.com/content/article/PII:0009250967801763?httpAccept=text/plain",
+          "content-type": "text/plain",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        }
+      ]
+    },
+    {
+      "id": "10.1016/0009-2509(67)80181-7",
+      "title": [
+        "Heat transfer to falling liquid films"
+      ],
+      "type": "journal-article",
+      "date": {
+        "date-parts": [
+          [
+            1967,
+            8
+          ]
+        ]
+      },
+      "authors": [
+        {
+          "given": "A.M.",
+          "family": "Trommelen",
+          "ORCID": null,
+          "affiliation": []
+        }
+      ],
+      "publisher": "Elsevier BV",
+      "license": [
+        {
+          "start": {
+            "date-parts": [
+              [
+                1967,
+                8,
+                1
+              ]
+            ],
+            "date-time": "1967-08-01T00:00:00Z",
+            "timestamp": -76377600000
+          },
+          "content-version": "tdm",
+          "delay-in-days": 0,
+          "URL": "https://www.elsevier.com/tdm/userlicense/1.0/"
+        },
+        {
+          "start": {
+            "date-parts": [
+              [
+                1967,
+                8,
+                1
+              ]
+            ],
+            "date-time": "1967-08-01T00:00:00Z",
+            "timestamp": -76377600000
+          },
+          "content-version": "tdm",
+          "delay-in-days": 0,
+          "URL": "https://www.elsevier.com/legal/tdmrep-license"
+        }
+      ],
+      "links": [
+        {
+          "URL": "https://api.elsevier.com/content/article/PII:0009250967801817?httpAccept=text/xml",
+          "content-type": "text/xml",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        },
+        {
+          "URL": "https://api.elsevier.com/content/article/PII:0009250967801817?httpAccept=text/plain",
+          "content-type": "text/plain",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        }
+      ]
+    },
+    {
+      "id": "10.1016/0009-2509(68)89027-x",
+      "title": [
+        "On the structure and analysis of complex systems of first-order chemical reactions containing irreversible steps—II Projection properties of the characteristic vectors"
+      ],
+      "type": "journal-article",
+      "date": {
+        "date-parts": [
+          [
+            1968,
+            10
+          ]
+        ]
+      },
+      "authors": [
+        {
+          "given": "A.J.",
+          "family": "Silvestri",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "C.D.",
+          "family": "Prater",
+          "ORCID": null,
+          "affiliation": []
+        },
+        {
+          "given": "J.",
+          "family": "Wei",
+          "ORCID": null,
+          "affiliation": []
+        }
+      ],
+      "publisher": "Elsevier BV",
+      "license": [
+        {
+          "start": {
+            "date-parts": [
+              [
+                1968,
+                10,
+                1
+              ]
+            ],
+            "date-time": "1968-10-01T00:00:00Z",
+            "timestamp": -39484800000
+          },
+          "content-version": "tdm",
+          "delay-in-days": 0,
+          "URL": "https://www.elsevier.com/tdm/userlicense/1.0/"
+        },
+        {
+          "start": {
+            "date-parts": [
+              [
+                1968,
+                10,
+                1
+              ]
+            ],
+            "date-time": "1968-10-01T00:00:00Z",
+            "timestamp": -39484800000
+          },
+          "content-version": "tdm",
+          "delay-in-days": 0,
+          "URL": "https://www.elsevier.com/legal/tdmrep-license"
+        }
+      ],
+      "links": [
+        {
+          "URL": "https://api.elsevier.com/content/article/PII:000925096889027X?httpAccept=text/xml",
+          "content-type": "text/xml",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        },
+        {
+          "URL": "https://api.elsevier.com/content/article/PII:000925096889027X?httpAccept=text/plain",
+          "content-type": "text/plain",
+          "content-version": "vor",
+          "intended-application": "text-mining"
+        }
+      ]
+    }
+  ],
+  "notes": []
+}

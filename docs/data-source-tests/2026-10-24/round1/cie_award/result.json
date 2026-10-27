@@ -1,0 +1,47 @@
+{
+  "source": "cie_award",
+  "requests": [
+    {
+      "label": "robots",
+      "started_at": "2026-10-23T16:27:14.840675+00:00",
+      "method": "GET",
+      "url": "https://www.cie.org.cn/robots.txt",
+      "params": null,
+      "body": null,
+      "status": 200,
+      "final_url": "https://www.cie.org.cn/robots.txt",
+      "content_type": "text/plain",
+      "bytes": 38,
+      "truncated": false,
+      "sha256": "03e0232776713b50c24c8295dbf3a9fb6946093403effc3c76c4676d324aa1c7",
+      "file": "robots.html",
+      "headers": {},
+      "elapsed_seconds": 1.797
+    },
+    {
+      "label": "page1",
+      "started_at": "2026-10-23T16:27:17.838306+00:00",
+      "method": "GET",
+      "url": "https://www.cie.org.cn/list_43/15597.html",
+      "params": null,
+      "body": null,
+      "status": 200,
+      "final_url": "https://www.cie.org.cn/list_43/15597.html",
+      "content_type": "text/html; charset=utf-8",
+      "bytes": 15961,
+      "truncated": false,
+      "sha256": "8323bbd506731c474212ba46822c88d934fb4a28f869d4c52afa192ac44949bc",
+      "file": "page1.html",
+      "headers": {},
+      "elapsed_seconds": 1.672
+    }
+  ],
+  "sample_count": 0,
+  "samples": [],
+  "notes": [
+    {
+      "title": "附件-2025中国电子学会科学技术奖授奖名单.pdf",
+      "url": "https://www.cie.org.cn/static/upload/file/20260126/1769413358189994.pdf"
+    }
+  ]
+}

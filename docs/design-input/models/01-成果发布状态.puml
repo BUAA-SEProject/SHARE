@@ -1,0 +1,35 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 18
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam ArrowColor #355C4D
+skinparam stateBackgroundColor #EDF3EC
+skinparam classBackgroundColor #EDF3EC
+hide empty description
+state "待复核\npending_review" as Pending
+state "已发布\npublished" as Published
+state "已下架\nhidden" as Hidden
+state "已合并\nmerged" as Merged
+state "已拆分\nsplit" as Split
+state "已拒绝\nrejected" as Rejected
+[*] --> Pending : 需要人工核对的规范候选
+[*] --> Published : 合格自动来源 / 补录审批通过
+Pending --> Published : 非提交者管理员批准\n发布字段及来源齐全
+Pending --> Rejected : 管理员拒绝并记录理由
+Rejected --> [*]
+Published --> Hidden : 管理员下架及理由
+Hidden --> Published : 管理员重新核对并恢复
+Published --> Merged : 被合并到明确保留ID
+Hidden --> Merged : 被合并到明确保留ID
+Published --> Split : 完整不重叠来源分组
+Hidden --> Split : 完整不重叠来源分组
+note bottom of Hidden
+下架即失效旧公开快照，公众详情404
+重建中不返回旧统计与合作证据
+end note
+note bottom of Merged
+旧ID保留更正说明，不重复计数
+split指向多个新ID，不擅自选择一个
+end note
+@enduml

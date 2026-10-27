@@ -1,0 +1,13 @@
+{
+  "docs\\submission-materials\\requirements-modeling\\01-SRS.md": "410cc1315766c179e7df4f2caa341a920b2516bafd000338a0144b9f076bf58e",
+  "docs\\submission-materials\\requirements-modeling\\02-SPEC.md": "6fe8e760d4de43e664b73ff092c96fba3cd26a2ba4157777d98cd753ce00d8be",
+  "docs\\submission-materials\\requirements-modeling\\03-需求模型与追踪矩阵.md": "79b05862fb5155d2a9731897732b08e75c6e0e9473a91d4bcc98bd8928e2093c",
+  "docs\\submission-materials\\requirements-modeling\\04-认领认证接口与规模验收.md": "b410d762b777595baece64feffca0f4fd3c7254a606017175c669e145be52492",
+  "docs\\submission-materials\\requirements-modeling\\models\\01-系统用例图.puml": "6c147ca8148e82fef3b0ac933a8a8c8b65d27c084fa3cc36b288f4c474f5156b",
+  "docs\\submission-materials\\requirements-modeling\\models\\02-门户认领审核活动图.puml": "217f5107fec261bcdc1da658779f03ff5383f6ba57b48454a4ea98dba313aaf5",
+  "docs\\submission-materials\\requirements-modeling\\models\\03-数据采集任务状态图.puml": "b00f00a8d4f4d95d53b0ba92297b3ca2d9411ba75e96037856bda9b20ac42d8f",
+  "docs\\submission-materials\\requirements-modeling\\models\\04-认领申请状态图.puml": "31b934bf660881187679d1e7cb5c4bd3117fc5722006c48632541ba290dc8d0c",
+  "docs\\submission-materials\\requirements-modeling\\models\\05-认领身份验证时序图.puml": "b0c0c7454a0b4f98318de65304862806d0bf1040b6e33670e1900beed9fe7e0b",
+  "docs\\submission-materials\\requirements-modeling\\models\\06-采集入库活动图.puml": "1f320085527d9a49cd23b9e2e0922613abdb5766e282bbc9af05dfaa8fc8418a",
+  "docs\\course-references\\《软件系统分析与设计》课程实践作业课堂展示与提交要求（需求分析)(1).pdf": "62c7d75517e9f97fe2b23eff6b8adcac3e5544321e8569a9fd273f7ea8227fd3"
+}

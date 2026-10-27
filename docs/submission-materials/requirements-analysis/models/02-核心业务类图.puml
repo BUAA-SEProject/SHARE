@@ -1,0 +1,136 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 16
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam ArrowColor #355C4D
+skinparam classBackgroundColor #EDF3EC
+skinparam participantBackgroundColor #EDF3EC
+skinparam sequenceMessageAlign center
+hide empty members
+top to bottom direction
+abstract class "学术成果" as Achievement {
+  id: UUID
+  title: String
+  statisticalYear: Integer [0..1]
+  dataScope: real | simulated
+  +isPublishable(): Boolean
+}
+class "论文" as Paper {
+  doi: String [0..1]
+  venue: String [0..1]
+  +normalizeDoi()
+}
+class "专利申请实体" as Patent {
+  country: String
+  applicationNo: String
+  grantDate: Date [0..1]
+  +hasVerifiedGrant(): Boolean
+}
+class "项目" as Project {
+  funder: String
+  approvalNo: String
+  +statisticalYear()
+}
+class "获奖" as Award {
+  awardSystem: String
+  awardYear: Integer
+  categoryLevel: String
+  projectNo: String
+  publicationStatus: String
+  +isFormallyAwarded(): Boolean
+}
+class "专利公开版本" as PatentPublication {
+  publicationNo: String
+  kindCode: String
+  +sourceReference()
+}
+Achievement <|-- Paper
+Achievement <|-- Patent
+Achievement <|-- Project
+Achievement <|-- Award
+Patent "1" *-- "0..*" PatentPublication : 已确认所属申请
+class "学者" as Scholar {
+  id: UUID
+  displayName: String
+  +publicProfile()
+}
+class "成果人员关联" as Contribution {
+  role: String
+  order: Integer [0..1]
+  resolutionStatus: String
+  sourceAuthorRef: String
+  +confirmScholar()
+}
+Achievement "1" -- "0..*" Contribution
+Scholar "0..1" -- "0..*" Contribution : 待消歧可为空
+class "机构" as Organization {
+  id: UUID
+  name: String
+  +resolveSourceId()
+}
+class "成果机构关联" as Affiliation {
+  role: String
+  atTime: String [0..1]
+  sourceRef: String
+  +verifyRelation()
+}
+Achievement "1" -- "0..*" Affiliation
+Organization "1" -- "0..*" Affiliation
+class "学术领域" as Topic {
+  code: String
+  systemVersion: String
+  +descendants()
+}
+Achievement "0..*" -- "0..*" Topic : 版本化归类
+Topic "0..1" -- "0..*" Topic : 父子
+class "采集任务" as CollectionTask {
+  id: UUID
+  state: TaskState
+  cursor: String
+  leaseVersion: Integer
+  +requestStop()
+  +commitBatch()
+}
+class "来源记录" as SourceRecord {
+  stableKey: String
+  payloadHash: String
+  qualityStatus: String
+  ruleVersion: String
+  +normalize()
+}
+CollectionTask "0..*" -- "0..*" SourceRecord : 批次处理与重放
+Achievement "0..1" -- "1..*" SourceRecord : 当前规范映射
+class "更新记录" as ChangeRecord {
+  targetId: UUID
+  beforeAfterVersion: String
+  reason: String
+  +traceHistory()
+}
+Achievement "0..1" -- "0..*" ChangeRecord : 成果更新
+CollectionTask "0..1" -- "0..*" ChangeRecord : 采集引发
+note bottom of Achievement
+四类特化互斥且完整；不跨类型合并。
+人员关系保留署名、发明、主持、获奖等语义。
+机构关系不由人员当前单位推断。
+end note
+class "数据源登记" as DataSource {
+  id: UUID
+  licenseBasis: String
+  accessBudget: String
+  mappingVersion: String
+  reviewedAt: DateTime
+  +canCollect(): Boolean
+}
+DataSource "1" -- "0..*" CollectionTask
+DataSource "1" -- "0..*" SourceRecord
+Paper -[hidden]down-> Scholar
+Patent -[hidden]down-> Organization
+Project -[hidden]down-> Topic
+Award -[hidden]down-> CollectionTask
+Scholar -[hidden]down-> Contribution
+Organization -[hidden]down-> Affiliation
+Topic -[hidden]down-> SourceRecord
+CollectionTask -[hidden]down-> ChangeRecord
+@enduml
+

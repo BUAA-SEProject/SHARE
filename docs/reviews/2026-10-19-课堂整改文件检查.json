@@ -1,0 +1,89 @@
+{
+  "markdown_local_links": 115,
+  "word_sync": [
+    {
+      "source": "docs/submission-materials/requirements-research/01-需求调研报告.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/requirements-research/02-调研支撑材料与公开用户研究.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/requirements-research/03-访谈提纲与问卷记录表.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/requirements-modeling/01-SRS.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/requirements-modeling/02-SPEC.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/requirements-modeling/03-需求模型与追踪矩阵.md",
+      "body_matches": true,
+      "images": 6
+    },
+    {
+      "source": "docs/submission-materials/requirements-modeling/04-认领认证接口与规模验收.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/shared/01-团队信息与课堂评审记录.md",
+      "body_matches": true,
+      "images": 0
+    },
+    {
+      "source": "docs/submission-materials/shared/02-AI使用声明与双组对比记录.md",
+      "body_matches": true,
+      "images": 0
+    }
+  ],
+  "requirement_counts": {
+    "FR": 16,
+    "NFR": 10,
+    "BR": 10,
+    "AT": 16,
+    "UC": 12,
+    "SP": 5
+  },
+  "preserved_inputs": [
+    {
+      "path": "docs/submission-materials/requirements-research/public-sources/公开接口小样本探测记录.json",
+      "unchanged": true
+    },
+    {
+      "path": "docs/research-sources/2026-10-15-需求调研报告-来源.docx",
+      "unchanged": true
+    },
+    {
+      "path": "docs/research-sources/2026-10-16-学术数据源可用性探测报告.docx",
+      "unchanged": true
+    },
+    {
+      "path": "docs/submission-materials/slides/01-需求调研与建模汇报-01组-自定义名称8.pptx",
+      "unchanged": true
+    }
+  ],
+  "ppt_slides": 15,
+  "rendered_documents": 9,
+  "rendered_pages": 52,
+  "issues": [],
+  "version": "1.5",
+  "checked_at": "2026-10-19T17:03:29.502502+08:00",
+  "models": 6,
+  "visual_review": {
+    "word_pages": 52,
+    "ppt_slides": 15,
+    "ppt_native_text_overflow": 0,
+    "scope": "文件一致性与版式，不是系统功能或性能验收"
+  }
+}

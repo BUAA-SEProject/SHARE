@@ -1,0 +1,41 @@
+{
+  "dshVersion": "0.2.1-rc.2",
+  "startedAt": "2026-10-19T16:20:51.8245866+08:00",
+  "finishedAt": "2026-10-19T16:24:49.7343097+08:00",
+  "elapsedSeconds": 237.905,
+  "exitCode": 0,
+  "prompt": "../02-deepseek-review-prompt.txt",
+  "input": "../01-codex-v1.md",
+  "inputSha256": "F892AA024571B89BE3E223F8E56E2A60C5DAFD6B2DACCEC18DA1D7C0DB40849E",
+  "permissionPreset": "read-only",
+  "sessionId": "session-ab3e7283-830e-4923-ab8a-60b10ba77eed",
+  "provider": "deepseek-official",
+  "model": "deepseek-flash",
+  "modelEvidence": "已直接核对同一持久化Session中两轮共2个request/header，provider和model一致；只导出非敏感标识",
+  "completed": true,
+  "stderrBytes": 0,
+  "usageByStep": [
+    {
+      "inputTokens": 3430,
+      "outputTokens": 120,
+      "cacheReadTokens": 5760,
+      "cacheWriteTokens": 0,
+      "totalTokens": 9310
+    },
+    {
+      "inputTokens": 2343,
+      "outputTokens": 48170,
+      "cacheReadTokens": 9216,
+      "cacheWriteTokens": 0,
+      "totalTokens": 59729
+    }
+  ],
+  "usageTotals": {
+    "inputTokens": 5773,
+    "outputTokens": 48290,
+    "cacheReadTokens": 14976,
+    "cacheWriteTokens": 0,
+    "totalTokens": 69039
+  },
+  "measurementNote": "耗时包含dsh启动、文件读取和模型处理；token为dsh报告值，未据此估算费用，不与缺少同口径计量的Codex耗时作比较"
+}

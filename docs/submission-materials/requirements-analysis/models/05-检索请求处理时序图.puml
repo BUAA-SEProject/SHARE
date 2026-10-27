@@ -1,0 +1,49 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 16
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam ArrowColor #355C4D
+skinparam classBackgroundColor #EDF3EC
+skinparam participantBackgroundColor #EDF3EC
+skinparam sequenceMessageAlign center
+hide empty members
+actor 访客 as U
+boundary 检索页面 as UI
+control 检索服务 as S
+control 快照与权限 as G
+database 已发布索引 as I
+U -> UI : 成果/学者模式、词项、过滤与游标
+UI -> S : 请求（默认真实范围、每页20）
+S -> S : 规范化并校验q≤200、每页≤50及年份
+break 输入不合法
+ S --> UI : 输入错误说明；不执行检索
+end
+S -> G : 新建快照或校验游标参数绑定
+break 游标损坏、过期、已撤销或与参数不符
+ G --> S : 损坏400；参数变化409；过期或撤销410
+ S --> UI : 重新检索提示
+end
+G --> S : snapshot_id、当前可读范围
+S -> I : 快照内先过滤后排序
+alt 成果模式
+ I -> I : 维度间AND/维度内OR；DOI/题名等级优先
+ I -> I : 同等级R、年份、ID确定性排序
+else 学者模式
+ I -> I : 姓名/别名/可靠ORCID匹配；同名ID分行
+ I -> I : 机构等条件在同一已确认关联成果上联合满足
+end
+I --> S : 候选页、总数、命中依据
+S -> G : 返回前检查当前下架/权限（撤销立即生效）
+break 公开可见版本已改变
+ G --> S : SNAPSHOT_REVOKED
+ S --> UI : 410；清除旧游标后重新检索
+end
+G --> S : 版本有效，保持结果与total一致
+S --> UI : results、filters、解释、snapshot_id、next_cursor
+UI --> U : 结果或合法空状态；演示数据显式标记
+note over S,I
+普通数据更新不改变同一快照分页；权限撤销优先于快照。
+不能用实时offset冒充快照游标；下架使旧快照整体失效。
+end note
+@enduml

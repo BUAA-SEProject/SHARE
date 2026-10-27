@@ -1,0 +1,608 @@
+{
+  "semantics": "Each named response lists required keys; |null means nullable; [] empty permitted; entity fields and nested type-specific content defined in DI06. Secrets excluded. HTTP envelope adds request_id.",
+  "types": {
+    "Acknowledgement": [
+      "request_id",
+      "message"
+    ],
+    "AccountPending": [
+      "id",
+      "status=pending",
+      "activation_expires_at",
+      "reservation_expires_at"
+    ],
+    "AccountActive": [
+      "id",
+      "status=active",
+      "username",
+      "display_name"
+    ],
+    "AccountView": [
+      "id",
+      "username",
+      "display_name",
+      "email(masked except self)",
+      "role",
+      "status",
+      "version",
+      "created_at"
+    ],
+    "SessionView": [
+      "account:AccountView",
+      "session_id",
+      "created_at",
+      "idle_expires_at",
+      "absolute_expires_at",
+      "active_bindings:[id,scholar_id,version]"
+    ],
+    "DataSource": [
+      "id",
+      "name",
+      "kind",
+      "allowed_types",
+      "review_note|null",
+      "allowed_hosts",
+      "entrypoints",
+      "use_basis",
+      "credential_configured:boolean",
+      "mapping_version",
+      "schedule",
+      "budget",
+      "status",
+      "stale:boolean",
+      "version",
+      "last_success_at",
+      "last_reviewed_at",
+      "next_due_at"
+    ],
+    "CollectionTask": [
+      "id",
+      "source_id",
+      "parent_id|null",
+      "status",
+      "scope",
+      "batch_size",
+      "data_scope",
+      "processed_count",
+      "new_count",
+      "updated_count",
+      "duplicate_count",
+      "quarantined_count",
+      "quarantine_reason_counts:object",
+      "auxiliary_entity_counts:object",
+      "cursor(masked admin only)",
+      "execution_version",
+      "version",
+      "error|null",
+      "created_at",
+      "ended_at|null",
+      "publication_progress"
+    ],
+    "ImportPreview": [
+      "preview_id",
+      "source_id",
+      "file_sha256",
+      "format",
+      "mapping_version",
+      "sample_rows:ImportPreviewRow[](max20)",
+      "invalid_rows:integer>=0",
+      "estimated_records|null",
+      "expires_at"
+    ],
+    "BatchResult": [
+      "task_id",
+      "processed_count",
+      "new_count",
+      "updated_count",
+      "duplicate_count",
+      "quarantined_count",
+      "quarantine_reason_counts:object",
+      "auxiliary_entity_counts:object",
+      "committed_cursor",
+      "saved_at",
+      "publication_pending:boolean"
+    ],
+    "Scholar": [
+      "id",
+      "name",
+      "aliases",
+      "biography",
+      "topic_ids",
+      "status",
+      "version",
+      "source_refs",
+      "claim_state",
+      "public_updated_at",
+      "ordered_achievement_ids",
+      "portal_version"
+    ],
+    "Contribution": [
+      "id",
+      "achievement_id",
+      "role",
+      "source_person_ref",
+      "scholar_id|null",
+      "order|null",
+      "status",
+      "evidence_ref",
+      "version"
+    ],
+    "Topic": [
+      "id",
+      "system",
+      "system_version",
+      "code",
+      "name",
+      "parent_id|null",
+      "active",
+      "version"
+    ],
+    "Mapping": [
+      "id",
+      "source_system",
+      "source_version",
+      "source_code",
+      "target_topic_id",
+      "mapping_version",
+      "evidence_url",
+      "status",
+      "version"
+    ],
+    "ReclassificationTask": [
+      "id",
+      "mapping_id",
+      "status",
+      "total",
+      "processed",
+      "skipped_manual",
+      "failed",
+      "created_at",
+      "ended_at|null"
+    ],
+    "ClaimApplication": [
+      "id",
+      "account_id",
+      "scholar_id",
+      "claim_status",
+      "control_status",
+      "version",
+      "evidence_version",
+      "control_channel",
+      "materials(self/reviewer only)",
+      "proof_expires_at|null",
+      "reason|null",
+      "ownership_conflict:boolean",
+      "created_at",
+      "updated_at",
+      "manual_verification_requested_at|null",
+      "manual_verification_requested_by|null"
+    ],
+    "ChallengeView": [
+      "challenge_id",
+      "expires_at",
+      "retry_after_seconds"
+    ],
+    "AuthorizationRedirect": [
+      "redirect_url(external registered authorization URL)",
+      "expires_at"
+    ],
+    "OwnershipDispute": [
+      "id",
+      "claimant_id",
+      "scholar_id",
+      "binding_id",
+      "expected_binding_version",
+      "materials(self/reviewer only)",
+      "status",
+      "decision|null",
+      "reason|null",
+      "version",
+      "created_at"
+    ],
+    "Submission": [
+      "id",
+      "submitter_id",
+      "scholar_id",
+      "achievement_spec",
+      "materials",
+      "status",
+      "version",
+      "result_achievement_id|null",
+      "reason|null",
+      "created_at",
+      "updated_at"
+    ],
+    "Correction": [
+      "id",
+      "submitter_id",
+      "target_type",
+      "target_id",
+      "target_version",
+      "patch",
+      "materials",
+      "status",
+      "version",
+      "reason|null",
+      "created_at",
+      "updated_at"
+    ],
+    "ReviewCase": [
+      "id",
+      "severity",
+      "case_type",
+      "type",
+      "target_id",
+      "source_record_version",
+      "candidates:ReviewCandidate[]",
+      "evidence",
+      "status",
+      "decision|null",
+      "reason|null",
+      "version",
+      "created_at",
+      "resolved_at|null",
+      "submitted_by|null",
+      "target_type",
+      "target_version|null",
+      "proposal:GovernanceProposal|null",
+      "decision_payload:ReviewDecisionPayload|null",
+      "source_record_ids:[]",
+      "quarantine_reason|null"
+    ],
+    "Achievement": [
+      "id",
+      "type",
+      "title",
+      "statistical_year|null",
+      "date_precision",
+      "publication_status",
+      "data_scope",
+      "version",
+      "identifiers",
+      "type_details",
+      "contributions",
+      "organization_relations",
+      "classifications",
+      "keywords",
+      "source_refs",
+      "updated_at"
+    ],
+    "PublicationResult": [
+      "target_id",
+      "status",
+      "version",
+      "public_visibility_version",
+      "views_rebuilding:boolean"
+    ],
+    "MergeResult": [
+      "survivor_id",
+      "absorbed_ids",
+      "new_version",
+      "change_id",
+      "public_visibility_version"
+    ],
+    "SplitResult": [
+      "original_id",
+      "replacement_ids",
+      "change_id",
+      "public_visibility_version"
+    ],
+    "StatisticsResult": [
+      "statistic",
+      "rows:StatisticsRow[]",
+      "total_achievements",
+      "real_count",
+      "simulated_count",
+      "unknown_year_count",
+      "unknown_organization_count",
+      "keyword_coverage|null",
+      "has_more",
+      "filters",
+      "data_scope",
+      "data_version",
+      "public_visibility_version",
+      "generated_at",
+      "cutoff_at"
+    ],
+    "GraphResult": [
+      "nodes:[id,name,degree]",
+      "edges:[source_id,target_id,weight]",
+      "total_nodes",
+      "total_edges",
+      "display_truncated",
+      "data_version",
+      "public_visibility_version",
+      "filters",
+      "data_scope",
+      "real_count",
+      "simulated_count",
+      "snapshot_id|null",
+      "expires_at|null",
+      "generated_at",
+      "cutoff_at"
+    ],
+    "PathResult": [
+      "found:boolean",
+      "ordered_scholar_ids",
+      "edges:[source_id,target_id,evidence_total]",
+      "hops|null",
+      "graph_omitted",
+      "display_graph:GraphResult|null",
+      "data_version",
+      "public_visibility_version",
+      "data_scope",
+      "real_count",
+      "simulated_count",
+      "snapshot_id|null",
+      "expires_at|null",
+      "generated_at",
+      "cutoff_at"
+    ],
+    "Notification": [
+      "id",
+      "event_id",
+      "recipient_id",
+      "summary",
+      "target_type",
+      "target_id",
+      "created_at",
+      "read_at|null"
+    ],
+    "DeliveryAttempt": [
+      "id",
+      "event_id",
+      "recipient_id",
+      "channel=email",
+      "status",
+      "attempt_count",
+      "last_error_code|null",
+      "next_attempt_at|null",
+      "created_at"
+    ],
+    "Capabilities": [
+      "registration:boolean",
+      "claim_email:boolean",
+      "claim_orcid:boolean",
+      "claim_manual:boolean",
+      "maintenance:boolean"
+    ],
+    "AchievementDetailOrRedirect": [
+      "kind=detail|merged|split",
+      "achievement:PublicAchievement|null",
+      "replacement_ids",
+      "public_message|null"
+    ],
+    "ScholarDetailOrRedirect": [
+      "kind=detail|merged",
+      "scholar:PublicScholar|null",
+      "replacement_ids",
+      "public_message|null"
+    ],
+    "SubmissionOrCorrection": [
+      "record_type=submission|correction",
+      "record:Submission|Correction"
+    ],
+    "StoredImportFile": [
+      "file_ref",
+      "sha256",
+      "size_bytes",
+      "format",
+      "uploaded_by",
+      "expires_at"
+    ],
+    "CandidateResult": [
+      "target_type",
+      "target_id",
+      "status=rejected",
+      "version",
+      "review_case_id|null"
+    ],
+    "MaintenanceResult": [
+      "processed_count",
+      "removed_count",
+      "skipped_count",
+      "run_id"
+    ],
+    "AdminAchievementOrScholar": [
+      "target_type",
+      "achievement:Achievement|null",
+      "scholar:Scholar|null",
+      "field_decisions"
+    ],
+    "PublicAchievement": [
+      "id",
+      "type",
+      "title",
+      "statistical_year|null",
+      "date_precision",
+      "data_scope",
+      "type_details:AchievementTypeDetails",
+      "identifiers",
+      "authors_display",
+      "confirmed_scholars",
+      "organization_relations(role,id,name)",
+      "classifications(system,version,code,name)",
+      "keywords",
+      "source_refs(public_url,source_name,captured_at)",
+      "updated_at"
+    ],
+    "AchievementPage": [
+      "items:PublicAchievement[]",
+      "next_cursor|null",
+      "page_size",
+      "total(count current query at first page)",
+      "data_scope",
+      "data_version",
+      "public_visibility_version",
+      "generated_at"
+    ],
+    "SourcePage": [
+      "items:DataSource[]",
+      "next_cursor|null",
+      "page_size",
+      "total(count current query at first page)"
+    ],
+    "ReviewCasePage": [
+      "items:ReviewCase[]",
+      "next_cursor|null",
+      "page_size",
+      "total(count current query at first page)"
+    ],
+    "ClaimPage": [
+      "items:ClaimApplication[]",
+      "next_cursor|null",
+      "page_size",
+      "total(count current query at first page)"
+    ],
+    "SubmissionPage": [
+      "items:Submission|Correction[]",
+      "next_cursor|null",
+      "page_size",
+      "total(count current query at first page)"
+    ],
+    "NotificationPage": [
+      "items:Notification[]",
+      "next_cursor|null",
+      "page_size",
+      "total(count current query at first page)"
+    ],
+    "AuditPage": [
+      "items:AuditEntry[]",
+      "next_cursor|null",
+      "page_size",
+      "total(count current query at first page)"
+    ],
+    "TopicPage": [
+      "items:Topic[]",
+      "next_cursor|null",
+      "page_size",
+      "total(count current query at first page)"
+    ],
+    "OrganizationPage": [
+      "items:Organization[]",
+      "next_cursor|null",
+      "page_size",
+      "total(count current query at first page)"
+    ],
+    "AccountPage": [
+      "items:AccountView[]",
+      "next_cursor|null",
+      "page_size",
+      "total(count current query at first page)"
+    ],
+    "CollectionTaskPage": [
+      "items:CollectionTask[]",
+      "next_cursor|null",
+      "page_size",
+      "total(count current query at first page)"
+    ],
+    "MappingPage": [
+      "items:Mapping[]",
+      "next_cursor|null",
+      "page_size",
+      "total(count current query at first page)"
+    ],
+    "DisputePage": [
+      "items:OwnershipDispute[]",
+      "next_cursor|null",
+      "page_size",
+      "total(count current query at first page)"
+    ],
+    "DeliveryAttemptPage": [
+      "items:DeliveryAttempt[]",
+      "next_cursor|null",
+      "page_size",
+      "total(count current query at first page)"
+    ],
+    "AchievementSearchResult": [
+      "results:AchievementSummary[]",
+      "total",
+      "page_size",
+      "snapshot_id",
+      "expires_at",
+      "next_cursor|null",
+      "applied_filters",
+      "sort_explanation",
+      "data_scope",
+      "data_version",
+      "real_count",
+      "simulated_count",
+      "generated_at",
+      "cutoff_at"
+    ],
+    "ScholarSearchResult": [
+      "results:ScholarSummary[]",
+      "total",
+      "page_size",
+      "snapshot_id",
+      "expires_at",
+      "next_cursor|null",
+      "applied_filters",
+      "sort_explanation",
+      "data_scope",
+      "data_version",
+      "real_count",
+      "simulated_count",
+      "generated_at",
+      "cutoff_at"
+    ],
+    "AuditEntry": [
+      "id",
+      "actor_id",
+      "role",
+      "target_type",
+      "target_id",
+      "action",
+      "reason",
+      "before_version|null",
+      "after_version|null",
+      "field_diff(no secrets)",
+      "request_id",
+      "occurred_at"
+    ],
+    "Organization": [
+      "id",
+      "name",
+      "source_mappings",
+      "version"
+    ],
+    "AchievementSummary": [
+      "id",
+      "type",
+      "title",
+      "statistical_year|null",
+      "authors_display",
+      "confirmed_scholar_ids",
+      "organization_roles",
+      "source_names",
+      "data_scope",
+      "missing_fields"
+    ],
+    "ScholarSummary": [
+      "id",
+      "name",
+      "source_affiliation_and_years",
+      "representative_achievements(max2)",
+      "claim_state",
+      "portal_url",
+      "missing_fields"
+    ],
+    "PublicScholar": [
+      "id",
+      "name",
+      "aliases",
+      "biography",
+      "topic_ids",
+      "claim_state",
+      "public_updated_at"
+    ]
+  },
+  "nested_schemas": {
+    "AchievementTypeDetails": "payload-schemas.json#/$defs/AchievementTypeDetails",
+    "ReviewCandidate": "payload-schemas.json#/$defs/ReviewCandidate",
+    "ImportPreviewRow": "payload-schemas.json#/$defs/ImportPreviewRow",
+    "StatisticsRow": "payload-schemas.json#/$defs/StatisticsRow",
+    "PublicAchievement": "payload-schemas.json#/$defs/PublicAchievement",
+    "PublicScholar": "payload-schemas.json#/$defs/PublicScholar"
+  }
+}

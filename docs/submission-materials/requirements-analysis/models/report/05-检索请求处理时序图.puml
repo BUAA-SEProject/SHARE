@@ -1,0 +1,32 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 20
+skinparam sequenceMessageFontSize 21
+skinparam sequenceParticipantFontSize 21
+skinparam sequenceGroupFontSize 18
+skinparam noteFontSize 18
+skinparam shadowing false
+skinparam participantBackgroundColor #EDF3EC
+skinparam ArrowColor #355C4D
+hide footbox
+actor 用户 as U
+boundary 检索页面 as P
+control 检索处理 as C
+database 已发布成果与学者数据 as D
+U -> P : 选择检索对象，输入关键词和筛选条件
+P -> C : 提交查询或翻页请求
+C -> C : 检查输入，确定本次查询的数据版本
+alt 条件无效或分页记录已过期
+ C --> P : 提示修改条件或重新检索
+else 查询有效
+ C -> D : 按关键词与筛选条件查找
+ D --> C : 返回符合条件的成果或学者
+ C -> C : 排序，检查当前可读范围
+ break 公开数据已下架或合并拆分
+  C --> P : 旧分页已失效，返回410并重新检索
+ end
+ C --> P : 返回结果、筛选说明和下一页位置
+ P --> U : 展示列表或无结果提示
+end
+note over C,D : 默认检索真实数据；同名学者分别展示；翻页沿用同一数据版本
+@enduml
