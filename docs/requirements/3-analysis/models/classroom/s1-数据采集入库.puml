@@ -1,0 +1,78 @@
+@startuml
+skinparam dpi 150
+skinparam defaultFontName PingFang SC
+skinparam defaultFontSize 22
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #1F4E79
+skinparam ArrowThickness 1.6
+skinparam classBorderColor #1F4E79
+skinparam classBackgroundColor #FFFFFF
+skinparam classHeaderBackgroundColor #E8EFF7
+skinparam classAttributeFontSize 20
+skinparam packageBorderColor #8EA3BC
+skinparam noteBackgroundColor #FBF3EA
+skinparam noteBorderColor #B5651D
+skinparam participantBorderColor #1F4E79
+skinparam participantBackgroundColor #E8EFF7
+skinparam actorBorderColor #1F4E79
+skinparam actorBackgroundColor #E8EFF7
+skinparam databaseBorderColor #1F4E79
+skinparam databaseBackgroundColor #E8EFF7
+skinparam boundaryBorderColor #1F4E79
+skinparam entityBorderColor #1F4E79
+skinparam entityBackgroundColor #E8EFF7
+skinparam controlBorderColor #1F4E79
+skinparam controlBackgroundColor #E8EFF7
+skinparam boundaryBackgroundColor #E8EFF7
+skinparam sequenceLifeLineBorderColor #8EA3BC
+skinparam sequenceGroupBorderColor #B5651D
+skinparam sequenceGroupHeaderFontColor #B5651D
+skinparam sequenceGroupFontSize 20
+skinparam sequenceDividerFontSize 20
+skinparam sequenceMessageAlign center
+skinparam sequenceBoxBorderColor #8EA3BC
+hide footbox
+hide circle
+actor 管理员 as A
+boundary 采集页面 as UI
+control 采集管理 as C
+participant "外部数据来源" as X <<外部系统>>
+entity 数据源 as DS
+entity 采集任务 as T
+entity 来源记录 as R
+entity 学术成果 as P
+entity 更新记录 as H
+control 检索与统计 as Q
+A -> UI : 选择数据源和范围
+UI -> C : 创建采集任务
+activate C
+C -> DS : 检查采集条件()
+DS --> C : 是否可以采集
+break 不具备使用条件
+  C --> UI : 拒绝创建，说明原因
+end
+C -> T : «create»
+loop 每一批记录
+  C -> X : 请求下一批
+  X --> C : 记录（临时错误同批重试≤3次）
+  C -> C : 校验、查重、核对作者
+  critical 同一次提交
+    C -> T : 检查是否已停止()
+    C -> R : «create»
+    C -> P : «create» 或 合并来源记录()
+    C -> P : 检查是否满足发布条件()
+    C -> H : «create»
+    C -> T : 保存当前批次()（含采集位置）
+    T --> C : 提交结果
+  end
+  break 任务已停止或保存失败
+    C -> T : 记录批次失败()（位置不推进）
+    C --> UI : 本批不写入
+  end
+  C ->> Q : 通知更新检索和统计
+end
+C --> UI : 任务结果与待复核数量
+deactivate C
+UI --> A : 显示结果
+@enduml

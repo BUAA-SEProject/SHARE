@@ -1,17 +1,18 @@
 # 课堂与提交文件
 
-本轮架构文件按格式归档于docx/architecture、pptx/architecture和pdf/architecture。当前维护来源见[架构入口](../submission-materials/architecture/00-阅读入口.md)，历史Office与PDF的阅读版见[全部文档索引](../01-全部文档阅读索引.md)。
+架构阶段文件位于[4-architecture](4-architecture/)，其中docx、pptx、pdf分别保存对应格式。维护来源见[架构入口](../requirements/4-architecture/00-阅读入口.md)，阅读版见[全部文档索引](../01-全部文档阅读索引.md)。
 
-本目录只放用于课堂展示、课程提交或材料归档的二进制文件。系统迭代以 `docs/submission-materials`、`docs/design-input` 和 `docs/course-references` 中的 Markdown 为准；Word、PDF、PPT 是由这些正文生成的展示快照，修改正文后再重新生成并核对。
+本目录只放由正文生成的 Word、PDF、PPT。修改时先改 `docs/requirements` 或 `docs/design-input` 中的 Markdown，再重新生成，不直接编辑这里的文件。
 
-## 目录
+| 目录 | 内容 |
+| --- | --- |
+| `1-research/` | 作业1 需求调研：调研报告、支撑材料、访谈提纲 |
+| `2-modeling/` | 作业2 需求建模：SRS、SPEC、模型与追踪矩阵、认领与规模验收 |
+| `3-analysis/` | 作业3 需求分析：报告、讲稿、修改记录、AI声明、自查清单；课堂幻灯片导出后也放这里 |
+| `shared/` | 作业1、2 共用：团队信息、AI声明、修改记录、自查清单，以及当前15页汇报PPT（课堂评审修订版） |
+| `design-input/` | 系统设计输入的 Word 与 PDF 汇编 |
+| `archive/` | 停用的旧版PPT：作业1/2课堂评审前版本，作业3的10月23日旧版、2.1版和2.2课堂版 |
 
-| 类型 | 目录 | 用途 |
-| --- | --- | --- |
-| Word | [`docx/`](docx/) | 课程提交版报告、通用附录、设计输入汇编和外部来源报告 |
-| PDF | [`pdf/`](pdf/) | 设计输入、课程官方资料和原始数据源的版式或来源快照 |
-| PowerPoint | [`pptx/`](pptx/) | 课堂展示版和评审修订版幻灯片 |
+作业3当前课堂幻灯片为2.3课堂版（11页），在幻灯片页面维护，导出为 `3-analysis/06-需求分析汇报-01组-自定义名称8-2.3课堂版.pptx`，同名PDF（字体已嵌入）用于备用播放。课堂图的源文件在 `docs/requirements/3-analysis/models/classroom/`。2.1版和2.2课堂版已移入 `archive/`。更新后运行 `python scripts/build_analysis_submission.py` 重新打包。
 
-文件名保留课程提交所需的组号和团队名。带“课堂评审修订版”的 PPT 是当前展示快照；未带该标记的同名文件是历史快照，不能当作当前 Markdown 的自动生成结果。
-
-外部来源原件与机器运行记录不属于提交物，分别放在 `docs/evidence` 和 `docs/ai-runs`。这些目录用于追溯，不作为系统设计的规范来源。
+文件名保留课程提交所需的组号和团队名。外部来源原件和模型运行记录不属于提交物，分别在 `docs/evidence` 和 `docs/records`。

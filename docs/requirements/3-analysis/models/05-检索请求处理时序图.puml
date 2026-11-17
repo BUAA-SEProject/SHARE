@@ -1,0 +1,40 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 20
+skinparam sequenceMessageFontSize 21
+skinparam sequenceParticipantFontSize 21
+skinparam sequenceGroupFontSize 18
+skinparam noteFontSize 18
+skinparam shadowing false
+skinparam participantBackgroundColor #EDF3EC
+skinparam ArrowColor #355C4D
+hide footbox
+actor 用户 as U
+boundary 检索页面 as P
+control 检索处理 as C
+database 已发布成果与学者数据 as D
+U -> P : 选择检索成果或学者，输入关键词和筛选条件
+P -> C : 提交查询或翻页请求
+C -> C : 检查关键词长度、年份范围和每页数量
+break 输入无效
+ C --> P : 提示修改条件
+end
+alt 新查询
+ C -> D : 建立查询快照
+else 翻页
+ C -> D : 检查快照是否超过10分钟或已失效
+ D --> C : 快照状态
+ break 快照过期或公开范围已收紧
+  C --> P : 提示重新查询
+ end
+end
+alt 检索成果
+ C -> D : 在快照中筛选，精确DOI或完整题名优先排序
+else 检索学者
+ C -> D : 按学者编号分行，联合条件须由同一成果满足
+end
+D --> C : 本页结果与总数
+C --> P : 结果、生效条件、排序说明和下一页位置
+P --> U : 展示结果列表或无结果提示
+note over C,D : 默认只检索真实数据；翻页沿用同一快照，不受新入库数据影响
+@enduml

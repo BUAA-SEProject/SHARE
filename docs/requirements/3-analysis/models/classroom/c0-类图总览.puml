@@ -1,0 +1,88 @@
+@startuml
+skinparam dpi 150
+skinparam defaultFontName PingFang SC
+skinparam defaultFontSize 22
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #1F4E79
+skinparam ArrowThickness 1.6
+skinparam classBorderColor #1F4E79
+skinparam classBackgroundColor #FFFFFF
+skinparam classHeaderBackgroundColor #E8EFF7
+skinparam classAttributeFontSize 20
+skinparam packageBorderColor #8EA3BC
+skinparam noteBackgroundColor #FBF3EA
+skinparam noteBorderColor #B5651D
+skinparam participantBorderColor #1F4E79
+skinparam participantBackgroundColor #E8EFF7
+skinparam actorBorderColor #1F4E79
+skinparam actorBackgroundColor #E8EFF7
+skinparam databaseBorderColor #1F4E79
+skinparam databaseBackgroundColor #E8EFF7
+skinparam boundaryBorderColor #1F4E79
+skinparam boundaryBackgroundColor #E8EFF7
+skinparam sequenceLifeLineBorderColor #8EA3BC
+skinparam sequenceGroupBorderColor #B5651D
+skinparam sequenceGroupHeaderFontColor #B5651D
+skinparam sequenceGroupFontSize 20
+skinparam sequenceDividerFontSize 20
+skinparam sequenceMessageAlign center
+skinparam sequenceBoxBorderColor #8EA3BC
+hide footbox
+hide circle
+hide members
+top to bottom direction
+package "成果信息" #F2F6FB {
+  abstract class 学术成果
+  class 论文
+  class 专利
+  class 项目
+  class 获奖
+  class 专利公开版本
+  class 学者
+  class 机构
+  class 学术领域
+  class 成果人员关联
+  class 成果机构关联
+  class 成果领域关联
+}
+package "门户认领" #EEF2F8 {
+  class 账号
+  class 认领申请
+  class 控制证明
+  class 所有者绑定
+  class 归属争议
+  class 审核记录
+}
+package "数据管理" #FBF5EE {
+  class 数据源
+  class 采集任务
+  class 来源记录
+  class 更新记录
+}
+学术成果 <|-- 论文
+学术成果 <|-- 专利
+学术成果 <|-- 项目
+学术成果 <|-- 获奖
+专利 *-- 专利公开版本
+学术成果 -- 成果人员关联
+成果人员关联 -- 学者
+学术成果 -- 成果机构关联
+成果机构关联 -- 机构
+学术成果 -- 成果领域关联
+成果领域关联 -- 学术领域
+学术领域 o-- 学术领域
+账号 -- 认领申请
+认领申请 -- 学者
+认领申请 *-- 控制证明
+认领申请 -- 所有者绑定
+所有者绑定 -- 学者
+所有者绑定 -- 归属争议
+认领申请 -- 审核记录
+数据源 -- 采集任务
+数据源 -- 来源记录
+采集任务 -- 来源记录
+来源记录 -- 学术成果
+采集任务 -- 更新记录
+更新记录 -- 学术成果
+@enduml

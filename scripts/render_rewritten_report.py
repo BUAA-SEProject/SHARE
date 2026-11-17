@@ -7,8 +7,8 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from PIL import Image
 R=Path(__file__).resolve().parents[1]
-B=R/'docs/submission-materials/requirements-analysis'
-OUT=R/'docs/deliverables/docx/requirements-analysis';OUT.mkdir(parents=True,exist_ok=True)
+B=R/'docs/requirements/3-analysis'
+OUT=R/'docs/deliverables/3-analysis';OUT.mkdir(parents=True,exist_ok=True)
 src=B/'01-需求分析报告.md'
 d=Document();s=d.sections[0]
 s.page_width=Inches(8.27);s.page_height=Inches(11.69)

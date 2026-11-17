@@ -1,0 +1,53 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 16
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam ArrowColor #355C4D
+skinparam classBackgroundColor #EDF3EC
+skinparam participantBackgroundColor #EDF3EC
+skinparam sequenceMessageAlign center
+hide empty members
+left to right direction
+abstract class "学术成果" as Achievement {
+  id: UUID
+  title: String
+  statisticalYear: Integer [0..1]
+  dataScope: real | simulated
+  +isPublishable(): Boolean
+}
+class "学者" as Scholar {
+  id: UUID
+  displayName: String
+  +publicProfile()
+}
+class "成果人员关联" as Contribution {
+  role: String
+  order: Integer [0..1]
+  resolutionStatus: String
+  sourceAuthorRef: String
+  +confirmScholar()
+}
+class "机构" as Organization {
+  id: UUID
+  name: String
+  +resolveSourceId()
+}
+class "成果机构关联" as Affiliation {
+  role: String
+  atTime: String [0..1]
+  sourceRef: String
+  +verifyRelation()
+}
+class "学术领域" as Topic {
+  code: String
+  systemVersion: String
+  +descendants()
+}
+Achievement "1" -- "0..*" Contribution
+Scholar "0..1" -- "0..*" Contribution : 待消歧可为空
+Achievement "1" -- "0..*" Affiliation
+Organization "1" -- "0..*" Affiliation
+Achievement "0..*" -- "0..*" Topic : 版本化归类
+Topic "0..1" o-- "0..*" Topic : 上级包含下级
+@enduml

@@ -14,11 +14,12 @@ def link(target, parent):
 
 def main():
     entries = []
-    for base in (DOCS/'deliverables', DOCS/'evidence'):
+    previous_companions = set(OUT.rglob("*.md"))
+    for base in (DOCS/'deliverables', DOCS/'evidence', DOCS/'course/pdf'):
         for p in sorted(base.rglob('*')):
             if p.suffix.lower() not in ('.pdf', '.docx', '.pptx'):
                 continue
-            if 'architecture' in p.parts:
+            if '4-architecture' in p.parts:
                 continue
             dest = OUT / p.relative_to(DOCS).with_suffix('.md')
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -29,7 +30,7 @@ def main():
                     text += f'\n## 第 {i+1} 页\n\n' + page.get_text() + '\n'
                 # Course diagrams remain readable next to extracted text.
                 if p.name in ('ssad05.架构设计.pdf', '《软件系统分析与设计》课程实践作业课堂展示与提交要求（架构设计）.pdf'):
-                    dest = DOCS/'course-references'/p.with_suffix('.md').name
+                    dest = DOCS/'course'/p.with_suffix('.md').name
                     images = dest.parent/'images'/p.stem
                     images.mkdir(parents=True, exist_ok=True)
                     text = f'# {p.stem}\n\n课程原件按页转写，原文表述保留。项目选用规则见[统一执行口径](00-课程要求与项目执行口径.md)。[PDF原件](<{link(p,dest.parent)}>)。页图保留图示、表格和原始排版。\n'
@@ -66,11 +67,14 @@ def main():
                 text += '\n图示和布局见原始PPT。\n'
             dest.write_text(text,encoding='utf8')
             entries.append((p,dest))
+    current_companions = {dest for _, dest in entries}
+    for stale in previous_companions - current_companions:
+        if stale.resolve().is_relative_to(OUT.resolve()): stale.unlink()
     for fmt in ('docx','pptx','pdf'):
-        for p in (DOCS/'deliverables'/fmt/'architecture').glob('*'):
-            source=next((DOCS/'submission-materials/architecture').glob(p.name[:2]+'-*.md'))
+        for p in (DOCS/'deliverables/4-architecture'/fmt).glob('*'):
+            source=next((DOCS/'requirements/4-architecture').glob(p.name[:2]+'-*.md'))
             entries.append((p,source))
-    index='# 全部归档材料的 Markdown 阅读入口\n\n当前业务和设计请从[文档入口](README.md)阅读。本表覆盖保留的Word、PPT和PDF，包括历史快照；历史材料的原文不会覆盖当前执行口径。架构阶段新增材料见[架构入口](submission-materials/architecture/00-阅读入口.md)。\n\n| 原件 | Markdown阅读版 |\n| --- | --- |\n'
+    index='# 全部归档材料的 Markdown 阅读入口\n\n当前业务和设计请从[文档入口](README.md)阅读。本表覆盖保留的Word、PPT和PDF，包括历史快照；历史材料的原文不会覆盖当前执行口径。架构阶段新增材料见[架构入口](requirements/4-architecture/00-阅读入口.md)。\n\n| 原件 | Markdown阅读版 |\n| --- | --- |\n'
     for p,dest in entries:
         index+=f'| [{p.name}](<{link(p,DOCS)}>) | [阅读](<{link(dest,DOCS)}>) |\n'
     (DOCS/'01-全部文档阅读索引.md').write_text(index,encoding='utf8')

@@ -5,7 +5,7 @@ import re,json,zipfile,hashlib,io
 from xml.etree import ElementTree as ET
 
 R=Path(__file__).resolve().parents[1]
-B=R/'docs/submission-materials/architecture'
+B=R/'docs/requirements/4-architecture'
 LINK=re.compile(r'(!?)\[([^\]]*)\]\((<[^>]+>|[^)\n]+)\)')
 
 def refs(p,text):
@@ -15,14 +15,14 @@ def refs(p,text):
 
 def main():
     content={}
-    folders=['docs/submission-materials/architecture','docs/design-input','docs/course-references',
-             'docs/deliverables/docx/architecture','docs/deliverables/pptx/architecture','docs/deliverables/pdf/architecture']
+    folders=['docs/requirements/4-architecture','docs/design-input','docs/course',
+             'docs/deliverables/4-architecture/docx','docs/deliverables/4-architecture/pptx','docs/deliverables/4-architecture/pdf']
     for folder in folders:
         for p in (R/folder).rglob('*'):
             if p.is_file():content[p.relative_to(R).as_posix()]=p.read_bytes()
     for name in ['01-SRS.md','02-SPEC.md','04-认领认证接口与规模验收.md']:
-        p=R/'docs/submission-materials/requirements-modeling'/name;content[p.relative_to(R).as_posix()]=p.read_bytes()
-    for p in (R/'docs/deliverables/pdf/course-references').glob('*.pdf'):content[p.relative_to(R).as_posix()]=p.read_bytes()
+        p=R/'docs/requirements/2-modeling'/name;content[p.relative_to(R).as_posix()]=p.read_bytes()
+    for p in (R/'docs/course/pdf').glob('*.pdf'):content[p.relative_to(R).as_posix()]=p.read_bytes()
     # The package is an architecture snapshot; references to historical project
     # records remain readable path labels without dangling hyperlinks.
     outside=[]
@@ -42,9 +42,9 @@ def main():
 
 2026年11月15日，版本1.1。第1组使用GPT，第2组使用DeepSeek。
 
-先读 [架构入口](docs/submission-materials/architecture/00-阅读入口.md)。Word、PPT、PDF按格式保存在docs/deliverables中，Markdown与PlantUML为维护来源。
+先读 [架构入口](docs/requirements/4-architecture/00-阅读入口.md)。Word、PPT、PDF按格式保存在docs/deliverables中，Markdown与PlantUML为维护来源。
 
-本包含架构成果、课程资料与设计输入。指向历史项目记录的引用在包内显示归档路径，完整链接保留在工作区。referenced-project-records.json列出包外记录。原始模型回答保存在项目docs/ai-runs中，不作为提交报告正文。
+本包含架构成果、课程资料与设计输入。指向历史项目记录的引用在包内显示归档路径，完整链接保留在工作区。referenced-project-records.json列出包外记录。原始模型回答保存在项目docs/records/ai-runs中，不作为提交报告正文。
 
 团队签核、课堂反馈、互评及平台提交待完成。系统验收为not_executed。课程原文的工具条款与当前执行口径分别保存。
 '''.encode('utf8')

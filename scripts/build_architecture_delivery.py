@@ -10,7 +10,7 @@ from docx.oxml.ns import qn
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
 
 ROOT=Path(__file__).resolve().parents[1]
-B=ROOT/'docs/submission-materials/architecture'
+B=ROOT/'docs/requirements/4-architecture'
 OUT=ROOT/'docs/deliverables'
 SUFFIX='-01组-自定义名称8'
 
@@ -35,7 +35,7 @@ def build():
                 break
         doc.core_properties.author='SHARE 项目组'
         doc.core_properties.title=p.stem[3:]
-        dest=OUT/'docx/architecture'/(p.stem+SUFFIX+'.docx')
+        dest=OUT/'4-architecture/docx'/(p.stem+SUFFIX+'.docx')
         dest.parent.mkdir(parents=True,exist_ok=True);doc.save(dest)
         manifest.append({'source':str(p.relative_to(ROOT)),'output':str(dest.relative_to(ROOT))})
     prs=Presentation();prs.slide_width=Inches(13.333);prs.slide_height=Inches(7.5)
@@ -57,7 +57,7 @@ def build():
         text(slide,f'SHARE  /  架构设计                                      {i+1:02} / 12',.7,6.96,12,.3,11,fg)
         m=re.search(r'!\[.*?\]\((.*?)\)',main)
         if m:
-            img=B/m[1];w,h=Image.open(img).size;scale=min(11.8/w,5.2/h)
+            img=B/m[1].strip('< >');w,h=Image.open(img).size;scale=min(11.8/w,5.2/h)
             slide.shapes.add_picture(str(img),Inches((13.333-w*scale)/2),Inches(1.4),width=Inches(w*scale),height=Inches(h*scale))
         else:
             paras=[x.strip() for x in main.strip().split('\n\n') if x.strip()]
@@ -70,7 +70,7 @@ def build():
                     shape=slide.shapes.add_shape(1,Inches(.75),Inches(y),Inches(.12),Inches(height-.1));shape.fill.solid();shape.fill.fore_color.rgb=RGBColor.from_string('B18445');shape.line.fill.background()
                     text(slide,p,1.05,y,11.25,height,24,fg)
         slide.notes_slide.notes_text_frame.text='讲稿'+note.strip()
-    dest=OUT/'pptx/architecture'/('06-架构设计汇报'+SUFFIX+'.pptx');dest.parent.mkdir(parents=True,exist_ok=True);prs.save(dest)
+    dest=OUT/'4-architecture/pptx'/('06-架构设计汇报'+SUFFIX+'.pptx');dest.parent.mkdir(parents=True,exist_ok=True);prs.save(dest)
     manifest.append({'source':str((B/'06-架构设计汇报.md').relative_to(ROOT)),'output':str(dest.relative_to(ROOT))})
     (ROOT/'tmp/architecture/artifacts.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding='utf8')
     print(f'Built {len(manifest)} Office files')

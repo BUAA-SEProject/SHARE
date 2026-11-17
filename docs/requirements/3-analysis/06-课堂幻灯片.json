@@ -1,0 +1,3579 @@
+{
+  "version": "2.2",
+  "date": "2026-10-27",
+  "width": 1280,
+  "height": 720,
+  "font": "Noto Sans SC",
+  "baseline": "需求分析报告2.1版；仅调整课堂表达与图示详略，不变更业务规则",
+  "slides": [
+    {
+      "title": "SHARE 学术成果分享平台",
+      "elements": [
+        {
+          "type": "text",
+          "text": "SHARE 学术成果分享平台",
+          "x": 52,
+          "y": 38,
+          "w": 1160,
+          "h": 64,
+          "size": 40,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "01",
+          "x": 1190,
+          "y": 681,
+          "w": 40,
+          "h": 22,
+          "size": 14,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "需求分析汇报",
+          "x": 54,
+          "y": 162,
+          "w": 1140,
+          "h": 76,
+          "size": 54,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "《软件系统分析与设计》作业3",
+          "x": 56,
+          "y": 260,
+          "w": 1120,
+          "h": 44,
+          "size": 28,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "01组  自定义名称8",
+          "x": 56,
+          "y": 318,
+          "w": 1120,
+          "h": 38,
+          "size": 26,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "第1组  GPT",
+          "x": 56,
+          "y": 451,
+          "w": 550,
+          "h": 38,
+          "size": 27,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "李沐衡（团队负责人）\n孔祥超凡、张家禾、张鹤严、唐鸣远",
+          "x": 56,
+          "y": 502,
+          "w": 550,
+          "h": 73,
+          "size": 22,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "分工：业务对象、类图、需求追踪",
+          "x": 56,
+          "y": 594,
+          "w": 550,
+          "h": 44,
+          "size": 22,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "第2组  DeepSeek",
+          "x": 675,
+          "y": 451,
+          "w": 550,
+          "h": 38,
+          "size": 27,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "范韶博（组负责人）\n胡天灏、邢宇杰、李子恒、刘绪跃",
+          "x": 675,
+          "y": 502,
+          "w": 550,
+          "h": 73,
+          "size": 22,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "分工：时序图、异常分支、交叉复核",
+          "x": 675,
+          "y": 594,
+          "w": 550,
+          "h": 44,
+          "size": 22,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        }
+      ],
+      "sources": [
+        "docs/requirements/shared/01-团队信息与课堂评审记录.md"
+      ],
+      "notes": "（30秒）我们汇报SHARE学术成果分享平台的需求分析。普通用户查成果和学者，科研人员认领门户，管理员采集数据并审核申请。本次重点说明：这些需求为什么需要现在这些对象，以及对象如何配合处理采集、认领和检索。两组分工如页面所示，分别使用GPT和DeepSeek。"
+    },
+    {
+      "title": "业务对象及识别依据",
+      "elements": [
+        {
+          "type": "text",
+          "text": "业务对象及识别依据",
+          "x": 52,
+          "y": 38,
+          "w": 1160,
+          "h": 64,
+          "size": 40,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "需要长期保存，并具有独立状态、身份或处理规则的事物，列为业务对象。",
+          "x": 54,
+          "y": 109,
+          "w": 1150,
+          "h": 40,
+          "size": 23,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "02",
+          "x": 1190,
+          "y": 681,
+          "w": 40,
+          "h": 22,
+          "size": 14,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "table",
+          "values": [
+            [
+              "类别",
+              "业务对象",
+              "需求依据"
+            ],
+            [
+              "成果信息",
+              "学者、机构、学术领域\n学术成果（论文、专利、项目、获奖）\n专利公开版本\n成果人员关联、成果机构关联、成果领域关联",
+              "查成果、查学者\n按机构和领域筛选"
+            ],
+            [
+              "门户认领",
+              "账号、认领申请、控制证明\n所有者绑定、归属争议、审核记录",
+              "认领门户\n审核与权限撤销"
+            ],
+            [
+              "数据管理",
+              "数据源、采集任务\n来源记录、更新记录",
+              "采集、查重\n保留来源与修改依据"
+            ]
+          ],
+          "widths": [
+            160,
+            655,
+            355
+          ],
+          "x": 54,
+          "y": 167,
+          "w": 1170,
+          "h": 330,
+          "size": 22
+        },
+        {
+          "type": "text",
+          "text": "为什么账号和学者要分开？",
+          "x": 54,
+          "y": 538,
+          "w": 1140,
+          "h": 42,
+          "size": 28,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "学者尚未注册时，平台仍可展示其公开成果。\n注册账号通过认领审核后，才获得对应门户的维护权限。",
+          "x": 54,
+          "y": 591,
+          "w": 1140,
+          "h": 70,
+          "size": 25,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "来源：需求调研、SRS第6节、需求分析报告第2节。四类成果在类图中展开为子类。",
+          "x": 54,
+          "y": 674,
+          "w": 1100,
+          "h": 25,
+          "size": 14,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        }
+      ],
+      "sources": [
+        "docs/requirements/3-analysis/01-需求分析报告.md#2-业务对象识别"
+      ],
+      "notes": "（2分钟）普通用户按人和成果检索，所以需要学者、成果、机构和领域。关系自身还带作者顺序、机构角色和分类依据，因此三个关联对象要单独保存。科研人员认领门户，需要申请、证明、绑定及审核记录。管理员采集数据，需要来源、任务和更新历史。这份对象清单沿用报告，页面和数据库等技术对象不列入。以账号和学者为例：学者未注册也可以有公开门户，账号通过审核才取得维护权限，所以两者不能合为一个对象。成果人员关联也不能只存姓名，因为同名作者还需要后续核实。"
+    },
+    {
+      "title": "成果类型与专利公开版本",
+      "elements": [
+        {
+          "type": "text",
+          "text": "成果类型与专利公开版本",
+          "x": 52,
+          "y": 38,
+          "w": 1160,
+          "h": 64,
+          "size": 40,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "四类成果共用题名等属性，各自保留识别信息。",
+          "x": 54,
+          "y": 109,
+          "w": 1150,
+          "h": 40,
+          "size": 23,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "03",
+          "x": 1190,
+          "y": 681,
+          "w": 40,
+          "h": 22,
+          "size": 14,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "shape",
+          "x": 442,
+          "y": 160,
+          "w": 394,
+          "h": 143,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "学术成果（抽象类）",
+          "x": 450,
+          "y": 166,
+          "w": 378,
+          "h": 32,
+          "size": 24,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 442,
+          "y1": 206,
+          "x2": 836,
+          "y2": 206,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "编号、题名、统计年份\n数据类别：真实或模拟",
+          "x": 454,
+          "y": 213,
+          "w": 370,
+          "h": 51,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 442,
+          "y1": 266,
+          "x2": 836,
+          "y2": 266,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "+ 检查是否满足发布条件()",
+          "x": 454,
+          "y": 272,
+          "w": 370,
+          "h": 27,
+          "size": 19,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "每项成果仅属于四类中的一类",
+          "x": 866,
+          "y": 183,
+          "w": 345,
+          "h": 74,
+          "size": 25,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 639,
+          "y1": 324,
+          "x2": 639,
+          "y2": 303,
+          "arrow": false,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "polygon",
+          "points": [
+            [
+              639,
+              303
+            ],
+            [
+              628,
+              321
+            ],
+            [
+              650,
+              321
+            ]
+          ],
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "line",
+          "x1": 179,
+          "y1": 337,
+          "x2": 1100,
+          "y2": 337,
+          "arrow": false,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "line",
+          "x1": 639,
+          "y1": 321,
+          "x2": 639,
+          "y2": 337,
+          "arrow": false,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "line",
+          "x1": 179,
+          "y1": 337,
+          "x2": 179,
+          "y2": 371,
+          "arrow": false,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "shape",
+          "x": 54,
+          "y": 371,
+          "w": 250,
+          "h": 143,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "论文",
+          "x": 62,
+          "y": 377,
+          "w": 234,
+          "h": 32,
+          "size": 24,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 54,
+          "y1": 417,
+          "x2": 304,
+          "y2": 417,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "DOI、发表渠道",
+          "x": 66,
+          "y": 424,
+          "w": 226,
+          "h": 51,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 54,
+          "y1": 477,
+          "x2": 304,
+          "y2": 477,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "+ 规范化DOI()",
+          "x": 66,
+          "y": 483,
+          "w": 226,
+          "h": 27,
+          "size": 19,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 486,
+          "y1": 337,
+          "x2": 486,
+          "y2": 371,
+          "arrow": false,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "shape",
+          "x": 361,
+          "y": 371,
+          "w": 250,
+          "h": 143,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "专利",
+          "x": 369,
+          "y": 377,
+          "w": 234,
+          "h": 32,
+          "size": 24,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 361,
+          "y1": 417,
+          "x2": 611,
+          "y2": 417,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "国家或地区、申请号\n授权日期",
+          "x": 373,
+          "y": 424,
+          "w": 226,
+          "h": 51,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 361,
+          "y1": 477,
+          "x2": 611,
+          "y2": 477,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "+ 检查授权依据()",
+          "x": 373,
+          "y": 483,
+          "w": 226,
+          "h": 27,
+          "size": 19,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 793,
+          "y1": 337,
+          "x2": 793,
+          "y2": 371,
+          "arrow": false,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "shape",
+          "x": 668,
+          "y": 371,
+          "w": 250,
+          "h": 143,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "项目",
+          "x": 676,
+          "y": 377,
+          "w": 234,
+          "h": 32,
+          "size": 24,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 668,
+          "y1": 417,
+          "x2": 918,
+          "y2": 417,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "资助机构、批准号\n项目状态",
+          "x": 680,
+          "y": 424,
+          "w": 226,
+          "h": 51,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 668,
+          "y1": 477,
+          "x2": 918,
+          "y2": 477,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "+ 取得立项年份()",
+          "x": 680,
+          "y": 483,
+          "w": 226,
+          "h": 27,
+          "size": 19,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 1100,
+          "y1": 337,
+          "x2": 1100,
+          "y2": 371,
+          "arrow": false,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "shape",
+          "x": 975,
+          "y": 371,
+          "w": 250,
+          "h": 143,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "获奖",
+          "x": 983,
+          "y": 377,
+          "w": 234,
+          "h": 32,
+          "size": 24,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 975,
+          "y1": 417,
+          "x2": 1225,
+          "y2": 417,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "奖项体系、年度\n奖种、等级、项目编号",
+          "x": 987,
+          "y": 424,
+          "w": 226,
+          "h": 51,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 975,
+          "y1": 477,
+          "x2": 1225,
+          "y2": 477,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "+ 检查是否正式授奖()",
+          "x": 987,
+          "y": 483,
+          "w": 226,
+          "h": 27,
+          "size": 19,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 486,
+          "y1": 514,
+          "x2": 486,
+          "y2": 562,
+          "arrow": false,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "polygon",
+          "points": [
+            [
+              486,
+              514
+            ],
+            [
+              478,
+              525
+            ],
+            [
+              486,
+              536
+            ],
+            [
+              494,
+              525
+            ]
+          ],
+          "fill": "#234B40",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "1",
+          "x": 503,
+          "y": 520,
+          "w": 70,
+          "h": 28,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "0..*",
+          "x": 503,
+          "y": 539,
+          "w": 70,
+          "h": 28,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "shape",
+          "x": 361,
+          "y": 566,
+          "w": 250,
+          "h": 90,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "专利公开版本",
+          "x": 369,
+          "y": 572,
+          "w": 234,
+          "h": 32,
+          "size": 24,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 361,
+          "y1": 612,
+          "x2": 611,
+          "y2": 612,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "公开号、文献种类",
+          "x": 373,
+          "y": 620,
+          "w": 226,
+          "h": 30,
+          "size": 21,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "同一申请的公布文本、授权文本分别保存。\n统计时仍只计一项专利。",
+          "x": 658,
+          "y": 560,
+          "w": 555,
+          "h": 88,
+          "size": 27,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "类图节选：省略部分属性；完整类图与源文件随材料提供。实心菱形表示组合。",
+          "x": 54,
+          "y": 674,
+          "w": 1100,
+          "h": 25,
+          "size": 14,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        }
+      ],
+      "sources": [
+        "docs/requirements/3-analysis/models/02a-成果类型类图.puml"
+      ],
+      "notes": "（1分10秒）四类成果都有题名、年份和数据类别，所以抽出共同父类，各子类保存专属属性和职责。空心三角指向父类，表示泛化。四类互斥且完整。专利的申请公布文本和授权文本可能有不同公开号，但属于同一申请。这里用组合保存公开版本，实心菱形在专利一端。保存两份文本，统计时仍只算一项专利。如果暂时不能确认申请号，则先保留来源，下一页说明这个情况。"
+    },
+    {
+      "title": "成果关系与来源记录",
+      "elements": [
+        {
+          "type": "text",
+          "text": "成果关系与来源记录",
+          "x": 52,
+          "y": 38,
+          "w": 1160,
+          "h": 64,
+          "size": 40,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "同名作者需要待确认，同一成果可以保留多个来源。",
+          "x": 54,
+          "y": 109,
+          "w": 1150,
+          "h": 40,
+          "size": 23,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "04",
+          "x": 1190,
+          "y": 681,
+          "w": 40,
+          "h": 22,
+          "size": 14,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "shape",
+          "x": 54,
+          "y": 169,
+          "w": 244,
+          "h": 119,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "学术成果",
+          "x": 62,
+          "y": 175,
+          "w": 228,
+          "h": 32,
+          "size": 24,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 54,
+          "y1": 215,
+          "x2": 298,
+          "y2": 215,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "编号、题名",
+          "x": 66,
+          "y": 223,
+          "w": 220,
+          "h": 59,
+          "size": 21,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "shape",
+          "x": 470,
+          "y": 169,
+          "w": 340,
+          "h": 119,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "成果人员关联",
+          "x": 478,
+          "y": 175,
+          "w": 324,
+          "h": 32,
+          "size": 24,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 470,
+          "y1": 215,
+          "x2": 810,
+          "y2": 215,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "作者顺序、来源人员标识\n身份关联状态",
+          "x": 482,
+          "y": 223,
+          "w": 316,
+          "h": 59,
+          "size": 21,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "shape",
+          "x": 990,
+          "y": 169,
+          "w": 234,
+          "h": 119,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "学者",
+          "x": 998,
+          "y": 175,
+          "w": 218,
+          "h": 32,
+          "size": 24,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 990,
+          "y1": 215,
+          "x2": 1224,
+          "y2": 215,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "编号、姓名",
+          "x": 1002,
+          "y": 223,
+          "w": 210,
+          "h": 59,
+          "size": 21,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 298,
+          "y1": 229,
+          "x2": 470,
+          "y2": 229,
+          "arrow": false,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "1",
+          "x": 308,
+          "y": 199,
+          "w": 70,
+          "h": 28,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "0..*",
+          "x": 409,
+          "y": 199,
+          "w": 70,
+          "h": 28,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 810,
+          "y1": 229,
+          "x2": 990,
+          "y2": 229,
+          "arrow": false,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "0..*",
+          "x": 820,
+          "y": 199,
+          "w": 70,
+          "h": 28,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "0..1",
+          "x": 924,
+          "y": 199,
+          "w": 70,
+          "h": 28,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "同名“张伟”尚未确认时，先保存署名和顺序，学者关联留空。",
+          "x": 54,
+          "y": 311,
+          "w": 1170,
+          "h": 40,
+          "size": 25,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "shape",
+          "x": 54,
+          "y": 386,
+          "w": 244,
+          "h": 132,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "来源记录",
+          "x": 62,
+          "y": 392,
+          "w": 228,
+          "h": 32,
+          "size": 24,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 54,
+          "y1": 432,
+          "x2": 298,
+          "y2": 432,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "原始内容、来源标识\n数据质量状态",
+          "x": 66,
+          "y": 440,
+          "w": 220,
+          "h": 72,
+          "size": 21,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "shape",
+          "x": 470,
+          "y": 386,
+          "w": 340,
+          "h": 132,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "学术成果",
+          "x": 478,
+          "y": 392,
+          "w": 324,
+          "h": 32,
+          "size": 24,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 470,
+          "y1": 432,
+          "x2": 810,
+          "y2": 432,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "编号、题名\n{发布时至少有一条来源}",
+          "x": 482,
+          "y": 440,
+          "w": 316,
+          "h": 72,
+          "size": 21,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 298,
+          "y1": 450,
+          "x2": 470,
+          "y2": 450,
+          "arrow": false,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "1..*",
+          "x": 308,
+          "y": 420,
+          "w": 70,
+          "h": 28,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "0..1",
+          "x": 409,
+          "y": 420,
+          "w": 70,
+          "h": 28,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "实测：南京水科院名单",
+          "x": 868,
+          "y": 380,
+          "w": 350,
+          "h": 35,
+          "size": 25,
+          "bold": true,
+          "color": "#A4552C",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "64条名单记录缺少申请号，\n暂存为待关联来源。\n记录数不等于独立成果数。",
+          "x": 868,
+          "y": 426,
+          "w": 355,
+          "h": 106,
+          "size": 23,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "shape",
+          "x": 54,
+          "y": 572,
+          "w": 244,
+          "h": 60,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "学术领域（上级）",
+          "x": 62,
+          "y": 587,
+          "w": 228,
+          "h": 32,
+          "size": 22,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "shape",
+          "x": 470,
+          "y": 572,
+          "w": 340,
+          "h": 60,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "学术领域（下级）",
+          "x": 478,
+          "y": 587,
+          "w": 324,
+          "h": 32,
+          "size": 22,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 298,
+          "y1": 602,
+          "x2": 470,
+          "y2": 602,
+          "arrow": false,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "polygon",
+          "points": [
+            [
+              298,
+              602
+            ],
+            [
+              309,
+              594
+            ],
+            [
+              320,
+              602
+            ],
+            [
+              309,
+              610
+            ]
+          ],
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "0..1",
+          "x": 330,
+          "y": 572,
+          "w": 70,
+          "h": 28,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "0..*",
+          "x": 408,
+          "y": 572,
+          "w": 70,
+          "h": 28,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "聚合：分类调整时，\n下级领域可以更换上级。",
+          "x": 868,
+          "y": 571,
+          "w": 355,
+          "h": 70,
+          "size": 24,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "关系节选。实测来源：2026年10月24日数据源测试；记录数量尚未跨来源去重。",
+          "x": 54,
+          "y": 674,
+          "w": 1100,
+          "h": 25,
+          "size": 14,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        }
+      ],
+      "sources": [
+        "docs/requirements/3-analysis/models/02c-成果关系类图.puml",
+        "docs/requirements/3-analysis/models/02d-来源采集类图.puml",
+        "docs/evidence/data-source-tests/2026-10-24/README.md"
+      ],
+      "notes": "（1分20秒）先看上方：人员关联自身保存作者顺序、来源人员标识和身份状态，关联到学者的一端是0..1。来源只有张伟这个名字时，可以先保留署名，核实以后再连接到具体学者。机构关联、领域关联采用同样思路保存关系自身的信息，完整图在报告里。中间是来源记录与成果：发布成果至少有一条来源，待关联来源可以尚无成果。10月24日整理的487条来源记录中，南京水科院64条记录缺申请号，其中还存在重复公开号，因此不能直接认定为64项独立专利。这个实测问题支持先存来源、确认后建成果。下方的空心菱形是领域聚合，分类调整后下级领域可以更换上级。"
+    },
+    {
+      "title": "认领申请、控制证明与维护权限",
+      "elements": [
+        {
+          "type": "text",
+          "text": "认领申请、控制证明与维护权限",
+          "x": 52,
+          "y": 38,
+          "w": 1160,
+          "h": 64,
+          "size": 40,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "邮箱验证解决控制权问题，管理员结合材料判断门户归属。",
+          "x": 54,
+          "y": 109,
+          "w": 1150,
+          "h": 40,
+          "size": 23,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "05",
+          "x": 1190,
+          "y": 681,
+          "w": 40,
+          "h": 22,
+          "size": 14,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "shape",
+          "x": 54,
+          "y": 170,
+          "w": 245,
+          "h": 140,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "账号",
+          "x": 62,
+          "y": 176,
+          "w": 229,
+          "h": 32,
+          "size": 24,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 54,
+          "y1": 216,
+          "x2": 299,
+          "y2": 216,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "编号、角色",
+          "x": 66,
+          "y": 223,
+          "w": 221,
+          "h": 48,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 54,
+          "y1": 273,
+          "x2": 299,
+          "y2": 273,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "+ 检查审核资格()",
+          "x": 66,
+          "y": 279,
+          "w": 221,
+          "h": 27,
+          "size": 19,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "shape",
+          "x": 465,
+          "y": 170,
+          "w": 350,
+          "h": 140,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "认领申请",
+          "x": 473,
+          "y": 176,
+          "w": 334,
+          "h": 32,
+          "size": 24,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 465,
+          "y1": 216,
+          "x2": 815,
+          "y2": 216,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "申请状态、材料版本",
+          "x": 477,
+          "y": 223,
+          "w": 326,
+          "h": 48,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 465,
+          "y1": 273,
+          "x2": 815,
+          "y2": 273,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "+ 补充材料() / 撤回申请()",
+          "x": 477,
+          "y": 279,
+          "w": 326,
+          "h": 27,
+          "size": 19,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "shape",
+          "x": 989,
+          "y": 170,
+          "w": 235,
+          "h": 140,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "学者",
+          "x": 997,
+          "y": 176,
+          "w": 219,
+          "h": 32,
+          "size": 24,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 989,
+          "y1": 216,
+          "x2": 1224,
+          "y2": 216,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "学者编号",
+          "x": 1001,
+          "y": 223,
+          "w": 211,
+          "h": 48,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 989,
+          "y1": 273,
+          "x2": 1224,
+          "y2": 273,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "+ 查询当前维护者()",
+          "x": 1001,
+          "y": 279,
+          "w": 211,
+          "h": 27,
+          "size": 19,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 299,
+          "y1": 239,
+          "x2": 465,
+          "y2": 239,
+          "arrow": false,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "1",
+          "x": 307,
+          "y": 210,
+          "w": 70,
+          "h": 28,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "0..*",
+          "x": 401,
+          "y": 210,
+          "w": 70,
+          "h": 28,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "申请人",
+          "x": 330,
+          "y": 247,
+          "w": 110,
+          "h": 32,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 815,
+          "y1": 239,
+          "x2": 989,
+          "y2": 239,
+          "arrow": false,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "0..*",
+          "x": 821,
+          "y": 210,
+          "w": 70,
+          "h": 28,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "1",
+          "x": 953,
+          "y": 210,
+          "w": 70,
+          "h": 28,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "目标门户",
+          "x": 850,
+          "y": 247,
+          "w": 120,
+          "h": 32,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "shape",
+          "x": 465,
+          "y": 425,
+          "w": 350,
+          "h": 155,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "控制证明",
+          "x": 473,
+          "y": 431,
+          "w": 334,
+          "h": 32,
+          "size": 24,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 465,
+          "y1": 471,
+          "x2": 815,
+          "y2": 471,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "验证方式、材料版本\n验证时间、到期时间",
+          "x": 477,
+          "y": 478,
+          "w": 326,
+          "h": 63,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 465,
+          "y1": 543,
+          "x2": 815,
+          "y2": 543,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "+ 检查证明是否有效()",
+          "x": 477,
+          "y": 549,
+          "w": 326,
+          "h": 27,
+          "size": 19,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 640,
+          "y1": 310,
+          "x2": 640,
+          "y2": 425,
+          "arrow": false,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "polygon",
+          "points": [
+            [
+              640,
+              310
+            ],
+            [
+              632,
+              321
+            ],
+            [
+              640,
+              332
+            ],
+            [
+              648,
+              321
+            ]
+          ],
+          "fill": "#234B40",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "1",
+          "x": 659,
+          "y": 329,
+          "w": 70,
+          "h": 28,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "0..*",
+          "x": 659,
+          "y": 394,
+          "w": 70,
+          "h": 28,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "shape",
+          "x": 989,
+          "y": 425,
+          "w": 235,
+          "h": 155,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "所有者绑定",
+          "x": 997,
+          "y": 431,
+          "w": 219,
+          "h": 32,
+          "size": 24,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 989,
+          "y1": 471,
+          "x2": 1224,
+          "y2": 471,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "状态：有效或已撤销\n版本",
+          "x": 1001,
+          "y": 478,
+          "w": 211,
+          "h": 63,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 989,
+          "y1": 543,
+          "x2": 1224,
+          "y2": 543,
+          "arrow": false,
+          "dashed": false,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "+ 撤销维护权限()",
+          "x": 1001,
+          "y": 549,
+          "w": 211,
+          "h": 27,
+          "size": 19,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 815,
+          "y1": 284,
+          "x2": 887,
+          "y2": 284,
+          "arrow": false,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "1",
+          "x": 827,
+          "y": 289,
+          "w": 70,
+          "h": 28,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "0..1",
+          "x": 1123,
+          "y": 394,
+          "w": 70,
+          "h": 28,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "通过后产生",
+          "x": 921,
+          "y": 341,
+          "w": 180,
+          "h": 32,
+          "size": 21,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "证明只对这份申请的\n当前材料版本有效。\n补正后旧证明失效。",
+          "x": 54,
+          "y": 415,
+          "w": 345,
+          "h": 111,
+          "size": 25,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "每个门户同时至多一个有效绑定。撤销绑定后，原申请和审核记录保留。",
+          "x": 54,
+          "y": 615,
+          "w": 1170,
+          "h": 44,
+          "size": 25,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "类图节选：账号、学者与历史绑定，以及争议、审核记录的完整关联见报告。",
+          "x": 54,
+          "y": 674,
+          "w": 1100,
+          "h": 25,
+          "size": 14,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 887,
+          "y1": 284,
+          "x2": 887,
+          "y2": 383,
+          "arrow": false,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "line",
+          "x1": 887,
+          "y1": 383,
+          "x2": 1106,
+          "y2": 383,
+          "arrow": false,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "line",
+          "x1": 1106,
+          "y1": 383,
+          "x2": 1106,
+          "y2": 425,
+          "arrow": false,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        }
+      ],
+      "sources": [
+        "docs/requirements/3-analysis/models/02b-认领治理类图.puml"
+      ],
+      "notes": "（1分10秒）控制证明记录申请人确实能使用某个邮箱或ORCID账号，但门户归属仍需人工审核。控制证明与认领申请采用组合，证明属于这份申请的某版材料，不能挪给另一份申请。补正后版本变化，旧证明失效。审核通过才产生所有者绑定，每份绑定都来自一份通过的申请。一个学者门户可以有历史绑定，同一时刻最多一个有效。发现认领错误时撤销绑定，保留申请和审核记录，不直接把权限转给另一人。"
+    },
+    {
+      "title": "数据采集：成功保存后推进进度",
+      "elements": [
+        {
+          "type": "text",
+          "text": "数据采集：成功保存后推进进度",
+          "x": 52,
+          "y": 38,
+          "w": 1160,
+          "h": 64,
+          "size": 40,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "例：第三批保存失败时，采集位置仍停留在第二批。",
+          "x": 54,
+          "y": 109,
+          "w": 1150,
+          "h": 40,
+          "size": 23,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "06",
+          "x": 1190,
+          "y": 681,
+          "w": 40,
+          "h": 22,
+          "size": 14,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "shape",
+          "x": 54,
+          "y": 161,
+          "w": 184,
+          "h": 44,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "管理员",
+          "x": 59,
+          "y": 166,
+          "w": 174,
+          "h": 32,
+          "size": 23,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 146,
+          "y1": 205,
+          "x2": 146,
+          "y2": 553,
+          "arrow": false,
+          "dashed": true,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "shape",
+          "x": 298,
+          "y": 161,
+          "w": 184,
+          "h": 44,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "采集管理",
+          "x": 303,
+          "y": 166,
+          "w": 174,
+          "h": 32,
+          "size": 23,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 390,
+          "y1": 205,
+          "x2": 390,
+          "y2": 553,
+          "arrow": false,
+          "dashed": true,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "shape",
+          "x": 542,
+          "y": 161,
+          "w": 184,
+          "h": 44,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "数据来源",
+          "x": 547,
+          "y": 166,
+          "w": 174,
+          "h": 32,
+          "size": 23,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 634,
+          "y1": 205,
+          "x2": 634,
+          "y2": 553,
+          "arrow": false,
+          "dashed": true,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "shape",
+          "x": 786,
+          "y": 161,
+          "w": 184,
+          "h": 44,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "成果库",
+          "x": 791,
+          "y": 166,
+          "w": 174,
+          "h": 32,
+          "size": 23,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 878,
+          "y1": 205,
+          "x2": 878,
+          "y2": 553,
+          "arrow": false,
+          "dashed": true,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "shape",
+          "x": 1030,
+          "y": 161,
+          "w": 184,
+          "h": 44,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "检索与统计",
+          "x": 1035,
+          "y": 166,
+          "w": 174,
+          "h": 32,
+          "size": 23,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 1122,
+          "y1": 205,
+          "x2": 1122,
+          "y2": 553,
+          "arrow": false,
+          "dashed": true,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "line",
+          "x1": 146,
+          "y1": 244,
+          "x2": 390,
+          "y2": 244,
+          "arrow": true,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "选择来源与范围",
+          "x": 152,
+          "y": 213,
+          "w": 232,
+          "h": 29,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "line",
+          "x1": 390,
+          "y1": 292,
+          "x2": 878,
+          "y2": 292,
+          "arrow": true,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "读取使用条件，满足后创建任务",
+          "x": 396,
+          "y": 261,
+          "w": 476,
+          "h": 29,
+          "size": 21,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "line",
+          "x1": 390,
+          "y1": 340,
+          "x2": 634,
+          "y2": 340,
+          "arrow": true,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "请求下一批",
+          "x": 396,
+          "y": 309,
+          "w": 232,
+          "h": 29,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "line",
+          "x1": 634,
+          "y1": 383,
+          "x2": 390,
+          "y2": 383,
+          "arrow": true,
+          "dashed": true,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "返回记录",
+          "x": 396,
+          "y": 352,
+          "w": 232,
+          "h": 29,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "line",
+          "x1": 390,
+          "y1": 437,
+          "x2": 878,
+          "y2": 437,
+          "arrow": true,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "数据整理后，一次保存数据、更新记录和采集位置",
+          "x": 396,
+          "y": 406,
+          "w": 476,
+          "h": 29,
+          "size": 19,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "line",
+          "x1": 878,
+          "y1": 482,
+          "x2": 390,
+          "y2": 482,
+          "arrow": true,
+          "dashed": true,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "提交结果（提交前重检任务未停止）",
+          "x": 396,
+          "y": 451,
+          "w": 476,
+          "h": 29,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "line",
+          "x1": 390,
+          "y1": 533,
+          "x2": 1122,
+          "y2": 533,
+          "arrow": true,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "[提交成功] 通知更新检索和统计",
+          "x": 396,
+          "y": 502,
+          "w": 720,
+          "h": 29,
+          "size": 22,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "text",
+          "text": "保存失败：不推进采集位置。任务已停止：拒绝迟到批次。",
+          "x": 54,
+          "y": 581,
+          "w": 1170,
+          "h": 40,
+          "size": 26,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "临时网络错误同一批最多重试3次；无权访问、无法解析或重试耗尽时结束任务。",
+          "x": 54,
+          "y": 632,
+          "w": 1170,
+          "h": 34,
+          "size": 22,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "课堂简图：展示一批记录的关键消息；完整循环与分支见配套采集时序图。FR02—FR04、FR14；AT02、AT14。",
+          "x": 54,
+          "y": 674,
+          "w": 1100,
+          "h": 25,
+          "size": 14,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        }
+      ],
+      "sources": [
+        "docs/requirements/3-analysis/models/03-数据采集入库时序图.puml",
+        "docs/requirements/2-modeling/01-SRS.md"
+      ],
+      "notes": "（1分20秒）这张简图展示一批记录的关键消息。管理员选择来源和范围，采集管理先读使用条件，满足后才创建任务。每批记录读取后经过数据整理，完成字段校验、格式统一、查重和人员核对。随后把数据、更新记录和采集位置一次保存。成果库在提交前检查任务没有被停止，返回结果后，只有成功才通知检索和统计。以第三批失败为例，位置保持在第二批，重新执行可以补处理第三批。任务已停止时，迟到批次不能写入。临时网络错误最多重试三次，无权访问、无法解析和重试耗尽都结束任务。完整循环和异常分支在配套图中。"
+    },
+    {
+      "title": "门户认领：验证后仍需审核",
+      "elements": [
+        {
+          "type": "text",
+          "text": "门户认领：验证后仍需审核",
+          "x": 52,
+          "y": 38,
+          "w": 1160,
+          "h": 64,
+          "size": 40,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "例：申请人更换证明邮箱，旧材料的验证结果随即失效。",
+          "x": 54,
+          "y": 109,
+          "w": 1150,
+          "h": 40,
+          "size": 23,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "07",
+          "x": 1190,
+          "y": 681,
+          "w": 40,
+          "h": 22,
+          "size": 14,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "shape",
+          "x": 54,
+          "y": 161,
+          "w": 184,
+          "h": 44,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "申请人",
+          "x": 59,
+          "y": 166,
+          "w": 174,
+          "h": 32,
+          "size": 23,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 146,
+          "y1": 205,
+          "x2": 146,
+          "y2": 563,
+          "arrow": false,
+          "dashed": true,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "shape",
+          "x": 298,
+          "y": 161,
+          "w": 184,
+          "h": 44,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "认领管理",
+          "x": 303,
+          "y": 166,
+          "w": 174,
+          "h": 32,
+          "size": 23,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 390,
+          "y1": 205,
+          "x2": 390,
+          "y2": 563,
+          "arrow": false,
+          "dashed": true,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "shape",
+          "x": 542,
+          "y": 161,
+          "w": 184,
+          "h": 44,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "身份验证",
+          "x": 547,
+          "y": 166,
+          "w": 174,
+          "h": 32,
+          "size": 23,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 634,
+          "y1": 205,
+          "x2": 634,
+          "y2": 563,
+          "arrow": false,
+          "dashed": true,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "shape",
+          "x": 786,
+          "y": 161,
+          "w": 184,
+          "h": 44,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "管理员",
+          "x": 791,
+          "y": 166,
+          "w": 174,
+          "h": 32,
+          "size": 23,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 878,
+          "y1": 205,
+          "x2": 878,
+          "y2": 563,
+          "arrow": false,
+          "dashed": true,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "shape",
+          "x": 1030,
+          "y": 161,
+          "w": 184,
+          "h": 44,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "申请与门户记录",
+          "x": 1035,
+          "y": 166,
+          "w": 174,
+          "h": 32,
+          "size": 23,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 1122,
+          "y1": 205,
+          "x2": 1122,
+          "y2": 563,
+          "arrow": false,
+          "dashed": true,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "line",
+          "x1": 146,
+          "y1": 243,
+          "x2": 390,
+          "y2": 243,
+          "arrow": true,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "提交关联材料",
+          "x": 152,
+          "y": 212,
+          "w": 232,
+          "h": 29,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "line",
+          "x1": 390,
+          "y1": 292,
+          "x2": 634,
+          "y2": 292,
+          "arrow": true,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "发起验证",
+          "x": 396,
+          "y": 261,
+          "w": 232,
+          "h": 29,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "line",
+          "x1": 634,
+          "y1": 337,
+          "x2": 390,
+          "y2": 337,
+          "arrow": true,
+          "dashed": true,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "返回验证结果",
+          "x": 396,
+          "y": 306,
+          "w": 232,
+          "h": 29,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "line",
+          "x1": 390,
+          "y1": 385,
+          "x2": 1122,
+          "y2": 385,
+          "arrow": true,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "[证明有效] 申请进入待审核",
+          "x": 396,
+          "y": 354,
+          "w": 720,
+          "h": 29,
+          "size": 22,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "line",
+          "x1": 878,
+          "y1": 433,
+          "x2": 390,
+          "y2": 433,
+          "arrow": true,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "提交审核决定（不得审核本人申请）",
+          "x": 396,
+          "y": 402,
+          "w": 476,
+          "h": 29,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "line",
+          "x1": 390,
+          "y1": 484,
+          "x2": 1122,
+          "y2": 484,
+          "arrow": true,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "[批准] 重检证明、版本和维护者，保存决定、绑定及审核记录",
+          "x": 396,
+          "y": 453,
+          "w": 720,
+          "h": 29,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "line",
+          "x1": 1122,
+          "y1": 535,
+          "x2": 390,
+          "y2": 535,
+          "arrow": true,
+          "dashed": true,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "返回处理结果：通过、冲突或证明失效",
+          "x": 396,
+          "y": 504,
+          "w": 720,
+          "h": 29,
+          "size": 21,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "text",
+          "text": "补正后重新验证。证明有效期为7天，等待审核期间继续计时。",
+          "x": 54,
+          "y": 586,
+          "w": 1170,
+          "h": 37,
+          "size": 25,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "并发批准同一门户时仅一个成功，冲突申请保留待审核；重复决定返回原结果。",
+          "x": 54,
+          "y": 634,
+          "w": 1170,
+          "h": 34,
+          "size": 22,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "课堂简图：省略验证通道、补正循环及驳回/撤回分支；完整图随材料提供。FR09、FR10、FR16；AT09、AT10。",
+          "x": 54,
+          "y": 674,
+          "w": 1100,
+          "h": 25,
+          "size": 14,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        }
+      ],
+      "sources": [
+        "docs/requirements/3-analysis/models/04-门户认领审核时序图.puml",
+        "docs/requirements/2-modeling/01-SRS.md"
+      ],
+      "notes": "（1分20秒）申请人提交关联材料后，可以通过机构邮箱、ORCID或管理员按公开联系方式替代核实。验证失败或材料不全就补正并重新验证，证明有效才进入待审核。管理员不能审自己的申请。选择批准时，要重新检查证明是否在7天有效期内、材料版本是否一致以及门户有没有有效维护者，再一起保存批准结果、绑定和审核记录。比如申请人把邮箱A改成邮箱B，旧证明就不能再批准新材料。两份申请并发批准时仅一个成功，另一个保留待审核；证明过期转待补充，申请撤回后不得授予权限。重复提交同一决定返回原结果。"
+    },
+    {
+      "title": "检索：翻页沿用同一查询快照",
+      "elements": [
+        {
+          "type": "text",
+          "text": "检索：翻页沿用同一查询快照",
+          "x": 52,
+          "y": 38,
+          "w": 1160,
+          "h": 64,
+          "size": 40,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "例：用户翻到第二页时新增一篇论文，原查询的分页顺序保持不变。",
+          "x": 54,
+          "y": 109,
+          "w": 1150,
+          "h": 40,
+          "size": 23,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "08",
+          "x": 1190,
+          "y": 681,
+          "w": 40,
+          "h": 22,
+          "size": 14,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "shape",
+          "x": 58,
+          "y": 163,
+          "w": 184,
+          "h": 44,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "用户",
+          "x": 63,
+          "y": 168,
+          "w": 174,
+          "h": 32,
+          "size": 23,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 150,
+          "y1": 207,
+          "x2": 150,
+          "y2": 565,
+          "arrow": false,
+          "dashed": true,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "shape",
+          "x": 358,
+          "y": 163,
+          "w": 184,
+          "h": 44,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "检索页面",
+          "x": 363,
+          "y": 168,
+          "w": 174,
+          "h": 32,
+          "size": 23,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 450,
+          "y1": 207,
+          "x2": 450,
+          "y2": 565,
+          "arrow": false,
+          "dashed": true,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "shape",
+          "x": 658,
+          "y": 163,
+          "w": 184,
+          "h": 44,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "检索处理",
+          "x": 663,
+          "y": 168,
+          "w": 174,
+          "h": 32,
+          "size": 23,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 750,
+          "y1": 207,
+          "x2": 750,
+          "y2": 565,
+          "arrow": false,
+          "dashed": true,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "shape",
+          "x": 1028,
+          "y": 163,
+          "w": 184,
+          "h": 44,
+          "geometry": "rect",
+          "fill": "#FFFFFF",
+          "stroke": "#234B40"
+        },
+        {
+          "type": "text",
+          "text": "已发布数据",
+          "x": 1033,
+          "y": 168,
+          "w": 174,
+          "h": 32,
+          "size": 23,
+          "bold": true,
+          "color": "#263B35",
+          "align": "center"
+        },
+        {
+          "type": "line",
+          "x1": 1120,
+          "y1": 207,
+          "x2": 1120,
+          "y2": 565,
+          "arrow": false,
+          "dashed": true,
+          "color": "#A9B6B0",
+          "width": 1.6
+        },
+        {
+          "type": "line",
+          "x1": 150,
+          "y1": 247,
+          "x2": 450,
+          "y2": 247,
+          "arrow": true,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "提交查询条件",
+          "x": 156,
+          "y": 216,
+          "w": 288,
+          "h": 29,
+          "size": 22,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "line",
+          "x1": 450,
+          "y1": 294,
+          "x2": 750,
+          "y2": 294,
+          "arrow": true,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "查询或翻页请求",
+          "x": 456,
+          "y": 263,
+          "w": 288,
+          "h": 29,
+          "size": 22,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "line",
+          "x1": 750,
+          "y1": 341,
+          "x2": 1120,
+          "y2": 341,
+          "arrow": true,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "[新查询] 建立快照",
+          "x": 756,
+          "y": 310,
+          "w": 358,
+          "h": 29,
+          "size": 21,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "line",
+          "x1": 750,
+          "y1": 389,
+          "x2": 1120,
+          "y2": 389,
+          "arrow": true,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "[翻页] 检查原快照有效性",
+          "x": 756,
+          "y": 358,
+          "w": 358,
+          "h": 29,
+          "size": 21,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "line",
+          "x1": 750,
+          "y1": 437,
+          "x2": 1120,
+          "y2": 437,
+          "arrow": true,
+          "dashed": false,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "在有效快照中筛选与排序",
+          "x": 756,
+          "y": 406,
+          "w": 358,
+          "h": 29,
+          "size": 21,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "line",
+          "x1": 450,
+          "y1": 559,
+          "x2": 150,
+          "y2": 559,
+          "arrow": true,
+          "dashed": true,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "展示列表或无结果提示",
+          "x": 156,
+          "y": 528,
+          "w": 288,
+          "h": 29,
+          "size": 21,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "text",
+          "text": "快照超过10分钟、成果下架或公开范围收紧时，提示重新查询。",
+          "x": 54,
+          "y": 580,
+          "w": 1170,
+          "h": 40,
+          "size": 25,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "成果：精确DOI或完整题名优先。学者：同名分行，联合条件由同一项成果满足。",
+          "x": 54,
+          "y": 631,
+          "w": 1170,
+          "h": 36,
+          "size": 22,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "课堂简图：方括号内为互斥条件，省略输入无效等分支；完整图随材料提供。FR06—FR08；AT06、AT08。",
+          "x": 54,
+          "y": 674,
+          "w": 1100,
+          "h": 25,
+          "size": 14,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "line",
+          "x1": 1120,
+          "y1": 480,
+          "x2": 750,
+          "y2": 480,
+          "arrow": true,
+          "dashed": true,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "本页结果与总数",
+          "x": 756,
+          "y": 449,
+          "w": 358,
+          "h": 29,
+          "size": 21,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "line",
+          "x1": 750,
+          "y1": 520,
+          "x2": 450,
+          "y2": 520,
+          "arrow": true,
+          "dashed": true,
+          "color": "#234B40",
+          "width": 1.6
+        },
+        {
+          "type": "text",
+          "text": "结果与下一页位置",
+          "x": 456,
+          "y": 489,
+          "w": 288,
+          "h": 29,
+          "size": 20,
+          "bold": false,
+          "color": "#263B35",
+          "align": "center",
+          "fill": "#FFFFFF"
+        }
+      ],
+      "sources": [
+        "docs/requirements/3-analysis/models/05-检索请求处理时序图.puml",
+        "docs/requirements/2-modeling/02-SPEC.md"
+      ],
+      "notes": "（1分20秒）系统先检查输入。新查询建立快照，翻页检查并沿用原快照，图中新查询和翻页两条消息是互斥条件。用户从第一页翻到第二页期间，新入库的论文不会打乱当前查询。快照超过10分钟，或成果下架、公开范围收紧时，旧快照失效，提示重新查询。成果检索优先精确DOI或完整题名。学者检索按学者编号区分同名人员，机构和年份等联合条件必须由同一项成果满足。默认查真实数据，输入无效会提示修改，没有匹配记录会明确显示无结果。数据先返回检索处理，再由检索处理向页面返回结果和下一页位置。"
+    },
+    {
+      "title": "一致性检查：补正后重新验证",
+      "elements": [
+        {
+          "type": "text",
+          "text": "一致性检查：补正后重新验证",
+          "x": 52,
+          "y": 38,
+          "w": 1160,
+          "h": 64,
+          "size": 40,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "沿同一个场景检查需求、状态、类属性和交互消息。",
+          "x": 54,
+          "y": 109,
+          "w": 1150,
+          "h": 40,
+          "size": 23,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "09",
+          "x": 1190,
+          "y": 681,
+          "w": 40,
+          "h": 22,
+          "size": 14,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "table",
+          "values": [
+            [
+              "检查对象",
+              "同一条规则如何体现"
+            ],
+            [
+              "SRS与验收场景",
+              "补正后旧证明失效（FR09、AT09）"
+            ],
+            [
+              "申请状态图",
+              "证明有效后才能从验证阶段进入待审核"
+            ],
+            [
+              "类图",
+              "申请与控制证明分别保存材料版本"
+            ],
+            [
+              "认领时序图",
+              "补正使材料版本递增，再验证新材料"
+            ]
+          ],
+          "widths": [
+            280,
+            890
+          ],
+          "x": 54,
+          "y": 169,
+          "w": 1170,
+          "h": 324,
+          "size": 25
+        },
+        {
+          "type": "text",
+          "text": "走查例子",
+          "x": 54,
+          "y": 531,
+          "w": 1170,
+          "h": 38,
+          "size": 28,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "邮箱A验证成功后改成邮箱B。\n预期：旧证明失效，重新验证B，审核批准前再次检查版本。",
+          "x": 54,
+          "y": 583,
+          "w": 1170,
+          "h": 75,
+          "size": 26,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "本页为模型走查，系统验收尚未执行。完整FR、UC、AT追踪关系见报告及讲稿备注。",
+          "x": 54,
+          "y": 674,
+          "w": 1100,
+          "h": 25,
+          "size": 14,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        }
+      ],
+      "sources": [
+        "docs/requirements/2-modeling/01-SRS.md",
+        "docs/requirements/3-analysis/01-需求分析报告.md#5-与前期需求模型的一致性"
+      ],
+      "notes": "（50秒）一致性不只检查编号是否齐全，而是检查同一场景在各模型中的含义。以补正为例，SRS要求旧证明失效，状态模型要求有效证明才可进入待审核，类图需要记录材料版本，时序图体现递增版本和重新验证。邮箱A验证后改成B，如果旧证明仍能批准新材料，这四处就出现冲突。其他走查包括重复论文不增加成果数、停止采集拒绝迟到写入、同名学者分行、翻页稳定。这些是模型场景检查，系统尚未实现，验收场景未执行。\n需求追踪：成果类型与关联FR03—FR08、UC03—UC06、AT04/AT05；采集FR02—FR05及FR14、UC02、AT02/AT14；认领FR09—FR11及FR15—FR16、UC07—UC09、AT09/AT10/AT16；检索FR06—FR08、UC04—UC06、AT06/AT08。"
+    },
+    {
+      "title": "AI使用与下一步工作",
+      "elements": [
+        {
+          "type": "text",
+          "text": "AI使用与下一步工作",
+          "x": 52,
+          "y": 38,
+          "w": 1160,
+          "h": 64,
+          "size": 40,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "两组分别形成初稿，依据SRS比较具体建模差异。",
+          "x": 54,
+          "y": 109,
+          "w": 1150,
+          "h": 40,
+          "size": 23,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "10",
+          "x": 1190,
+          "y": 681,
+          "w": 40,
+          "h": 22,
+          "size": 14,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        },
+        {
+          "type": "table",
+          "values": [
+            [
+              "议题",
+              "第1组 GPT",
+              "第2组 DeepSeek",
+              "当前材料的取舍"
+            ],
+            [
+              "数据源",
+              "放在流程前置条件中",
+              "单独建类",
+              "单独建类，满足FR02登记要求"
+            ],
+            [
+              "人员关联",
+              "学者端0..1",
+              "学者端必须为1",
+              "保留0..1，允许作者待确认"
+            ],
+            [
+              "绑定来源",
+              "来自一份通过的申请",
+              "申请关联可以为空",
+              "绑定必须来自通过的申请"
+            ]
+          ],
+          "widths": [
+            150,
+            270,
+            270,
+            480
+          ],
+          "x": 54,
+          "y": 169,
+          "w": 1170,
+          "h": 277,
+          "size": 22
+        },
+        {
+          "type": "text",
+          "text": "人工审阅与责任",
+          "x": 54,
+          "y": 491,
+          "w": 530,
+          "h": 43,
+          "size": 28,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "AI辅助生成文字、图源码与版面。\n已有比较和修订记录。团队成员需\n逐项审阅，并说明取舍依据。",
+          "x": 54,
+          "y": 548,
+          "w": 550,
+          "h": 110,
+          "size": 24,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "下一步：架构设计",
+          "x": 704,
+          "y": 491,
+          "w": 520,
+          "h": 43,
+          "size": 28,
+          "bold": true,
+          "color": "#234B40",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "划分采集、检索、门户维护和审核模块，\n明确接口、存储与事务边界。\n实现后执行对应验收场景。",
+          "x": 704,
+          "y": 548,
+          "w": 520,
+          "h": 110,
+          "size": 24,
+          "bold": false,
+          "color": "#263B35",
+          "align": "left"
+        },
+        {
+          "type": "text",
+          "text": "本次课堂版由GPT辅助整理；团队签核与课堂评审待完成。",
+          "x": 54,
+          "y": 674,
+          "w": 1100,
+          "h": 25,
+          "size": 14,
+          "bold": false,
+          "color": "#58655F",
+          "align": "left"
+        }
+      ],
+      "sources": [
+        "docs/records/ai-runs/2026-10-23-requirements-analysis/comparison-decisions.md",
+        "docs/requirements/3-analysis/08-AI使用声明.md"
+      ],
+      "notes": "（1分钟）两组使用不同模型，对同一任务分别形成分析意见。表中是已保存记录中的三项差异：数据源单独建类支持登记管理，人员关联保留0..1支持待确认作者，绑定必须有通过的申请以避免绕过审核。当前材料按这些依据整合。AI辅助生成文字、图源码和版面，本次课堂化修改也由GPT辅助。现有记录不能代替团队成员审阅和签核，成员需理解模型并能解释取舍。下一步划分模块，明确接口、存储和事务边界，实现后再执行验收场景。"
+    }
+  ],
+  "lectureHeader": "# 需求分析课堂讲稿\n\n课堂版2.2，2026年10月27日。需求分析报告与完整模型继续采用2.1版。本讲稿与10页PPT的备注一致，安排12分钟讲解、3分钟问答。时长为建议分配，尚未由成员实讲计时。\n\n| 部分 | 页码 | 建议时长 |\n| --- | --- | --- |\n| 开场与业务对象 | 1—2 | 2分30秒 |\n| 核心类图 | 3—5 | 3分40秒 |\n| 三条关键流程 | 6—8 | 4分钟 |\n| 一致性、AI使用与后续工作 | 9—10 | 1分50秒 |",
+  "lectureAppendix": "## 课堂问答准备\n\n- 为什么学者不是账号的子类？学者可以尚无账号，平台仍展示公开成果；账号通过认领审核取得维护权限。\n- 为什么人员关联到学者为0..1？来源署名尚未消歧时，先保存原署名和作者顺序，确认后再连接学者。\n- 为什么证明有效还要人工审核？控制证明只说明邮箱或ORCID账号的控制权，管理员仍需结合公开材料判断门户归属。\n- 为什么领域用聚合？下级领域可以更换上级，并独立保留。\n- 课堂简图省略了什么？三张时序图省略了部分通道、循环和异常分支；完整模型源文件与PNG保留在提交包03—05中。类图节选不替代完整四视图。\n- 是否完成系统验收？系统尚未实现，验收场景保持not_executed。\n- 为什么使用PlantUML？本项目采用纯文本模型便于版本管理。课程对CodeArts成果有要求，工具替代是否接受仍需教师确认。\n\n## 维护来源\n\n页面内容、UML简图布局及逐页备注维护在[课堂幻灯片JSON](06-课堂幻灯片.json)。PPTX、PDF及本讲稿按同一来源生成。\n"
+}
