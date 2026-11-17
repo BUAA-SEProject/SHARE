@@ -4,6 +4,7 @@
 
 - 工作目录是 `D:\Code\SHARE`。Windows 操作优先使用 PowerShell，文件读写统一使用 UTF-8。
 - Markdown、JSON 契约、PlantUML 和验收模板是当前维护来源；Word、PDF、PPT 和 PNG 是展示或提交快照。
+- 目录按用途分区：`docs/dev` 为开发参考（需求、设计输入、架构、证据、过程记录），`docs/course` 为课程提交（课程要求、生成的提交文件、阅读版），`docs/archive` 为停用材料，`dist` 为提交 ZIP。
 - 第 1 组使用 GPT，第 2 组使用 DeepSeek。正式项目文档只说明两组的分工、差异、取舍和人工责任，不写运行器、会话、退出码或内部诊断细节。
 - 不读取、打印、提交或保存密码、API Key、Cookie、令牌、完整请求头和其他凭据。不要把凭据写入提示词、运行记录或版本库。
 
@@ -33,7 +34,7 @@ dsh --profile headless --help
 dsh --profile headless --patch '.\.dsh\review.patch.yml' '只阅读指定文件，输出问题、依据、建议和验收场景；不要修改文件。'
 ```
 
-需要留存证据时使用 `--json -`，将提示词、事件摘要、运行元数据和最终回答保存到新的 `docs/records/ai-runs/<日期-任务>/` 目录。不要覆盖已有运行目录。
+需要留存证据时使用 `--json -`，将提示词、事件摘要、运行元数据和最终回答保存到新的 `docs/dev/records/ai-runs/<日期-任务>/` 目录。不要覆盖已有运行目录。
 
 一次调用只有同时满足以下条件才算完成：
 
@@ -56,7 +57,7 @@ dsh --profile headless --patch '.\.dsh\review.patch.yml' '只阅读指定文件�
 
 - 交付前检查 Markdown 链接、JSON 解析和 Schema、状态与操作引用、PlantUML/PNG 配对、Office ZIP 结构、占位符、敏感信息和材料包内容。
 - 报告检查范围、排除项、输入版本和未验证边界。当前验收场景保持 `not_executed`，直到真实系统运行并留存证据。
-- 提交材料使用 `docs/deliverables` 和 `dist` 中的当前包；旧包、课堂快照和原始证据不能冒充当前基线。
+- 提交材料使用 `docs/course/deliverables` 和 `dist` 中的当前包；旧包、课堂快照和原始证据不能冒充当前基线。
 
 ## 6 沟通方式
 

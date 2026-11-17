@@ -1,7 +1,7 @@
 from pathlib import Path
 import json,time,importlib.metadata,traceback
 from datetime import datetime,timezone
-root=Path(__file__).resolve().parents[2]/'docs/evidence/data-source-tests/2026-10-24/tools'
+root=Path(__file__).resolve().parents[2]/'docs/dev/evidence/data-source-tests/2026-10-24/tools'
 out=[]
 for name in ['habanero','pyalex','arxiv']:
  r={'package':name,'version':importlib.metadata.version(name),'started_at':datetime.now(timezone.utc).isoformat()};start=time.monotonic()

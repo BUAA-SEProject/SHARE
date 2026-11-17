@@ -2,16 +2,16 @@
 
 用法：python scripts/build_analysis_submission.py
 需要 python-docx 和 Pillow。课堂幻灯片（2.3课堂版）在幻灯片页面维护，导出 PPTX 和 PDF 后保存为
-docs/deliverables/3-analysis/06-需求分析汇报-01组-自定义名称8-2.3课堂版.pptx（PDF 同名）
+docs/course/deliverables/3-analysis/06-需求分析汇报-01组-自定义名称8-2.3课堂版.pptx（PDF 同名）
 再运行本脚本；缺少该文件时照常打包，但校验结果标记 ppt_included=false。
 """
 from pathlib import Path
 import hashlib, json, runpy, zipfile, sys
 
 R = Path(__file__).resolve().parents[1]
-A = R / 'docs/requirements/3-analysis'
-DOCX = R / 'docs/deliverables/3-analysis'
-PPT = R / 'docs/deliverables/3-analysis/06-需求分析汇报-01组-自定义名称8-2.3课堂版.pptx'
+A = R / 'docs/dev/requirements/3-analysis'
+DOCX = R / 'docs/course/deliverables/3-analysis'
+PPT = R / 'docs/course/deliverables/3-analysis/06-需求分析汇报-01组-自定义名称8-2.3课堂版.pptx'
 TEAM = '01组-自定义名称8'
 ZIP = R / 'dist' / f'{TEAM}-需求分析成果.zip'
 CHECK = R / 'dist' / '需求分析成果.validation.json'

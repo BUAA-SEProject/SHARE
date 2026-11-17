@@ -40,7 +40,7 @@ if (typeof process !== 'undefined' && process.argv[1] && import.meta.url === (aw
   const modules=val('--node-modules',process.env.ARTIFACT_NODE_MODULES);
   const req=createRequire(modules?path.join(modules,'package.json'):import.meta.url);
   const {Presentation,PresentationFile}=await import((await import('node:url')).pathToFileURL(req.resolve('@oai/artifact-tool')).href);
-  const input=val('--source',path.join(root,'docs/requirements/3-analysis/06-课堂幻灯片.json'));
+  const input=val('--source',path.join(root,'docs/dev/requirements/3-analysis/06-课堂幻灯片.json'));
   const output=val('--output',path.join(root,'tmp/classroom-ppt-2.2/candidate.pptx'));
   const spec=JSON.parse(await fs.readFile(input,'utf8'));
   if(args.includes('--notes-output')) {

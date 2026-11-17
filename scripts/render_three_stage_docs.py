@@ -7,7 +7,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.enum.section import WD_SECTION,WD_ORIENT
 from PIL import Image
-R=Path(__file__).resolve().parents[1];B=R/'docs/requirements';OUT=R/'docs/deliverables';SUF='-01组-自定义名称8.docx'
+R=Path(__file__).resolve().parents[1];B=R/'docs/dev/requirements';OUT=R/'docs/course/deliverables';SUF='-01组-自定义名称8.docx'
 def clean(t):return re.sub(r'!?\[([^\]]+)\]\(([^)]+)\)',r'\1',t).replace('**','').replace('`','').replace('\\|','|')
 def document():
  d=Document();s=d.sections[0];s.page_width=Inches(8.27);s.page_height=Inches(11.69)
@@ -67,11 +67,11 @@ for name in ['07-修改说明与版本记录表','08-AI使用声明','09-提交�
 runpy.run_path(str(R/'scripts/render_rewritten_report.py'),run_name='__main__')
 manifest.append(str((OUT/'3-analysis'/('01-需求分析报告'+SUF)).relative_to(R)))
 d=document()
-for index,p in enumerate(sorted((R/'docs/design-input').glob('[0-9][0-9]-*.md'))):
+for index,p in enumerate(sorted((R/'docs/dev/design-input').glob('[0-9][0-9]-*.md'))):
  if index:d.add_page_break()
  add(d,p)
 d.add_page_break();d.add_heading('补充业务模型',0)
-for index,p in enumerate(sorted((R/'docs/design-input/models').glob('*.png'))):
+for index,p in enumerate(sorted((R/'docs/dev/design-input/models').glob('*.png'))):
  if index==1:
   s=d.add_section(WD_SECTION.NEW_PAGE);s.orientation=WD_ORIENT.LANDSCAPE;s.page_width=Inches(11.69);s.page_height=Inches(8.27);s.left_margin=s.right_margin=Inches(.55)
  elif index>1:d.add_page_break()

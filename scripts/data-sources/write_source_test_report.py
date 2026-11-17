@@ -1,6 +1,6 @@
 from pathlib import Path
 import json
-R=Path(__file__).resolve().parents[2];B=R/'docs/evidence/data-source-tests/2026-10-24'
+R=Path(__file__).resolve().parents[2];B=R/'docs/dev/evidence/data-source-tests/2026-10-24'
 def read(p):return json.loads(p.read_text(encoding='utf-8'))
 catalog=[
 ('crossref','论文','Crossref','https://api.crossref.org/works','立即接入','两页10条、10个不同DOI；9条有作者，缺失作者保留为空。'),
@@ -108,7 +108,7 @@ NIH的申请ID和核心项目编号分别保存，NSF的award按资助项目处�
 
 ```powershell
 # 普通API和网页探测，输出目录自行换成本次新目录
-python scripts/data-sources/probe_research_sources.py --out docs/evidence/data-source-tests/new-run --sources crossref arxiv europepmc nsf nih
+python scripts/data-sources/probe_research_sources.py --out docs/dev/evidence/data-source-tests/new-run --sources crossref arxiv europepmc nsf nih
 
 # 使用当前已保存的原始数据重新解析，不发送网络请求
 python scripts/data-sources/summarize_source_tests.py

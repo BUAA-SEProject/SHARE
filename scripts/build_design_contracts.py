@@ -1,7 +1,7 @@
 """Generate a checked business-operation index, state tables and acceptance cases."""
 from pathlib import Path
 import json,re
-R=Path(__file__).resolve().parents[1];D=R/'docs/design-input';C=D/'contracts';C.mkdir(parents=True,exist_ok=True)
+R=Path(__file__).resolve().parents[1];D=R/'docs/dev/design-input';C=D/'contracts';C.mkdir(parents=True,exist_ok=True)
 def save(n,x):(C/n).write_text(json.dumps(x,ensure_ascii=False,indent=2),encoding='utf-8')
 ops=[]
 def op(id,fr,uc,role,inputs,result,rules,success,errors='422 invalid_input; 409 version_or_state_conflict',mutates=True):

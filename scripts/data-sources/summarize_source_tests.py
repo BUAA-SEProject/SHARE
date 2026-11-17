@@ -3,7 +3,7 @@ from pathlib import Path
 from collections import Counter
 from bs4 import BeautifulSoup
 import json,re,hashlib
-R=Path(__file__).resolve().parents[2];B=R/'docs/evidence/data-source-tests/2026-10-24'
+R=Path(__file__).resolve().parents[2];B=R/'docs/dev/evidence/data-source-tests/2026-10-24'
 records=[];stats={}
 def read(p):return json.loads(p.read_text(encoding='utf-8'))
 def add(source,kind,sid,title,**kw):

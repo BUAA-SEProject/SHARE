@@ -8,13 +8,13 @@ exclude={'events.jsonl','stderr.log','session.v4.jsonl.zstd','before.zip','cordi
 def add(p):
  assert p.is_relative_to(R)
  if p.is_file() and p.name not in exclude and not p.name.startswith('~$'):content[p.relative_to(R)]=p.read_bytes()
-for folder in ['docs/requirements','docs/design-input','docs/deliverables','docs/evidence','docs/evidence/data-source-tests/2026-10-24','docs/course','docs/evidence/research-sources','docs/records/ai-runs/2026-10-24-design-readiness']:
+for folder in ['docs/dev/requirements','docs/dev/design-input','docs/course/deliverables','docs/dev/evidence','docs/dev/evidence/data-source-tests/2026-10-24','docs/course/requirements','docs/dev/evidence/research-sources','docs/dev/records/ai-runs/2026-10-24-design-readiness']:
  for p in (R/folder).rglob('*'):add(p)
 for name in ['build_design_contracts.py','complete_design_payloads.py','validate_design_input.py','build_analysis_submission.py','render_three_stage_docs.py','render_rewritten_report.py','render_three_stage_office.ps1','inspect_three_stage_render.py','package_three_stages.py','run_deepseek_review.ps1']:
  add(R/'scripts'/name)
 add(R/'scripts/README.md')
 def references(path,data):
- if path.suffix!='.md' or path.is_relative_to(Path('docs/evidence/data-source-tests/2026-10-24/tools')):return []
+ if path.suffix!='.md' or path.is_relative_to(Path('docs/dev/evidence/data-source-tests/2026-10-24/tools')):return []
  # AI raw output retains its original text; code examples are not live hyperlinks.
  txt=re.sub(r'```.*?```','',data.decode('utf-8-sig'),flags=re.S);res=[]
  for target in re.findall(r'!?\[[^\]]*\]\((<[^>]+>|[^)\n]+)\)',txt):
@@ -40,8 +40,8 @@ content[Path('README.md')]='''# SHARE 系统设计前完整材料
 
 2026年10月24日，版本2.0。第1组使用GPT，第2组使用DeepSeek。
 
-先读 docs/requirements/00-材料索引与使用说明.md，再读 docs/design-input/00-设计输入与阅读顺序.md。
-系统设计输入的 Markdown 是维护来源，Word/PDF/PPT 快照统一位于 docs/deliverables。
+先读 docs/dev/requirements/00-材料索引与使用说明.md，再读 docs/dev/design-input/00-设计输入与阅读顺序.md。
+系统设计输入的 Markdown 是维护来源，Word/PDF/PPT 快照统一位于 docs/course/deliverables。
 contracts包含操作、字段、状态、JSON Schema和待执行验收场景。validation.json仅记录文档结构校验。
 双组模型审查及采纳记录位于docs/records/ai-runs/2026-10-24-design-readiness。
 来源调查原始记录和工具测试在docs/evidence/data-source-tests/2026-10-24。
@@ -67,11 +67,11 @@ with tempfile.TemporaryDirectory(prefix='share-three-stages-') as td:
     for n in z.namelist():
      if n.endswith('.xml'):ET.fromstring(z.read(n))
    checks['office_files']+=1
-  if p.suffix=='.puml' and p.parts[1] in ['design-input','requirements']:
+  if p.suffix=='.puml' and p.parts[1]=='dev' and p.parts[2] in ['design-input','requirements']:
    assert p.with_suffix('.png') in content,p;checks['model_pairs']+=1
  assert not any(p.name in exclude for p in content)
  for name in ['operations','fields','responses','states','acceptance','coverage','payload-schemas']:
-  json.loads((root/'docs/design-input/contracts'/f'{name}.json').read_text(encoding='utf8'))
+  json.loads((root/'docs/dev/design-input/contracts'/f'{name}.json').read_text(encoding='utf8'))
 checks.update(status='passed',archive=out.name,sha256=hashlib.sha256(out.read_bytes()).hexdigest(),bytes=out.stat().st_size,scope='packaged file integrity, references, Office XML and model pairs; no application test')
 (R/'dist/系统设计前完整材料.validation.json').write_text(json.dumps(checks,ensure_ascii=False,indent=2),encoding='utf8')
 print(json.dumps(checks,ensure_ascii=False,indent=2))

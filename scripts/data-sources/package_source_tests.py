@@ -1,6 +1,6 @@
 from pathlib import Path
 import zipfile,json,hashlib,ast
-R=Path(__file__).resolve().parents[2];B=R/'docs/evidence/data-source-tests/2026-10-24'
+R=Path(__file__).resolve().parents[2];B=R/'docs/dev/evidence/data-source-tests/2026-10-24'
 content={p.relative_to(R):p.read_bytes() for p in B.rglob('*') if p.is_file()}
 for n in ['probe_research_sources.py','probe_local_publications.py','catalog_research_collectors.py','test_research_clients.py','summarize_source_tests.py','write_source_test_report.py','package_source_tests.py']:
  p=R/'scripts'/n;ast.parse(p.read_text(encoding='utf-8'));content[p.relative_to(R)]=p.read_bytes()

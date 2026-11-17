@@ -10,8 +10,8 @@ from docx.oxml.ns import qn
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
 
 ROOT=Path(__file__).resolve().parents[1]
-B=ROOT/'docs/requirements/4-architecture'
-OUT=ROOT/'docs/deliverables'
+B=ROOT/'docs/dev/architecture'
+OUT=ROOT/'docs/course/deliverables'
 SUFFIX='-01组-自定义名称8'
 
 def build():
@@ -22,7 +22,15 @@ def build():
     for p in sorted(B.glob('*.md')):
         if p.name[:2] not in ('01','02','05','07','08','09','10'):continue
         doc=namespace['document']()
-        doc.sections[0].footer.paragraphs[0].text='SHARE · 架构设计 · 2026年11月15日'
+        # Headings otherwise inherit theme fonts (Calibri / empty East Asian), which fall back to odd substitutes.
+        for style in doc.styles:
+            if style.type not in (1,2):continue
+            rpr=style.element.get_or_add_rPr();fonts=rpr.find(qn('w:rFonts'))
+            if fonts is None:fonts=OxmlElement('w:rFonts');rpr.insert(0,fonts)
+            for attr in ('asciiTheme','hAnsiTheme','eastAsiaTheme','cstheme'):fonts.attrib.pop(qn('w:'+attr),None)
+            if style.name in ('Source Code','Macro Text') or 'Code' in style.name:continue
+            for attr in ('ascii','hAnsi','eastAsia','cs'):fonts.set(qn('w:'+attr),'Microsoft YaHei')
+        doc.sections[0].footer.paragraphs[0].text='SHARE · 架构设计 · 2026年11月17日 · 版本1.2'
         namespace['add'](doc,p)
         for label,url in re.findall(r'(?<!!)\[([^\]]+)\]\((https?://[^)]+)\)',p.read_text(encoding='utf8')):
             for paragraph in doc.paragraphs:
@@ -47,6 +55,12 @@ def build():
         for i,line in enumerate(s.split('\n')):
             p=tf.paragraphs[0] if i==0 else tf.add_paragraph();p.text=line;p.font.name='Microsoft YaHei';p.font.size=Pt(size);p.font.bold=bold;p.font.color.rgb=RGBColor.from_string(color)
             p.space_after=Pt(10)
+            for run in p.runs:
+                rpr=run._r.get_or_add_rPr()
+                for tag in ('a:ea','a:cs'):
+                    el=rpr.find(qn(tag))
+                    if el is None:el=OxmlElement(tag);rpr.append(el)
+                    el.set('typeface','Microsoft YaHei')
         return box
     for i,section in enumerate(sections):
         title,body=section.split('\n',1);main,note=body.split('讲稿',1)

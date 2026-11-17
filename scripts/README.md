@@ -3,7 +3,7 @@
 | 位置 | 内容 |
 | --- | --- |
 | `scripts/` | 当前流程：契约生成与校验、Word 生成、Office 导出检查、完整材料包和作业3提交包打包、DeepSeek 只读复核 |
-| `scripts/data-sources/` | 数据源实测工具：探测、客户端测试、汇总和报告，可复现 `docs/evidence/data-source-tests` |
+| `scripts/data-sources/` | 数据源实测工具：探测、客户端测试、汇总和报告，可复现 `docs/dev/evidence/data-source-tests` |
 | `scripts/archive/` | 已用完的一次性生成器（旧PPT、旧打包、早期正文和模型生成）。保留供追溯，不再维护；其中部分脚本重跑会覆盖现行正文或模型，不要运行 |
 
 作业3：`python scripts/build_analysis_submission.py` 生成作业3的 Word 并打包 `dist/01组-自定义名称8-需求分析成果.zip`。
@@ -40,8 +40,8 @@ python scripts/package_three_stages.py
 
 ## 课堂幻灯片
 
-当前为2.3课堂版，在幻灯片页面维护，导出 PPTX 和 PDF 后保存为 `docs/deliverables/3-analysis/06-需求分析汇报-01组-自定义名称8-2.3课堂版.pptx`（PDF 同名）。幻灯片中的类图和时序图来自 `docs/requirements/3-analysis/models/classroom/` 的 PlantUML 源，修改后重新导出 PNG 并在页面中替换。
+当前为2.3课堂版，在幻灯片页面维护，导出 PPTX 和 PDF 后保存为 `docs/course/deliverables/3-analysis/06-需求分析汇报-01组-自定义名称8-2.3课堂版.pptx`（PDF 同名）。幻灯片中的类图和时序图来自 `docs/dev/requirements/3-analysis/models/classroom/` 的 PlantUML 源，修改后重新导出 PNG 并在页面中替换。
 
-`build_analysis_slides.mjs` 与 `docs/requirements/3-analysis/06-课堂幻灯片.json` 是2.2课堂版的生成器和来源，已被2.3版取代，保留供追溯，不再进入提交包。
+`build_analysis_slides.mjs` 与 `docs/dev/requirements/3-analysis/06-课堂幻灯片.json` 是2.2课堂版的生成器和来源，已被2.3版取代，保留供追溯，不再进入提交包。
 
 完成修改后执行 `python scripts/build_analysis_submission.py` 重新生成Word和提交包。报告未变更时可加 `--skip-report` 保留现有报告快照；只需重新打包时可用 `--skip-render`。

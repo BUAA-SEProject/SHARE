@@ -6,7 +6,7 @@ from urllib.robotparser import RobotFileParser
 import json,re
 from bs4 import BeautifulSoup
 from probe_research_sources import Probe
-ROOT=Path(__file__).resolve().parents[2]/'docs/evidence/data-source-tests/2026-10-24/round3'
+ROOT=Path(__file__).resolve().parents[2]/'docs/dev/evidence/data-source-tests/2026-10-24/round3'
 sources={
 'ahpu_projects':'https://www.ahpu.edu.cn/glgcxy/2026/0528/c1652a271448/page.htm',
 'nju_projects':'https://nubs.nju.edu.cn/8956/listm.htm',

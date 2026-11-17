@@ -1,0 +1,19 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 24
+skinparam shadowing false
+skinparam componentStyle rectangle
+skinparam nodesep 30
+skinparam ranksep 30
+top to bottom direction
+component "表现层\n公开站点 / 门户 / 后台" as web
+component "业务核心 · 应用层 / 领域层\n认证 / 门户认领 / 管理\n检索 / 统计与合作网络" as api
+component "后台处理 · 应用层 / 领域层\n采集 → ETL\n索引 / 统计 / 通知" as worker
+database "权威数据库\n业务 / 任务 / outbox\n连续公开版本" as db
+database "查询投影\n搜索 / 统计 / 合作图" as query
+web --> api : HTTPS
+api --> db : 事务 / 版本检查
+api --> query : 同版本读取
+db --> worker : 持久任务 / outbox
+worker --> query : 幂等更新 / 墓碑
+@enduml

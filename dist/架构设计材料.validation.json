@@ -1,9 +1,10 @@
 {
-  "date": "2026-11-15",
+  "date": "2026-11-17",
+  "version": "architecture 1.2",
   "status": "passed",
   "checks": {
     "files": 189,
-    "links": 194,
+    "links": 195,
     "office": 8,
     "model_pairs": 8,
     "verified_bytes": 189

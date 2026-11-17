@@ -1,6 +1,6 @@
 """Small, reproducible public-source probes; no credentials or challenge bypass.
 
-python scripts/data-sources/probe_research_sources.py --out docs/evidence/data-source-tests/2026-10-24
+python scripts/data-sources/probe_research_sources.py --out docs/dev/evidence/data-source-tests/2026-10-24
 Run IDs isolate evidence. Each API fetches at most two pages, 5 records each.
 """
 from pathlib import Path

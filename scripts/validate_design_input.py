@@ -2,7 +2,7 @@
 from pathlib import Path
 import json,re,copy
 from jsonschema import Draft202012Validator,FormatChecker
-R=Path(__file__).resolve().parents[1]; D=R/'docs/design-input'; C=D/'contracts'
+R=Path(__file__).resolve().parents[1]; D=R/'docs/dev/design-input'; C=D/'contracts'
 def read(n):return json.loads((C/n).read_text(encoding='utf8'))
 ops=read('operations.json')['operations']; fields=read('fields.json'); responses=read('responses.json')['types']; cases=read('acceptance.json')['cases']; states=read('states.json'); schema=read('payload-schemas.json')
 ids=[o['id'] for o in ops];assert len(ids)==len(set(ids))

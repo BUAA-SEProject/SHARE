@@ -1,0 +1,48 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 18
+skinparam shadowing false
+skinparam componentStyle rectangle
+skinparam backgroundColor #FFFFFF
+left to right direction
+actor "浏览器" as browser
+node "公网入口" {
+ component "HTTPS 反向代理" as proxy
+}
+frame "私有网络" {
+ node "计算主机（首版单台）" as host {
+  component "Web / API 容器" as api
+  component "采集与 ETL 容器" as etl
+  component "投影与通知容器" as worker
+ }
+ component "环境注入 / 密钥服务\n秘密引用" as secrets
+ component "出口代理\n出网白名单" as egress
+ database "PostgreSQL\n权威数据库" as db
+ database "搜索服务\n查询投影" as search
+ cloud "私有对象存储" as obs
+ node "独立备份与日志" as backup
+}
+cloud "来源 / SMTP / ORCID" as ext
+browser --> proxy : HTTPS
+proxy --> api : 应用HTTP
+api --> db : SQL
+api --> search : HTTP / 私网
+api --> obs : 私有对象访问
+etl --> db : 任务与批次事务
+etl --> obs : 原始文件
+etl --> egress : 来源访问
+worker --> db : outbox
+worker --> search : 索引更新
+worker --> egress : 邮件
+api --> egress : 认证控制验证
+egress --> ext : 已登记端点
+secrets ..> host : 注入秘密
+db --> backup : 每日备份
+obs --> backup : 对象及清单
+note bottom of backup
+RPO 24小时 / RTO 4小时：待演练
+后台容器可迁至独立主机
+按调度需求评估容器编排
+部署规格待负载与恢复验证
+end note
+@enduml

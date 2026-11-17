@@ -2,7 +2,7 @@
 from pathlib import Path
 from datetime import datetime,timezone
 import json,time,base64,requests
-ROOT=Path(__file__).resolve().parents[2]/'docs/evidence/data-source-tests/2026-10-24/tools';ROOT.mkdir(parents=True,exist_ok=True)
+ROOT=Path(__file__).resolve().parents[2]/'docs/dev/evidence/data-source-tests/2026-10-24/tools';ROOT.mkdir(parents=True,exist_ok=True)
 repos=['J535D165/pyalex','sckott/habanero','lukasschwab/arxiv.py','danielnsilva/semanticscholar','scholarly-python-package/scholarly','scrapy/scrapy','zaytoun/scihub.py','wenyalintw/Google-Patents-Scraper','google/patents-public-data','zjnno996/NSFC','ropensci/patentsview']
 results=[]
 for repo in repos:

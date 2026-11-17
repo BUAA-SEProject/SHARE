@@ -1,7 +1,7 @@
 """Versioned JSON Schema for business payloads; not an implementation API."""
 from pathlib import Path
 import json
-R=Path(__file__).resolve().parents[1]; C=R/'docs/design-input/contracts'
+R=Path(__file__).resolve().parents[1]; C=R/'docs/dev/design-input/contracts'
 def string(n=200):return {'type':'string','minLength':1,'maxLength':n}
 def enum(*v):return {'enum':list(v)}
 def arr(item,n=100,minimum=0):return {'type':'array','items':item,'minItems':minimum,'maxItems':n}
