@@ -1,0 +1,14 @@
+{
+  "date": "2026-11-15",
+  "status": "passed",
+  "checks": {
+    "files": 189,
+    "links": 194,
+    "office": 8,
+    "model_pairs": 8,
+    "verified_bytes": 189
+  },
+  "scope": "architecture package, included references, Office XML, model pairs, relative links and byte comparison",
+  "outside_references": 15,
+  "system_acceptance": "not_executed"
+}

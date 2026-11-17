@@ -1,5 +1,7 @@
 # 课堂与提交文件
 
+本轮架构文件按格式归档于docx/architecture、pptx/architecture和pdf/architecture。当前维护来源见[架构入口](../submission-materials/architecture/00-阅读入口.md)，历史Office与PDF的阅读版见[全部文档索引](../01-全部文档阅读索引.md)。
+
 本目录只放用于课堂展示、课程提交或材料归档的二进制文件。系统迭代以 `docs/submission-materials`、`docs/design-input` 和 `docs/course-references` 中的 Markdown 为准；Word、PDF、PPT 是由这些正文生成的展示快照，修改正文后再重新生成并核对。
 
 ## 目录

@@ -1,5 +1,7 @@
 # SHARE 文档入口
 
+架构阶段材料见[架构调研与设计](submission-materials/architecture/00-阅读入口.md)。所有保留的Word、PPT、PDF阅读版见[全部文档索引](01-全部文档阅读索引.md)。
+
 当前需求基线为 2.0 版，维护来源是 Markdown 和结构化契约。第 1 组使用 GPT，第 2 组使用 DeepSeek；模型意见经过人工核对后才进入正式需求。
 
 ## 先读什么

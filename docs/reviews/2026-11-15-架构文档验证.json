@@ -1,0 +1,25 @@
+{
+  "date": "2026-11-15",
+  "version": "architecture 1.1",
+  "status": "passed",
+  "markdown_files": 45,
+  "local_links": 300,
+  "json_contract_files": 7,
+  "architecture_model_pairs": 4,
+  "office_files": 8,
+  "pdf_pages": {
+    "01-架构调研分析报告-01组-自定义名称8.pdf": 2,
+    "02-系统架构设计说明书-01组-自定义名称8.pdf": 7,
+    "05-架构决策记录ADR-01组-自定义名称8.pdf": 2,
+    "06-架构设计汇报-01组-自定义名称8.pdf": 12,
+    "07-迭代过程记录-01组-自定义名称8.pdf": 1,
+    "08-修改说明与版本记录-01组-自定义名称8.pdf": 1,
+    "09-AI使用声明-01组-自定义名称8.pdf": 1,
+    "10-提交材料自查-01组-自定义名称8.pdf": 1
+  },
+  "course_pages": 110,
+  "secret_pattern_matches": 0,
+  "acceptance_cases": 54,
+  "system_acceptance": "not_executed",
+  "excluded": "historical AI raw outputs and original external evidence are not rewritten; no application, external-service, load, recovery or team-approval validation"
+}
