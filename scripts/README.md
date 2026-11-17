@@ -66,3 +66,5 @@ python scripts/package_architecture.py           # 按课程9项平铺命名打�
 python scripts/validate_architecture.py
 python scripts/build_material_manifest.py
 ```
+
+架构汇报 PPT 由 `architecture_slides.py` 按 `docs/dev/architecture/06-架构设计汇报.md` 绘制：表格画成原生表格，`cards`、`layers`、`zones`、`flow` 代码块画成可编辑的卡片、分层图、分区部署图和流程图，“讲稿”之后的文字写入备注。

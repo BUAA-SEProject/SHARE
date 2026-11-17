@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-17T17:06:28+08:00",
+  "generated_at": "2026-11-17T19:55:18+08:00",
   "scope": "AGENTS.md, README.md and docs/ (dev sources and evidence, course requirements, deliverables, reading copies, archive); excludes docs/dev/records, dist, scripts, tmp",
   "excludes_self": true,
   "files": [
@@ -176,82 +176,82 @@
     {
       "path": "docs/course/deliverables/4-architecture/docx/01-架构调研分析报告-01组-自定义名称8.docx",
       "bytes": 84041,
-      "sha256": "ba04c93ff89e7f434ee9b4e2647e49d2c7d17f7c28ed7d9d8afdac7cd8756969"
+      "sha256": "9219060b5b580f6dd4e1a892e77cdda6de154df2a60d8eae0be8d3e04c2f4755"
     },
     {
       "path": "docs/course/deliverables/4-architecture/docx/02-系统架构设计说明书-01组-自定义名称8.docx",
-      "bytes": 295952,
-      "sha256": "70a0e1a7310e7621f052161294649b1befdb5f1c8d5c51f765df064a0c0c70b7"
+      "bytes": 297050,
+      "sha256": "8aa4649888fc51df13853c1278cc1628b287ec450de53a1045b3943ac9bcd449"
     },
     {
       "path": "docs/course/deliverables/4-architecture/docx/05-架构决策记录ADR-01组-自定义名称8.docx",
       "bytes": 43168,
-      "sha256": "c521a976a2d24c606b48dc22ff4e12e24daa03a4215127c8716ee7935f6a1670"
+      "sha256": "d0887c847aa97d776f084a79a4aebb3e123bc7e78a96d1cc2d9cd39f10852c35"
     },
     {
       "path": "docs/course/deliverables/4-architecture/docx/07-迭代过程记录-01组-自定义名称8.docx",
       "bytes": 40755,
-      "sha256": "27bfb83722784f0979cf95128ffae483145f2351d16a0410dc79e9e8b4207cab"
+      "sha256": "21a4604f0b10a64188cd3a135e6bce0861523c0aea57a94e219d2019ff8cf5c8"
     },
     {
       "path": "docs/course/deliverables/4-architecture/docx/08-修改说明与版本记录-01组-自定义名称8.docx",
-      "bytes": 39557,
-      "sha256": "943ce17eb26c8820e619bf15877d8fe3b09d79b029effb14c0e8d99e3bbd80af"
+      "bytes": 40134,
+      "sha256": "b58d6a623ef7decedc7a9ed2157c075036fe2331d9788cab616c5edec67266a7"
     },
     {
       "path": "docs/course/deliverables/4-architecture/docx/09-AI使用声明-01组-自定义名称8.docx",
       "bytes": 39727,
-      "sha256": "4e4564192d624a7708084c8a37c3853f334df6e6db13b7c2bd30fcab6edeb1a4"
+      "sha256": "dd97c040906dd31cfe5c9e08c72f278ca9fb1da6d36df0a7defb2897bf35f7bc"
     },
     {
       "path": "docs/course/deliverables/4-architecture/docx/10-提交材料自查-01组-自定义名称8.docx",
-      "bytes": 38826,
-      "sha256": "4a863767a97781fcd341acc4bf6746f867cdab5b82e07469cf4dcb6ee0d7d8f2"
+      "bytes": 38843,
+      "sha256": "0a496dde410b9206115038d22c15ad5011c4b131db0ae60cad1d821f9c296b54"
     },
     {
       "path": "docs/course/deliverables/4-architecture/pdf/01-架构调研分析报告-01组-自定义名称8.pdf",
       "bytes": 714528,
-      "sha256": "85e7120a60b62839a5b1cdcf35922803bc1c2c2d580952cc6e97d0e97bce3f7f"
+      "sha256": "cf80cff5b7e8be07ba844490ed233e604d90cb4eef6829120981486b7e2a4967"
     },
     {
       "path": "docs/course/deliverables/4-architecture/pdf/02-系统架构设计说明书-01组-自定义名称8.pdf",
-      "bytes": 1271653,
-      "sha256": "84d736a6870dbd14004380a256899421ec3e047e962339befb87e52d330278e6"
+      "bytes": 1313879,
+      "sha256": "80215b6e6a9db55cb25220e714b8aa514db5dd1d27649019ab48adb6def811c7"
     },
     {
       "path": "docs/course/deliverables/4-architecture/pdf/05-架构决策记录ADR-01组-自定义名称8.pdf",
       "bytes": 533346,
-      "sha256": "b669762a8a923cb858ce77f10230de79703dc29623a0ad9df39b5944952ce00b"
+      "sha256": "f17a60a599f9cc4e97a1edc788abbad9a8c202761506ed47067fe99663d8c680"
     },
     {
       "path": "docs/course/deliverables/4-architecture/pdf/06-架构设计汇报-01组-自定义名称8.pdf",
-      "bytes": 497589,
-      "sha256": "c2232dad5659fe52371fe7ce1aa6596405bdeb6fe85e2b0bdf460fa835231529"
+      "bytes": 761046,
+      "sha256": "2dde96a9da277d537c06e3d112d9ab04edbf1f31d95a5f872f67a3792d617533"
     },
     {
       "path": "docs/course/deliverables/4-architecture/pdf/07-迭代过程记录-01组-自定义名称8.pdf",
       "bytes": 346755,
-      "sha256": "8b6e462d4e060eb0f63de2f18555c3a53dfb5a3df8d4d2ad8044183621ce28dd"
+      "sha256": "4277bdd087f746e2db24225ebf2f927b064f63e8e961b9e1859d9fdd499fdf36"
     },
     {
       "path": "docs/course/deliverables/4-architecture/pdf/08-修改说明与版本记录-01组-自定义名称8.pdf",
-      "bytes": 239293,
-      "sha256": "0681ce2c82330b7aac7ca174a2b55e3bf6ee28161eb3731f9202484e77343e6b"
+      "bytes": 275943,
+      "sha256": "e4e00690b7fa48d3082e8a10605024888734ab6b12eb06dd2bb1f3609f78d829"
     },
     {
       "path": "docs/course/deliverables/4-architecture/pdf/09-AI使用声明-01组-自定义名称8.pdf",
       "bytes": 281189,
-      "sha256": "ade2d319accaf0821b12987504d46efb398d95ef8209fb49bf82f7a1388ab5e4"
+      "sha256": "c5656058379a843b045bb68b0749bc81e9d607446c083720122ff58c5a42f6d5"
     },
     {
       "path": "docs/course/deliverables/4-architecture/pdf/10-提交材料自查-01组-自定义名称8.pdf",
-      "bytes": 173252,
-      "sha256": "0df7dc7207dc72daee3a44d7511c8ee094f13055fb976826773bbf00f0193697"
+      "bytes": 174080,
+      "sha256": "7b2c9759d06c2b84c3d3c7b485e108cd052a7274f43e4af5dfe06c3cc3d9028f"
     },
     {
       "path": "docs/course/deliverables/4-architecture/pptx/06-架构设计汇报-01组-自定义名称8.pptx",
-      "bytes": 252007,
-      "sha256": "2965a5e70228f100c60676b97985f3b9c438afca05e49e40f1cd93c0881751d0"
+      "bytes": 75697,
+      "sha256": "29d6e10a0b6ee85ba922cbed68983f96972d0811d8c8cbf849578d1e2d33678e"
     },
     {
       "path": "docs/course/deliverables/README.md",
@@ -266,7 +266,7 @@
     {
       "path": "docs/course/deliverables/design-input/SHARE-系统设计输入说明.pdf",
       "bytes": 2093186,
-      "sha256": "4bc3c4c4cffe01e0fd9e4347889c6162cf6dfc0e2d896838912dcfaf4290383c"
+      "sha256": "4eb4defa625bb8a161a872c1d3fa55c69db8d92dc74719d390b14571a55eb879"
     },
     {
       "path": "docs/course/deliverables/shared/01-团队信息与课堂评审记录-01组-自定义名称8.docx",
@@ -1015,8 +1015,8 @@
     },
     {
       "path": "docs/dev/architecture/00-阅读入口.md",
-      "bytes": 1739,
-      "sha256": "3b895daef5606d9fb2c50b3ad87c169aa2965a4d48f79eaf0539b629e74fca24"
+      "bytes": 1742,
+      "sha256": "add2c0df65d72da924fca428fede791c0189d8de35e30aef89f7e429b1f7c59c"
     },
     {
       "path": "docs/dev/architecture/01-架构调研分析报告.md",
@@ -1025,8 +1025,8 @@
     },
     {
       "path": "docs/dev/architecture/02-系统架构设计说明书.md",
-      "bytes": 22163,
-      "sha256": "04e2a20401ae3749a1c2210a645817f823d5fbb32d22e0f7f6c0c26051f8bc4e"
+      "bytes": 23733,
+      "sha256": "d44f37373360805fd40a142768e0e4d291ff0cb04ae275252e10e6d3929ddccd"
     },
     {
       "path": "docs/dev/architecture/03-逻辑架构图.md",
@@ -1045,8 +1045,8 @@
     },
     {
       "path": "docs/dev/architecture/06-架构设计汇报.md",
-      "bytes": 7767,
-      "sha256": "3057d400fa6d1e380471da2528b9277df8d0fec3fc72f1754bf561b10be934e2"
+      "bytes": 14366,
+      "sha256": "6bd9b88bceadfe29409dd7a15ef0b03cb5638acbf4e7bb7f223d7aac0f5d65ae"
     },
     {
       "path": "docs/dev/architecture/07-迭代过程记录.md",
@@ -1055,8 +1055,8 @@
     },
     {
       "path": "docs/dev/architecture/08-修改说明与版本记录.md",
-      "bytes": 3236,
-      "sha256": "f068be8fc6d3e20f607dc6488546a865e20c424d6ce9738f61f37e24916ee097"
+      "bytes": 4293,
+      "sha256": "07f01583f321e7bfc783d39cbbc210965d57305b1fcfcc65e21b6a4e45cb78bc"
     },
     {
       "path": "docs/dev/architecture/09-AI使用声明.md",
@@ -1065,8 +1065,8 @@
     },
     {
       "path": "docs/dev/architecture/10-提交材料自查.md",
-      "bytes": 1844,
-      "sha256": "2dfa3fd8f434af4ccf7ec30a23d1974f32c82dde882ba21b21fcc78246cd771b"
+      "bytes": 1871,
+      "sha256": "f68b7385408c18b5786f84dd043d9cbbbaac99c51495fe5cdae5e8474c432103"
     },
     {
       "path": "docs/dev/architecture/models/01-调研系统架构.png",
