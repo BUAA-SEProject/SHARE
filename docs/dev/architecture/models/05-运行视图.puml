@@ -1,0 +1,50 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 15
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam ArrowColor #355C4D
+skinparam sequenceGroupBorderColor #52735E
+skinparam sequenceLifeLineBorderColor #9DB3A5
+skinparam noteBackgroundColor #FFF7DF
+skinparam noteBorderColor #C7AC64
+skinparam maxMessageSize 400
+hide footbox
+autonumber "<b>0"
+
+actor "管理员" as A
+participant "API 进程\n门户与认领 · 检索" as API
+database "PostgreSQL" as DB
+participant "投影与通知进程" as W
+database "OpenSearch" as OS
+actor "访客" as U
+
+group ASR01 并发批准同一门户（100个请求）
+  A -> API : 批准申请 i（幂等键 i）
+  API -> DB : 事务：锁门户行，检查版本、\n证明有效期、非自审，\n插入 active 绑定
+  alt 第一个提交的请求
+    DB --> API : 提交：绑定、决定、\n审计、通知 outbox
+    API --> A : 200 已通过
+  else 其余99个请求
+    DB --> API : 唯一约束冲突
+    API -> DB : 回滚到保存点，\n写冲突标记与尝试审计
+    API --> A : 409 PORTAL_ALREADY_CLAIMED
+  end
+  W -> DB : 轮询 outbox
+  W -> W : 发送一条批准通知
+end
+
+group ASR03 下架一篇成果
+  A -> API : 下架（对象版本、理由）
+  API -> DB : 事务：hidden、审计、\n可见性事件、受影响分片
+  API --> A : 下架成功
+  U -> API : 检索（旧游标或新查询）
+  API -> OS : PIT + search_after 取一页
+  OS --> API : 本页50个ID（可能含已下架对象）
+  API -> DB : 批量核对本页对象发布状态
+  API --> U : 移除已下架对象\nvisibility_adjusted=true
+  W -> DB : 优先读取可见性事件
+  W -> OS : 写墓碑，删除索引文档
+  W -> W : 重建受影响统计分片（目标60秒）
+end
+@enduml

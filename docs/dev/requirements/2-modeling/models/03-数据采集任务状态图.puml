@@ -13,14 +13,16 @@ skinparam noteBackgroundColor #FFF7DF
 skinparam noteBorderColor #C7AC64
 skinparam sequenceMessageAlign center
 hide empty description
+skinparam nodesep 60
+skinparam ranksep 60
 state "可停止状态" as Active {
   state "待执行" as Queued
   state "运行中" as Running
   state "重试" as Retry
   [*] --> Queued
   Queued --> Running : 调度并取得任务租约
-  Running --> Retry : 超时／5xx／429且预算允许\nretry_count < 3
-  Retry --> Running : 2/4/8秒退避加抖动\n更长Retry-After优先
+  Running -left-> Retry : 超时／5xx／429且预算允许\nretry_count < 3
+  Retry -right-> Running : 2/4/8秒退避加抖动\n更长Retry-After优先
   Running --> Running : 合法批次原子提交\n数据＋计数＋游标＋索引outbox
 }
 state "成功" as Done

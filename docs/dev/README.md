@@ -11,4 +11,4 @@
 | `records/reviews/` | 人工核对、变更与验证记录，按日期命名，只追加 | — |
 | `records/ai-runs/` | 双组模型的提示词、原始回答、比较和采纳决定，只追加，原始回答不改写 | — |
 
-54 个功能验收场景在 `design-input/contracts/acceptance.json` 中保持 `not_executed`，直到真实系统运行并留存证据。文档检查、Schema 正反例和模型渲染不等于功能、性能、恢复或权限验收。
+59 个功能验收场景在 `design-input/contracts/acceptance.json` 中保持 `not_executed`，直到真实系统运行并留存证据。文档检查、Schema 正反例和模型渲染不等于功能、性能、恢复或权限验收。

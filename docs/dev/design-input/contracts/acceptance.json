@@ -1,5 +1,5 @@
 {
-  "version": "2.0",
+  "version": "2.1",
   "cases": [
     {
       "id": "AC01",
@@ -13,7 +13,15 @@
       "given": "无账号，SMTP测试替身可用",
       "when": "合法注册、激活、登录",
       "then": "pending不能登录；有效激活后active；普通用户没有管理权限",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "register",
+        "activate_account",
+        "resend_activation",
+        "login",
+        "logout",
+        "get_session"
+      ]
     },
     {
       "id": "AC02",
@@ -29,7 +37,12 @@
       "given": "账号有会话及门户绑定",
       "when": "管理员禁用后用旧会话写门户",
       "then": "旧会话拒绝；门户仍公开；恢复须重新登录，不产生第二绑定",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "set_account_status",
+        "list_accounts",
+        "edit_portal"
+      ]
     },
     {
       "id": "AC03",
@@ -43,7 +56,12 @@
       "given": "已有登录会话和一个有效重置令牌",
       "when": "重置后重放令牌并使用旧会话",
       "then": "只第一次改密码；重放拒绝；所有旧会话失效",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "confirm_password_reset",
+        "request_password_reset",
+        "change_password"
+      ]
     },
     {
       "id": "AC04",
@@ -57,7 +75,10 @@
       "given": "只剩一个active管理员",
       "when": "执行撤角色或自禁",
       "then": "拒绝且保留管理员；记录管理失败审计",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "set_admin_role"
+      ]
     },
     {
       "id": "AC05",
@@ -73,7 +94,10 @@
       "given": "OpenAlex未配置Key",
       "when": "创建采集任务",
       "then": "来源disabled，拒绝启动且不给出伪成功",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "create_collection_task"
+      ]
     },
     {
       "id": "AC06",
@@ -91,7 +115,10 @@
       "given": "10000条输入分成10批，每批1000条，含重复来源",
       "when": "同批重放并注入写入失败",
       "then": "重放不增成果；失败不推进游标；四类计数可核对",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "process_batch"
+      ]
     },
     {
       "id": "AC07",
@@ -107,7 +134,13 @@
       "given": "旧工作进程正在获取批次",
       "when": "停止后旧进程提交，再请求恢复",
       "then": "拒绝旧执行版本；恢复生成新ID且保留父ID和最后进度",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "stop_collection_task",
+        "resume_collection_task",
+        "get_collection_task",
+        "list_collection_tasks"
+      ]
     },
     {
       "id": "AC08",
@@ -123,7 +156,10 @@
       "given": "无作者论文、缺申请号专利、合并单元格奖项",
       "when": "执行来源清洗",
       "then": "论文可入库且无虚构学者；专利待关联；奖项人员单位不冒充完成单位",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "process_batch"
+      ]
     },
     {
       "id": "AC09",
@@ -139,7 +175,12 @@
       "given": "两位同名学者与一个只有姓名的来源作者",
       "when": "人工确认前后分别检索",
       "then": "确认前不建同名合并/合作边；确认后只关联指定学者",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "link_contributor",
+        "create_scholar",
+        "search_scholars"
+      ]
     },
     {
       "id": "AC10",
@@ -153,7 +194,16 @@
       "given": "旧记录使用v1，新映射v2已批准",
       "when": "新入库，再手动重分类",
       "then": "新记录用v2；旧记录仍v1直到重分类；人工分类不被覆盖",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "approve_classification_mapping",
+        "save_topic",
+        "list_topics",
+        "save_classification_mapping",
+        "list_mappings",
+        "reclassify_records",
+        "get_reclassification_task"
+      ]
     },
     {
       "id": "AC11",
@@ -167,7 +217,10 @@
       "given": "同一查询存在10个结果",
       "when": "两页读取期间普通新增一项成果",
       "then": "原total与顺序不变，无重无漏；新查询可见新增",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "search_achievements"
+      ]
     },
     {
       "id": "AC12",
@@ -186,8 +239,11 @@
       "operation": "set_publication",
       "given": "有活动搜索/统计/关系快照",
       "when": "下架一篇成果后读取旧游标与边",
-      "then": "详情404，旧游标410，旧统计/边不返回；新视图排除该对象",
-      "status": "not_executed"
+      "then": "详情404；旧游标对应页移除该对象并给出visibility_adjusted与removed_in_page；新查询即使索引未更新也不返回该对象；受影响统计/边不返回旧数据",
+      "status": "not_executed",
+      "operations": [
+        "set_publication"
+      ]
     },
     {
       "id": "AC13",
@@ -203,7 +259,12 @@
       "given": "同名学者、不同机构和3篇代表成果",
       "when": "按机构与年份联合筛选",
       "then": "同一成果须满足联合条件；不同ID分行；返回最新2篇代表成果",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "search_scholars",
+        "get_scholar",
+        "list_scholar_achievements"
+      ]
     },
     {
       "id": "AC14",
@@ -217,7 +278,12 @@
       "given": "登录账号，门户未绑定",
       "when": "缺关联材料创建；随后合法创建两次",
       "then": "缺材料422无申请；合法创建1份未决，重复新键返回已有申请冲突",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "create_claim",
+        "get_claim",
+        "list_claims"
+      ]
     },
     {
       "id": "AC15",
@@ -231,7 +297,13 @@
       "given": "当前版本有有效证明和未决申请",
       "when": "更换材料后旧回调到达",
       "then": "两个版本各增1、unverified、旧回调拒绝；简介编辑不改证据版本",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "supplement_claim",
+        "start_orcid",
+        "complete_orcid",
+        "edit_portal"
+      ]
     },
     {
       "id": "AC16",
@@ -247,7 +319,12 @@
       "given": "待审核证明到期时刻为T",
       "when": "T前一瞬批准及T时批准分别测试",
       "then": "T前可继续其他守卫；T时证明无效，转待补充；不能停表",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "decide_claim",
+        "request_email_challenge",
+        "verify_email_challenge"
+      ]
     },
     {
       "id": "AC17",
@@ -263,7 +340,10 @@
       "given": "100个有效申请，同一模拟门户，合格管理员",
       "when": "100个不同键并发批准，随后同键重放",
       "then": "1成功99冲突、1绑定、100尝试审计、1批准通知；重放不增副作用",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "decide_claim"
+      ]
     },
     {
       "id": "AC18",
@@ -279,7 +359,10 @@
       "given": "一份待审申请",
       "when": "撤回与批准并发",
       "then": "仅先提交者生效，后到请求409；没有已撤回又新建绑定",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "withdraw_claim"
+      ]
     },
     {
       "id": "AC19",
@@ -293,7 +376,15 @@
       "given": "已绑定用户有补录草稿",
       "when": "提交、修改冻结稿、管理员批准",
       "then": "提交前后均不公开；冻结稿不能改；合格批准后发布并记录来源",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "submit_submission",
+        "save_submission",
+        "withdraw_submission",
+        "decide_submission",
+        "list_submissions_and_corrections",
+        "get_submission_or_correction"
+      ]
     },
     {
       "id": "AC20",
@@ -309,7 +400,10 @@
       "given": "管理员人工改过题名",
       "when": "新来源改变题名并补充未知日期",
       "then": "题名保持人工值并建冲突，独立未知日期可补充；清除人工值须指定来源版本",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "decide_correction"
+      ]
     },
     {
       "id": "AC21",
@@ -323,7 +417,10 @@
       "given": "同类型两项成果、各有来源和作者",
       "when": "按明确保留ID合并",
       "then": "一个成果计数；旧ID给更正说明；原始来源和历史可追溯",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "merge_achievements"
+      ]
     },
     {
       "id": "AC22",
@@ -337,7 +434,10 @@
       "given": "一个误合并成果有4条来源",
       "when": "遗漏一条分组；然后完整分组",
       "then": "遗漏时拒绝；完整分组创建新ID，旧ID指向全部新ID且不计数",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "split_achievement"
+      ]
     },
     {
       "id": "AC23",
@@ -355,7 +455,10 @@
       "given": "两个学者都有active绑定",
       "when": "尝试合并；经独立争议撤销被吸收者绑定后再合并",
       "then": "先409；条件齐全后只保留原保留ID绑定，无自动转移权限",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "merge_scholars"
+      ]
     },
     {
       "id": "AC24",
@@ -371,7 +474,10 @@
       "given": "原学者已认领，无未决申请或争议",
       "when": "按完整来源和署名分组拆分",
       "then": "原ID保留绑定；新ID未认领，旧所有者不能编辑新门户",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "split_scholar"
+      ]
     },
     {
       "id": "AC25",
@@ -385,7 +491,14 @@
       "given": "存在open争议和active绑定",
       "when": "无涉事管理员revoke",
       "then": "旧编辑权立即失效；历史通过仍保留；公开成果保留；发起人需新申请",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "decide_ownership_dispute",
+        "create_ownership_dispute",
+        "withdraw_ownership_dispute",
+        "list_disputes",
+        "get_dispute"
+      ]
     },
     {
       "id": "AC26",
@@ -399,7 +512,10 @@
       "given": "一成果两机构、多领域、未知年份及缺关键词记录",
       "when": "读取排名、领域分布和趋势",
       "then": "机构各计1全站计1；父领域并集去重；未知单列；覆盖率分母包含缺关键词项",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "get_statistics"
+      ]
     },
     {
       "id": "AC27",
@@ -413,7 +529,10 @@
       "given": "两机构同分，下一机构低分，top_n=2",
       "when": "取得排名",
       "then": "rank为1,1；第三名rank3但不越过固定2条截断；顺序按ID",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "get_statistics"
+      ]
     },
     {
       "id": "AC28",
@@ -427,7 +546,11 @@
       "given": "A-B、B-C；另有同长A-D-C，ID B小于D",
       "when": "查询A到C，再过滤去除B-C/D-C",
       "then": "先A-B-C两跳且证据可读；随后found=false；A到A为0跳",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "get_shortest_path",
+        "get_edge_evidence"
+      ]
     },
     {
       "id": "AC29",
@@ -441,7 +564,11 @@
       "given": "5001节点或200001边；另有250节点长路径",
       "when": "分别查询",
       "then": "超规模422；范围内长路径完整列表，graph_omitted=true，不截断成伪最短",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "get_shortest_path",
+        "get_collaboration_graph"
+      ]
     },
     {
       "id": "AC30",
@@ -455,7 +582,13 @@
       "given": "批准已提交，SMTP故障",
       "when": "首次及5次重试失败后人工重发",
       "then": "绑定不回滚；站内通知唯一；dead可见；重发不重复批准",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "retry_dead_letter",
+        "list_dead_letters",
+        "list_notifications",
+        "read_notification"
+      ]
     },
     {
       "id": "AC31",
@@ -469,7 +602,10 @@
       "given": "含验证码、密码、令牌的正常测试流程",
       "when": "管理员与普通账号分别查日志",
       "then": "管理员能查动作及版本，普通用户403；秘密和证明正文均不在日志",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "query_audit"
+      ]
     },
     {
       "id": "AC32",
@@ -485,7 +621,10 @@
       "given": "包含内部地址URL或超大/图片PDF",
       "when": "预览或后台补全",
       "then": "拒绝网络访问内部地址；超限413；图片PDF明确不支持；无任意文件执行",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "preview_import"
+      ]
     },
     {
       "id": "AC33",
@@ -500,10 +639,13 @@
         "AT13"
       ],
       "operation": "get_statistics",
-      "given": "公开对象下架后旧数据投影尚未重建",
+      "given": "某机构一篇论文下架，相关统计分片尚未重建",
       "when": "查询统计和关系网络",
-      "then": "503 VIEW_REBUILDING，不返回旧聚合；60秒内新版本恢复，否则告警",
-      "status": "not_executed"
+      "then": "受影响分片503 VIEW_REBUILDING且不返回旧聚合；未受影响的统计与关系照常返回；60秒内新版本恢复，否则告警",
+      "status": "not_executed",
+      "operations": [
+        "get_statistics"
+      ]
     },
     {
       "id": "AC34",
@@ -523,7 +665,10 @@
       "given": "旧请求已成功，但操作者权限已撤销",
       "when": "重放原幂等键",
       "then": "身份权限检查先执行，401/403，不返回旧敏感数据",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "decide_claim"
+      ]
     },
     {
       "id": "AC35",
@@ -539,7 +684,10 @@
       "given": "运行进程崩溃、游标已过期",
       "when": "重启恢复",
       "then": "旧任务终结，新任务从记录时间前7天或分片开头重拉，重复不新建实体",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "resume_collection_task"
+      ]
     },
     {
       "id": "AC36",
@@ -555,7 +703,10 @@
       "given": "备份后的账号/绑定已被撤销",
       "when": "隔离恢复并准备上线",
       "then": "重放安全撤销审计；不可用则全部会话失效并冻结编辑，不恢复旧权限",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "get_session"
+      ]
     },
     {
       "id": "AC37",
@@ -573,7 +724,12 @@
       "given": "待复核需要create/link/correct",
       "when": "缺分支载荷后再补齐正确载荷",
       "then": "缺载荷422无变更；正确载荷只处理指定对象，返回确定候选/结果",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "resolve_review_case",
+        "list_review_cases",
+        "get_review_case"
+      ]
     },
     {
       "id": "AC38",
@@ -587,7 +743,11 @@
       "given": "已有来源题名",
       "when": "管理员写人工值、后续自动更新、再明确解除",
       "then": "人工字段冻结，其他字段照常更新；清除采用明确来源版本",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "set_manual_override",
+        "clear_manual_override"
+      ]
     },
     {
       "id": "AC39",
@@ -601,7 +761,10 @@
       "given": "同一事件两名接收人，一人已发送一人死信",
       "when": "按死信attempt_id重发",
       "then": "只重新发送失败收件人，站内通知和业务决定不增加",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "retry_dead_letter"
+      ]
     },
     {
       "id": "AC40",
@@ -617,7 +780,12 @@
       "given": "文件上传并预览，随后更换文件或映射",
       "when": "无预览/过期/哈希或映射改变分别创建",
       "then": "无预览422，过期410，变更409；正确绑定才创建任务",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "create_collection_task",
+        "upload_import_file",
+        "preview_import"
+      ]
     },
     {
       "id": "AC41",
@@ -637,7 +805,10 @@
       "given": "待复核成果和候选学者",
       "when": "管理员拒绝",
       "then": "状态rejected，公开查询统计不含，原始依据保留",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "reject_candidate"
+      ]
     },
     {
       "id": "AC42",
@@ -653,7 +824,10 @@
       "given": "已提交，材料齐全，申请未撤回",
       "when": "管理员直接登记有效人工证明",
       "then": "一次事务进入待审核，version只加1，evidence_version不变，审计一次",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "record_manual_proof"
+      ]
     },
     {
       "id": "AC43",
@@ -669,7 +843,10 @@
       "given": "旧学者/门户成果游标",
       "when": "改变查询参数或损坏游标",
       "then": "参数变化409，损坏400，过期410，三种查询规则一致",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "search_scholars"
+      ]
     },
     {
       "id": "AC44",
@@ -687,7 +864,10 @@
       "given": "两个允许合并学者的姓名/简介不同",
       "when": "未明确字段选择再提供完整选择",
       "then": "未选择拒绝；明确后唯一结果，别名/领域规则可追踪",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "merge_scholars"
+      ]
     },
     {
       "id": "AC45",
@@ -701,7 +881,10 @@
       "given": "approved映射",
       "when": "退役后尝试新任务",
       "then": "新任务拒绝使用retired，旧记录保留版本和依据",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "retire_classification_mapping"
+      ]
     },
     {
       "id": "AC46",
@@ -717,7 +900,10 @@
       "given": "成果有私有字段决定和质量备注",
       "when": "公众与管理员分别查看",
       "then": "公众只得到PublicAchievement，管理员可用授权治理入口查内部字段",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "get_achievement"
+      ]
     },
     {
       "id": "AC47",
@@ -731,7 +917,10 @@
       "given": "pending超过24小时，没有业务关联",
       "when": "清理后重新注册同用户名邮箱",
       "then": "清理释放唯一性，旧激活令牌无效，保留最小审计",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "expire_pending_accounts"
+      ]
     },
     {
       "id": "AC48",
@@ -747,7 +936,12 @@
       "given": "修改目标与版本必需",
       "when": "缺target_id或错误创建/更新版本",
       "then": "422，不能产生无目标更正或不明确的更新",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "save_correction",
+        "submit_correction",
+        "withdraw_correction"
+      ]
     },
     {
       "id": "AC49",
@@ -767,7 +961,12 @@
       "given": "本人被错误关联论文",
       "when": "提出解除本人关联异议，其他管理员核实处理",
       "then": "提交不直接删除关联；本人不可自审；依据不足保留并解释，确认错误后仅撤除指定关联并失效旧公开视图",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "submit_governance_issue",
+        "resolve_review_case",
+        "set_contribution_status"
+      ]
     },
     {
       "id": "AC50",
@@ -783,7 +982,10 @@
       "given": "现有DOI A被确认录错",
       "when": "提交建议A到B后管理员读取复核单",
       "then": "回读包含原值A、建议B、依据及提交人；批准只改目标字段，审计关联提案",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "submit_governance_issue"
+      ]
     },
     {
       "id": "AC51",
@@ -797,7 +999,10 @@
       "given": "两关键词同数，下一词较少",
       "when": "查询年度热词top_n=2",
       "then": "前两项均rank1，下一项rank3且不越过固定2条边界",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "get_statistics"
+      ]
     },
     {
       "id": "AC52",
@@ -813,7 +1018,10 @@
       "given": "同一查询Schema供不同操作使用",
       "when": "省略mode或在学者检索传achievement",
       "then": "均422；正确模式才返回相应结果类型",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "search_scholars"
+      ]
     },
     {
       "id": "AC53",
@@ -829,7 +1037,10 @@
       "given": "两条重复记录非身份字段无冲突",
       "when": "提供空field_choices合并",
       "then": "允许空对象；存在冲突时缺对应选择422",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "merge_achievements"
+      ]
     },
     {
       "id": "AC54",
@@ -845,7 +1056,122 @@
       "given": "创建Crossref及未配置Key的OpenAlex",
       "when": "创建后自动计划及手动启动",
       "then": "新来源均disabled，启用Crossref后才可采集；OpenAlex缺凭据不能启用",
-      "status": "not_executed"
+      "status": "not_executed",
+      "operations": [
+        "save_source",
+        "set_source_status",
+        "list_sources"
+      ]
+    },
+    {
+      "id": "AC55",
+      "requirements": [
+        "FR08",
+        "FR16"
+      ],
+      "original_acceptance": [
+        "AT08",
+        "AT16"
+      ],
+      "operation": "decide_privacy_request",
+      "given": "已绑定门户的学者经机构邮箱核实后提交hide_portal",
+      "when": "非涉事管理员批准；绑定所有者和异议人本人尝试审核",
+      "then": "本人审核403；批准后学者hidden，检索/门户/人员统计/合作边均不含该学者，成果仍可读但不链接门户；绑定revoked(privacy_hidden)；审计一条",
+      "status": "not_executed",
+      "operations": [
+        "decide_privacy_request",
+        "submit_privacy_request"
+      ]
+    },
+    {
+      "id": "AC56",
+      "requirements": [
+        "FR11",
+        "FR15",
+        "FR16"
+      ],
+      "original_acceptance": [
+        "AT11",
+        "AT15",
+        "AT16"
+      ],
+      "operation": "release_binding",
+      "given": "账号持有active绑定和旧会话",
+      "when": "本人主动解除后用旧会话编辑门户，再次申请同一门户",
+      "then": "绑定revoked(released)；旧会话编辑403；门户仍公开；再次认领生成新申请并需验证和人工审批",
+      "status": "not_executed",
+      "operations": [
+        "release_binding",
+        "edit_portal",
+        "create_claim"
+      ]
+    },
+    {
+      "id": "AC57",
+      "requirements": [
+        "FR09",
+        "FR10"
+      ],
+      "original_acceptance": [
+        "AT09",
+        "AT10"
+      ],
+      "operation": "decide_claim",
+      "given": "账号已绑定门户A，申请门户B且B疑似A的重复实体",
+      "when": "不写理由提交；写理由后管理员审核",
+      "then": "缺理由422；管理员判定重复实体时只能要求补充或驳回并转merge_scholars，不产生第二个绑定",
+      "status": "not_executed",
+      "operations": [
+        "decide_claim",
+        "create_claim",
+        "merge_scholars"
+      ]
+    },
+    {
+      "id": "AC58",
+      "requirements": [
+        "FR04",
+        "FR12",
+        "FR16"
+      ],
+      "original_acceptance": [
+        "AT04",
+        "AT12",
+        "AT16"
+      ],
+      "operation": "merge_organizations",
+      "given": "两个机构实体指同一单位，各有论文",
+      "when": "管理员合并后检索、统计并访问旧机构ID",
+      "then": "旧ID重定向到保留ID；机构过滤与排名按合并后计数且同一成果只计1；历史映射可追溯",
+      "status": "not_executed",
+      "operations": [
+        "merge_organizations",
+        "search_organizations",
+        "save_organization",
+        "get_statistics"
+      ]
+    },
+    {
+      "id": "AC59",
+      "requirements": [
+        "FR01",
+        "FR09"
+      ],
+      "original_acceptance": [
+        "AT01",
+        "AT09"
+      ],
+      "operation": "get_capabilities",
+      "given": "SMTP与ORCID均未配置",
+      "when": "读取能力、注册、发起ORCID认领",
+      "then": "capabilities显示邮箱与ORCID渠道关闭、人工渠道开放；注册503 CHANNEL_UNAVAILABLE且不留半成品账号；start_orcid 503",
+      "status": "not_executed",
+      "operations": [
+        "get_capabilities",
+        "register",
+        "start_orcid"
+      ]
     }
-  ]
+  ],
+  "revision": "2026-11-17：AC12/AC33按DI21按对象失效修订；新增AC55—AC59；每个场景列出operations"
 }

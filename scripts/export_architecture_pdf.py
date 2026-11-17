@@ -21,8 +21,13 @@ def main():
     soffice = shutil.which('soffice') or shutil.which('libreoffice')
     if not soffice:
         sys.exit('LibreOffice (soffice) not found')
-    sources = sorted((BASE / 'docx').glob('*.docx')) + sorted((BASE / 'pptx').glob('*.pptx'))
-    out = BASE / 'pdf'
+    jobs = [(sorted((BASE / 'docx').glob('*.docx')) + sorted((BASE / 'pptx').glob('*.pptx')), BASE / 'pdf'),
+            (sorted((ROOT / 'docs/course/deliverables/design-input').glob('*.docx')), ROOT / 'docs/course/deliverables/design-input')]
+    for sources, out in jobs:
+        convert(soffice, sources, out)
+    print('Exported PDFs with LibreOffice')
+
+def convert(soffice, sources, out):
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         dirs = ''.join(f'  <dir>{d}</dir>\n' for d in FONT_DIRS if Path(d).exists())
@@ -37,7 +42,6 @@ def main():
     missing = [p.stem for p in sources if not (out / (p.stem + '.pdf')).exists()]
     if missing:
         sys.exit(f'PDF not produced: {missing}')
-    print(f'Exported {len(sources)} PDF files with LibreOffice')
 
 if __name__ == '__main__':
     main()

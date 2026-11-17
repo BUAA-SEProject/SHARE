@@ -10,8 +10,8 @@ skinparam activityDiamondBackgroundColor #FFFFFF
 skinparam activityDiamondBorderColor #52735E
 skinparam noteBackgroundColor #FFF7DF
 skinparam noteBorderColor #C7AC64
-skinparam nodesep 25
-skinparam ranksep 25
+skinparam nodesep 40
+skinparam ranksep 55
 (*) --> "管理员：登记来源、许可与预算\n创建任务，取得租约及已提交水位
 首批重试计数置0" as Init
 Init --> "请求当前批次／读取获准导入" as Fetch

@@ -9,6 +9,9 @@ skinparam participantBackgroundColor #EDF3EC
 skinparam sequenceMessageAlign center
 hide empty members
 top to bottom direction
+skinparam linetype polyline
+skinparam nodesep 30
+skinparam ranksep 60
 abstract class "学术成果" as Achievement {
   id: UUID
   title: String
@@ -46,11 +49,11 @@ class "专利公开版本" as PatentPublication {
   kindCode: String
   +sourceReference()
 }
-Achievement <|-- Paper
-Achievement <|-- Patent
-Achievement <|-- Project
-Achievement <|-- Award
-Patent "1" *-- "0..*" PatentPublication : 已确认所属申请
+Achievement <|-up- Paper
+Achievement <|-up- Patent
+Achievement <|-up- Project
+Achievement <|-up- Award
+Patent "1" *-up- "0..*" PatentPublication : 已确认所属申请
 class "学者" as Scholar {
   id: UUID
   displayName: String
@@ -64,7 +67,7 @@ class "成果人员关联" as Contribution {
   +confirmScholar()
 }
 Achievement "1" -- "0..*" Contribution
-Scholar "0..1" -- "0..*" Contribution : 待消歧可为空
+Scholar "0..1" -up- "0..*" Contribution : 待消歧可为空
 class "机构" as Organization {
   id: UUID
   name: String
@@ -77,7 +80,7 @@ class "成果机构关联" as Affiliation {
   +verifyRelation()
 }
 Achievement "1" -- "0..*" Affiliation
-Organization "1" -- "0..*" Affiliation
+Organization "1" -up- "0..*" Affiliation
 class "学术领域" as Topic {
   code: String
   systemVersion: String
@@ -90,7 +93,7 @@ class "成果领域关联" as Classification {
   +verify()
 }
 Achievement "1" -- "0..*" Classification
-Topic "1" -- "0..*" Classification
+Topic "1" -up- "0..*" Classification
 Topic "0..1" o-- "0..*" Topic : 上级包含下级
 class "采集任务" as CollectionTask {
   id: UUID
@@ -162,22 +165,20 @@ class "审核记录" as Audit {
   outcome: String
   +trace()
 }
-Account "1" -- "0..*" Claim : 申请人
+Account "1" -up- "0..*" Claim : 申请人
 Scholar "1" -- "0..*" Claim : 目标门户
 Claim "1" *-- "0..*" Proof
 Claim "1" -- "0..1" Binding : 通过后产生
-Scholar "1" -- "0..*" Binding : 同时至多1个有效
-Account "1" -- "0..*" Binding : 维护者
+Scholar "1" --- "0..*" Binding : 同时至多1个有效
+Account "1" -up- "0..*" Binding : 维护者
 Binding "1" -- "0..*" Dispute
 Claim "1" -- "0..*" Audit
 Dispute "1" -- "0..*" Audit
-Paper -[hidden]down-> Scholar
-Patent -[hidden]down-> Organization
-Project -[hidden]down-> Topic
-Award -[hidden]down-> CollectionTask
-Scholar -[hidden]down-> Contribution
-Organization -[hidden]down-> Affiliation
-Topic -[hidden]down-> SourceRecord
-CollectionTask -[hidden]down-> ChangeRecord
+Paper -[hidden]right- Patent
+Patent -[hidden]right- Project
+Project -[hidden]right- Award
+Contribution -[hidden]right- Affiliation
+Affiliation -[hidden]right- Classification
+Classification -[hidden]right- SourceRecord
+SourceRecord -[hidden]right- ChangeRecord
 @enduml
-

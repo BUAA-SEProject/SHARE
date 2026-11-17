@@ -7,6 +7,8 @@ skinparam ArrowColor #355C4D
 skinparam stateBackgroundColor #EDF3EC
 skinparam classBackgroundColor #EDF3EC
 hide empty description
+skinparam nodesep 60
+skinparam ranksep 60
 state "草稿 draft" as Draft
 state "已提交 submitted" as Submitted
 state "待补正 needs_changes" as Changes
@@ -24,7 +26,7 @@ Submitted --> Rejected : 非提交人管理员驳回并说明理由
 Draft --> Withdrawn : 本人撤回
 Submitted --> Withdrawn : 本人撤回
 Changes --> Withdrawn : 本人撤回
-note bottom of Submitted
+note right of Submitted
 送审后冻结内容；审批与撤回只有先提交者生效
 绑定失效或目标变更时不得直接批准
 end note

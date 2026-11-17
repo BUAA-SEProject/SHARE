@@ -41,7 +41,7 @@ OpenAlex首批成功而续页401，与[官方认证说明](https://help.openalex
 
 ## 3 Sci-Hub及全文来源
 
-本轮读取了Sci-Hub首页，返回HTTP 200，页面标题为Sci-Hub。没有下载论文全文，也没有据首页成功认定下载功能可用。
+本轮读取了Sci-Hub首页，返回HTTP 200，页面标题为Sci-Hub。没有下载论文全文，也没有据首页成功认定下载功能可用。2026-11-17起不再保存该首页和robots原文，只保留 `round1/scihub/result.json` 中的请求状态，作为排除依据。
 
 找到了[zaytoun/scihub.py](https://github.com/zaytoun/scihub.py)。工具主要按论文标识或检索结果取得PDF，README提示验证码会阻断检索或下载。本轮GitHub元数据中的最后推送时间是2021-11-25。因此，Sci-Hub和该工具列入全文工具调查，不承担SHARE的结构化成果库主来源。论文题名、作者、机构、领域以及专利、项目、获奖信息仍由上表来源提供。
 

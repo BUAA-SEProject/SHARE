@@ -1,48 +1,74 @@
 @startuml
 skinparam defaultFontName Microsoft YaHei
-skinparam defaultFontSize 18
+skinparam defaultFontSize 16
 skinparam shadowing false
+skinparam backgroundColor white
 skinparam componentStyle rectangle
-skinparam backgroundColor #FFFFFF
-left to right direction
+skinparam ArrowColor #355C4D
+skinparam ArrowFontColor #355C4D
+skinparam ArrowFontSize 14
+skinparam nodeBackgroundColor #F7F9F6
+skinparam nodeBorderColor #52735E
+skinparam frameBorderColor #52735E
+skinparam componentBackgroundColor #EDF3EC
+skinparam componentBorderColor #52735E
+skinparam databaseBackgroundColor #F4F7F2
+skinparam databaseBorderColor #52735E
+skinparam noteBackgroundColor #FFF7DF
+skinparam noteBorderColor #C7AC64
+skinparam nodesep 35
+skinparam ranksep 50
+top to bottom direction
+
 actor "浏览器" as browser
-node "公网入口" {
- component "HTTPS 反向代理" as proxy
+cloud "外部端点\n已登记来源 · SMTP · ORCID" as ext
+
+frame "公网区" {
+  node "HTTPS 反向代理\n:443，TLS 终止" as proxy
 }
-frame "私有网络" {
- node "计算主机（首版单台）" as host {
-  component "Web / API 容器" as api
-  component "采集与 ETL 容器" as etl
-  component "投影与通知容器" as worker
- }
- component "环境注入 / 密钥服务\n秘密引用" as secrets
- component "出口代理\n出网白名单" as egress
- database "PostgreSQL\n权威数据库" as db
- database "搜索服务\n查询投影" as search
- cloud "私有对象存储" as obs
- node "独立备份与日志" as backup
+
+frame "应用私网" {
+  node "计算主机（首版单台，容器运行）" as host {
+    component "Web / API 容器\n业务核心" as api
+    component "投影与通知容器\noutbox 消费者" as worker
+    component "采集 ETL 容器\n后台处理" as etl
+  }
+  node "出口代理\n出网白名单 · 逐跳地址检查" as egress
+  node "密钥服务 / 环境注入\n只保存秘密引用" as secrets
 }
-cloud "来源 / SMTP / ORCID" as ext
+
+frame "数据私网" {
+  database "PostgreSQL\n权威数据 :5432" as db
+  database "OpenSearch\n检索与统计投影 :9200" as search
+  database "私有对象存储\n原始载荷" as obs
+  node "备份与集中日志\n每日全量，保留30天" as backup
+}
+
 browser --> proxy : HTTPS
-proxy --> api : 应用HTTP
+proxy --> api : HTTP（私网）
 api --> db : SQL
-api --> search : HTTP / 私网
-api --> obs : 私有对象访问
-etl --> db : 任务与批次事务
-etl --> obs : 原始文件
-etl --> egress : 来源访问
-worker --> db : outbox
-worker --> search : 索引更新
+api --> search : 查询
+etl --> db : 任务 · 批次事务
+etl --> obs : 写原始文件
+worker --> db : 轮询 outbox
+worker --> search : 索引 · 分片
+api --> egress : ORCID 换码
+etl --> egress : 采集
 worker --> egress : 邮件
-api --> egress : 认证控制验证
-egress --> ext : 已登记端点
+egress --> ext : 仅已登记端点
 secrets ..> host : 注入秘密
-db --> backup : 每日备份
-obs --> backup : 对象及清单
+db ..> backup
+obs ..> backup
+
+api -[hidden]right- worker
+worker -[hidden]right- etl
+db -[hidden]right- search
+search -[hidden]right- obs
+obs -[hidden]right- backup
+
 note bottom of backup
-RPO 24小时 / RTO 4小时：待演练
-后台容器可迁至独立主机
-按调度需求评估容器编排
-部署规格待负载与恢复验证
+RPO 24小时 · RTO 4小时（待演练）
+单台计算主机是单点，见风险 RK01
+后台容器可迁到独立主机，不改应用边界
 end note
 @enduml

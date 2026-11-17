@@ -8,7 +8,9 @@ skinparam classBackgroundColor #EDF3EC
 skinparam participantBackgroundColor #EDF3EC
 skinparam sequenceMessageAlign center
 hide empty members
-left to right direction
+top to bottom direction
+skinparam nodesep 50
+skinparam ranksep 50
 class "账号" as Account {
   编号
   角色
@@ -60,14 +62,14 @@ class "审核记录" as Audit {
 }
 Account "1" -- "0..*" Claim : 申请人
 Scholar "1" -- "0..*" Claim : 目标
-Claim "1" *-- "0..*" Proof : 仅证明摘要
+Claim "1" *-up- "0..*" Proof : 仅证明摘要
 Claim "1" -- "0..1" Binding : 通过后产生
-Account "1" -- "0..*" Binding
-Scholar "1" -- "0..*" Binding : 历史绑定
+Account "1" --- "0..*" Binding
+Scholar "1" --- "0..*" Binding : 历史绑定
 Binding "1" -- "0..*" Dispute
-Account "1" -- "0..*" Dispute : 争议人
-Claim "1" -- "0..*" Audit
-Account "1" -- "0..*" Audit : 审核人
+Account "1" ---- "0..*" Dispute : 争议人
+Claim "1" ---- "0..*" Audit
+Account "1" ----- "0..*" Audit : 审核人
 Dispute "1" -- "0..*" Audit : 争议处理
 note bottom of Binding
 每门户 有效 绑定至多1个。
@@ -79,4 +81,6 @@ note bottom of Claim
 补正同事务递增证据版本并使旧证明失效。
 证明7天有效，待审期间不停表。
 end note
+Account -[hidden]right- Proof
+Proof -[hidden]right- Scholar
 @enduml

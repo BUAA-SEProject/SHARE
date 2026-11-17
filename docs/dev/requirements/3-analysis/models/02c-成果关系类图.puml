@@ -48,9 +48,9 @@ class "学术领域" as Topic {
   +查找下级领域()
 }
 Achievement "1" -- "0..*" Contribution
-Scholar "0..1" -- "0..*" Contribution : 待消歧可为空
+Scholar "0..1" -up- "0..*" Contribution : 待消歧可为空
 Achievement "1" -- "0..*" Affiliation
-Organization "1" -- "0..*" Affiliation
+Organization "1" -up- "0..*" Affiliation
 class "成果领域关联" as Classification {
   分类依据
   映射版本
@@ -58,6 +58,6 @@ class "成果领域关联" as Classification {
   +核对分类()
 }
 Achievement "1" -- "0..*" Classification
-Topic "1" -- "0..*" Classification
+Topic "1" -up- "0..*" Classification
 Topic "0..1" o-- "0..*" Topic : 上级包含下级
 @enduml

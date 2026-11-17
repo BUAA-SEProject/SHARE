@@ -17,7 +17,7 @@ def document():
  d.styles['Normal'].paragraph_format.space_after=Pt(5);d.styles['Normal'].paragraph_format.line_spacing=1.1
  for el in list(d.styles.element.iter()):
   if el.tag==qn('w:pBdr'):el.getparent().remove(el)
- f=s.footer.paragraphs[0];f.text='SHARE · 三阶段材料 · 2026年10月24日  |  ';fld=OxmlElement('w:fldSimple');fld.set(qn('w:instr'),'PAGE');f._p.append(fld)
+ f=s.footer.paragraphs[0];f.text='SHARE · 三阶段材料 · 2026年11月17日修订  |  ';fld=OxmlElement('w:fldSimple');fld.set(qn('w:instr'),'PAGE');f._p.append(fld)
  return d
 def add(d,p):
  lines=p.read_text(encoding='utf8').splitlines();i=0;code=False

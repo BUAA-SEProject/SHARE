@@ -45,9 +45,9 @@ class "学术领域" as Topic {
   +descendants()
 }
 Achievement "1" -- "0..*" Contribution
-Scholar "0..1" -- "0..*" Contribution : 待消歧可为空
+Scholar "0..1" -up- "0..*" Contribution : 待消歧可为空
 Achievement "1" -- "0..*" Affiliation
-Organization "1" -- "0..*" Affiliation
-Achievement "0..*" -- "0..*" Topic : 版本化归类
+Organization "1" -up- "0..*" Affiliation
+Achievement "0..*" --- "0..*" Topic : 版本化归类
 Topic "0..1" o-- "0..*" Topic : 上级包含下级
 @enduml

@@ -370,11 +370,6 @@
     "format": "https-url",
     "max_length": 2048
   },
-  "public_visibility_version": {
-    "type": "integer",
-    "definition": "See DI rules on its operation",
-    "minimum": 1
-  },
   "published": {
     "type": "boolean",
     "definition": "See DI rules on its operation"
@@ -635,5 +630,25 @@
     "definition": "待合并或筛选的机构ID集合；合并操作要求完整、无重复集合。",
     "items": "uuid",
     "max_items": 100
+  },
+  "privacy_request_type": {
+    "type": "string",
+    "enum": [
+      "hide_portal",
+      "correct_profile",
+      "other"
+    ],
+    "definition": "DI32"
+  },
+  "contact_email": {
+    "type": "string",
+    "format": "email",
+    "max_length": 254,
+    "definition": "DI32 contact for the requester; not published"
+  },
+  "privacy_request_id": {
+    "type": "string",
+    "format": "uuid",
+    "definition": "DI32"
   }
 }

@@ -1,0 +1,25 @@
+{
+  "note": "2026-11-17 删除 inputs/ 副本以减少冗余；原文件可从 git 提交 89d8f20 的 docs/dev/records/ai-runs/2026-11-15-architecture/inputs/ 取回，下列哈希用于核对。",
+  "sha256": {
+    "docs/course-references/00-课程要求与项目执行口径.md": "bdeb99de6ea890fc63297280d648921f6d20f1b5fbc3cfbd4116a4f534e2b8f7",
+    "docs/course-references/README.md": "fe225d666acb481e0fb0e2b8ddae0016185312941074cbe2b04262270d29e3f8",
+    "docs/course-references/ssad05.架构设计.md": "a92f5c9415d16a75382c4289991b8dbad1bfc1ab34ce3d50a1e8604f94241620",
+    "docs/course-references/《软件系统分析与设计》实践任务书（一）学术成果分享平台-v1.md": "81bb0b40fa4c198737ec60b9dfd37af3459341fcb48e8f1d406db82c479141e9",
+    "docs/course-references/《软件系统分析与设计》课程实践作业课堂展示与提交要求（架构设计）.md": "dda3cf3ba03af08550f587f682f6cb428e8855d03dfed026b327cb139a1700b9",
+    "docs/course-references/《软件系统分析与设计》课程实践作业课堂展示与提交要求（需求分析).md": "fb641c0b642f8444e014d42e50f5354f980fbad672cd43469da5042d41aaa795",
+    "docs/course-references/《软件系统分析与设计》课程实践作业课堂展示与提交要求（需求调研与建模成果）.md": "e6c77b1ea01dd2900dbd7fde070336094ab9f3aa2403b1970ff1b44250457f5a",
+    "docs/design-input/00-设计输入与阅读顺序.md": "e83af38a8e5bb30bf6639a0a6151b31b0e4df8fba28ccf80230fbd9ea50bb3ab",
+    "docs/design-input/01-业务范围与账号权限.md": "c4a1a48ad223066e170f9dc2ab5b25469733bcfada6ab47817cf746fe5bd288a",
+    "docs/design-input/02-数据字典与来源接入.md": "a8532f4ef1845c027e7134f59909be96959cca43ca17516b1ee48df0f797cb62",
+    "docs/design-input/03-发布与治理规则.md": "e4f22b1468367cb438299d26215f5304ff1589e05fab9cb4dce20d1e2d727dde",
+    "docs/design-input/04-交互与业务操作.md": "c38242923a09da390c64f66df6fedc1c5a29e03a591fadba847acd2591c08223",
+    "docs/design-input/05-检索统计与合作网络.md": "e7e62f98160d8e041e063a07a1df6887fd626a42d6fef542d0671c59f8050e9d",
+    "docs/design-input/06-运行与验收.md": "92673ed7953e490e261aa8b380e5a19cf5bcd37a1e87b3fb15f2f5629ab38db6",
+    "docs/design-input/07-覆盖与决策记录.md": "fd3f7f404d99c9c0e8232ff87be306a7eb51c54a9d0ef96a90ac8500d84368e8",
+    "docs/design-input/08-结构化数据与操作载荷.md": "5b6ab591908cd46ba56a9268ac2b439574fc1a7d4de9b2a668871604f577b79c",
+    "docs/design-input/09-实现路线图.md": "08f6e752094145070a06701cb77b9c001cf7da8aa0b187108ea98fbf1fb75e17",
+    "docs/design-input/10-需求审查与关闭条件.md": "0cd8926584bbdeabc33cfd0541286bb7376f3c31fdcba6e2697f48a4823fc993",
+    "docs/submission-materials/requirements-modeling/01-SRS.md": "3b14f02fe9a6cca4353e2caee7ffcd4bd915b5822477afff5db09dd9995c353c",
+    "docs/submission-materials/requirements-modeling/02-SPEC.md": "3b9e2b6e950af2e72ff972370e0b0e669066d765b75c4250b6c2332d17397b6b"
+  }
+}

@@ -1,0 +1,53 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 15
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam componentStyle rectangle
+skinparam ArrowColor #355C4D
+skinparam rectangleBorderColor #52735E
+skinparam componentBackgroundColor #EDF3EC
+skinparam componentBorderColor #52735E
+skinparam databaseBackgroundColor #F4F7F2
+skinparam nodesep 40
+skinparam ranksep 45
+left to right direction
+
+rectangle "ORCID Registry  [R5]" as ORCID {
+  component "代理 / 负载均衡\norcid-haprouter · orcid-lb" as olb
+  component "用户站点\norcid-web" as oweb
+  component "会员 API\norcid-api-web" as oapi
+  component "公开 API\norcid-pub-web" as opub
+  component "共享核心库\norcid-core · orcid-persistence" as ocore
+  database "PostgreSQL" as opg
+  queue "ActiveMQ（推断）" as omq
+  component "索引进程（推断）\norcid-activities-indexer" as oidx
+  database "Solr（推断）" as osolr
+}
+
+rectangle "OpenAlex  [R7][R8]" as OA {
+  component "多源汇聚与实体处理" as aproc
+  component "持续更新的 REST API" as aapi
+  database "S3 快照\nJSONL / Parquet\n按 updated_date 分区" as as3
+  component "manifest（最后写入）\nmerged_ids / deleted_ids" as aman
+}
+
+olb --> oweb
+olb --> oapi
+olb --> opub
+oweb --> ocore
+oapi --> ocore
+opub --> ocore
+ocore --> opg : JPA / Hibernate
+ocore ..> omq : 变更事件
+omq ..> oidx
+oidx ..> osolr
+
+aproc --> aapi : 持续更新
+aproc --> as3 : 季度公开快照
+as3 --> aman
+
+legend bottom right
+实线：资料明确说明　虚线：按仓库目录名推断
+endlegend
+@enduml

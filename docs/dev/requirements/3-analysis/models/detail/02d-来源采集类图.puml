@@ -9,6 +9,8 @@ skinparam participantBackgroundColor #EDF3EC
 skinparam sequenceMessageAlign center
 hide empty members
 top to bottom direction
+skinparam nodesep 110
+skinparam ranksep 50
 abstract class "学术成果" as Achievement {
   id: UUID
   title: String
@@ -46,9 +48,10 @@ class "数据源" as DataSource {
   +canCollect(): Boolean
 }
 CollectionTask "0..*" -- "0..*" SourceRecord : 批次处理与重放
-Achievement "0..1" -- "1..*" SourceRecord : 当前规范映射
-Achievement "0..1" -- "0..*" ChangeRecord : 成果更新
+Achievement "0..1" -up- "1..*" SourceRecord : 当前规范映射
+Achievement "0..1" -up- "0..*" ChangeRecord : 成果更新
 CollectionTask "0..1" -- "0..*" ChangeRecord : 采集引发
-DataSource "1" -- "0..*" CollectionTask
+DataSource "1" -right- "0..*" CollectionTask
 DataSource "1" -- "0..*" SourceRecord
+SourceRecord -[hidden]right- ChangeRecord
 @enduml

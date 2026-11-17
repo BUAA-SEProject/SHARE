@@ -45,3 +45,24 @@ python scripts/package_three_stages.py
 `build_analysis_slides.mjs` 与 `docs/dev/requirements/3-analysis/06-课堂幻灯片.json` 是2.2课堂版的生成器和来源，已被2.3版取代，保留供追溯，不再进入提交包。
 
 完成修改后执行 `python scripts/build_analysis_submission.py` 重新生成Word和提交包。报告未变更时可加 `--skip-report` 保留现有报告快照；只需重新打包时可用 `--skip-render`。
+
+## 2026-11-17 起的维护流程
+
+契约 JSON 已不能由 `build_design_contracts.py` 完整复现（后续由已归档的补全脚本修改过）。修改契约时改用 `revise_design_contracts.py`：它在现有 JSON 上幂等地打补丁，然后运行校验。校验现在还要求每个写操作至少被一个 AC 的 `operations` 覆盖。
+
+```bash
+/path/to/python scripts/revise_design_contracts.py
+/path/to/python scripts/validate_design_input.py
+```
+
+架构阶段（macOS 可运行，需要 python-docx、python-pptx、PyMuPDF、Pillow 和 LibreOffice）：
+
+```bash
+python scripts/render_three_stage_docs.py        # 三阶段与设计输入 Word
+python scripts/build_architecture_delivery.py    # 架构 Word 与 PPT
+python scripts/export_architecture_pdf.py        # 架构与设计输入 PDF（LibreOffice）
+python scripts/archive_reading_versions.py       # 阅读版与阅读索引
+python scripts/package_architecture.py           # 按课程9项平铺命名打包
+python scripts/validate_architecture.py
+python scripts/build_material_manifest.py
+```

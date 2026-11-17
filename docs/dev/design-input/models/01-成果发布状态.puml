@@ -7,6 +7,8 @@ skinparam ArrowColor #355C4D
 skinparam stateBackgroundColor #EDF3EC
 skinparam classBackgroundColor #EDF3EC
 hide empty description
+skinparam nodesep 60
+skinparam ranksep 60
 state "待复核\npending_review" as Pending
 state "已发布\npublished" as Published
 state "已下架\nhidden" as Hidden
@@ -18,8 +20,8 @@ state "已拒绝\nrejected" as Rejected
 Pending --> Published : 非提交者管理员批准\n发布字段及来源齐全
 Pending --> Rejected : 管理员拒绝并记录理由
 Rejected --> [*]
+Hidden -up-> Published : 管理员重新核对并恢复
 Published --> Hidden : 管理员下架及理由
-Hidden --> Published : 管理员重新核对并恢复
 Published --> Merged : 被合并到明确保留ID
 Hidden --> Merged : 被合并到明确保留ID
 Published --> Split : 完整不重叠来源分组

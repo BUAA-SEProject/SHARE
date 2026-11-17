@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-17T15:31:47+08:00",
+  "generated_at": "2026-11-17T17:06:28+08:00",
   "scope": "AGENTS.md, README.md and docs/ (dev sources and evidence, course requirements, deliverables, reading copies, archive); excludes docs/dev/records, dist, scripts, tmp",
   "excludes_self": true,
   "files": [
@@ -10,8 +10,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 2384,
-      "sha256": "54788ecbe5d6b64716e66a6b5555bb5ccf6de31698bb7e14ee4c7a2f66a75019"
+      "bytes": 2339,
+      "sha256": "6dda5caba8757b29dc68c5597247d366a00ac05dfbe3185a634652d79cc6b902"
     },
     {
       "path": "docs/00-文档治理.md",
@@ -20,8 +20,8 @@
     },
     {
       "path": "docs/README.md",
-      "bytes": 2923,
-      "sha256": "802d644bdff9e13999f9e8fa030d19737d3d1b980a2c80b069742eb31bd3f335"
+      "bytes": 3037,
+      "sha256": "e001acacef9c29cbb00d1aecf4374ba92bf28d599454c185fbd72daed208940c"
     },
     {
       "path": "docs/archive/3-analysis-old-display-models/02-核心业务类图.png",
@@ -105,43 +105,43 @@
     },
     {
       "path": "docs/course/deliverables/1-research/01-需求调研报告-01组-自定义名称8.docx",
-      "bytes": 44314,
-      "sha256": "8b735beee089cd445af250f23b7158332fee871e9fb9ec867724f221f8c1cb10"
+      "bytes": 44324,
+      "sha256": "d84d39bb8dacc02a7517f297ad45ac6e78c91c4118fc513ca4d3a0ef7879c35a"
     },
     {
       "path": "docs/course/deliverables/1-research/02-调研支撑材料与公开用户研究-01组-自定义名称8.docx",
-      "bytes": 46402,
-      "sha256": "9002d6d11678939df91f8800f48e1384a75ec5964b549b33e7bb472ef926e29a"
+      "bytes": 46413,
+      "sha256": "54674677859f5de61f38a6e4695d6d3aac95b5683bc066e10030b44bd56884cf"
     },
     {
       "path": "docs/course/deliverables/1-research/03-访谈提纲与问卷记录表-01组-自定义名称8.docx",
-      "bytes": 43141,
-      "sha256": "7e52f878cffc45f8bb7e4cd1b708e1eaedde1e2ff22a012d29f73573aa410b56"
+      "bytes": 43168,
+      "sha256": "c131d65a7bb480e6a473d77d05178081c6543e6aa62ab3f37681cccb818304c9"
     },
     {
       "path": "docs/course/deliverables/2-modeling/01-SRS-01组-自定义名称8.docx",
-      "bytes": 51399,
-      "sha256": "525f8c778495d42704410f448da61cd370dadd0dbec1e34ceacd1b9fcf05956b"
+      "bytes": 51876,
+      "sha256": "045c3ab9772d354e20cc1ff4fff0ba6053517138226bb8eda6d5cb4f8250e049"
     },
     {
       "path": "docs/course/deliverables/2-modeling/02-SPEC-01组-自定义名称8.docx",
-      "bytes": 51158,
-      "sha256": "762f9c63077caa37e76b4e044331a88963fde2f12b0b9187b2b9aa5e5c1f29c4"
+      "bytes": 51300,
+      "sha256": "c0cf0d59fb86b965c8199e4617e5009f5081e85cb70592aea83c5be50deff961"
     },
     {
       "path": "docs/course/deliverables/2-modeling/03-需求模型与追踪矩阵-01组-自定义名称8.docx",
-      "bytes": 1012722,
-      "sha256": "29c43a1c900a8b0658e8ed7330bc11c3799d6e1d79946eed7365c6c7f39112b9"
+      "bytes": 885354,
+      "sha256": "5bf78331b48f7f4406c76ad01d45b149c4aeaf1b2c9f5b423c2a02c51aa9e086"
     },
     {
       "path": "docs/course/deliverables/2-modeling/04-认领认证接口与规模验收-01组-自定义名称8.docx",
-      "bytes": 46336,
-      "sha256": "2e6e4872b4cc5677b1fb4d0d8ce2754a3a0cbf46f01304e132373ded8520537b"
+      "bytes": 46329,
+      "sha256": "49ef832cb7e0b42276168a58fe7fa95daef37e7982afab1fc7279c1dabe4a68a"
     },
     {
       "path": "docs/course/deliverables/3-analysis/01-需求分析报告-01组-自定义名称8.docx",
-      "bytes": 893380,
-      "sha256": "d6b5cacbd2eb5ee60f20d72636dd653418b76e12340d66b59f7683a0ac32c45f"
+      "bytes": 779607,
+      "sha256": "ad1bb7bd2c0264ac48df6f5c48be202b769c6eac67d0d151e05b8436804f38ba"
     },
     {
       "path": "docs/course/deliverables/3-analysis/06-课堂讲稿-01组-自定义名称8.docx",
@@ -160,98 +160,98 @@
     },
     {
       "path": "docs/course/deliverables/3-analysis/07-修改说明与版本记录表-01组-自定义名称8.docx",
-      "bytes": 42493,
-      "sha256": "59ee8d3e1dca5b998947fbe3a16c395471f17acedd436a01aebcae8287bac5cb"
+      "bytes": 42491,
+      "sha256": "3c21ced415f740301c027439601226d1823ffe583a48eccd116a2e8540475377"
     },
     {
       "path": "docs/course/deliverables/3-analysis/08-AI使用声明-01组-自定义名称8.docx",
-      "bytes": 39739,
-      "sha256": "3d136683deacc7f67177876f5c9e1b1ae16831adac2de999c8b41c5411a6df34"
+      "bytes": 39741,
+      "sha256": "468edcfb0e56dc19a998232ea9282618c315a14a42c526111d870281257986e1"
     },
     {
       "path": "docs/course/deliverables/3-analysis/09-提交材料自查清单-01组-自定义名称8.docx",
-      "bytes": 38883,
-      "sha256": "07c8d6d91076576336f9fec9c5d8046df9885f1ec59be0437634d6149d5d90f5"
+      "bytes": 38881,
+      "sha256": "c39ac0359e74f513245c46a43c73d7481df2e50d5b14e4f8c70c3ef169024c60"
     },
     {
       "path": "docs/course/deliverables/4-architecture/docx/01-架构调研分析报告-01组-自定义名称8.docx",
-      "bytes": 41006,
-      "sha256": "d32f72f806437b93b968893b0f007a6d8be52084787881e4c108aee1fcfc4c03"
+      "bytes": 84041,
+      "sha256": "ba04c93ff89e7f434ee9b4e2647e49d2c7d17f7c28ed7d9d8afdac7cd8756969"
     },
     {
       "path": "docs/course/deliverables/4-architecture/docx/02-系统架构设计说明书-01组-自定义名称8.docx",
-      "bytes": 121470,
-      "sha256": "7c0f08a9aef3f5ca951647a060eb6e06702273d182774dd408b0a4b5130579e7"
+      "bytes": 295952,
+      "sha256": "70a0e1a7310e7621f052161294649b1befdb5f1c8d5c51f765df064a0c0c70b7"
     },
     {
       "path": "docs/course/deliverables/4-architecture/docx/05-架构决策记录ADR-01组-自定义名称8.docx",
-      "bytes": 39999,
-      "sha256": "e721ee8d4c7c9a25865b2e493664b6987fbc1827ff34f5ebdb2be8dd0f43ac12"
+      "bytes": 43168,
+      "sha256": "c521a976a2d24c606b48dc22ff4e12e24daa03a4215127c8716ee7935f6a1670"
     },
     {
       "path": "docs/course/deliverables/4-architecture/docx/07-迭代过程记录-01组-自定义名称8.docx",
-      "bytes": 40005,
-      "sha256": "9a6ca972f70f77c21743daadb0e5a897d5651b9e53c6fc80c448ca3eb149ba59"
+      "bytes": 40755,
+      "sha256": "27bfb83722784f0979cf95128ffae483145f2351d16a0410dc79e9e8b4207cab"
     },
     {
       "path": "docs/course/deliverables/4-architecture/docx/08-修改说明与版本记录-01组-自定义名称8.docx",
-      "bytes": 39199,
-      "sha256": "9f6946d90608b4419990735445112cc30a291a20ef574c5975b618c21f7b46db"
+      "bytes": 39557,
+      "sha256": "943ce17eb26c8820e619bf15877d8fe3b09d79b029effb14c0e8d99e3bbd80af"
     },
     {
       "path": "docs/course/deliverables/4-architecture/docx/09-AI使用声明-01组-自定义名称8.docx",
-      "bytes": 37999,
-      "sha256": "d1a0fe609ee08077e0057ac098c13364af75d9e82b1711ac7ed70d3f874ecd4c"
+      "bytes": 39727,
+      "sha256": "4e4564192d624a7708084c8a37c3853f334df6e6db13b7c2bd30fcab6edeb1a4"
     },
     {
       "path": "docs/course/deliverables/4-architecture/docx/10-提交材料自查-01组-自定义名称8.docx",
-      "bytes": 38523,
-      "sha256": "1a8ee70873b9f7a997d1cbff3cbb395042feac9ec3848596d601a6e6d72438ac"
+      "bytes": 38826,
+      "sha256": "4a863767a97781fcd341acc4bf6746f867cdab5b82e07469cf4dcb6ee0d7d8f2"
     },
     {
       "path": "docs/course/deliverables/4-architecture/pdf/01-架构调研分析报告-01组-自定义名称8.pdf",
-      "bytes": 447177,
-      "sha256": "1c9d92f1c4fe0805d2a9d2e06087f01df1734408d23559b33215a6e5a1d6b088"
+      "bytes": 714528,
+      "sha256": "85e7120a60b62839a5b1cdcf35922803bc1c2c2d580952cc6e97d0e97bce3f7f"
     },
     {
       "path": "docs/course/deliverables/4-architecture/pdf/02-系统架构设计说明书-01组-自定义名称8.pdf",
-      "bytes": 686615,
-      "sha256": "729eace0263ed41edb155fef9ff4d612ee7704f66ee997ddce697ec7de9ef84f"
+      "bytes": 1271653,
+      "sha256": "84d736a6870dbd14004380a256899421ec3e047e962339befb87e52d330278e6"
     },
     {
       "path": "docs/course/deliverables/4-architecture/pdf/05-架构决策记录ADR-01组-自定义名称8.pdf",
-      "bytes": 250619,
-      "sha256": "b7dff6fa9a9efc31ca0788638f2b56ef56507ff766b0a5423c593b46bb886e43"
+      "bytes": 533346,
+      "sha256": "b669762a8a923cb858ce77f10230de79703dc29623a0ad9df39b5944952ce00b"
     },
     {
       "path": "docs/course/deliverables/4-architecture/pdf/06-架构设计汇报-01组-自定义名称8.pdf",
-      "bytes": 347115,
-      "sha256": "6822194cde7da86eb4368979f363cf566cedfb45b1703a8aea86225d97608fc6"
+      "bytes": 497589,
+      "sha256": "c2232dad5659fe52371fe7ce1aa6596405bdeb6fe85e2b0bdf460fa835231529"
     },
     {
       "path": "docs/course/deliverables/4-architecture/pdf/07-迭代过程记录-01组-自定义名称8.pdf",
-      "bytes": 288149,
-      "sha256": "c7104beed57207474e24f45d210103f2a50130f7172b5c5d98b9a144965aa506"
+      "bytes": 346755,
+      "sha256": "8b6e462d4e060eb0f63de2f18555c3a53dfb5a3df8d4d2ad8044183621ce28dd"
     },
     {
       "path": "docs/course/deliverables/4-architecture/pdf/08-修改说明与版本记录-01组-自定义名称8.pdf",
-      "bytes": 208944,
-      "sha256": "e201077dc4f41b6697a6e3ac71a21885bea41382cde7bde9d46f641b8fd6913b"
+      "bytes": 239293,
+      "sha256": "0681ce2c82330b7aac7ca174a2b55e3bf6ee28161eb3731f9202484e77343e6b"
     },
     {
       "path": "docs/course/deliverables/4-architecture/pdf/09-AI使用声明-01组-自定义名称8.pdf",
-      "bytes": 86583,
-      "sha256": "15a8c50258292ba6fc35e5aff6952f9c964b8d26608e02c268cb1cca469e013e"
+      "bytes": 281189,
+      "sha256": "ade2d319accaf0821b12987504d46efb398d95ef8209fb49bf82f7a1388ab5e4"
     },
     {
       "path": "docs/course/deliverables/4-architecture/pdf/10-提交材料自查-01组-自定义名称8.pdf",
-      "bytes": 145569,
-      "sha256": "22dbf7aca64eeae8daf6ef93110d8c5647cd4455c906248498065a56c51ff862"
+      "bytes": 173252,
+      "sha256": "0df7dc7207dc72daee3a44d7511c8ee094f13055fb976826773bbf00f0193697"
     },
     {
       "path": "docs/course/deliverables/4-architecture/pptx/06-架构设计汇报-01组-自定义名称8.pptx",
-      "bytes": 140210,
-      "sha256": "c51ec4de9596744bbf468cc8810cbe46e5bab28952d09385e1b9018ec48fa5c5"
+      "bytes": 252007,
+      "sha256": "2965a5e70228f100c60676b97985f3b9c438afca05e49e40f1cd93c0881751d0"
     },
     {
       "path": "docs/course/deliverables/README.md",
@@ -260,18 +260,18 @@
     },
     {
       "path": "docs/course/deliverables/design-input/SHARE-系统设计输入说明.docx",
-      "bytes": 511627,
-      "sha256": "8a7811518ef5e91911d659862b149de45b609c788c788248c2dce31eed84f13a"
+      "bytes": 364438,
+      "sha256": "e64454ceabdece8a986a241660de33dd5235bb1909cfc9536dc53bea0b2d44d8"
     },
     {
       "path": "docs/course/deliverables/design-input/SHARE-系统设计输入说明.pdf",
-      "bytes": 1242102,
-      "sha256": "b602158f66aeed73b9e0ec34625b036ed3e6e4bc64bd089b653e683cd3feb83e"
+      "bytes": 2093186,
+      "sha256": "4bc3c4c4cffe01e0fd9e4347889c6162cf6dfc0e2d896838912dcfaf4290383c"
     },
     {
       "path": "docs/course/deliverables/shared/01-团队信息与课堂评审记录-01组-自定义名称8.docx",
-      "bytes": 41124,
-      "sha256": "69fee4b0c54695ebe4a32dda079bba81f42037e0caf386545629f60fe5f45547"
+      "bytes": 41142,
+      "sha256": "0ebafb86a626225665bc5340717b28ecbf6eff34e48b946c8b4a3dcb96a57d12"
     },
     {
       "path": "docs/course/deliverables/shared/01-需求调研与建模汇报-01组-自定义名称8-课堂评审修订版.pptx",
@@ -280,33 +280,28 @@
     },
     {
       "path": "docs/course/deliverables/shared/02-AI使用声明与双组对比记录-01组-自定义名称8.docx",
-      "bytes": 40486,
-      "sha256": "badcbe1be25deb5c399e78ef4d34e029267c51dac46af335601370209f1693ae"
+      "bytes": 40506,
+      "sha256": "f790209524fbb00eeafb6381b1ba345feb85d50030c11da4134e1ad3f855e211"
     },
     {
       "path": "docs/course/deliverables/shared/03-修改说明与版本记录表-01组-自定义名称8.docx",
-      "bytes": 39937,
-      "sha256": "09396df7b8b7d98234957a1014022ab246e6fe29a90b913811f97b6f7465d77a"
+      "bytes": 39951,
+      "sha256": "9a3a8f3b684aed4ad8e59295d159c592213c496200fa446a3df8741f997b1d53"
     },
     {
       "path": "docs/course/deliverables/shared/04-提交材料自查清单-01组-自定义名称8.docx",
-      "bytes": 39788,
-      "sha256": "338a66f8129a0dba6f6f897a2bbd016368dffa24b66ce20a32a0b0cc553c315f"
+      "bytes": 39803,
+      "sha256": "0feff476b1b128d4bdaa0d28adfda3526844e5c7b54fa8327f0ad4410a31b29e"
     },
     {
       "path": "docs/course/reading/01-全部文档阅读索引.md",
-      "bytes": 11556,
-      "sha256": "9c09311b8c1c5a259530816653c10ed2a7719653c4acdd6dc4c501a8acf1c533"
-    },
-    {
-      "path": "docs/course/reading/course/pdf/《软件系统分析与设计》课程实践作业课堂展示与提交要求（需求分析)(1).md",
-      "bytes": 15327,
-      "sha256": "cdea02eb0d11b97756b04be602f94166d57617694aa9c256c9eb7680dc9777a4"
+      "bytes": 11218,
+      "sha256": "cf7acda6d817df42f348f4207f6bfb76cf1facc6dae8944294ad16f5542ec3cc"
     },
     {
       "path": "docs/course/reading/deliverables/1-research/01-需求调研报告-01组-自定义名称8.md",
-      "bytes": 12675,
-      "sha256": "fcee3a2469b4515cb72d1130c9085cfad27471df173622b59e23d4d4d96cd4d3"
+      "bytes": 12674,
+      "sha256": "02ef72937b448a9e88f02d05ac4496f0d58e13b1e8b59442de4c109d963af3b7"
     },
     {
       "path": "docs/course/reading/deliverables/1-research/02-调研支撑材料与公开用户研究-01组-自定义名称8.md",
@@ -315,28 +310,28 @@
     },
     {
       "path": "docs/course/reading/deliverables/1-research/03-访谈提纲与问卷记录表-01组-自定义名称8.md",
-      "bytes": 10453,
-      "sha256": "e218a63e7df008ef731d940339bbb1ed9450ebd8a59521322d6135e7c1a82182"
+      "bytes": 10481,
+      "sha256": "1309394def860d919663e760c7f4fd4c08a1a083b840da74eeeb813bf774f3b8"
     },
     {
       "path": "docs/course/reading/deliverables/2-modeling/01-SRS-01组-自定义名称8.md",
-      "bytes": 28769,
-      "sha256": "2a79df6ea92062143dfbbeff4e1531cac1470408aff400b8a7a7811f12653336"
+      "bytes": 29704,
+      "sha256": "e1dabdd82095bdd1bdf83785331e89f17a524155422aeaf291b756e5eea9d016"
     },
     {
       "path": "docs/course/reading/deliverables/2-modeling/02-SPEC-01组-自定义名称8.md",
-      "bytes": 27583,
-      "sha256": "ac52dd8df8a08edb8366e466c2339f45e0c43fd4172faf66f49018bfd9b9642c"
+      "bytes": 27839,
+      "sha256": "2b217c580628c1aa1287d704b2c80b4555bd86716f32aaf0a25f6963f00f2a1d"
     },
     {
       "path": "docs/course/reading/deliverables/2-modeling/03-需求模型与追踪矩阵-01组-自定义名称8.md",
-      "bytes": 16353,
-      "sha256": "0217a787c731bf184f6f84f98abc317f5dc4ca0adc06ed57c4bb29f7783bb139"
+      "bytes": 16627,
+      "sha256": "f73e9701855bdfde533ee8beef921e86001a4c902188e8d377f2e297b532f41f"
     },
     {
       "path": "docs/course/reading/deliverables/2-modeling/04-认领认证接口与规模验收-01组-自定义名称8.md",
-      "bytes": 17554,
-      "sha256": "4da69f83ee4b3b68d9afbee4d74cfd69f2101dc0609ca00ad9e8c5ce5e5b2012"
+      "bytes": 17487,
+      "sha256": "d3d831adabb2ddb09f5fcfb666a86df2d88f83f57b98aa6994cc77956399c1b5"
     },
     {
       "path": "docs/course/reading/deliverables/3-analysis/01-需求分析报告-01组-自定义名称8.md",
@@ -360,8 +355,8 @@
     },
     {
       "path": "docs/course/reading/deliverables/3-analysis/08-AI使用声明-01组-自定义名称8.md",
-      "bytes": 3485,
-      "sha256": "491f87bfaa7e4e5db88becdd6977be0803bab6146021d3b38c42ad45cb86f295"
+      "bytes": 3489,
+      "sha256": "35b05dcdeb64c92cce8bef82a059a56db2ce9645fe5f1863e45e0caa19d4f37b"
     },
     {
       "path": "docs/course/reading/deliverables/3-analysis/09-提交材料自查清单-01组-自定义名称8.md",
@@ -369,29 +364,9 @@
       "sha256": "e825527539900fe5183240e26c954407fa6bd97aac207bc96ffbd147940ff48d"
     },
     {
-      "path": "docs/course/reading/deliverables/archive/01-需求调研与建模汇报-01组-自定义名称8-课堂评审前旧版.md",
-      "bytes": 18272,
-      "sha256": "d2a47742060d0443b2cf5407697cb2f1889a1149d6c8aeeda2265694e52fe889"
-    },
-    {
-      "path": "docs/course/reading/deliverables/archive/06-需求分析汇报-01组-自定义名称8-1023旧版.md",
-      "bytes": 4818,
-      "sha256": "3f033902133c97a7d227c96bf9f972064ebfb72ebfe8b47eb458756c2ff614bd"
-    },
-    {
-      "path": "docs/course/reading/deliverables/archive/06-需求分析汇报-01组-自定义名称8-2.1版.md",
-      "bytes": 13146,
-      "sha256": "22bde0e88f0aaf6f3db413e03b69fee354b08ff5cc44b5e40c2210762c2b952b"
-    },
-    {
-      "path": "docs/course/reading/deliverables/archive/06-需求分析汇报-01组-自定义名称8-2.2课堂版.md",
-      "bytes": 15823,
-      "sha256": "48f7d0e89373f0c352128f5321243b49e5322bd77665be2cca67688a1a569bf9"
-    },
-    {
       "path": "docs/course/reading/deliverables/design-input/SHARE-系统设计输入说明.md",
-      "bytes": 78780,
-      "sha256": "ebd7af52eeab8946f34a63992498a9d1a8acacf26c0e75b973c039e575c0cb40"
+      "bytes": 99605,
+      "sha256": "9d59f2c71e075ecdfce697add23097d80fef00f41b2a9d7d443104f52b17530a"
     },
     {
       "path": "docs/course/reading/deliverables/shared/01-团队信息与课堂评审记录-01组-自定义名称8.md",
@@ -405,8 +380,8 @@
     },
     {
       "path": "docs/course/reading/deliverables/shared/02-AI使用声明与双组对比记录-01组-自定义名称8.md",
-      "bytes": 5047,
-      "sha256": "82124a193a76145e67ca47744e6c714995700232ffc91aab92239827e983b4c1"
+      "bytes": 5059,
+      "sha256": "c19041e54401c12cfe1c21080fed003a7f6359ebe09623842738217983fae2a5"
     },
     {
       "path": "docs/course/reading/deliverables/shared/03-修改说明与版本记录表-01组-自定义名称8.md",
@@ -435,13 +410,13 @@
     },
     {
       "path": "docs/course/requirements/00-课程要求与项目执行口径.md",
-      "bytes": 1687,
-      "sha256": "29914c8284790b1ebcca06927a8b6e9195f49edb3e0f7917d5b911b811e4f4d7"
+      "bytes": 2709,
+      "sha256": "56c523efa98878dec7ccbd9b3d00d3d2bd67af4771549c532fe0534b8fba5db5"
     },
     {
       "path": "docs/course/requirements/README.md",
-      "bytes": 1432,
-      "sha256": "9d78b5289add1b5c7c9cd285775e1cf448c40a4024d675b4a3bb2907ce4390e4"
+      "bytes": 1662,
+      "sha256": "67033f990f90ba07e34f972f06c244cf1c8b9c5db87f26f15851cbf0a042676c"
     },
     {
       "path": "docs/course/requirements/images/ssad05.架构设计/001.png",
@@ -1025,8 +1000,8 @@
     },
     {
       "path": "docs/course/requirements/《软件系统分析与设计》课程实践作业课堂展示与提交要求（需求分析).md",
-      "bytes": 12046,
-      "sha256": "16ccb842fa8badab937d16aab9e0b4e8cec100533cee1ee5909c16eb53551e1c"
+      "bytes": 12083,
+      "sha256": "5f9a0deb769c24f931523162e5d6855f9f6e004d3fe3e714c29168bb7d6224d1"
     },
     {
       "path": "docs/course/requirements/《软件系统分析与设计》课程实践作业课堂展示与提交要求（需求调研与建模成果）.md",
@@ -1036,107 +1011,107 @@
     {
       "path": "docs/dev/README.md",
       "bytes": 1577,
-      "sha256": "4ded7ea8d0c008cd7dd632b132b833dd5291441c9439e404abd6ea6b54491f32"
+      "sha256": "1edd2d0a189c0b52a4ea8f822c680ef97482cfaca3565257dcf04d71d575a1b8"
     },
     {
       "path": "docs/dev/architecture/00-阅读入口.md",
-      "bytes": 1622,
-      "sha256": "b66a82d8a0bdb9ab7ace089a11d06c187383f3431e2636e2e9a4f1d220f4c795"
+      "bytes": 1739,
+      "sha256": "3b895daef5606d9fb2c50b3ad87c169aa2965a4d48f79eaf0539b629e74fca24"
     },
     {
       "path": "docs/dev/architecture/01-架构调研分析报告.md",
-      "bytes": 5284,
-      "sha256": "abc4b9240246173ca47d54d5b51f94e7a8a97d24f9f78b73066fa55e57ff7c44"
+      "bytes": 10269,
+      "sha256": "2491c6a0c466c5214695227a50a8d1175db0135608a63a5136301d456b4cbb5a"
     },
     {
       "path": "docs/dev/architecture/02-系统架构设计说明书.md",
-      "bytes": 14986,
-      "sha256": "ea85427bd8e6b35a884c89809abeede46859491ddb39b22cd966691d325e5a8f"
+      "bytes": 22163,
+      "sha256": "04e2a20401ae3749a1c2210a645817f823d5fbb32d22e0f7f6c0c26051f8bc4e"
     },
     {
       "path": "docs/dev/architecture/03-逻辑架构图.md",
-      "bytes": 616,
-      "sha256": "5772782b99e807394ea3fab43d82e010e48cc2f6eebb9b89c6d172d4bd21dc57"
+      "bytes": 811,
+      "sha256": "01aa508988eef8e6c3a58291be13e86088349645cb0f0abdced93caff05f0de0"
     },
     {
       "path": "docs/dev/architecture/04-部署架构图.md",
-      "bytes": 772,
-      "sha256": "6ff86460b35f1fad7c1b51e8be73aee4419659ce9e27fcc2b2367d07c25bb31b"
+      "bytes": 836,
+      "sha256": "47f88095d2d4c12574e49e850e50721dfc517ae40978b720d31ad7320c41e706"
     },
     {
       "path": "docs/dev/architecture/05-架构决策记录ADR.md",
-      "bytes": 4812,
-      "sha256": "0df7a9712157c120701b413888fe20a2b6185f1fa6133ff15084f352691fb32d"
+      "bytes": 10082,
+      "sha256": "db558db15316b019cf9ffe7281e19f05560d30f372de9a82a0c549d2ef4a607a"
     },
     {
       "path": "docs/dev/architecture/06-架构设计汇报.md",
-      "bytes": 5115,
-      "sha256": "8cef5701795601f5e21b65229e1c933eae4cd45ff4d9ace7f3a99986665bf428"
+      "bytes": 7767,
+      "sha256": "3057d400fa6d1e380471da2528b9277df8d0fec3fc72f1754bf561b10be934e2"
     },
     {
       "path": "docs/dev/architecture/07-迭代过程记录.md",
-      "bytes": 3576,
-      "sha256": "1f59656f859768bff29c84eefc9e9eee7cea653138493e377b6b18ed6d693334"
+      "bytes": 4932,
+      "sha256": "777b88d61d0e94d8d581cb4c6e9f2ada7ea96a9be36383b9430cc69915c5f5d5"
     },
     {
       "path": "docs/dev/architecture/08-修改说明与版本记录.md",
-      "bytes": 2425,
-      "sha256": "01ea8e6a6bc1bb5c4b2271d4f6a9e5fc4bcef5afd627ab07d5adcf164c221878"
+      "bytes": 3236,
+      "sha256": "f068be8fc6d3e20f607dc6488546a865e20c424d6ce9738f61f37e24916ee097"
     },
     {
       "path": "docs/dev/architecture/09-AI使用声明.md",
-      "bytes": 966,
-      "sha256": "131b9baa1f0736239ce3450aeb162fca33b5400dbce84648dc08d6a2543dd75f"
+      "bytes": 3358,
+      "sha256": "f6780c2ba28aa83f4209b7952395dd7765e7843841720e3ca2c8b061c024626c"
     },
     {
       "path": "docs/dev/architecture/10-提交材料自查.md",
-      "bytes": 1267,
-      "sha256": "482f8e2eba48c7c84b7cb9e404ba5e19f17a8fc53d116affa9719a3aae3562f9"
+      "bytes": 1844,
+      "sha256": "2dfa3fd8f434af4ccf7ec30a23d1974f32c82dde882ba21b21fcc78246cd771b"
+    },
+    {
+      "path": "docs/dev/architecture/models/01-调研系统架构.png",
+      "bytes": 40734,
+      "sha256": "572d3286a923d709b65ed0ec0d29b94d7b2b5a82e2192c004722f0a447382aa4"
+    },
+    {
+      "path": "docs/dev/architecture/models/01-调研系统架构.puml",
+      "bytes": 1589,
+      "sha256": "6ff75f70781283d0ff0358ad0bab6792ef1a6fe8c65d422f1e1a8e9814673c16"
     },
     {
       "path": "docs/dev/architecture/models/03-逻辑架构图.png",
-      "bytes": 63342,
-      "sha256": "204288cac506b15e8dc520cd9f5e9d6aa30f7f2e8ba0e5bedafd7d96427892dc"
+      "bytes": 75718,
+      "sha256": "eb26eb352d5459faf7d3f06bd46cc08b84006f6e7fb8fc8f3e1d0bbe908ebbe9"
     },
     {
       "path": "docs/dev/architecture/models/03-逻辑架构图.puml",
-      "bytes": 1616,
-      "sha256": "312b49f68549ffd429288e8c04425782a0f53ffe617c52c75f98bd1d1f24c791"
+      "bytes": 2413,
+      "sha256": "70bb65a14a3b728620ba67ce9be0d69fb8c8ff89d30fc1ae30cc6e1d2f24b0cd"
     },
     {
       "path": "docs/dev/architecture/models/04-部署架构图.png",
-      "bytes": 70712,
-      "sha256": "09df4ff801e43b613e1d44a7dd2f86a5a5888583ac652b91f78b056dbe712649"
+      "bytes": 116077,
+      "sha256": "4d93a6bf8c48cb6bd6e144fe6886ca3d40859d87be4489a989b9c83eb2a80aef"
     },
     {
       "path": "docs/dev/architecture/models/04-部署架构图.puml",
-      "bytes": 1478,
-      "sha256": "d69637d77eaa2f5d5499610b2769f9a7642764b1c8a6404fff86d5ceeef0257c"
+      "bytes": 2244,
+      "sha256": "12ee18681edf17ce02774e1546181bcdb6d39dcfaeebc143f821ffaf43f84cfb"
     },
     {
-      "path": "docs/dev/architecture/models/display/03-逻辑架构图.png",
-      "bytes": 33662,
-      "sha256": "5ca955a17d369e32a38821450c5b8164e05c3529858d27367e7934cfd56f6c41"
+      "path": "docs/dev/architecture/models/05-运行视图.png",
+      "bytes": 62884,
+      "sha256": "9bc2a70ebf2c718e73243fd21786072f8068977472237fb6705dbb3d53b86a86"
     },
     {
-      "path": "docs/dev/architecture/models/display/03-逻辑架构图.puml",
-      "bytes": 807,
-      "sha256": "b9921aa46c8e89448062828aeb8a5afac35c52fe56b8628c76582bb319a8d02b"
-    },
-    {
-      "path": "docs/dev/architecture/models/display/04-部署架构图.png",
-      "bytes": 42603,
-      "sha256": "374e9b0a9f7e9ed639490bb25b5a925fe9a7922c2d7bcbe0a7b1be3a1145dc16"
-    },
-    {
-      "path": "docs/dev/architecture/models/display/04-部署架构图.puml",
-      "bytes": 856,
-      "sha256": "08ffa83cc03ca05b1c5208db67c5e2dc69634cf4c29900e5ca03d28d38608891"
+      "path": "docs/dev/architecture/models/05-运行视图.puml",
+      "bytes": 1770,
+      "sha256": "81ee70343285b50efae49a7fda3ca5e7c6ae8b9fcc111e02907e3a7a0e6da7d8"
     },
     {
       "path": "docs/dev/design-input/00-设计输入与阅读顺序.md",
-      "bytes": 4197,
-      "sha256": "d4b9a12961cca5b99be57441b6ee5676a0159cf049a55d534eccf8562f2b901b"
+      "bytes": 4365,
+      "sha256": "a7245218aba67fbb0c179e4e2f8aa09e285d6bb654d0c0794c2db2d6070c7e6a"
     },
     {
       "path": "docs/dev/design-input/01-业务范围与账号权限.md",
@@ -1145,13 +1120,13 @@
     },
     {
       "path": "docs/dev/design-input/02-数据字典与来源接入.md",
-      "bytes": 14075,
-      "sha256": "147ac68ec27838b58d974d5ae32260bd0667457c0f717966b159ed2233a34f85"
+      "bytes": 14599,
+      "sha256": "73313b5516d559b7c7d6c9a48a3ec702241d4ab25c63a00fa99071172a16919a"
     },
     {
       "path": "docs/dev/design-input/03-发布与治理规则.md",
-      "bytes": 9663,
-      "sha256": "e4f22b1468367cb438299d26215f5304ff1589e05fab9cb4dce20d1e2d727dde"
+      "bytes": 12070,
+      "sha256": "f933850a94db1c215b5a775bfde99e21f01649d3f8fccfedb3776a7f64f9de66"
     },
     {
       "path": "docs/dev/design-input/04-交互与业务操作.md",
@@ -1160,18 +1135,18 @@
     },
     {
       "path": "docs/dev/design-input/05-检索统计与合作网络.md",
-      "bytes": 8624,
-      "sha256": "e7e62f98160d8e041e063a07a1df6887fd626a42d6fef542d0671c59f8050e9d"
+      "bytes": 9838,
+      "sha256": "aab13c1e9c93b92734804a0b572719a21db5a094cc1f89ecd40cae55a45ca721"
     },
     {
       "path": "docs/dev/design-input/06-运行与验收.md",
-      "bytes": 6801,
-      "sha256": "92673ed7953e490e261aa8b380e5a19cf5bcd37a1e87b3fb15f2f5629ab38db6"
+      "bytes": 6881,
+      "sha256": "af13e94d3503cbc5a9ecd0dd96dc8eb974b003054b54af467fc008f90aafcb04"
     },
     {
       "path": "docs/dev/design-input/07-覆盖与决策记录.md",
-      "bytes": 10016,
-      "sha256": "3c5de21cbcd9f909532fbfa633b0568687d6a7453756c9a44754a634b10887c1"
+      "bytes": 11849,
+      "sha256": "0974dfa3c4931fb18277cf6b8945140afdc78295e2d0cf2ba1089568b7aee98c"
     },
     {
       "path": "docs/dev/design-input/08-结构化数据与操作载荷.md",
@@ -1180,33 +1155,33 @@
     },
     {
       "path": "docs/dev/design-input/09-实现路线图.md",
-      "bytes": 6705,
-      "sha256": "08f6e752094145070a06701cb77b9c001cf7da8aa0b187108ea98fbf1fb75e17"
+      "bytes": 6767,
+      "sha256": "861cbf9c07998d9615e7315d46d55e56f14854bf767ee44361f8344339e82b02"
     },
     {
       "path": "docs/dev/design-input/10-需求审查与关闭条件.md",
-      "bytes": 6071,
-      "sha256": "c9973428695d361717c1cd624da88c7230c1d9bdb1efda0d0cbef67b9adc0bd7"
+      "bytes": 6398,
+      "sha256": "05a5e14a4664ee333d853c00b8698c36c624d77de884b623d84994fbf2cea12f"
     },
     {
       "path": "docs/dev/design-input/contracts/acceptance.json",
-      "bytes": 23621,
-      "sha256": "a5580b5b2d4ed650697aa4a49f565ca666b697293148493275a02d224e0fd4de"
+      "bytes": 31935,
+      "sha256": "834f2aa5a5ad8719a6696d6c6c61304e4092a0f5ec863b89b1697354030778e1"
     },
     {
       "path": "docs/dev/design-input/contracts/coverage.json",
-      "bytes": 10780,
-      "sha256": "cbcff3fb6cfe4370e47e62f76eba8466d8af3ed47446bf8cebc7246977a8317b"
+      "bytes": 11637,
+      "sha256": "ed1e90992cdcc0e465ddd0196fcf4986d54b8831e68cd72586b77dc951a8ff18"
     },
     {
       "path": "docs/dev/design-input/contracts/fields.json",
-      "bytes": 18516,
-      "sha256": "9c73791b04810e441f85fc7f271a07ac2f2bcdcb83367bf29bb47de0968e532a"
+      "bytes": 18807,
+      "sha256": "e0612f9aae26ee2a2ec7b71a2890f8d1c8216a388782b8e766e1c18c49848a90"
     },
     {
       "path": "docs/dev/design-input/contracts/operations.json",
-      "bytes": 65950,
-      "sha256": "8c45db2302a306bfc168634bebc914b1aada317c5624b175699d07e1019e2bf7"
+      "bytes": 69835,
+      "sha256": "027f7c31a8a0a0a5add48327e8a024a95a18968fbb43a75235e57e12c9a8a5e6"
     },
     {
       "path": "docs/dev/design-input/contracts/payload-schemas.json",
@@ -1215,63 +1190,63 @@
     },
     {
       "path": "docs/dev/design-input/contracts/responses.json",
-      "bytes": 13968,
-      "sha256": "249d09b5aa1df1d3cbdcd92a0eec84c8fc97ff7b70188b5acba258c0faea678f"
+      "bytes": 14497,
+      "sha256": "afe3fd9531716d06ea7437b27993e6ab33fc4463239093f7f36437f74dc8ac9b"
     },
     {
       "path": "docs/dev/design-input/contracts/states.json",
-      "bytes": 6440,
-      "sha256": "6f915525a84b76de45132366184243ff41fec01997a38c02b8470d4884a260c0"
+      "bytes": 6968,
+      "sha256": "b27938d37cc92081ae12371ac4d01aaa8216b694eb2b06ba02597f6731e71c5d"
     },
     {
       "path": "docs/dev/design-input/models/01-成果发布状态.png",
-      "bytes": 100641,
-      "sha256": "a4e20f1236f93f7c514e98e7fc0e73d4a27c93a172f36b702e5fa557675a952b"
+      "bytes": 57497,
+      "sha256": "85bd5faaaf42c46afb729ec2e891c4c27e655bcb8e1769498c96fd588ffbcc62"
     },
     {
       "path": "docs/dev/design-input/models/01-成果发布状态.puml",
-      "bytes": 1313,
-      "sha256": "218dc895de6d7a86fff465e3a0ad4b12bbf6cb7bf8dd652eac2eefbbb90c0dd2"
+      "bytes": 1357,
+      "sha256": "808f863380fdbd8c9d668fda6c677bab80eda4bea7df45a01308fb27fe86cf9c"
     },
     {
       "path": "docs/dev/design-input/models/02-补录与更正状态.png",
-      "bytes": 105060,
-      "sha256": "64d2bb3e8afab492ef93233ea6d8397669872d1cda3ef37c92e365239119beeb"
+      "bytes": 50128,
+      "sha256": "0eaa0f4b082c39d0627c3577ba9c9db47409270690b3ef8ae78f770d6c1cd65e"
     },
     {
       "path": "docs/dev/design-input/models/02-补录与更正状态.puml",
-      "bytes": 1246,
-      "sha256": "7fe819f91db931a4a2865f04c52e74d2b35b9177986d125a38b145b567b4b3f6"
+      "bytes": 1287,
+      "sha256": "dce290de081977b7d794c6832487e3bc884476c25b85ed0cd2c80fc8cb2aa4a9"
     },
     {
       "path": "docs/dev/design-input/models/03-业务对象补充关系.png",
-      "bytes": 156181,
-      "sha256": "514e3b811fd1e8214f4fc3a39ae2a6b279ac7d3ffbc8fe19d3416f5bffdaf5fc"
+      "bytes": 126630,
+      "sha256": "a1b46070d7476ccc9a1316b72aaef7bc50f54d529efc71406f4e18a04497d860"
     },
     {
       "path": "docs/dev/design-input/models/03-业务对象补充关系.puml",
-      "bytes": 2018,
-      "sha256": "35ef7d135b02766196de3453d9fcb74a9fe17c4dc08c9276a3c21e8e2afb8097"
+      "bytes": 2212,
+      "sha256": "e30ea44d2f4245025c744423209be998b213a5dd7654dea4ebe1ee65d9918bb8"
     },
     {
       "path": "docs/dev/design-input/models/04-下架与公开快照交互.png",
-      "bytes": 87923,
-      "sha256": "4994fcf32184f96cbfb1362f3ffa206ec850f89c32072366cd60e0cad9f6e82a"
+      "bytes": 53341,
+      "sha256": "32e6bb8b8c1a32cbdeee2be3f62217d63f536b08d0ad0c3396a66cb914e5f86b"
     },
     {
       "path": "docs/dev/design-input/models/04-下架与公开快照交互.puml",
-      "bytes": 963,
-      "sha256": "368b33c0951651f53f6a8c3cb207f616d1ab94212d3ce9198e370189f7f69e6b"
+      "bytes": 1467,
+      "sha256": "8dd7636421f92435cc8cf918420c1a5fc34178216b80f6387ee8fa610bd70089"
     },
     {
       "path": "docs/dev/design-input/models/README.md",
-      "bytes": 663,
-      "sha256": "b5861bdfeee8dab42a456102fec36d3593314592b42ba423407db749d81dc767"
+      "bytes": 710,
+      "sha256": "3dc47b832718045ebdf64c8f5c56c07ce7c239a90c987a5835b0946b1fc56de4"
     },
     {
       "path": "docs/dev/design-input/validation.json",
       "bytes": 3412,
-      "sha256": "66c61f3ac2bfe407a08dd5b93561c72eabe0e057c3dfa266fb874f27348e3824"
+      "sha256": "afa89a352d74671e0aa97f4e53c5b51df45744beff972ca7bf3e8adedc9bbbc7"
     },
     {
       "path": "docs/dev/evidence/README.md",
@@ -1280,8 +1255,8 @@
     },
     {
       "path": "docs/dev/evidence/data-source-tests/2026-10-24/README.md",
-      "bytes": 13874,
-      "sha256": "8d9978757646cae69460fc19035872d00e8b9746193c65b61f99ca755bb1578a"
+      "bytes": 14006,
+      "sha256": "6d51ec04c5976e679f8eb7d378420d8f915b8cdddc470cbf007ab809e9c2b48a"
     },
     {
       "path": "docs/dev/evidence/data-source-tests/2026-10-24/manifest.sha256.json",
@@ -1529,19 +1504,9 @@
       "sha256": "972e63c7704ee981222445b831196c94384df14793caa96ad34e938b8b3f40ff"
     },
     {
-      "path": "docs/dev/evidence/data-source-tests/2026-10-24/round1/scihub/page1.html",
-      "bytes": 172488,
-      "sha256": "9ec667168b3b45d5b86feee4248e1df1c8a7066e8da2175f1f38cf5b206458c9"
-    },
-    {
       "path": "docs/dev/evidence/data-source-tests/2026-10-24/round1/scihub/result.json",
       "bytes": 1213,
       "sha256": "1bf5e3992a4d2f0796af7d67ef83ffa2f74f4fff12e896e8bbfc62b8530db50b"
-    },
-    {
-      "path": "docs/dev/evidence/data-source-tests/2026-10-24/round1/scihub/robots.html",
-      "bytes": 13,
-      "sha256": "d9066d29c1dfed62e1bbde2c102079a5ccc0c1e9f669644fd89fd652cdc156bb"
     },
     {
       "path": "docs/dev/evidence/data-source-tests/2026-10-24/round1/semanticscholar/page1.json",
@@ -1830,13 +1795,13 @@
     },
     {
       "path": "docs/dev/requirements/00-材料索引与使用说明.md",
-      "bytes": 3910,
-      "sha256": "641009f1c55f315a6322dd51154845ae6cb3455ec0a959f7fa904525e840d4d0"
+      "bytes": 3793,
+      "sha256": "365ba7b28631b36b57ee1a701b7009604ae47bfa6a9fd526d98f41e3ce0cfd4c"
     },
     {
       "path": "docs/dev/requirements/1-research/01-需求调研报告.md",
-      "bytes": 12799,
-      "sha256": "17ca063dcb152ab36f45ebf6f47a6f5b67c2c11e8404706dea7ba56f4beacaa7"
+      "bytes": 12798,
+      "sha256": "d082513a7f4d9bf2284bbcf96ff15b37d862fadebfe80af7bb114504f1538e8a"
     },
     {
       "path": "docs/dev/requirements/1-research/02-调研支撑材料与公开用户研究.md",
@@ -1845,13 +1810,13 @@
     },
     {
       "path": "docs/dev/requirements/1-research/03-访谈提纲与问卷记录表.md",
-      "bytes": 10112,
-      "sha256": "d352bdb697f7f99077907d26ff55e54a4a8cc668e276b4b11dcda9a0f5a4c002"
+      "bytes": 10140,
+      "sha256": "3883b0d196d994a8d82179139f24da7c185da2f17e79924ff9d0c64a83e4962a"
     },
     {
       "path": "docs/dev/requirements/1-research/public-sources/2026-10-19-数据源探测汇总.md",
-      "bytes": 6474,
-      "sha256": "057e68c4bce84d803c8553a26f6499d78036729ef04b2c86ebcefe062362de91"
+      "bytes": 6653,
+      "sha256": "a45419da259354886a1d1fe4aa75e8acd3deeae815364bde48dae382a71cbc52"
     },
     {
       "path": "docs/dev/requirements/1-research/public-sources/公开接口小样本探测记录.json",
@@ -1860,23 +1825,23 @@
     },
     {
       "path": "docs/dev/requirements/2-modeling/01-SRS.md",
-      "bytes": 28954,
-      "sha256": "c5474eedcd0006c1648f25d5dec18d0540656aa1389cdfab0c8fb0ee0e22619d"
+      "bytes": 29889,
+      "sha256": "2fd5f38d4b88d37fd3c12bcfae27e08c4285a7e1dde4df4e5e8fd3d5d40c8e09"
     },
     {
       "path": "docs/dev/requirements/2-modeling/02-SPEC.md",
-      "bytes": 27709,
-      "sha256": "3b9e2b6e950af2e72ff972370e0b0e669066d765b75c4250b6c2332d17397b6b"
+      "bytes": 27965,
+      "sha256": "34a277b0e5229330fcb5f04357f5cbcbb79e5f8e7733267f7bd2326302459d84"
     },
     {
       "path": "docs/dev/requirements/2-modeling/03-需求模型与追踪矩阵.md",
-      "bytes": 16782,
-      "sha256": "5dc085f0d37de3aded3b9985f349b8cf9432a85b24708f180c7d1695892d023f"
+      "bytes": 17056,
+      "sha256": "928daebfcd6097fe3033cc7a3c88ce28d69dd6abe276d15a6c1a32a929fd0d01"
     },
     {
       "path": "docs/dev/requirements/2-modeling/04-认领认证接口与规模验收.md",
-      "bytes": 17494,
-      "sha256": "b81cf2bc6ea3f07f1d568132cab1135616a84c35ae2d0792456bc4ffa8532454"
+      "bytes": 17427,
+      "sha256": "b7811214f3763285d8324e0a4a7dbcb03c537a406d2fc9aa63ec248d110dc733"
     },
     {
       "path": "docs/dev/requirements/2-modeling/acceptance/dataset-manifest.template.json",
@@ -1895,43 +1860,43 @@
     },
     {
       "path": "docs/dev/requirements/2-modeling/models/01-系统用例图.png",
-      "bytes": 154439,
-      "sha256": "9e459bcd48cb1aca676656b112e7ffda5a78e1a7d558d63730f8f8d325167e0a"
+      "bytes": 70780,
+      "sha256": "469c4edd66c3a292e3257c0af16883e4fce3a29669e7c64374ab388a1efc6cd6"
     },
     {
       "path": "docs/dev/requirements/2-modeling/models/01-系统用例图.puml",
-      "bytes": 2066,
-      "sha256": "4121c4bc7ef73198632b53b47053836727554fe81582a4e95f88116748269ccd"
+      "bytes": 2087,
+      "sha256": "735a399828dfadaa769f8610afa8775acb964fe67d59d314d86788723c223fa9"
     },
     {
       "path": "docs/dev/requirements/2-modeling/models/02-门户认领审核活动图.png",
-      "bytes": 225631,
-      "sha256": "71fd8134df28bbcc66d154f780d35ae2cdd4cf2c9b4d4246a1513444eac7fc81"
+      "bytes": 205368,
+      "sha256": "dcbd19fd0450e1ab0dcdd24bd359888a39b7bbfd32101341a0d6c3c715e90f82"
     },
     {
       "path": "docs/dev/requirements/2-modeling/models/02-门户认领审核活动图.puml",
-      "bytes": 2437,
-      "sha256": "0f502028020436b1a2c9dfc7e1b3862a40dfecbaa0e56919347c7c558aeff033"
+      "bytes": 2439,
+      "sha256": "f6a60e41f6dd2749b1a1ba22a341be057fff97f7ac6ecbce34c7488b1d7441cc"
     },
     {
       "path": "docs/dev/requirements/2-modeling/models/03-数据采集任务状态图.png",
-      "bytes": 94161,
-      "sha256": "109366253eb36917cfc9df400b5d8a24aa8cdb1ded6190ec2cdfb22d53a64ca4"
+      "bytes": 50210,
+      "sha256": "04c6c53803ffae75e6aa6b2b9758a733b36bbaa5a808f0705d900d782d64c5b3"
     },
     {
       "path": "docs/dev/requirements/2-modeling/models/03-数据采集任务状态图.puml",
-      "bytes": 1461,
-      "sha256": "8d2ba23d7ff49b726c3c4fe297d18919bc03d55cafcdf5aba5638e40bf8a64a6"
+      "bytes": 1512,
+      "sha256": "34c57f23bedda3e66b1fb27b19c79dab007eee24c909f61462d117b4daff678d"
     },
     {
       "path": "docs/dev/requirements/2-modeling/models/04-认领申请状态图.png",
-      "bytes": 150556,
-      "sha256": "5b0bf6dc832697665d4b5eb19e640fc2fc8666336756923d1b4fd4c571b41fb0"
+      "bytes": 162706,
+      "sha256": "9c70c8757fed44fb4ecedeb4ae25eef45fb4c5230f8412027789542d6cae1880"
     },
     {
       "path": "docs/dev/requirements/2-modeling/models/04-认领申请状态图.puml",
-      "bytes": 2136,
-      "sha256": "92ef88d287e492d650ca98c69c17fa46cde0dea5fbb343a1106eb2d0b48dfd31"
+      "bytes": 2194,
+      "sha256": "d3f992917a51e62ddadbb88a0533ad380c00a13e5755dc37d997b1cba38c1fa1"
     },
     {
       "path": "docs/dev/requirements/2-modeling/models/05-认领身份验证时序图.png",
@@ -1945,13 +1910,13 @@
     },
     {
       "path": "docs/dev/requirements/2-modeling/models/06-采集入库活动图.png",
-      "bytes": 231552,
-      "sha256": "812b25ecd0613d084419d2895dba1fa0ef583761c79e9bffb0796f25811162b2"
+      "bytes": 234220,
+      "sha256": "806d557722de30fe624803b2d857ed99ef9ee69146bfca2a1b4820c156be67c6"
     },
     {
       "path": "docs/dev/requirements/2-modeling/models/06-采集入库活动图.puml",
       "bytes": 2546,
-      "sha256": "956fa51564dd0bcb4efe8b1c12ea094cb6d28ea26d9f1d7c8dc42a3066c1c17b"
+      "sha256": "558854873dc527a5c0b5a57936701f54fc88b9b031b1d8a207444c2b9b653a87"
     },
     {
       "path": "docs/dev/requirements/2-modeling/models/使用说明.md",
@@ -1960,8 +1925,8 @@
     },
     {
       "path": "docs/dev/requirements/3-analysis/00-阅读入口.md",
-      "bytes": 3095,
-      "sha256": "dd7729a59c73422c18b3758ae215c7e63ed0e14e1f2fb2b34d58a294367d4f38"
+      "bytes": 3199,
+      "sha256": "87fa291f4782fd6bae63b598483d5d0ff072776199e8a34b64d5a4b65aa28129"
     },
     {
       "path": "docs/dev/requirements/3-analysis/01-需求分析报告.md",
@@ -1994,24 +1959,19 @@
       "sha256": "a624da3ae2bb11be310552b21473dceb2083a5a429de425cc97260c64ad93bee"
     },
     {
-      "path": "docs/dev/requirements/3-analysis/11-与需求建模基线的衔接补充.md",
-      "bytes": 523,
-      "sha256": "4162e25b4bc12dff3ad74d8a2d28c6975c4418f6bac521a6a09d47653f9d985a"
-    },
-    {
       "path": "docs/dev/requirements/3-analysis/12-数据源选型与爬取测试.md",
-      "bytes": 2120,
-      "sha256": "0d011f35a3fcb3cb0bdfccb4179f4a1b53fc3d74553e4f37927b28f5ce9ae32a"
+      "bytes": 2208,
+      "sha256": "997aa25ee262af4cbf4c9a8befec81dfdcd53681ab8efcbb858f0c3666280130"
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/01-系统用例衔接图.png",
-      "bytes": 154439,
-      "sha256": "9e459bcd48cb1aca676656b112e7ffda5a78e1a7d558d63730f8f8d325167e0a"
+      "bytes": 70780,
+      "sha256": "469c4edd66c3a292e3257c0af16883e4fce3a29669e7c64374ab388a1efc6cd6"
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/01-系统用例衔接图.puml",
-      "bytes": 2066,
-      "sha256": "4121c4bc7ef73198632b53b47053836727554fe81582a4e95f88116748269ccd"
+      "bytes": 2087,
+      "sha256": "735a399828dfadaa769f8610afa8775acb964fe67d59d314d86788723c223fa9"
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/02a-成果类型类图.png",
@@ -2025,33 +1985,33 @@
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/02b-认领治理类图.png",
-      "bytes": 176674,
-      "sha256": "10d6171d1cfe0d4fff9df65d5e6dc548d117f0745fa28b57d5afbd48cbd0e049"
+      "bytes": 152976,
+      "sha256": "9bfaabd1db80a346d1a0486ba53f2de09187cd28b8ab32b6a8d793767a5a3525"
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/02b-认领治理类图.puml",
-      "bytes": 1992,
-      "sha256": "851fef3e7dc0b3bb96d0b019f21656fd320749d68e654853370084124c52aa39"
+      "bytes": 2105,
+      "sha256": "d5a0ad72652f44634ce9cf32d79a15e22c9a332e471e436d6ddd44c8781672dd"
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/02c-成果关系类图.png",
-      "bytes": 95385,
-      "sha256": "d3f860a10e19f7d1219c92470da5ad2d6455e66b322d34a3a7c93fc966e7b574"
+      "bytes": 45884,
+      "sha256": "633b6f45b782e47da42f20ed16e55aa756b7092739ab6bbd440d016a2b295062"
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/02c-成果关系类图.puml",
-      "bytes": 1557,
-      "sha256": "21a065b2b86a08448926f1d289026477e5ff3753c4790435042b0c232d9853bf"
+      "bytes": 1563,
+      "sha256": "9354e791866485c7ff4d7df271960ca8aca1fbc72ef85326d30df434aaae1c70"
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/02d-来源采集类图.png",
-      "bytes": 98097,
-      "sha256": "6599a207db0c914d0f0a99d092ac1f0504b42ad69bf2a492762ff88cdbee3ba6"
+      "bytes": 51093,
+      "sha256": "41e30c342d6d7ace320db80a3ca4a538c0585bafaa821696aa038a11fbcaf2c8"
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/02d-来源采集类图.puml",
-      "bytes": 1610,
-      "sha256": "17dd3917b979ebd132c7fb1a0725b0bb9711e6e0b31c56e55adfaf131ce90944"
+      "bytes": 1704,
+      "sha256": "97941149a571cc7ce60f2e301eb9d1e2c6f0dabce9013d155760d134a828c4f1"
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/03-数据采集入库时序图.png",
@@ -2085,13 +2045,13 @@
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/classroom/c0-类图总览.png",
-      "bytes": 135865,
-      "sha256": "7b4c319196fbfd26fc9bb27a7df71216715c3ccc17a1550fa73d482761233c7d"
+      "bytes": 125837,
+      "sha256": "30842daaa631a432dcb8b8c1e8d9898647ecffdb48c444778f1b6c3f0ebaa4ea"
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/classroom/c0-类图总览.puml",
-      "bytes": 2433,
-      "sha256": "0d9e510ac30bc8831ecc2370acfc75e89573a5b8ea07a0ee2f9f28c0781a1534"
+      "bytes": 2449,
+      "sha256": "d67f1af7adc9db8aaf45ae6f8d1ee100060f46018efa72f0797dbd85fb87fa51"
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/classroom/c1-成果类型.png",
@@ -2165,13 +2125,13 @@
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/detail/02-核心业务类图.png",
-      "bytes": 310282,
-      "sha256": "e7b978e46ce826ae5c1d717f682d588bc7668a3c350890fcc01c548d709dcf2d"
+      "bytes": 262063,
+      "sha256": "09462bcfcb75e906cc0b9c262ae390a6925dd9b3cc8ab799f41866b6fd4e5990"
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/detail/02-核心业务类图.puml",
-      "bytes": 4544,
-      "sha256": "34163ca24d8ba3ce08029787745b2abd9945bcfd510460c40b1c10076a1c9cc0"
+      "bytes": 4604,
+      "sha256": "a6b20d425754c2d7df394c96ea0f067cc257d628166abe1b29f958a039494991"
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/detail/02a-成果类型类图.png",
@@ -2185,33 +2145,33 @@
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/detail/02b-认领治理类图.png",
-      "bytes": 149241,
-      "sha256": "3d28b2a3eefafac829d2844ed5562fb168d3a89919e6591b008bd1f3e94d376f"
+      "bytes": 134536,
+      "sha256": "6fb0ca57c0063d7137310d7ddc2966ab6a593b0a47056e884e0a5134ce5efa24"
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/detail/02b-认领治理类图.puml",
-      "bytes": 1967,
-      "sha256": "4ea24ba2e035c1e56b280cc20f59a48cbb5324ee239ba90f6ac93a2f3c840b0d"
+      "bytes": 2080,
+      "sha256": "239e93f7372fa10fa1f3f988fee4da4230a019d04ea1fb9d275f95de620dd25a"
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/detail/02c-成果关系类图.png",
-      "bytes": 58910,
-      "sha256": "1663f220cb8072586f94c36e6d4adbb6286ceca9c03f1c17a8eb6ecb602a16d0"
+      "bytes": 31818,
+      "sha256": "47eaa0dce4d5deb0348b3bd7bee291a2e3de5e5e2862d290e939453bab14f376"
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/detail/02c-成果关系类图.puml",
-      "bytes": 1326,
-      "sha256": "bee0d49f7041396c0138338ade75e8b7e1581c31710652fe342359173313fcd6"
+      "bytes": 1331,
+      "sha256": "45e3327ea406bc71021bba479c1537ae1061d166525b9e7f1cee203fc2839508"
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/detail/02d-来源采集类图.png",
-      "bytes": 65801,
-      "sha256": "f987690fc04cab82ce79435a3a525bd7d5fda1ed03c8d307cce0b551bec08c7f"
+      "bytes": 32945,
+      "sha256": "e898246e6e7470ada32ae783ae33f4ebd43feb3635a69b1c2b74c3db11649963"
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/detail/02d-来源采集类图.puml",
-      "bytes": 1416,
-      "sha256": "73e01f56f6d22e80016a976cc54291e560071843299abe0188b4b398c1da72ab"
+      "bytes": 1510,
+      "sha256": "14cc7b8599ed5ccd3beb468ca0de1c2888acbb4b6bce335841b56958ec48385f"
     },
     {
       "path": "docs/dev/requirements/3-analysis/models/detail/03-数据采集入库时序图.png",
@@ -2245,8 +2205,8 @@
     },
     {
       "path": "docs/dev/requirements/shared/01-团队信息与课堂评审记录.md",
-      "bytes": 6627,
-      "sha256": "66a34b9ec52d2ca76fe87bc6a34a23f42d135ce0747fae10a3321dc3caced797"
+      "bytes": 6639,
+      "sha256": "cd9d642d2bbc1aefb4da2ac58b63b1b1ae80dd60ab380aff10295ed211eb56b1"
     },
     {
       "path": "docs/dev/requirements/shared/02-AI使用声明与双组对比记录.md",
@@ -2255,13 +2215,13 @@
     },
     {
       "path": "docs/dev/requirements/shared/03-修改说明与版本记录表.md",
-      "bytes": 4467,
-      "sha256": "65c5144a7169c075f3411d32685b6f58a085cf7b7d6fbc217a154d235a9b5cd7"
+      "bytes": 4469,
+      "sha256": "e691ef1ade2ad36ba6083f86cb1340c4e1843b7a1b59d806b58fad992d1a1221"
     },
     {
       "path": "docs/dev/requirements/shared/04-提交材料自查清单.md",
-      "bytes": 3957,
-      "sha256": "50af56095e9248e637314a87e1a016bc142c87ea085be926379682a84cd1e11d"
+      "bytes": 3959,
+      "sha256": "f5b9cc9d976bb7fa4710cd93eb34a750b192ace10a65e118c697ae295d9b50f2"
     },
     {
       "path": "docs/dev/requirements/shared/05-需求调研与建模课堂讲稿.md",

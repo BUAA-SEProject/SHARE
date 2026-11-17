@@ -1,6 +1,6 @@
 # SHARE 学术成果分享平台
 
-系统设计前的当前基线为 2026 年 10 月 24 日 2.0 版，覆盖需求调研、需求建模、需求分析和统一设计输入；架构阶段材料为 1.2 版。第 1 组使用 GPT，第 2 组使用 DeepSeek；两组针对同一任务和材料提出意见，人工核对后整合。
+需求基线为 2.0 版（2026 年 10 月 24 日），2026 年 11 月 17 日修订 DI21、新增 DI32（SRS/SPEC 2.1）；架构阶段材料为 1.3 版。第 1 组使用 GPT，第 2 组使用 DeepSeek；两组针对同一任务和材料提出意见，人工核对后整合。
 
 ## 目录总览
 
@@ -18,6 +18,6 @@
 
 - 开发：[统一设计输入](docs/dev/design-input/00-设计输入与阅读顺序.md)、[实现路线图](docs/dev/design-input/09-实现路线图.md)、[架构调研与设计](docs/dev/architecture/00-阅读入口.md)、[三阶段需求正文](docs/dev/requirements/00-材料索引与使用说明.md)
 - 证据：[外部来源与历史证据](docs/dev/evidence/README.md)、[实际数据源调查及测试](docs/dev/evidence/data-source-tests/2026-10-24/README.md)、[模型复核与采纳记录](docs/dev/records/ai-runs/2026-10-24-design-readiness/README.md)
-- 课程：[课堂与提交文件](docs/course/deliverables/README.md)、[设计输入 Word](docs/course/deliverables/design-input/SHARE-系统设计输入说明.docx)与[PDF](docs/course/deliverables/design-input/SHARE-系统设计输入说明.pdf)、[架构设计成果包](dist/01组-自定义名称8-架构设计成果.zip)、[系统设计前完整材料包](dist/01组-自定义名称8-系统设计前完整材料.zip)
+- 课程：[课堂与提交文件](docs/course/deliverables/README.md)、[设计输入 Word](docs/course/deliverables/design-input/SHARE-系统设计输入说明.docx)与[PDF](docs/course/deliverables/design-input/SHARE-系统设计输入说明.pdf)、[架构设计成果包](dist/01组-自定义名称8-架构设计成果.zip)、[提交操作说明](dist/提交操作说明.md)
 
-Markdown 是后续设计和代码迭代的维护来源；Word、PDF、PPT 只作为课堂展示或课程提交快照。54 个功能验收场景尚未执行，系统实现、外部配置、容量性能及恢复演练仍需后续完成。
+Markdown 是后续设计和代码迭代的维护来源；Word、PDF、PPT 只作为课堂展示或课程提交快照。59 个功能验收场景（AC01—AC59）尚未执行，系统实现、外部配置、容量性能及恢复演练仍需后续完成。

@@ -7,7 +7,9 @@ skinparam ArrowColor #355C4D
 skinparam stateBackgroundColor #EDF3EC
 skinparam classBackgroundColor #EDF3EC
 hide empty description
-left to right direction
+top to bottom direction
+skinparam nodesep 80
+skinparam ranksep 70
 class "账号" as Account {
   用户名 / 邮箱 / 角色
   pending | active | disabled
@@ -54,7 +56,7 @@ class "站内通知" as Notification {
   已读时间
 }
 Account "1" -- "0..*" Binding
-Scholar "1" -- "0..*" Binding
+Scholar "1" -up- "0..*" Binding
 Account "1" -- "0..*" Submission
 Submission "0..*" -- "0..1" Achievement : 审批结果
 Account "1" -- "0..*" Correction
@@ -67,6 +69,10 @@ Account "1" -- "0..*" Notification
 Account "1" -- "0..*" ReviewCase : 提交或审核
 ReviewCase "0..*" -- "0..1" Achievement : 目标成果
 ReviewCase "0..*" -- "0..1" Scholar : 目标学者
-ReviewCase "1" -- "0..*" Notification
-note bottom of Binding : 每学者至多1个有效绑定\n合并和拆分不得自动转移权限
+ReviewCase "1" -right- "0..*" Notification
+note left of Binding : 每学者至多1个有效绑定\n合并和拆分不得自动转移权限
+Binding -[hidden]right- Correction
+Correction -[hidden]right- ReviewCase
+ReviewCase -[hidden]right- Submission
+Scholar -[hidden]right- Achievement
 @enduml

@@ -17,6 +17,9 @@ for family,total,key in [('FR',16,'requirements'),('UC',12,'use_cases')]:
  assert {f'{family}{n:02}' for n in range(1,total+1)}=={x for o in ops for x in o[key]}
 for n in range(1,17):assert any(f'FR{n:02}' in c['requirements'] for c in cases)
 for c in cases:assert c['operation'] in ids and c['status']=='not_executed'
+for c in cases:assert set(c.get('operations',[c['operation']]))<=set(ids),c['id']
+covered={x for c in cases for x in c.get('operations',[c['operation']])}
+assert not [o['id'] for o in ops if o['mutates'] and o['id'] not in covered],[o['id'] for o in ops if o['mutates'] and o['id'] not in covered]
 for n,s in states.items():
  for a,event,b in s['transitions']:assert a in s['states'] and b in s['states'],(n,a,b)
 assert ['已提交','manual_verified_complete','待审核'] in states['claim']['transitions']

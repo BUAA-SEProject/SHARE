@@ -300,9 +300,9 @@
       "filters",
       "data_scope",
       "data_version",
-      "public_visibility_version",
       "generated_at",
-      "cutoff_at"
+      "cutoff_at",
+      "affected_partitions_rebuilt_at|null"
     ],
     "GraphResult": [
       "nodes:[id,name,degree]",
@@ -311,7 +311,6 @@
       "total_edges",
       "display_truncated",
       "data_version",
-      "public_visibility_version",
       "filters",
       "data_scope",
       "real_count",
@@ -319,7 +318,8 @@
       "snapshot_id|null",
       "expires_at|null",
       "generated_at",
-      "cutoff_at"
+      "cutoff_at",
+      "affected_partitions_rebuilt_at|null"
     ],
     "PathResult": [
       "found:boolean",
@@ -528,7 +528,9 @@
       "real_count",
       "simulated_count",
       "generated_at",
-      "cutoff_at"
+      "cutoff_at",
+      "visibility_adjusted",
+      "removed_in_page"
     ],
     "ScholarSearchResult": [
       "results:ScholarSummary[]",
@@ -544,7 +546,9 @@
       "real_count",
       "simulated_count",
       "generated_at",
-      "cutoff_at"
+      "cutoff_at",
+      "visibility_adjusted",
+      "removed_in_page"
     ],
     "AuditEntry": [
       "id",
@@ -595,6 +599,27 @@
       "topic_ids",
       "claim_state",
       "public_updated_at"
+    ],
+    "PrivacyRequest": [
+      "id",
+      "scholar_id",
+      "type",
+      "status",
+      "decision|null",
+      "reason|null",
+      "materials(self/reviewer only)",
+      "version",
+      "created_at"
+    ],
+    "OwnershipBinding": [
+      "id",
+      "scholar_id",
+      "account_id",
+      "status",
+      "revoke_reason|null",
+      "version",
+      "created_at",
+      "revoked_at|null"
     ]
   },
   "nested_schemas": {

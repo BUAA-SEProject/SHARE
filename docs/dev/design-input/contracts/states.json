@@ -355,6 +355,16 @@
         "active",
         "revoke",
         "revoked"
+      ],
+      [
+        "active",
+        "release",
+        "revoked"
+      ],
+      [
+        "active",
+        "privacy_hide",
+        "revoked"
       ]
     ]
   },
@@ -409,6 +419,31 @@
         "dead",
         "manual_retry",
         "pending"
+      ]
+    ]
+  },
+  "privacy_request": {
+    "states": [
+      "submitted",
+      "approved",
+      "rejected",
+      "withdrawn"
+    ],
+    "transitions": [
+      [
+        "submitted",
+        "approve",
+        "approved"
+      ],
+      [
+        "submitted",
+        "reject",
+        "rejected"
+      ],
+      [
+        "submitted",
+        "withdraw",
+        "withdrawn"
       ]
     ]
   }

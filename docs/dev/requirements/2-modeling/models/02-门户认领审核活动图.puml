@@ -10,8 +10,8 @@ skinparam activityDiamondBackgroundColor #FFFFFF
 skinparam activityDiamondBorderColor #52735E
 skinparam noteBackgroundColor #FFF7DF
 skinparam noteBorderColor #C7AC64
-skinparam nodesep 25
-skinparam ranksep 25
+skinparam nodesep 40
+skinparam ranksep 35
 (*) --> "申请人：登录并提交\nPOST /api/v1/claims" as Apply
 if "门户已绑定?" then
   -->[是] "系统：409，给出争议入口\n不创建覆盖所有者的申请" as AlreadyBound
@@ -54,14 +54,14 @@ end note
       Approved --> (*)
     else
       if "证明已失效?" then
-        -->[是] Supplement
+        -right->[是] Supplement
       else
         -->[绑定冲突] "409：保留待审核与冲突标记\n记录失败尝试，不自动驳回" as Conflict
-        Conflict -right-> Review
+        Conflict -up-> Review
       endif
     endif
   endif
 endif
-Supplement -left->[申请人撤回] "已撤回：使迟到操作失效" as Withdrawn
+Supplement -down->[申请人撤回] "已撤回：使迟到操作失效" as Withdrawn
 Withdrawn --> (*)
 @enduml

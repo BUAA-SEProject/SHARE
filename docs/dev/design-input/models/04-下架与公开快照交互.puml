@@ -1,30 +1,42 @@
 @startuml
 skinparam defaultFontName Microsoft YaHei
-skinparam defaultFontSize 18
+skinparam defaultFontSize 16
 skinparam shadowing false
 skinparam backgroundColor white
 skinparam ArrowColor #355C4D
-skinparam stateBackgroundColor #EDF3EC
-skinparam classBackgroundColor #EDF3EC
-hide empty description
+skinparam sequenceParticipantBackgroundColor #EDF3EC
+skinparam sequenceParticipantBorderColor #52735E
+skinparam sequenceLifeLineBorderColor #9DB3A5
+skinparam noteBackgroundColor #FFF7DF
+skinparam noteBorderColor #C7AC64
+skinparam maxMessageSize 260
+skinparam BoxPadding 10
+autonumber "<b>0"
+hide footbox
 actor 管理员 as A
 control 治理服务 as G
 database 权威数据 as D
 control 公开查询 as Q
 control 视图重建 as V
 actor 用户 as U
-A -> G : 下架对象、版本、理由
-G -> D : 同事务保存hidden、审计、提高可见版本
+A -> G : 下架对象（版本、理由）
+G -> D : 同事务保存hidden、审计、\n受影响分片清单与可见性事件
 D --> G : 提交成功
 G --> A : 下架成功
-U -> Q : 读取旧搜索游标
-Q -> D : 检查当前公开可见版本
-D --> Q : 版本已变化
-Q --> U : 410，重新检索
-U -> Q : 请求旧统计或合作图
-Q --> U : 503，结果重建中
-V -> D : 读取当前可公开数据
-V -> V : 形成不含下架对象的新视图
-V --> Q : 切换新版本（目标60秒）
+group 检索：按对象逐页核对
+  U -> Q : 读取旧游标或发起新查询
+  Q -> D : 核对本页对象的当前发布状态
+  D --> Q : 其中1项已hidden
+  Q --> U : 返回本页其余结果，\nvisibility_adjusted=true、removed_in_page=1
+end
+group 统计与合作图：只重建受影响分片
+  U -> Q : 请求受影响的统计分片
+  Q --> U : 503 VIEW_REBUILDING
+  U -> Q : 请求未受影响的统计
+  Q --> U : 照常返回
+  V -> D : 读取受影响分片的当前公开数据
+  V -> V : 生成不含下架对象的新分片
+  V --> Q : 切换新分片（目标60秒）
+end
 note over G,Q : 绑定撤销只收回编辑权限，不触发成果下架
 @enduml

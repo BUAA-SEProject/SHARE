@@ -13,6 +13,8 @@ skinparam noteBackgroundColor #FFF7DF
 skinparam noteBorderColor #C7AC64
 skinparam sequenceMessageAlign center
 hide empty description
+skinparam nodesep 60
+skinparam ranksep 60
 state "未决申请" as Open {
   state "已提交" as Submitted
   state "验证中" as Verifying
@@ -20,14 +22,14 @@ state "未决申请" as Open {
   state "待审核" as Review
   [*] --> Submitted
   Submitted --> Verifying : 开始控制验证
-  Verifying --> Review : 人工核实完成\n记录manual_requested_at且证据版本匹配
+  Verifying --> Review : 人工核实完成\n记录manual_requested_at\n且证据版本匹配
   Submitted --> Review : 管理员登记人工核实\n材料完整且双版本匹配
-  Supplement --> Review : 当前证据版本人工核实\n材料完整且双版本匹配
+  Supplement -down-> Review : 当前证据版本人工核实\n材料完整且双版本匹配
   Verifying --> Review : 当前版本证明有效\n且材料完整
-  Verifying --> Supplement : 失败、缺项或过期
-  Supplement --> Verifying : 补正；证据版本加1\n控制状态置unverified
-  Review --> Verifying : 主动补正；版本加1\n旧证明失效
-  Review --> Supplement : 人工要求补充\n或证明过期置expired
+  Verifying -down-> Supplement : 失败、缺项或过期
+  Supplement -up-> Verifying : 补正；证据版本加1\n控制状态置unverified
+  Review -up-> Verifying : 主动补正；版本加1\n旧证明失效
+  Review -up-> Supplement : 人工要求补充\n或证明过期置expired
   Review --> Review : 门户已被占用：409\n冲突标记＋尝试审计
 }
 state "已通过" as Approved

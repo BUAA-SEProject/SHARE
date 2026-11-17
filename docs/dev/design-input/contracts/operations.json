@@ -868,8 +868,8 @@
         "DI20",
         "DI21"
       ],
-      "success": "先过滤后按SPEC排序，精确total和10分钟快照；search_query.mode必填且只能为achievement，不匹配422",
-      "exceptions": "422 invalid; 400 bad_cursor; 409 query_changed; 410 expired_or_revoked",
+      "success": "先过滤后按SPEC排序，精确total和10分钟快照；search_query.mode必填且只能为achievement，不匹配422；每页返回前逐项核对公开状态，移除已下架对象并给出visibility_adjusted与removed_in_page（DI21）；每页返回前逐项核对公开状态，移除已下架对象并给出visibility_adjusted与removed_in_page（DI21）",
+      "exceptions": "422 invalid; 400 bad_cursor; 409 query_changed; 410 cursor_expired",
       "mutates": false,
       "required_inputs": [
         "search_query"
@@ -895,8 +895,8 @@
         "DI20",
         "DI21"
       ],
-      "success": "不同学者ID分行，代表成果为最新2项；search_query.mode必填且只能为scholar，不匹配422",
-      "exceptions": "422 invalid; 400 bad_cursor; 409 query_changed; 410 expired_or_revoked",
+      "success": "不同学者ID分行，代表成果为最新2项；search_query.mode必填且只能为scholar，不匹配422；每页返回前逐项核对公开状态，移除已下架对象并给出visibility_adjusted与removed_in_page（DI21）；每页返回前逐项核对公开状态，移除已下架对象并给出visibility_adjusted与removed_in_page（DI21）",
+      "exceptions": "422 invalid; 400 bad_cursor; 409 query_changed; 410 cursor_expired",
       "mutates": false,
       "required_inputs": [
         "search_query"
@@ -978,8 +978,8 @@
         "DI20",
         "DI21"
       ],
-      "success": "仅已确认关联且已发布成果；沿用查询范围；search_query.mode必填且只能为achievement，不匹配422",
-      "exceptions": "404 hidden; 400 bad_cursor; 409 query_changed; 410 expired_or_revoked",
+      "success": "仅已确认关联且已发布成果；沿用查询范围；search_query.mode必填且只能为achievement，不匹配422；每页返回前逐项核对公开状态，移除已下架对象并给出visibility_adjusted与removed_in_page（DI21）；每页返回前逐项核对公开状态，移除已下架对象并给出visibility_adjusted与removed_in_page（DI21）",
+      "exceptions": "404 hidden; 400 bad_cursor; 409 query_changed; 410 cursor_expired",
       "mutates": false,
       "required_inputs": [
         "scholar_id",
@@ -1351,7 +1351,7 @@
         "DI18",
         "DI19"
       ],
-      "success": "批准需有效证明及唯一门户绑定；其他决定有理由",
+      "success": "批准需有效证明及唯一门户绑定；其他决定有理由；第二个门户须有理由并先排除重复实体（DI32）",
       "exceptions": "403 self_review; 409 proof_or_version_or_ownership_conflict",
       "mutates": true,
       "required_inputs": [
@@ -2010,7 +2010,7 @@
         "DI21",
         "DI22"
       ],
-      "success": "返回计数、排名、缺失量、覆盖率、版本和截止日期",
+      "success": "返回计数、排名、缺失量、覆盖率、版本和截止日期；仅受下架影响的分片在重建期间返回503，其余照常（DI21）；仅受下架影响的分片在重建期间返回503，其余照常（DI21）",
       "exceptions": "422 invalid; 503 view_rebuilding",
       "mutates": false,
       "required_inputs": [
@@ -2038,7 +2038,7 @@
         "DI21",
         "DI23"
       ],
-      "success": "完整图计数，确定性选择最多200展示节点",
+      "success": "完整图计数，确定性选择最多200展示节点；仅受下架影响的分片在重建期间返回503，其余照常（DI21）；仅受下架影响的分片在重建期间返回503，其余照常（DI21）",
       "exceptions": "422 range_too_large; 503 view_rebuilding",
       "mutates": false,
       "required_inputs": [
@@ -2066,7 +2066,7 @@
         "DI21",
         "DI23"
       ],
-      "success": "完整过滤子图上BFS；过长路径返回完整列表",
+      "success": "完整过滤子图上BFS；过长路径返回完整列表；仅受下架影响的分片在重建期间返回503，其余照常（DI21）；仅受下架影响的分片在重建期间返回503，其余照常（DI21）",
       "exceptions": "422 RANGE_TOO_LARGE; 422 ENDPOINT_OUTSIDE_SCOPE; 503 VIEW_REBUILDING",
       "mutates": false,
       "required_inputs": [
@@ -2090,7 +2090,6 @@
         "source_scholar_id",
         "target_scholar_id",
         "data_version",
-        "public_visibility_version",
         "page_size",
         "cursor"
       ],
@@ -2099,14 +2098,13 @@
         "DI21",
         "DI23"
       ],
-      "success": "返回构成边权的去重论文",
-      "exceptions": "410 version_revoked; 422 invalid",
+      "success": "返回构成边权的去重论文；逐篇核对公开状态，已下架论文不返回（DI21）",
+      "exceptions": "410 cursor_expired; 422 invalid",
       "mutates": false,
       "required_inputs": [
         "source_scholar_id",
         "target_scholar_id",
-        "data_version",
-        "public_visibility_version"
+        "data_version"
       ],
       "optional_inputs": [
         "page_size",
@@ -2857,6 +2855,113 @@
       ],
       "optional_inputs": [],
       "conditional_inputs": []
+    },
+    {
+      "id": "submit_privacy_request",
+      "requirements": [
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03",
+        "UC06"
+      ],
+      "actor": "visitor_or_authenticated",
+      "input_fields": [
+        "scholar_id",
+        "privacy_request_type",
+        "contact_email",
+        "control_channel",
+        "materials",
+        "reason"
+      ],
+      "output": "PrivacyRequest",
+      "rules": [
+        "DI32",
+        "DI18"
+      ],
+      "success": "创建submitted异议并通知合格管理员；不立即改变公开内容",
+      "exceptions": "404 scholar_missing; 422 invalid_input; 429 rate",
+      "mutates": true,
+      "conditional_inputs": [],
+      "required_inputs": [
+        "scholar_id",
+        "privacy_request_type",
+        "contact_email",
+        "control_channel",
+        "materials",
+        "reason"
+      ],
+      "optional_inputs": []
+    },
+    {
+      "id": "decide_privacy_request",
+      "requirements": [
+        "FR08",
+        "FR15",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03",
+        "UC12"
+      ],
+      "actor": "uninvolved_admin",
+      "input_fields": [
+        "privacy_request_id",
+        "expected_version",
+        "decision",
+        "reason"
+      ],
+      "output": "PrivacyRequest",
+      "rules": [
+        "DI32",
+        "DI21",
+        "DI13"
+      ],
+      "success": "approve hide_portal使学者hidden并撤销绑定(privacy_hidden)；approve correct_profile写字段级人工值；reject须理由；全部留审计",
+      "exceptions": "403 involved; 409 version_or_state_conflict; 422 invalid_input",
+      "mutates": true,
+      "conditional_inputs": [],
+      "required_inputs": [
+        "privacy_request_id",
+        "expected_version",
+        "decision",
+        "reason"
+      ],
+      "optional_inputs": []
+    },
+    {
+      "id": "release_binding",
+      "requirements": [
+        "FR11",
+        "FR15",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC09",
+        "UC12"
+      ],
+      "actor": "active_owner",
+      "input_fields": [
+        "scholar_id",
+        "expected_binding_version",
+        "reason"
+      ],
+      "output": "OwnershipBinding",
+      "rules": [
+        "DI32"
+      ],
+      "success": "本人active绑定转revoked(released)，立即收回编辑权限，不转移，公开门户保留",
+      "exceptions": "403 not_owner; 409 stale_binding",
+      "mutates": true,
+      "conditional_inputs": [],
+      "required_inputs": [
+        "scholar_id",
+        "expected_binding_version",
+        "reason"
+      ],
+      "optional_inputs": []
     }
-  ]
+  ],
+  "version": "2.1"
 }

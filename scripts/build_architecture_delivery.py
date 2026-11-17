@@ -30,7 +30,7 @@ def build():
             for attr in ('asciiTheme','hAnsiTheme','eastAsiaTheme','cstheme'):fonts.attrib.pop(qn('w:'+attr),None)
             if style.name in ('Source Code','Macro Text') or 'Code' in style.name:continue
             for attr in ('ascii','hAnsi','eastAsia','cs'):fonts.set(qn('w:'+attr),'Microsoft YaHei')
-        doc.sections[0].footer.paragraphs[0].text='SHARE · 架构设计 · 2026年11月17日 · 版本1.2'
+        doc.sections[0].footer.paragraphs[0].text='SHARE · 架构设计 · 2026年11月17日 · 版本1.3'
         namespace['add'](doc,p)
         for label,url in re.findall(r'(?<!!)\[([^\]]+)\]\((https?://[^)]+)\)',p.read_text(encoding='utf8')):
             for paragraph in doc.paragraphs:
