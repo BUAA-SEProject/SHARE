@@ -6,7 +6,7 @@
 //! - 严禁模块直接绕过 trait 写他模块的表。
 
 use async_trait::async_trait;
-use share_domain::{AccountId, ReviewCaseId, ScholarId, SourceId, TaskId};
+use share_domain::{AccountId, AchievementId, ReviewCaseId, ScholarId, SourceId, TaskId};
 use share_storage::PgTx;
 use std::fmt;
 use std::sync::Arc;
@@ -113,6 +113,32 @@ pub trait ClassificationTxWriter: Send + Sync {
     ) -> Result<bool, AppError>;
 }
 
+/// 成果拆分分组载荷（06-governance-taxonomy -> 03-etl-pipeline，DI14 / AC22）。
+#[derive(Debug, Clone)]
+pub struct AchievementSplitPartition {
+    pub replacement_id: AchievementId,
+    pub source_record_ids: Vec<Uuid>,
+}
+
+/// 6. 表所有者：`03-etl-pipeline`；调用方：`06-governance-taxonomy`（成果合并/拆分同事务迁移
+/// `source_records` 并重建 `achievement_organizations` 与附属来源关联，DI14 / AC21 / AC22）。
+#[async_trait]
+pub trait AchievementLineageTxWriter: Send + Sync {
+    async fn merge_sources_and_relations(
+        &self,
+        tx: &mut PgTx<'_>,
+        survivor_id: AchievementId,
+        absorbed_ids: &[AchievementId],
+    ) -> Result<(), AppError>;
+
+    async fn split_sources_and_relations(
+        &self,
+        tx: &mut PgTx<'_>,
+        original_id: AchievementId,
+        partitions: &[AchievementSplitPartition],
+    ) -> Result<(), AppError>;
+}
+
 /// 跨模块同事务交接服务注册表：由 `apps/share-api`、`apps/share-collector`、`apps/share-projector`
 /// 一次性装配各业务 crate 的真实实现并注入 `AppState`，彻底消除业务 crate 之间的 Cargo 循环依赖。
 #[derive(Clone)]
@@ -123,6 +149,7 @@ pub struct TxServices {
     pub binding: Arc<dyn BindingTxWriter>,
     pub notification: Arc<dyn NotificationTxWriter>,
     pub classification: Arc<dyn ClassificationTxWriter>,
+    pub achievement_lineage: Arc<dyn AchievementLineageTxWriter>,
 }
 
 impl fmt::Debug for TxServices {
@@ -141,7 +168,8 @@ impl TxServices {
             review_case: stub.clone(),
             binding: stub.clone(),
             notification: stub.clone(),
-            classification: stub,
+            classification: stub.clone(),
+            achievement_lineage: stub,
         }
     }
 }
@@ -222,5 +250,26 @@ impl ClassificationTxWriter for UnimplementedTxWriter {
         _mapping_version: &str,
     ) -> Result<bool, AppError> {
         Err(not_implemented("03-etl-pipeline", "apply_reclassification"))
+    }
+}
+
+#[async_trait]
+impl AchievementLineageTxWriter for UnimplementedTxWriter {
+    async fn merge_sources_and_relations(
+        &self,
+        _tx: &mut PgTx<'_>,
+        _survivor_id: AchievementId,
+        _absorbed_ids: &[AchievementId],
+    ) -> Result<(), AppError> {
+        Err(not_implemented("03-etl-pipeline", "merge_sources_and_relations"))
+    }
+
+    async fn split_sources_and_relations(
+        &self,
+        _tx: &mut PgTx<'_>,
+        _original_id: AchievementId,
+        _partitions: &[AchievementSplitPartition],
+    ) -> Result<(), AppError> {
+        Err(not_implemented("03-etl-pipeline", "split_sources_and_relations"))
     }
 }

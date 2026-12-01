@@ -23,12 +23,19 @@ pub struct AppConfig {
     pub app_env: String,
     pub api_host: String,
     pub api_port: u16,
+    pub public_base_url: Option<String>,
+    pub trust_proxy_headers: bool,
     pub database_url: String,
     pub opensearch_url: String,
     pub s3_endpoint: Option<String>,
     pub smtp_host: Option<String>,
     pub smtp_port: Option<u16>,
+    pub smtp_from: Option<String>,
+    pub smtp_tls_enabled: bool,
+    pub smtp_secret_configured: bool,
     pub orcid_configured: bool,
+    pub orcid_redirect_uri: Option<String>,
+    pub orcid_env: Option<String>,
     pub openalex_configured: bool,
     pub maintenance_mode: bool,
 }
@@ -57,45 +64,84 @@ impl AppConfig {
             .and_then(|v| v.parse::<u16>().ok())
             .unwrap_or(8000);
         let app_env = env::var("APP_ENV").unwrap_or_else(|_| "development".to_string());
+        let public_base_url = non_empty_env("PUBLIC_BASE_URL");
+        let trust_proxy_headers = parse_bool_env("TRUST_PROXY_HEADERS");
         let s3_endpoint = non_empty_env("S3_ENDPOINT");
         let smtp_host = non_empty_env("SMTP_HOST");
         let smtp_port = env::var("SMTP_PORT").ok().and_then(|v| v.parse::<u16>().ok());
+        let smtp_from = non_empty_env("SMTP_FROM");
+        let smtp_tls_enabled = parse_bool_env("SMTP_TLS_ENABLED");
+        let smtp_secret_configured =
+            non_empty_env("SMTP_PASSWORD").is_some() || non_empty_env("SMTP_SECRET_REF").is_some();
         let orcid_configured =
             non_empty_env("ORCID_CLIENT_ID").is_some() && non_empty_env("ORCID_CLIENT_SECRET").is_some();
+        let orcid_redirect_uri = non_empty_env("ORCID_REDIRECT_URI");
+        let orcid_env = non_empty_env("ORCID_ENV").filter(|v| v == "production" || v == "sandbox");
         let openalex_configured = non_empty_env("OPENALEX_API_KEY").is_some();
-        let maintenance_mode = matches!(
-            non_empty_env("MAINTENANCE_MODE")
-                .as_deref()
-                .map(str::to_ascii_lowercase)
-                .as_deref(),
-            Some("1" | "true" | "yes" | "on")
-        );
+        let maintenance_mode = parse_bool_env("MAINTENANCE_MODE");
 
         Ok(Self {
             app_env,
             api_host,
             api_port,
+            public_base_url,
+            trust_proxy_headers,
             database_url,
             opensearch_url,
             s3_endpoint,
             smtp_host,
             smtp_port,
+            smtp_from,
+            smtp_tls_enabled,
+            smtp_secret_configured,
             orcid_configured,
+            orcid_redirect_uri,
+            orcid_env,
             openalex_configured,
             maintenance_mode,
         })
     }
 
+    /// DI24 邮箱渠道就绪判定：须配置 SMTP 主机/端口、发件身份与回调域名；非开发/测试环境还须启用 TLS 与秘密引用。
+    pub fn email_channel_ready(&self) -> bool {
+        let base_ok = self.smtp_host.is_some()
+            && self.smtp_port.is_some()
+            && self.smtp_from.is_some()
+            && self.public_base_url.is_some();
+        let is_local_dev = matches!(self.app_env.as_str(), "development" | "test");
+        if is_local_dev {
+            base_ok
+        } else {
+            base_ok && self.smtp_tls_enabled && self.smtp_secret_configured
+        }
+    }
+
+    /// DI24 ORCID 渠道就绪判定：须同时配置 client_id/secret、固定回调 URI 与 production/sandbox 环境标识。
+    pub fn orcid_channel_ready(&self) -> bool {
+        self.orcid_configured && self.orcid_redirect_uri.is_some() && self.orcid_env.is_some()
+    }
+
     pub fn capabilities(&self) -> CapabilitiesSnapshot {
-        let smtp_ok = self.smtp_host.is_some();
+        let email_ok = self.email_channel_ready();
+        let orcid_ok = self.orcid_channel_ready();
         CapabilitiesSnapshot {
-            registration: smtp_ok && !self.maintenance_mode,
-            claim_email: smtp_ok && !self.maintenance_mode,
-            claim_orcid: self.orcid_configured && !self.maintenance_mode,
+            registration: email_ok && !self.maintenance_mode,
+            claim_email: email_ok && !self.maintenance_mode,
+            claim_orcid: orcid_ok && !self.maintenance_mode,
             claim_manual: !self.maintenance_mode,
             maintenance: self.maintenance_mode,
         }
     }
+}
+
+fn parse_bool_env(name: &str) -> bool {
+    matches!(
+        non_empty_env(name)
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("1" | "true" | "yes" | "on")
+    )
 }
 
 fn non_empty_env(name: &str) -> Option<String> {
@@ -280,12 +326,13 @@ pub async fn acquire_idempotency(
     let now = Utc::now();
     let expires_at = now + Duration::hours(24);
 
-    // 清理该键已过期条目，确保 24 小时后可安全复用
+    // 清理该键已过期条目，以及超过 2 分钟仍停留在 in_progress 的孤儿占位（防止进程崩溃导致 24h 锁死）
+    let stale_in_progress_cutoff = now - Duration::minutes(2);
     sqlx::query(
         r#"
         DELETE FROM idempotency_records
         WHERE actor_key = $1 AND operation_id = $2 AND target_id = $3 AND idempotency_key = $4
-          AND expires_at <= $5
+          AND (expires_at <= $5 OR (status = 'in_progress' AND created_at <= $6))
         "#,
     )
     .bind(scope.actor_key)
@@ -293,6 +340,7 @@ pub async fn acquire_idempotency(
     .bind(scope.target_id)
     .bind(scope.idempotency_key)
     .bind(now)
+    .bind(stale_in_progress_cutoff)
     .execute(pool)
     .await?;
 

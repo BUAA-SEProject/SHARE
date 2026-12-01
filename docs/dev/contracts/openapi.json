@@ -3876,6 +3876,7 @@
           "materials",
           "proof_expires_at",
           "reason",
+          "multi_portal_reason",
           "ownership_conflict",
           "created_at",
           "updated_at",
@@ -3939,6 +3940,16 @@
               }
             ]
           },
+          "multi_portal_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "ownership_conflict": {
             "type": "boolean"
           },
@@ -3985,6 +3996,7 @@
           "materials(self/reviewer only)",
           "proof_expires_at|null",
           "reason|null",
+          "multi_portal_reason|null",
           "ownership_conflict:boolean",
           "created_at",
           "updated_at",
@@ -8454,6 +8466,7 @@
                   },
                   "scope": {
                     "type": "object",
+                    "additionalProperties": true,
                     "description": "source-specific query, allowed years or registered document URL/file; no arbitrary domains"
                   },
                   "batch_size": {
@@ -9603,6 +9616,21 @@
                   },
                   "source_record_version": {
                     "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "source_record_id",
+                      "version"
+                    ],
+                    "properties": {
+                      "source_record_id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "version": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
                     "description": "source_record_id:uuid and version:integer>=1"
                   },
                   "reason": {

@@ -1,11 +1,13 @@
 //! Wave 0（00-foundation）冻结验收集成测试。
 //! 运行条件：环境变量 `DATABASE_URL` 指向已执行 Schema v2 的 PostgreSQL 17 实例。
 
-use axum::{Router, body::to_bytes, middleware, routing::get};
+use axum::{Extension, Router, body::to_bytes, middleware, routing::get};
 use chrono::{Duration, Utc};
 use http::{Request, StatusCode, header};
 use share_api::{build_app, build_app_state};
-use share_core::{AppError, AppState, HEADER_REQUEST_ID, request_id_and_no_store_middleware};
+use share_core::{
+    AppError, AppState, ClientIp, HEADER_REQUEST_ID, request_id_and_no_store_middleware,
+};
 use share_domain::{AuditResult, OutboxConsumer};
 use share_storage::{
     AppConfig, AuditLogInput, IdempotencyAcquire, IdempotencyScope, OutboxEventInput, StorageError,
@@ -13,27 +15,39 @@ use share_storage::{
     lookup_active_session, publish_outbox_in_tx, record_audit_in_tx, release_idempotency,
     sha256_hex,
 };
+use std::net::SocketAddr;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tower::ServiceExt;
 use uuid::Uuid;
+
+fn test_config(database_url: String) -> AppConfig {
+    AppConfig {
+        app_env: "test".to_string(),
+        api_host: "127.0.0.1".to_string(),
+        api_port: 0,
+        public_base_url: None,
+        trust_proxy_headers: false,
+        database_url,
+        opensearch_url: "http://127.0.0.1:9200".to_string(),
+        s3_endpoint: None,
+        smtp_host: Some("127.0.0.1".to_string()),
+        smtp_port: Some(1025),
+        smtp_from: None,
+        smtp_tls_enabled: false,
+        smtp_secret_configured: false,
+        orcid_configured: true,
+        orcid_redirect_uri: None,
+        orcid_env: Some("sandbox".to_string()),
+        openalex_configured: false,
+        maintenance_mode: false,
+    }
+}
 
 async fn setup_state() -> Option<AppState> {
     let database_url = std::env::var("DATABASE_URL").ok()?;
     let pool = connect_pg_pool(&database_url, 5).await.expect("connect pg");
     ensure_initial_schema(&pool).await.expect("ensure schema");
-    let config = AppConfig {
-        app_env: "test".to_string(),
-        api_host: "127.0.0.1".to_string(),
-        api_port: 0,
-        database_url,
-        opensearch_url: "http://127.0.0.1:9200".to_string(),
-        s3_endpoint: None,
-        smtp_host: None,
-        smtp_port: None,
-        orcid_configured: false,
-        openalex_configured: false,
-        maintenance_mode: false,
-    };
-    Some(build_app_state(pool, config))
+    Some(build_app_state(pool, test_config(database_url)))
 }
 
 #[tokio::test]
@@ -100,9 +114,14 @@ async fn error_response_matches_request_id_header_and_sets_retry_after_on_429() 
         Err(AppError::rate_limited("too many requests", 45))
     }
 
+    async fn in_progress_handler() -> Result<&'static str, AppError> {
+        Err(AppError::from(StorageError::OperationInProgress))
+    }
+
     let app = Router::new()
         .route("/conflict", get(conflict_handler))
         .route("/rate-limit", get(rate_limited_handler))
+        .route("/in-progress", get(in_progress_handler))
         .layer(middleware::from_fn(request_id_and_no_store_middleware));
 
     let resp = app
@@ -127,6 +146,7 @@ async fn error_response_matches_request_id_header_and_sets_retry_after_on_429() 
     assert_eq!(json["request_id"], "req-err-sync-001");
 
     let rl_resp = app
+        .clone()
         .oneshot(
             Request::builder()
                 .uri("/rate-limit")
@@ -153,6 +173,54 @@ async fn error_response_matches_request_id_header_and_sets_retry_after_on_429() 
     assert_eq!(rl_json["retryable"], true);
     assert_eq!(rl_json["request_id"], hdr_req_id);
     assert_ne!(rl_json["request_id"], "pending-request-id");
+
+    // DI17: OPERATION_IN_PROGRESS 必须为 409 且 retryable = true
+    let ip_resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/in-progress")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ip_resp.status(), StatusCode::CONFLICT);
+    let ip_body = to_bytes(ip_resp.into_body(), 65536).await.unwrap();
+    let ip_json: serde_json::Value = serde_json::from_slice(&ip_body).unwrap();
+    assert_eq!(ip_json["code"], "OPERATION_IN_PROGRESS");
+    assert_eq!(ip_json["retryable"], true);
+}
+
+#[tokio::test]
+async fn tcp_connect_info_populates_client_ip_extension_for_rate_limiting() {
+    async fn echo_ip(Extension(ClientIp(ip)): Extension<ClientIp>) -> String {
+        ip.map(|v| v.to_string()).unwrap_or_else(|| "none".to_string())
+    }
+
+    let app = Router::new()
+        .route("/whoami", get(echo_ip))
+        .layer(middleware::from_fn(request_id_and_no_store_middleware));
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await;
+    });
+
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    stream
+        .write_all(b"GET /whoami HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).await.unwrap();
+    server.abort();
+    assert!(raw.contains("200 OK"), "unexpected response: {raw}");
+    assert!(raw.ends_with("127.0.0.1"), "expected peer IP 127.0.0.1, got: {raw}");
 }
 
 #[tokio::test]

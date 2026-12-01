@@ -5,7 +5,7 @@
 use axum::Router;
 use share_core::{
     AppError, AppState,
-    tx_handoffs::{ClassificationTxWriter, UnimplementedTxWriter},
+    tx_handoffs::{AchievementLineageTxWriter, ClassificationTxWriter, UnimplementedTxWriter},
 };
 use std::sync::Arc;
 
@@ -18,6 +18,12 @@ pub fn router() -> Router<AppState> {
 
 /// 导出供 `06-governance-taxonomy` 通过 `state.tx_services.classification` 调用的存量重分类写入器。
 pub fn classification_tx_writer() -> Arc<dyn ClassificationTxWriter> {
+    Arc::new(UnimplementedTxWriter)
+}
+
+/// 导出供 `06-governance-taxonomy` 通过 `state.tx_services.achievement_lineage` 调用的
+/// 成果合并/拆分同事务来源迁移与机构关系重建写入器（DI14 / AC21 / AC22）。
+pub fn achievement_lineage_tx_writer() -> Arc<dyn AchievementLineageTxWriter> {
     Arc::new(UnimplementedTxWriter)
 }
 
@@ -34,6 +40,7 @@ mod tests {
     fn module_identity_matches_openspec_change() {
         assert_eq!(MODULE_ID, "03-etl-pipeline");
         let _r: Router<AppState> = router();
-        let _w = classification_tx_writer();
+        let _w1 = classification_tx_writer();
+        let _w2 = achievement_lineage_tx_writer();
     }
 }

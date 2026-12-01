@@ -2790,6 +2790,7 @@ export interface components {
             }[];
             proof_expires_at: string | null;
             reason: string | null;
+            multi_portal_reason: string | null;
             ownership_conflict: boolean;
             /** Format: date-time */
             created_at: string;
@@ -4015,7 +4016,9 @@ export interface operations {
                      */
                     source_id: string;
                     /** @description source-specific query, allowed years or registered document URL/file; no arbitrary domains */
-                    scope: Record<string, never>;
+                    scope: {
+                        [key: string]: unknown;
+                    };
                     /** @description See DI rules on its operation */
                     batch_size: number;
                     /**
@@ -4433,7 +4436,11 @@ export interface operations {
                     /** @description create source/topic/mapping/submission/correction uses0 when no object ID; existing-object mutation requires>=1 */
                     expected_version: number;
                     /** @description source_record_id:uuid and version:integer>=1 */
-                    source_record_version: Record<string, never>;
+                    source_record_version: {
+                        /** Format: uuid */
+                        source_record_id: string;
+                        version: number;
+                    };
                     /** @description See DI rules on its operation */
                     reason: string;
                 };

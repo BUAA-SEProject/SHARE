@@ -138,6 +138,17 @@ def field_to_schema(fname, fdef, payload_defs):
             'additionalProperties': {'type': 'integer', 'minimum': 1},
             'description': fdef.get('definition', 'UUID -> current integer version map'),
         }
+    if fname == 'source_record_version':
+        return {
+            'type': 'object',
+            'additionalProperties': False,
+            'required': ['source_record_id', 'version'],
+            'properties': {
+                'source_record_id': {'type': 'string', 'format': 'uuid'},
+                'version': {'type': 'integer', 'minimum': 1},
+            },
+            'description': fdef.get('definition', 'source_record_id:uuid and version:integer>=1'),
+        }
     if 'schema' in fdef:
         ref_name = fdef['schema'].split('/')[-1]
         ref_def = payload_defs.get(ref_name, {})
@@ -164,6 +175,8 @@ def field_to_schema(fname, fdef, payload_defs):
             s['maxItems'] = fdef['max_items']
         return s
     s = {'type': t if t in ('string', 'integer', 'number', 'boolean', 'object') else 'string'}
+    if s['type'] == 'object':
+        s['additionalProperties'] = True
     for k_src, k_dst in [('format', 'format'), ('enum', 'enum'), ('minimum', 'minimum'), ('maximum', 'maximum'),
                          ('min_length', 'minLength'), ('max_length', 'maxLength')]:
         if k_src in fdef:

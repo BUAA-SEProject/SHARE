@@ -43,7 +43,7 @@ async fn health_handler(State(state): State<AppState>) -> Result<Json<HealthResp
     }))
 }
 
-/// 一次性装配 6 个跨模块同事务写入器（业务 crate 间零循环依赖）。
+/// 一次性装配 7 个跨模块同事务写入器（业务 crate 间零循环依赖）。
 pub fn assemble_tx_services() -> TxServices {
     TxServices {
         collection_task: share_mod_collection::collection_task_tx_writer(),
@@ -52,6 +52,7 @@ pub fn assemble_tx_services() -> TxServices {
         binding: share_mod_claim::binding_tx_writer(),
         notification: share_mod_ops::notification_tx_writer(),
         classification: share_mod_etl::classification_tx_writer(),
+        achievement_lineage: share_mod_etl::achievement_lineage_tx_writer(),
     }
 }
 

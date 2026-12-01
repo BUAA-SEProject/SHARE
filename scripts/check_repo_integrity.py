@@ -125,6 +125,34 @@ def check_json_and_openapi():
     )
     if 'multi_portal_reason' not in claim_body_props:
         errors.append("create_claim missing optional multi_portal_reason for AC57")
+    if 'multi_portal_reason' not in schemas.get('Resp_ClaimApplication', {}).get('properties', {}):
+        errors.append("Resp_ClaimApplication missing multi_portal_reason for AC57 reviewer visibility")
+    task_scope_schema = (
+        openapi.get('paths', {})
+        .get('/admin/collection-tasks', {})
+        .get('post', {})
+        .get('requestBody', {})
+        .get('content', {})
+        .get('application/json', {})
+        .get('schema', {})
+        .get('properties', {})
+        .get('scope', {})
+    )
+    if task_scope_schema.get('additionalProperties') is not True:
+        errors.append(f"create_collection_task.scope must allow object keys, got {task_scope_schema}")
+    srv_schema = (
+        openapi.get('paths', {})
+        .get('/admin/field-decisions/clear', {})
+        .get('post', {})
+        .get('requestBody', {})
+        .get('content', {})
+        .get('application/json', {})
+        .get('schema', {})
+        .get('properties', {})
+        .get('source_record_version', {})
+    )
+    if 'source_record_id' not in srv_schema.get('properties', {}):
+        errors.append(f"clear_manual_override.source_record_version must define source_record_id/version, got {srv_schema}")
 
     acc_path = ROOT / 'docs/dev/design-input/contracts/acceptance.json'
     acc = json.loads(acc_path.read_text(encoding='utf-8'))['cases']

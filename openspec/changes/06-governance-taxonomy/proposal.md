@@ -29,7 +29,7 @@
 
 **跨模块同事务交接约定（表所有权不变，通过 `&mut PgTransaction` 组合）**：
 - 在 `share-mod-governance/src/lib.rs` 实现 `review_case_tx_writer()`（`ReviewCaseTxWriter::open_auto_case`）供 `03` 建自动复核案。
-- 批准 `hide_portal` 时同事务调用 `state.tx_services.binding.revoke_for_privacy_hide`；批准补录调用 `state.tx_services.manual_source`；治理决定调用 `state.tx_services.notification`；重分类调用 `state.tx_services.classification`（均已预装配至 `AppState`）。
+- 批准 `hide_portal` 时同事务调用 `state.tx_services.binding.revoke_for_privacy_hide`；批准补录调用 `state.tx_services.manual_source`；治理决定调用 `state.tx_services.notification`；重分类调用 `state.tx_services.classification`；成果合并/拆分调用 `state.tx_services.achievement_lineage.{merge_sources_and_relations, split_sources_and_relations}`（均已预装配至 `AppState`，无需直写 `03` 表）。
 
 **禁止修改清单**：
 - backend/crates/share-core/

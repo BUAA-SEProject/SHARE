@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-01T17:17:38+08:00",
+  "generated_at": "2026-12-01T17:37:57+08:00",
   "scope": "AGENTS.md, README.md and docs/ (dev sources and evidence, course requirements, deliverables, reading copies, archive); excludes docs/dev/records, dist, scripts, tmp",
   "excludes_self": true,
   "files": [
@@ -1260,8 +1260,8 @@
     },
     {
       "path": "docs/dev/contracts/openapi.json",
-      "bytes": 483261,
-      "sha256": "4fd9ecda9db1082a5a4018ef9f1e8d6e20ca4596a08b1e298eca493105901a90"
+      "bytes": 484128,
+      "sha256": "dd3ed982c663be3cfa37300de2cda621263d20c2a3e01dfdd766f4368163a96f"
     },
     {
       "path": "docs/dev/contracts/operation-routing.json",
@@ -1350,8 +1350,8 @@
     },
     {
       "path": "docs/dev/design-input/contracts/responses.json",
-      "bytes": 14602,
-      "sha256": "fd4ee07e147e07aacfc65ace7443de4c90397ae52dcb151da962160ea14b1379"
+      "bytes": 14636,
+      "sha256": "4081bb748340ebdb6041a7b168c01876630a7722223d6af579267d16d0ff1007"
     },
     {
       "path": "docs/dev/design-input/contracts/states.json",

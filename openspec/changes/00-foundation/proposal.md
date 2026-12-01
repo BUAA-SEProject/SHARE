@@ -28,12 +28,14 @@
 - `outbox_consumer_deliveries`
 
 **跨模块同事务交接约定（表所有权不变，通过 `&mut PgTransaction` 组合）**：
-- 在 `share-core` 定义 5 个跨模块同事务写入 trait（均接收 `&mut PgTransaction`），确保表所有权仍归单一模块且多表变更严格原子：
+- 在 `share-core` 定义 7 个跨模块同事务写入 trait（均接收 `&mut PgTransaction`）并装配为 `TxServices`，确保表所有权仍归单一模块且多表变更严格原子：
 - 1. `CollectionTaskTxWriter::commit_batch_progress`（表所有者 `02`，调用方 `03`）
-- 2. `ReviewCaseTxWriter::open_auto_case`（表所有者 `06`，调用方 `03`）
-- 3. `BindingTxWriter::revoke_for_privacy_hide`（表所有者 `05`，调用方 `06`）
-- 4. `NotificationTxWriter::enqueue_in_app_and_email`（表所有者 `08`，调用方 `05`/`06`）
-- 5. `ClassificationTxWriter::apply_reclassification`（表所有者 `03`，调用方 `06`）
+- 2. `ManualSourceTxWriter::ensure_manual_public_source`（表所有者 `02`，调用方 `06`）
+- 3. `ReviewCaseTxWriter::open_auto_case`（表所有者 `06`，调用方 `03`）
+- 4. `BindingTxWriter::revoke_for_privacy_hide`（表所有者 `05`，调用方 `06`）
+- 5. `NotificationTxWriter::enqueue_in_app_and_email`（表所有者 `08`，调用方 `05`/`06`）
+- 6. `ClassificationTxWriter::apply_reclassification`（表所有者 `03`，调用方 `06`）
+- 7. `AchievementLineageTxWriter::{merge_sources_and_relations, split_sources_and_relations}`（表所有者 `03`，调用方 `06`，满足 DI14 / AC21 / AC22）
 
 **禁止修改清单**：
 - 禁止在波次 0 未通过“Axum 中间件样例路由 + 可回滚 Outbox 事务 + Vue 双子路由挂载”验证前放行波次 1 并行编码

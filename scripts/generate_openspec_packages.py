@@ -35,12 +35,14 @@ MODULES = [
         ],
         'write_tables': ['idempotency_records', 'audit_logs', 'outbox_events', 'outbox_consumer_deliveries'],
         'tx_handoffs': [
-            '在 `share-core` 定义 5 个跨模块同事务写入 trait（均接收 `&mut PgTransaction`），确保表所有权仍归单一模块且多表变更严格原子：',
+            '在 `share-core` 定义 7 个跨模块同事务写入 trait（均接收 `&mut PgTransaction`）并装配为 `TxServices`，确保表所有权仍归单一模块且多表变更严格原子：',
             '1. `CollectionTaskTxWriter::commit_batch_progress`（表所有者 `02`，调用方 `03`）',
-            '2. `ReviewCaseTxWriter::open_auto_case`（表所有者 `06`，调用方 `03`）',
-            '3. `BindingTxWriter::revoke_for_privacy_hide`（表所有者 `05`，调用方 `06`）',
-            '4. `NotificationTxWriter::enqueue_in_app_and_email`（表所有者 `08`，调用方 `05`/`06`）',
-            '5. `ClassificationTxWriter::apply_reclassification`（表所有者 `03`，调用方 `06`）',
+            '2. `ManualSourceTxWriter::ensure_manual_public_source`（表所有者 `02`，调用方 `06`）',
+            '3. `ReviewCaseTxWriter::open_auto_case`（表所有者 `06`，调用方 `03`）',
+            '4. `BindingTxWriter::revoke_for_privacy_hide`（表所有者 `05`，调用方 `06`）',
+            '5. `NotificationTxWriter::enqueue_in_app_and_email`（表所有者 `08`，调用方 `05`/`06`）',
+            '6. `ClassificationTxWriter::apply_reclassification`（表所有者 `03`，调用方 `06`）',
+            '7. `AchievementLineageTxWriter::{merge_sources_and_relations, split_sources_and_relations}`（表所有者 `03`，调用方 `06`，满足 DI14 / AC21 / AC22）',
         ],
         'forbidden': ['禁止在波次 0 未通过“Axum 中间件样例路由 + 可回滚 Outbox 事务 + Vue 双子路由挂载”验证前放行波次 1 并行编码'],
         'focus_notes': [
@@ -59,7 +61,7 @@ MODULES = [
         'write_tables': ['accounts', 'auth_tokens', 'sessions'],
         'tx_handoffs': [
             '调用 `share-storage` 审计与 Outbox 写入器；复用 `share_core::authenticate_request` 与 `share_storage::lookup_active_session`（已实现 30 分钟空闲滑窗与绝对时限封顶，无需重复实现 `SessionVerifier`）。',
-            '本模块是 `GET /api/v1/capabilities`（`get_capabilities`）的唯一路由所有者，已在 `share-mod-auth/src/lib.rs` 预注册。',
+            '本模块是 `GET /api/v1/capabilities`（`get_capabilities`）的唯一路由所有者，已在 `share-mod-auth/src/lib.rs` 预注册；限流按来源 IP 计数直接读取 `Extension(ClientIp(ip))` + `share_core::resolve_client_ip`（已由 `share-api` 通过 `ConnectInfo<SocketAddr>` 注入）。',
         ],
         'forbidden': ['backend/crates/share-core/', 'backend/crates/share-storage/', 'backend/apps/', 'infra/postgres/migrations/0001_initial_schema.sql', '其他 share-mod-* 目录'],
         'focus_notes': [
@@ -103,12 +105,12 @@ MODULES = [
         ],
         'tx_handoffs': [
             '在同一批次事务内通过 `state.tx_services.collection_task.commit_batch_progress(&mut tx, ...)` 推进游标与四类计数，并通过 `state.tx_services.review_case.open_auto_case(&mut tx, ...)` 建立自动复核案（已由 `00-foundation` 装配，零循环依赖）。',
-            '在 `share-mod-etl/src/lib.rs` 实现 `classification_tx_writer()`（供 `06` 存量重分类）与已预接至 `apps/share-collector` 的 `run_batch_worker_tick(state: &AppState)`（支持 `cargo run -p share-collector -- --once` 验收）。',
+            '在 `share-mod-etl/src/lib.rs` 实现 `classification_tx_writer()`（供 `06` 存量重分类）、`achievement_lineage_tx_writer()`（供 `06` 合并/拆分同事务迁移 `source_records` 与重建 `achievement_organizations`，满足 DI14/AC21/AC22）与已预接至 `apps/share-collector` 的 `run_batch_worker_tick(state: &AppState)`（支持 `cargo run -p share-collector -- --once` 验收）。',
         ],
         'forbidden': ['backend/crates/share-core/', 'backend/crates/share-storage/', 'backend/apps/', 'infra/postgres/migrations/0001_initial_schema.sql', '其他 share-mod-* 目录'],
         'focus_notes': [
             '与 `08-audit-ops` 职责清晰分离：`08` 负责准备/生成三层数据集输入文件（487 真实归档种子 + 1 万课程集 + 100 万基准集），`03` 统一负责论文、专利、科研项目、科研获奖四类数据的多源适配、清洗、去重消歧与规范入库。',
-            '实现 SP01 清洗、SP02 去重与作者消歧：覆盖 OpenAlex API（论文）、NSF Awards API（项目）及国内专利/获奖规范文件适配；缺申请号的 64 条待关联专利以 `achievement_id=NULL` 存入 `source_records` 并隔离，不得虚计入规范成果数。',
+            '实现 SP01 清洗、SP02 去重与作者消歧：覆盖 OpenAlex API（论文）、NSF Awards API（项目）及国内专利/获奖规范文件适配，并支持 DI07 周期性增量/重抓幂等更新（专利周更新、授奖目录月复查通过 `02` 调度计划触发 `03` 幂等 upsert）；缺申请号的 64 条待关联专利以 `achievement_id=NULL` 存入 `source_records` 并隔离，不得虚计入规范成果数。',
             '单批次按 `(task_id, batch_seq)` 唯一回执同事务提交规范数据、来源映射、计数、游标与 Outbox；提交前重检租约与停止状态。',
             'M2 须支撑 ≥10,000 条去重规范成果实际入库；核心清洗与消歧模块测试行覆盖率目标 ≥80%（课程 NFR09 必查项，使用 `cargo llvm-cov -p share-mod-etl` 核验）。',
         ],
@@ -170,7 +172,7 @@ MODULES = [
         ],
         'tx_handoffs': [
             '在 `share-mod-governance/src/lib.rs` 实现 `review_case_tx_writer()`（`ReviewCaseTxWriter::open_auto_case`）供 `03` 建自动复核案。',
-            '批准 `hide_portal` 时同事务调用 `state.tx_services.binding.revoke_for_privacy_hide`；批准补录调用 `state.tx_services.manual_source`；治理决定调用 `state.tx_services.notification`；重分类调用 `state.tx_services.classification`（均已预装配至 `AppState`）。',
+            '批准 `hide_portal` 时同事务调用 `state.tx_services.binding.revoke_for_privacy_hide`；批准补录调用 `state.tx_services.manual_source`；治理决定调用 `state.tx_services.notification`；重分类调用 `state.tx_services.classification`；成果合并/拆分调用 `state.tx_services.achievement_lineage.{merge_sources_and_relations, split_sources_and_relations}`（均已预装配至 `AppState`，无需直写 `03` 表）。',
         ],
         'forbidden': ['backend/crates/share-core/', 'backend/crates/share-storage/', 'backend/apps/', 'infra/postgres/migrations/0001_initial_schema.sql', '其他 share-mod-* 目录'],
         'focus_notes': [
@@ -344,14 +346,10 @@ def main():
         cdir = OPENSPEC_DIR / 'changes' / mid
         (cdir / 'specs').mkdir(parents=True, exist_ok=True)
 
-        # Create or upgrade untouched placeholder per-module Agentic evidence file (never overwrite real records!)
+        # Create per-module Agentic evidence file ONLY if absent (never overwrite existing files!)
         if mid != '00-foundation':
             mod_ag = agentic_mod_dir / f'{mid}.md'
-            is_placeholder = (
-                not mod_ag.exists()
-                or '待编码填写（仅本模块开发者编辑，避免多人写同一汇总表冲突）' in mod_ag.read_text(encoding='utf-8')
-            )
-            if is_placeholder:
+            if not mod_ag.exists():
                 mod_ag.write_text(
                     f'# Agentic Coding 模块证据记录：`{mid}`\n\n'
                     f'- **对应任务包**：[`openspec/changes/{mid}/`](../../../../openspec/changes/{mid}/proposal.md)\n'

@@ -20,6 +20,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = build_app(build_app_state(pool, config));
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr, "share-api listening");
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }

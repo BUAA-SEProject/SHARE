@@ -18,7 +18,7 @@
 
 **跨模块同事务交接约定（表所有权不变，通过 `&mut PgTransaction` 组合）**：
 - 调用 `share-storage` 审计与 Outbox 写入器；复用 `share_core::authenticate_request` 与 `share_storage::lookup_active_session`（已实现 30 分钟空闲滑窗与绝对时限封顶，无需重复实现 `SessionVerifier`）。
-- 本模块是 `GET /api/v1/capabilities`（`get_capabilities`）的唯一路由所有者，已在 `share-mod-auth/src/lib.rs` 预注册。
+- 本模块是 `GET /api/v1/capabilities`（`get_capabilities`）的唯一路由所有者，已在 `share-mod-auth/src/lib.rs` 预注册；限流按来源 IP 计数直接读取 `Extension(ClientIp(ip))` + `share_core::resolve_client_ip`（已由 `share-api` 通过 `ConnectInfo<SocketAddr>` 注入）。
 
 **禁止修改清单**：
 - backend/crates/share-core/

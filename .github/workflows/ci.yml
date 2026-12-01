@@ -51,7 +51,9 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, llvm-tools-preview
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
       - name: Clippy (-D warnings)
         working-directory: backend
         run: cargo clippy --workspace --all-targets -- -D warnings
@@ -63,10 +65,9 @@ jobs:
         run: |
           cargo run -p share-collector -- --once
           cargo run -p share-projector -- --once
-      - name: Core Module Coverage Report (optional llvm-cov check)
+      - name: Core Module Line Coverage Report (NFR09 / M2 >= 80% target)
         working-directory: backend
-        run: |
-          echo "Run locally / in M2 gate: cargo llvm-cov -p share-mod-etl -p share-mod-search -p share-mod-stats --summary-only"
+        run: cargo llvm-cov -p share-mod-etl -p share-mod-search -p share-mod-stats --summary-only
 
   frontend-vue:
     name: Vue 3 Type-Check, OpenAPI Codegen & Build

@@ -25,7 +25,7 @@
 
 **跨模块同事务交接约定（表所有权不变，通过 `&mut PgTransaction` 组合）**：
 - 在同一批次事务内通过 `state.tx_services.collection_task.commit_batch_progress(&mut tx, ...)` 推进游标与四类计数，并通过 `state.tx_services.review_case.open_auto_case(&mut tx, ...)` 建立自动复核案（已由 `00-foundation` 装配，零循环依赖）。
-- 在 `share-mod-etl/src/lib.rs` 实现 `classification_tx_writer()`（供 `06` 存量重分类）与已预接至 `apps/share-collector` 的 `run_batch_worker_tick(state: &AppState)`（支持 `cargo run -p share-collector -- --once` 验收）。
+- 在 `share-mod-etl/src/lib.rs` 实现 `classification_tx_writer()`（供 `06` 存量重分类）、`achievement_lineage_tx_writer()`（供 `06` 合并/拆分同事务迁移 `source_records` 与重建 `achievement_organizations`，满足 DI14/AC21/AC22）与已预接至 `apps/share-collector` 的 `run_batch_worker_tick(state: &AppState)`（支持 `cargo run -p share-collector -- --once` 验收）。
 
 **禁止修改清单**：
 - backend/crates/share-core/

@@ -172,6 +172,7 @@
       "materials(self/reviewer only)",
       "proof_expires_at|null",
       "reason|null",
+      "multi_portal_reason|null",
       "ownership_conflict:boolean",
       "created_at",
       "updated_at",

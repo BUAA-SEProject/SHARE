@@ -15,26 +15,15 @@ fn build_worker_state(pool: sqlx::PgPool, config: AppConfig) -> AppState {
         binding: share_mod_claim::binding_tx_writer(),
         notification: share_mod_ops::notification_tx_writer(),
         classification: share_mod_etl::classification_tx_writer(),
+        achievement_lineage: share_mod_etl::achievement_lineage_tx_writer(),
     };
     AppState::with_tx_services(pool, config, tx_services)
 }
 
-async fn run_once(state: &AppState) -> usize {
-    let scheduled = match share_mod_collection::run_scheduler_tick(state).await {
-        Ok(n) => n,
-        Err(err) => {
-            tracing::error!(error = %err, "collection scheduler tick failed");
-            0
-        }
-    };
-    let processed = match share_mod_etl::run_batch_worker_tick(state).await {
-        Ok(n) => n,
-        Err(err) => {
-            tracing::error!(error = %err, "etl batch worker tick failed");
-            0
-        }
-    };
-    scheduled + processed
+async fn run_once(state: &AppState) -> Result<usize, share_core::AppError> {
+    let scheduled = share_mod_collection::run_scheduler_tick(state).await?;
+    let processed = share_mod_etl::run_batch_worker_tick(state).await?;
+    Ok(scheduled + processed)
 }
 
 #[tokio::main]
@@ -65,13 +54,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     if run_single_pass {
-        let total = run_once(&state).await;
+        let total = run_once(&state).await?;
         tracing::info!(processed_items = total, "share-collector --once completed");
         return Ok(());
     }
 
     loop {
-        let work_done = run_once(&state).await;
+        let work_done = match run_once(&state).await {
+            Ok(n) => n,
+            Err(err) => {
+                tracing::error!(error = %err, "share-collector tick failed");
+                0
+            }
+        };
         if work_done > 0 {
             continue;
         }

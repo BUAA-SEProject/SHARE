@@ -35,14 +35,14 @@ make check-all
 
 | 序号 | 认领模块（Change ID） | 建议分支名 | 启动波次 | 独占目录 | 核心交付物（简要） | 负责人（填写） |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | [`01-auth-sessions`](changes/01-auth-sessions/proposal.md) | `feat/01-auth-sessions` | **波次 1（立即可开）** | `backend/crates/share-mod-auth/` | 注册/激活/登录/5 会话串行淘汰/双时限/改密/重置/禁用/唯一 `/capabilities`（14 操作，AC01—04/36/47/59） | 待分配 |
-| 2 | [`02-collection-control`](changes/02-collection-control/proposal.md) | `feat/02-collection-control` | **波次 1（立即可开）** | `backend/crates/share-mod-collection/` | 来源登记启停/multipart 上传与 30 分钟预览/任务租约/停止恢复/SSRF 检查/导出 2 个 TxWriter（10 操作，AC05—07/32/35/40/54） | 待分配 |
-| 3 | [`03-etl-pipeline`](changes/03-etl-pipeline/proposal.md) | `feat/03-etl-pipeline` | **波次 1（立即可开）** | `backend/crates/share-mod-etl/` | SP01 清洗/SP02 去重消歧/批次回执/论文+专利+项目+获奖四类多源适配与真实入库（含 64 条待关联专利隔离；覆盖率≥80%，AC06/08—09） | 待分配 |
-| 4 | [`04-search-projection`](changes/04-search-projection/proposal.md) | `feat/04-search-projection` | **波次 1（立即可开）** | `backend/crates/share-mod-search/` | OpenSearch 双索引投影 + 精确置顶/加权 BM25 + PIT 游标 + 逐页核对（覆盖率≥80%，AC11—13/43/52） | 待分配 |
-| 5 | [`05-portal-claim`](changes/05-portal-claim/proposal.md) | `feat/05-portal-claim` | **波次 1（立即可开）** | `backend/crates/share-mod-claim/` | 门户维护/7 态认领（含 `multi_portal_reason` 与 12 条路由）/ORCID 302 回调/100 并发审批/解绑争议（18 操作，AC14—18/25/42/56—57） | 待分配 |
-| 6 | [`06-governance-taxonomy`](changes/06-governance-taxonomy/proposal.md) | `feat/06-governance-taxonomy` | **波次 1 先最小集 → 波次 2 完整** | `backend/crates/share-mod-governance/` | 波次 1：复核队列/发布下架/主题机构查询；波次 2：补录更正/合并拆分/字段决定/分类映射/DI32 隐私异议（39 操作） | 待分配 |
-| 7 | [`07-stats-coauthor`](changes/07-stats-coauthor/proposal.md) | `feat/07-stats-coauthor` | **波次 1（立即可开·创新必交）** | `backend/crates/share-mod-stats/` | 机构排名/领域分布/热词趋势/503 重建 + 合作网络诱导子图/BFS 最短路径/边证据（覆盖率≥80%，AC26—29/33/51） | 待分配 |
-| 8 | [`08-audit-ops`](changes/08-audit-ops/proposal.md) | `feat/08-audit-ops` | **波次 1（立即可开）** | `backend/crates/share-mod-ops/` | 审计脱敏查询/站内通知/Mailpit 邮件重试与死信重发 + 三层数据集输入准备与生成器（487/1 万/100 万，交由 `03` ETL 入库；5 操作，AC30—31/36/39） | 待分配 |
+| 1 | [`01-auth-sessions`](changes/01-auth-sessions/proposal.md) | `feat/01-auth-sessions` | **波次 1（立即可开）** | `backend/crates/share-mod-auth/` | 注册/激活/登录/5 会话串行淘汰/双时限/来源 IP 限流/改密/重置/禁用/唯一 `/capabilities`（14 操作，AC01—04/36/47/59） | 待分配 |
+| 2 | [`02-collection-control`](changes/02-collection-control/proposal.md) | `feat/02-collection-control` | **波次 1（立即可开）** | `backend/crates/share-mod-collection/` | 来源登记启停/multipart 上传与 30 分钟预览/任务租约/停止恢复/SSRF 检查/导出 2 个 TxWriter（10 操作，AC05/07/32/35/40/54） | 待分配 |
+| 3 | [`03-etl-pipeline`](changes/03-etl-pipeline/proposal.md) | `feat/03-etl-pipeline` | **波次 1（立即可开）** | `backend/crates/share-mod-etl/` | SP01 清洗/SP02 去重消歧/批次回执/四类多源适配入库/合并拆分来源迁移 TxWriter（覆盖率≥80%，AC06/08—09） | 待分配 |
+| 4 | [`04-search-projection`](changes/04-search-projection/proposal.md) | `feat/04-search-projection` | **波次 1（立即可开）** | `backend/crates/share-mod-search/` | OpenSearch 双索引投影 + 精确置顶/加权 BM25 + PIT 游标 + 逐页核对（覆盖率≥80%，AC09/11/13/43/46/52） | 待分配 |
+| 5 | [`05-portal-claim`](changes/05-portal-claim/proposal.md) | `feat/05-portal-claim` | **波次 1（立即可开）** | `backend/crates/share-mod-claim/` | 门户维护/7 态认领（含 `multi_portal_reason` 与 12 条路由）/ORCID 302 回调/100 并发审批/解绑争议（18 操作，AC02/14—18/25/34/42/56—57/59） | 待分配 |
+| 6 | [`06-governance-taxonomy`](changes/06-governance-taxonomy/proposal.md) | `feat/06-governance-taxonomy` | **波次 1 先最小集 → 波次 2 完整** | `backend/crates/share-mod-governance/` | 波次 1：复核队列/发布下架/主题机构查询；波次 2：补录更正/合并拆分（调用 `03` 迁移 trait）/字段决定/分类映射/DI32 隐私异议（39 操作，AC09—10/12/19—24/37—38/41/44—45/48—50/53/55/57—58/60） | 待分配 |
+| 7 | [`07-stats-coauthor`](changes/07-stats-coauthor/proposal.md) | `feat/07-stats-coauthor` | **波次 1（立即可开·创新必交）** | `backend/crates/share-mod-stats/` | 机构排名/领域分布/热词趋势/503 重建 + 合作网络诱导子图/BFS 最短路径/边证据（覆盖率≥80%，AC26—29/33/51/58） | 待分配 |
+| 8 | [`08-audit-ops`](changes/08-audit-ops/proposal.md) | `feat/08-audit-ops` | **波次 1（立即可开）** | `backend/crates/share-mod-ops/` | 审计脱敏查询/站内通知/Mailpit 邮件重试与死信重发 + 三层数据集输入准备与生成器（487/1 万/100 万，交由 `03` ETL 入库；5 操作，AC30—31/39） | 待分配 |
 | 9 | [`09-web-public`](changes/09-web-public/proposal.md) | `feat/09-web-public` | **波次 1（立即可开·可 Mock）** | `frontend/src/features/public/` | Vue 3 公开检索/四类成果详情/学者门户/ECharts 统计仪表盘/交互式合作网络最短路径图 | 待分配 |
 | 10 | [`10-web-console`](changes/10-web-console/proposal.md) | `feat/10-web-console` | **波次 1（立即可开·可 Mock）** | `frontend/src/features/console/` | Vue 3 注册登录/个人认领（ORCID 顶层跳转）与门户维护/管理员上传（`uploadImportFile`）、任务、审核、复核、治理与审计后台 | 待分配 |
 | **总控** | **集成与答辩总负责人（兼任）** | `main` 集成分支 | **贯穿 M1—M3** | `backend/Cargo.lock`、`docs/dev/agentic/`（汇编）、部署与答辩交付物 | 合并共享 `Cargo.lock`、组织 M1/M2/M3 联调验收、汇总测试报告与 ≥3 模块 80% 覆盖率、筹备部署环境/答辩 PPT/≥2 项现场 Agentic 演示 | **待指定组长** |
@@ -61,9 +61,9 @@ make check-all
    - 本任务包全部 4 份文件：`openspec/changes/<change-id>/{proposal.md,design.md,specs/delta.md,tasks.md}`
    - `docs/dev/contracts/openapi.json` 中本模块对应的路径与 Schema 定义
 2. 严禁修改 `proposal.md` 白名单之外的任何共享文件（尤其是 `share-core`、`share-storage`、`0001_initial_schema.sql`、`backend/apps/*`、`frontend/src/router/index.ts` 及其他模块目录）。跨模块同事务一律通过 `state.tx_services` 调用冻结 trait 并在本 crate 导出自己的 `*_tx_writer()`；后台任务直接实现本 crate 预接的 `run_*_tick`；前端路由一律写在各自 `features/*/routes.ts`。如发现底座缺口立即停止并上报。
-3. 后端所有外部输入结构体必须启用 `#[serde(deny_unknown_fields)]`，对外 ID 一律使用 `public_id` 小写 UUID；严格按 `proposal.md` 操作表逐项执行鉴权、版本号乐观锁与 24h 幂等（仅 `idempotent: yes` 的操作强制 `Idempotency-Key` 并使用 `acquire_idempotency` / `complete_idempotency_in_tx` / `release_idempotency`，`idempotent: no` 如注册/登录/退出不强加幂等头），并写脱敏审计。前端 JSON 请求使用 `frontend/src/api/client.ts` 的 `apiClient`，multipart 上传使用 `uploadImportFile`，ORCID 302 授权启动使用浏览器顶层导航 `startOrcidNavigation`。
+3. 后端所有外部输入结构体必须启用 `#[serde(deny_unknown_fields)]`，对外 ID 一律使用 `public_id` 小写 UUID；严格按 `proposal.md` 操作表逐项执行鉴权、版本号乐观锁与幂等（仅 **HTTP** `idempotent: yes` 操作强制 `Idempotency-Key` 头并调用 `acquire_idempotency` / `complete_idempotency_in_tx` / `release_idempotency`；内部 `process_batch` 按 `(task_id, batch_seq)` 批次回执保证幂等；`idempotent: no` 如注册/登录/退出不强加幂等头），并写脱敏审计。前端 JSON 请求使用 `frontend/src/api/client.ts` 的 `apiClient`，multipart 上传使用 `uploadImportFile`，ORCID 302 授权启动使用浏览器顶层导航 `startOrcidNavigation`。
 4. 预计超过 1 小时的任务，每完成 `tasks.md` 中 2 个子项即暂停汇报当前 diff 与测试结果，待人工确认后再继续。
-5. 提交前必须运行本模块 `design.md` 中的验证命令、`cargo clippy --workspace --all-targets -- -D warnings`（或前端 `npm run type-check && npm run build`）以及 `make check-docs`，并贴出真实输出；同步按模板完善 `docs/dev/agentic/modules/<change-id>.md`（规范映射、五类 AI 应用、提示词正文与版本、AI/人工审查对比及修正案例）。严禁虚报测试通过。
+5. 提交前必须运行本模块 `design.md` 中的验证命令、`cargo clippy --workspace --all-targets -- -D warnings`（或前端 `npm run type-check && npm run build`）以及 `make check-all`，并贴出真实输出；同步按模板完善 `docs/dev/agentic/modules/<change-id>.md`（规范映射、五类 AI 应用、提示词正文与版本、AI/人工审查对比及修正案例）。严禁虚报测试通过。
 ```
 
 ---

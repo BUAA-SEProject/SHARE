@@ -5,7 +5,7 @@
 
 use axum::{
     Json,
-    extract::Request,
+    extract::{ConnectInfo, Request},
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
@@ -13,6 +13,7 @@ use axum::{
 use share_domain::{AccountId, ErrorResponse, is_valid_idempotency_key};
 use share_storage::{AppConfig, StorageError, VerifiedSession, lookup_active_session, sha256_hex};
 use sqlx::PgPool;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use thiserror::Error;
 use uuid::Uuid;
@@ -51,6 +52,26 @@ impl AppState {
 /// 每次请求注入到 Extensions 的追踪号。
 #[derive(Debug, Clone)]
 pub struct RequestId(pub String);
+
+/// 每次请求由中间件从 TCP `ConnectInfo<SocketAddr>` 注入的直连来源 IP（供 DI02 限流按来源 IP 计数）。
+#[derive(Debug, Clone, Copy)]
+pub struct ClientIp(pub Option<IpAddr>);
+
+/// 提取客户端来源 IP：默认仅信任 TCP 对端地址，仅当 `trust_proxy_headers = true` 时回退读取 `X-Forwarded-For` 首跳。
+pub fn resolve_client_ip(
+    headers: &HeaderMap,
+    peer_ip: Option<IpAddr>,
+    trust_proxy_headers: bool,
+) -> Option<IpAddr> {
+    if trust_proxy_headers
+        && let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
+        && let Some(first) = xff.split(',').next().map(str::trim)
+        && let Ok(parsed) = first.parse::<IpAddr>()
+    {
+        return Some(parsed);
+    }
+    peer_ip
+}
 
 /// 鉴权后的请求上下文（实时回查 PostgreSQL 会话与账号状态，不信任缓存角色，DI02/DI04）。
 #[derive(Debug, Clone)]
@@ -96,6 +117,8 @@ pub enum AppError {
     NotFound(String),
     #[error("conflict ({code}): {message}")]
     Conflict { code: &'static str, message: String },
+    #[error("operation in progress: {0}")]
+    OperationInProgress(String),
     #[error("gone ({code}): {message}")]
     Gone { code: &'static str, message: String },
     #[error("payload too large: {0}")]
@@ -135,7 +158,7 @@ impl AppError {
             Self::Unauthenticated(_) => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
-            Self::Conflict { .. } => StatusCode::CONFLICT,
+            Self::Conflict { .. } | Self::OperationInProgress(_) => StatusCode::CONFLICT,
             Self::Gone { .. } => StatusCode::GONE,
             Self::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Unprocessable { .. } => StatusCode::UNPROCESSABLE_ENTITY,
@@ -152,6 +175,7 @@ impl AppError {
             Self::Forbidden(m) => ("FORBIDDEN", m.clone(), false),
             Self::NotFound(m) => ("NOT_FOUND", m.clone(), false),
             Self::Conflict { code, message } => (*code, message.clone(), false),
+            Self::OperationInProgress(m) => ("OPERATION_IN_PROGRESS", m.clone(), true),
             Self::Gone { code, message } => (*code, message.clone(), false),
             Self::PayloadTooLarge(m) => ("PAYLOAD_TOO_LARGE", m.clone(), false),
             Self::Unprocessable { code, message } => (*code, message.clone(), false),
@@ -184,10 +208,10 @@ impl From<StorageError> for AppError {
                 code: "IDEMPOTENCY_KEY_REUSED",
                 message: "Idempotency-Key already used with different request payload".to_string(),
             },
-            StorageError::OperationInProgress => Self::Conflict {
-                code: "OPERATION_IN_PROGRESS",
-                message: "Concurrent request with same Idempotency-Key is still in progress".to_string(),
-            },
+            StorageError::OperationInProgress => Self::OperationInProgress(
+                "Concurrent request with same Idempotency-Key is still in progress; retry shortly"
+                    .to_string(),
+            ),
             StorageError::MissingConfig(key) => Self::Unavailable {
                 code: "CHANNEL_UNAVAILABLE",
                 message: format!("Required service configuration missing: {key}"),
@@ -242,7 +266,12 @@ pub async fn request_id_and_no_store_middleware(mut req: Request, next: Next) ->
 
     let method = req.method().clone();
     let path = req.uri().path().to_string();
+    let peer_ip = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ci| ci.0.ip());
     req.extensions_mut().insert(RequestId(req_id.clone()));
+    req.extensions_mut().insert(ClientIp(peer_ip));
 
     let mut resp = next.run(req).await;
     if let Some(PendingErrorResponse(mut err_body)) = resp.extensions_mut().remove::<PendingErrorResponse>() {
