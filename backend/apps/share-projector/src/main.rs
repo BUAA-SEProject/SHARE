@@ -21,11 +21,40 @@ fn build_worker_state(pool: sqlx::PgPool, config: AppConfig) -> AppState {
     AppState::with_tx_services(pool, config, tx_services)
 }
 
-async fn run_once(state: &AppState) -> Result<usize, share_core::AppError> {
-    let search_done = share_mod_search::run_projector_tick(state).await?;
-    let stats_done = share_mod_stats::run_projector_tick(state).await?;
-    let notify_done = share_mod_ops::run_notifier_tick(state).await?;
-    Ok(search_done + stats_done + notify_done)
+/// 独立执行检索、统计、通知三项投影 tick（互不因前项失败而跳过后项），返回 `(总处理数, 首个错误)`。
+fn combine_pass_results<E>(
+    search: Result<usize, E>,
+    stats: Result<usize, E>,
+    notify: Result<usize, E>,
+    mut on_err: impl FnMut(&'static str, &E),
+) -> (usize, Option<E>) {
+    let mut total = 0usize;
+    let mut first_err = None;
+    for (stage, res) in [
+        ("search_projector", search),
+        ("stats_projector", stats),
+        ("notifier", notify),
+    ] {
+        match res {
+            Ok(n) => total += n,
+            Err(err) => {
+                on_err(stage, &err);
+                if first_err.is_none() {
+                    first_err = Some(err);
+                }
+            }
+        }
+    }
+    (total, first_err)
+}
+
+async fn run_pass(state: &AppState) -> (usize, Option<share_core::AppError>) {
+    let search = share_mod_search::run_projector_tick(state).await;
+    let stats = share_mod_stats::run_projector_tick(state).await;
+    let notify = share_mod_ops::run_notifier_tick(state).await;
+    combine_pass_results(search, stats, notify, |stage, err| {
+        tracing::error!(stage, error = %err, "share-projector tick failed");
+    })
 }
 
 #[tokio::main]
@@ -59,19 +88,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     if run_single_pass {
-        let total = run_once(&state).await?;
+        let (total, err) = run_pass(&state).await;
+        if let Some(e) = err {
+            return Err(e.into());
+        }
         tracing::info!(processed_items = total, "share-projector --once completed");
         return Ok(());
     }
 
     loop {
-        let work_done = match run_once(&state).await {
-            Ok(n) => n,
-            Err(err) => {
-                tracing::error!(error = %err, "share-projector tick failed");
-                0
-            }
-        };
+        let (work_done, _err) = run_pass(&state).await;
         if work_done > 0 {
             continue;
         }
@@ -84,4 +110,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pass_isolates_failures_and_propagates_first_error_for_once_mode() {
+        let mut logged = Vec::new();
+        let (total, err) =
+            combine_pass_results::<&str>(Err("search_down"), Ok(3), Ok(2), |stage, _| {
+                logged.push(stage);
+            });
+        assert_eq!(total, 5, "stats and notifier must still run when search fails");
+        assert_eq!(err, Some("search_down"), "--once mode must propagate failure");
+        assert_eq!(logged, vec!["search_projector"]);
+    }
 }

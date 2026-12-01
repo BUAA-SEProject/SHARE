@@ -20,10 +20,39 @@ fn build_worker_state(pool: sqlx::PgPool, config: AppConfig) -> AppState {
     AppState::with_tx_services(pool, config, tx_services)
 }
 
-async fn run_once(state: &AppState) -> Result<usize, share_core::AppError> {
-    let scheduled = share_mod_collection::run_scheduler_tick(state).await?;
-    let processed = share_mod_etl::run_batch_worker_tick(state).await?;
-    Ok(scheduled + processed)
+/// 独立执行调度与 ETL 两项 tick（互不因前项报错而跳过后项），返回 `(总处理数, 首个错误)`。
+fn combine_pass_results<E>(
+    sched: Result<usize, E>,
+    etl: Result<usize, E>,
+    mut on_err: impl FnMut(&'static str, &E),
+) -> (usize, Option<E>) {
+    let mut total = 0usize;
+    let mut first_err = None;
+    match sched {
+        Ok(n) => total += n,
+        Err(err) => {
+            on_err("collection_scheduler", &err);
+            first_err = Some(err);
+        }
+    }
+    match etl {
+        Ok(n) => total += n,
+        Err(err) => {
+            on_err("etl_batch_worker", &err);
+            if first_err.is_none() {
+                first_err = Some(err);
+            }
+        }
+    }
+    (total, first_err)
+}
+
+async fn run_pass(state: &AppState) -> (usize, Option<share_core::AppError>) {
+    let sched = share_mod_collection::run_scheduler_tick(state).await;
+    let etl = share_mod_etl::run_batch_worker_tick(state).await;
+    combine_pass_results(sched, etl, |stage, err| {
+        tracing::error!(stage, error = %err, "share-collector tick failed");
+    })
 }
 
 #[tokio::main]
@@ -54,19 +83,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     if run_single_pass {
-        let total = run_once(&state).await?;
+        let (total, err) = run_pass(&state).await;
+        if let Some(e) = err {
+            return Err(e.into());
+        }
         tracing::info!(processed_items = total, "share-collector --once completed");
         return Ok(());
     }
 
     loop {
-        let work_done = match run_once(&state).await {
-            Ok(n) => n,
-            Err(err) => {
-                tracing::error!(error = %err, "share-collector tick failed");
-                0
-            }
-        };
+        let (work_done, _err) = run_pass(&state).await;
         if work_done > 0 {
             continue;
         }
@@ -79,4 +105,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pass_runs_subsequent_ticks_and_propagates_first_error_for_once_mode() {
+        let mut logged = Vec::new();
+        let (total, err) = combine_pass_results::<&str>(Err("sched_boom"), Ok(4), |stage, _| {
+            logged.push(stage);
+        });
+        assert_eq!(total, 4, "etl tick must still run when scheduler fails");
+        assert_eq!(err, Some("sched_boom"), "--once mode must propagate failure");
+        assert_eq!(logged, vec!["collection_scheduler"]);
+    }
 }

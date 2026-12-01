@@ -27,7 +27,7 @@ make check-all
    - **共享依赖治理**：后端模块可在自己的 `backend/crates/share-mod-*/Cargo.toml` 新增依赖，共享 `backend/Cargo.lock` 的合并冲突由下方指定的“集成与答辩总负责人”在合入 PR 时统一解决；前端图表/图谱库 `echarts@^5.6.0` 已由 `00-foundation` 预装在 `frontend/package.json` 与 `package-lock.json` 中，`09`/`10` 直接 `import * as echarts from 'echarts'` 即可。
 2. **跨模块同事务走 `state.tx_services`**：不要直接写他人模块的表，也不要让业务 crate 互相依赖。各表所有者在自己的 `src/lib.rs` 实现对应的 `*_tx_writer()` 工厂函数，调用方直接从 `state.tx_services.<service>` 调用（已在 `apps/share-api`、`apps/share-collector`、`apps/share-projector` 预装配）；后台消费模块直接填充已预接的 `run_scheduler_tick` / `run_batch_worker_tick` / `run_projector_tick` / `run_notifier_tick` 即可，支持 `cargo run -p share-collector -- --once` 与 `cargo run -p share-projector -- --once` 联调。
 3. **契约零漂移**：所有输入结构必须 `#[serde(deny_unknown_fields)]`，路径、参数、状态码与响应字段严格对照 [`docs/dev/contracts/openapi.json`](../docs/dev/contracts/openapi.json)。
-4. **提 PR 前红绿灯**：必须通过各自模块测试、`cargo clippy --workspace --all-targets -- -D warnings`（后端）或 `npm run type-check && npm run build`（前端），以及 `make check-docs`，并如实填写本模块 [`docs/dev/agentic/modules/<id>.md`](../docs/dev/agentic/README.md) 的规范映射、五类 AI 应用、提示词正文与 AI→人工修正记录。
+4. **提 PR 前红绿灯**：必须通过各自模块测试、`cargo clippy --workspace --all-targets -- -D warnings`（后端）或 `npm run type-check && npm run build`（前端），以及 `make check-all`，并如实填写本模块 [`docs/dev/agentic/modules/<id>.md`](../docs/dev/agentic/README.md) 的规范映射、五类 AI 应用、提示词正文与 AI→人工修正记录。
 
 ---
 

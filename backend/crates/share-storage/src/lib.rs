@@ -452,17 +452,21 @@ pub async fn release_idempotency(pool: &PgPool, record_id: i64) -> Result<(), St
     Ok(())
 }
 
+/// 在业务事务内原子标记幂等记录为 `completed`；带严格 fencing 检查：
+/// 仅当 `id = $1 AND status = 'in_progress'` 恰好命中 1 行时才成功，
+/// 若该占位已被超时回收或被其他执行者接管（影响 0 行），则返回 `StorageError::OperationInProgress`
+/// 迫使当前业务事务整体回滚，杜绝双提交。
 pub async fn complete_idempotency_in_tx(
     tx: &mut PgTx<'_>,
     record_id: i64,
     status: u16,
     body: &serde_json::Value,
 ) -> Result<(), StorageError> {
-    sqlx::query(
+    let result = sqlx::query(
         r#"
         UPDATE idempotency_records
         SET status = 'completed', response_status = $2, response_body = $3
-        WHERE id = $1
+        WHERE id = $1 AND status = 'in_progress'
         "#,
     )
     .bind(record_id)
@@ -470,6 +474,9 @@ pub async fn complete_idempotency_in_tx(
     .bind(body)
     .execute(&mut **tx)
     .await?;
+    if result.rows_affected() != 1 {
+        return Err(StorageError::OperationInProgress);
+    }
     Ok(())
 }
 

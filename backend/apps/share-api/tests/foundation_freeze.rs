@@ -465,8 +465,67 @@ async fn idempotency_replays_rejects_mismatch_and_releases_on_rollback() {
     .await;
     assert!(matches!(conflict, Err(StorageError::IdempotencyKeyReused)));
 
-    sqlx::query("DELETE FROM idempotency_records WHERE id = $1")
+    // 5. Fencing 验证：若占位已因超时被回收并由请求 B 接管，旧请求 A 提交必须失败（影响 0 行 -> OperationInProgress）
+    let race_key = format!("idem-race-{}", Uuid::new_v4());
+    let id_a = match acquire_idempotency(
+        &state.pool,
+        IdempotencyScope {
+            actor_key: &actor,
+            operation_id: "create_claim",
+            target_id: "",
+            idempotency_key: &race_key,
+            request_hash: &hash_a,
+        },
+    )
+    .await
+    .unwrap()
+    {
+        IdempotencyAcquire::Acquired(id) => id,
+        other => panic!("expected Acquired for A, got {other:?}"),
+    };
+    // 模拟 A 占位超时（超过 2 分钟），B 合法回收并接管执行权
+    sqlx::query("UPDATE idempotency_records SET created_at = now() - INTERVAL '3 minutes' WHERE id = $1")
+        .bind(id_a)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    let id_b = match acquire_idempotency(
+        &state.pool,
+        IdempotencyScope {
+            actor_key: &actor,
+            operation_id: "create_claim",
+            target_id: "",
+            idempotency_key: &race_key,
+            request_hash: &hash_a,
+        },
+    )
+    .await
+    .unwrap()
+    {
+        IdempotencyAcquire::Acquired(id) => id,
+        other => panic!("expected Acquired for B after stale reclamation, got {other:?}"),
+    };
+    assert_ne!(id_a, id_b);
+
+    // 旧请求 A 尝试提交必须被 fencing 拦截并回滚，绝不能与 B 双提交
+    let mut tx_a = state.pool.begin().await.unwrap();
+    let stale_res = complete_idempotency_in_tx(&mut tx_a, id_a, 201, &original_body).await;
+    assert!(
+        matches!(stale_res, Err(StorageError::OperationInProgress)),
+        "stale owner A must be fenced out on commit"
+    );
+    tx_a.rollback().await.unwrap();
+
+    // 合法持有者 B 正常提交成功
+    let mut tx_b = state.pool.begin().await.unwrap();
+    complete_idempotency_in_tx(&mut tx_b, id_b, 201, &original_body)
+        .await
+        .unwrap();
+    tx_b.commit().await.unwrap();
+
+    sqlx::query("DELETE FROM idempotency_records WHERE id IN ($1, $2)")
         .bind(rec_id)
+        .bind(id_b)
         .execute(&state.pool)
         .await
         .unwrap();
