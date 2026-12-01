@@ -1,5 +1,5 @@
 {
-  "version": "2.1",
+  "version": "2.2",
   "cases": [
     {
       "id": "AC01",
@@ -239,7 +239,7 @@
       "operation": "set_publication",
       "given": "有活动搜索/统计/关系快照",
       "when": "下架一篇成果后读取旧游标与边",
-      "then": "详情404；旧游标对应页移除该对象并给出visibility_adjusted与removed_in_page；新查询即使索引未更新也不返回该对象；受影响统计/边不返回旧数据",
+      "then": "详情404；旧游标对应页与新查询均逐页核对权威公开状态并移除该对象，给出visibility_adjusted与removed_in_page；total按索引查询时刻命中数报告且不暴露已下架对象详情；受影响统计/边不返回已下架数据",
       "status": "not_executed",
       "operations": [
         "set_publication"
@@ -1141,7 +1141,7 @@
       ],
       "operation": "merge_organizations",
       "given": "两个机构实体指同一单位，各有论文",
-      "when": "管理员合并后检索、统计并访问旧机构ID",
+      "when": "管理员提交 expected_versions 合并两个机构后，更新保留机构并执行检索、统计和旧机构 ID 访问",
       "then": "旧ID重定向到保留ID；机构过滤与排名按合并后计数且同一成果只计1；历史映射可追溯",
       "status": "not_executed",
       "operations": [
@@ -1171,7 +1171,31 @@
         "register",
         "start_orcid"
       ]
+    },
+    {
+      "id": "AC60",
+      "requirements": [
+        "FR08",
+        "FR15",
+        "FR16"
+      ],
+      "original_acceptance": [
+        "AT08",
+        "AT15",
+        "AT16"
+      ],
+      "operation": "withdraw_privacy_request",
+      "given": "匿名访客提交的异议A（持一次性withdraw_token）与登录用户提交的correct_profile异议B",
+      "when": "他人尝试撤回A；原访客凭withdraw_token撤回A；涉事管理员与合格管理员分别调用get_privacy_request读取B；合格管理员以缺失patch和合法patch分别审批B",
+      "then": "他人撤回403；原访客撤回A转withdrawn且不可再审批；涉事管理员读取B返回403，合格管理员可读材料与版本；B缺patch返回422，携合法patch批准后按DI13写入字段级人工值并留审计",
+      "status": "not_executed",
+      "operations": [
+        "submit_privacy_request",
+        "get_privacy_request",
+        "withdraw_privacy_request",
+        "decide_privacy_request"
+      ]
     }
   ],
-  "revision": "2026-11-17：AC12/AC33按DI21按对象失效修订；新增AC55—AC59；每个场景列出operations"
+  "revision": "2026-12-01：基线2.2收敛与终审修补（97操作/115字段/60AC）；SP03改精确置顶+加权BM25，DI20明确total为索引查询时刻命中数"
 }

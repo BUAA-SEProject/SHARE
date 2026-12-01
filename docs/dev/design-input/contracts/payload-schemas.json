@@ -2787,6 +2787,43 @@
             "additionalProperties": false
           },
           "maxItems": 100
+        },
+        "email_domains": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "domain",
+              "public_basis",
+              "verified_at",
+              "status"
+            ],
+            "properties": {
+              "domain": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 253
+              },
+              "public_basis": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              },
+              "verified_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "revoked"
+                ]
+              }
+            }
+          }
         }
       },
       "required": [

@@ -1,0 +1,2292 @@
+{
+  "version": "2.2.0",
+  "total_operations": 97,
+  "http_operations": 94,
+  "internal_only_operations": 3,
+  "operations": [
+    {
+      "operation_id": "register",
+      "module": "01-auth-sessions",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/auth/register",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": true,
+      "actor": "visitor",
+      "output": "AccountPending",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "rules": [
+        "DI02"
+      ]
+    },
+    {
+      "operation_id": "activate_account",
+      "module": "01-auth-sessions",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/auth/activate",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": true,
+      "actor": "token_holder",
+      "output": "AccountActive",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "rules": [
+        "DI02"
+      ]
+    },
+    {
+      "operation_id": "resend_activation",
+      "module": "01-auth-sessions",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/auth/resend-activation",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": true,
+      "actor": "visitor",
+      "output": "Acknowledgement",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "rules": [
+        "DI02"
+      ]
+    },
+    {
+      "operation_id": "login",
+      "module": "01-auth-sessions",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": true,
+      "actor": "visitor",
+      "output": "SessionView",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "rules": [
+        "DI02"
+      ]
+    },
+    {
+      "operation_id": "get_session",
+      "module": "01-auth-sessions",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/auth/session",
+      "auth": "session",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "authenticated",
+      "output": "SessionView",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "rules": [
+        "DI02",
+        "DI04"
+      ]
+    },
+    {
+      "operation_id": "logout",
+      "module": "01-auth-sessions",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/auth/logout",
+      "auth": "session",
+      "idempotent": false,
+      "mutates": true,
+      "actor": "authenticated",
+      "output": "Acknowledgement",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "rules": [
+        "DI02"
+      ]
+    },
+    {
+      "operation_id": "change_password",
+      "module": "01-auth-sessions",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/auth/password/change",
+      "auth": "session",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "self",
+      "output": "Acknowledgement",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "rules": [
+        "DI02",
+        "DI03"
+      ]
+    },
+    {
+      "operation_id": "request_password_reset",
+      "module": "01-auth-sessions",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/auth/password/reset-request",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": true,
+      "actor": "visitor",
+      "output": "Acknowledgement",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "rules": [
+        "DI03"
+      ]
+    },
+    {
+      "operation_id": "confirm_password_reset",
+      "module": "01-auth-sessions",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/auth/password/reset-confirm",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": true,
+      "actor": "token_holder",
+      "output": "Acknowledgement",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "rules": [
+        "DI03"
+      ]
+    },
+    {
+      "operation_id": "set_account_status",
+      "module": "01-auth-sessions",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/accounts/{account_id}/status",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "AccountView",
+      "requirements": [
+        "FR01",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC01",
+        "UC12"
+      ],
+      "rules": [
+        "DI01",
+        "DI03"
+      ]
+    },
+    {
+      "operation_id": "set_admin_role",
+      "module": "01-auth-sessions",
+      "wave": "wave1",
+      "exposure": "internal_only",
+      "method": null,
+      "path": null,
+      "auth": "operator",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "deployment_operator",
+      "output": "AccountView",
+      "requirements": [
+        "FR01",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC01",
+        "UC12"
+      ],
+      "rules": [
+        "DI01"
+      ]
+    },
+    {
+      "operation_id": "list_sources",
+      "module": "02-collection-control",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/sources",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "SourcePage",
+      "requirements": [
+        "FR02"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "rules": [
+        "DI07",
+        "DI09"
+      ]
+    },
+    {
+      "operation_id": "save_source",
+      "module": "02-collection-control",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/sources",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "DataSource",
+      "requirements": [
+        "FR02",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "rules": [
+        "DI07",
+        "DI09"
+      ]
+    },
+    {
+      "operation_id": "set_source_status",
+      "module": "02-collection-control",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/sources/{source_id}/status",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "DataSource",
+      "requirements": [
+        "FR02",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "rules": [
+        "DI07",
+        "DI09"
+      ]
+    },
+    {
+      "operation_id": "preview_import",
+      "module": "02-collection-control",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/import-previews",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "ImportPreview",
+      "requirements": [
+        "FR02",
+        "FR03"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "rules": [
+        "DI09"
+      ]
+    },
+    {
+      "operation_id": "create_collection_task",
+      "module": "02-collection-control",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/collection-tasks",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "CollectionTask",
+      "requirements": [
+        "FR02",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "rules": [
+        "DI09"
+      ]
+    },
+    {
+      "operation_id": "get_collection_task",
+      "module": "02-collection-control",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/collection-tasks/{task_id}",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "CollectionTask",
+      "requirements": [
+        "FR02",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "rules": [
+        "DI09"
+      ]
+    },
+    {
+      "operation_id": "stop_collection_task",
+      "module": "02-collection-control",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/collection-tasks/{task_id}/stop",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "CollectionTask",
+      "requirements": [
+        "FR02",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "rules": [
+        "DI09"
+      ]
+    },
+    {
+      "operation_id": "resume_collection_task",
+      "module": "02-collection-control",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/collection-tasks/{task_id}/resume",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "CollectionTask",
+      "requirements": [
+        "FR02",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "rules": [
+        "DI09"
+      ]
+    },
+    {
+      "operation_id": "process_batch",
+      "module": "03-etl-pipeline",
+      "wave": "wave1",
+      "exposure": "internal_only",
+      "method": null,
+      "path": null,
+      "auth": "internal",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "source_worker",
+      "output": "BatchResult",
+      "requirements": [
+        "FR03",
+        "FR04",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "rules": [
+        "DI08",
+        "DI09",
+        "DI13"
+      ]
+    },
+    {
+      "operation_id": "list_review_cases",
+      "module": "06-governance-taxonomy",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/review-cases",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "ReviewCasePage",
+      "requirements": [
+        "FR03",
+        "FR04",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI15"
+      ]
+    },
+    {
+      "operation_id": "resolve_review_case",
+      "module": "06-governance-taxonomy",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/review-cases/{case_id}/resolve",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "ReviewCase",
+      "requirements": [
+        "FR03",
+        "FR04",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI13",
+        "DI15"
+      ]
+    },
+    {
+      "operation_id": "create_scholar",
+      "module": "03-etl-pipeline",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/scholars",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin_or_source_worker",
+      "output": "Scholar",
+      "requirements": [
+        "FR04",
+        "FR08"
+      ],
+      "use_cases": [
+        "UC03",
+        "UC06"
+      ],
+      "rules": [
+        "DI10"
+      ]
+    },
+    {
+      "operation_id": "link_contributor",
+      "module": "06-governance-taxonomy",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/contributions/{contribution_id}/link",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "Contribution",
+      "requirements": [
+        "FR04",
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI10",
+        "DI13"
+      ]
+    },
+    {
+      "operation_id": "save_topic",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/topics",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "Topic",
+      "requirements": [
+        "FR05"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI15"
+      ]
+    },
+    {
+      "operation_id": "save_classification_mapping",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/classification-mappings",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "Mapping",
+      "requirements": [
+        "FR05"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI15"
+      ]
+    },
+    {
+      "operation_id": "approve_classification_mapping",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/classification-mappings/{mapping_id}/approve",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "Mapping",
+      "requirements": [
+        "FR05"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI15"
+      ]
+    },
+    {
+      "operation_id": "reclassify_records",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/reclassification-tasks",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "ReclassificationTask",
+      "requirements": [
+        "FR05",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI15"
+      ]
+    },
+    {
+      "operation_id": "search_achievements",
+      "module": "04-search-projection",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/search/achievements",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "AchievementSearchResult",
+      "requirements": [
+        "FR06"
+      ],
+      "use_cases": [
+        "UC04"
+      ],
+      "rules": [
+        "DI20",
+        "DI21"
+      ]
+    },
+    {
+      "operation_id": "search_scholars",
+      "module": "04-search-projection",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/search/scholars",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "ScholarSearchResult",
+      "requirements": [
+        "FR06",
+        "FR08"
+      ],
+      "use_cases": [
+        "UC04"
+      ],
+      "rules": [
+        "DI20",
+        "DI21"
+      ]
+    },
+    {
+      "operation_id": "get_achievement",
+      "module": "04-search-projection",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/achievements/{achievement_id}",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "AchievementDetailOrRedirect",
+      "requirements": [
+        "FR07"
+      ],
+      "use_cases": [
+        "UC05"
+      ],
+      "rules": [
+        "DI11",
+        "DI20"
+      ]
+    },
+    {
+      "operation_id": "get_scholar",
+      "module": "04-search-projection",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/scholars/{scholar_id}",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "ScholarDetailOrRedirect",
+      "requirements": [
+        "FR08"
+      ],
+      "use_cases": [
+        "UC06"
+      ],
+      "rules": [
+        "DI10",
+        "DI20"
+      ]
+    },
+    {
+      "operation_id": "list_scholar_achievements",
+      "module": "04-search-projection",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/scholars/{scholar_id}/achievements/search",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "AchievementSearchResult",
+      "requirements": [
+        "FR08"
+      ],
+      "use_cases": [
+        "UC06"
+      ],
+      "rules": [
+        "DI20",
+        "DI21"
+      ]
+    },
+    {
+      "operation_id": "edit_portal",
+      "module": "05-portal-claim",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "PATCH",
+      "path": "/api/v1/scholars/{scholar_id}/portal",
+      "auth": "owner",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "active_owner",
+      "output": "Scholar",
+      "requirements": [
+        "FR11"
+      ],
+      "use_cases": [
+        "UC09"
+      ],
+      "rules": [
+        "DI12"
+      ]
+    },
+    {
+      "operation_id": "create_claim",
+      "module": "05-portal-claim",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/claims",
+      "auth": "session",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "authenticated",
+      "output": "ClaimApplication",
+      "requirements": [
+        "FR09"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "rules": [
+        "DI18"
+      ]
+    },
+    {
+      "operation_id": "get_claim",
+      "module": "05-portal-claim",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/claims/{claim_id}",
+      "auth": "session",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "self_or_reviewer",
+      "output": "ClaimApplication",
+      "requirements": [
+        "FR09",
+        "FR10"
+      ],
+      "use_cases": [
+        "UC07",
+        "UC08"
+      ],
+      "rules": [
+        "DI18"
+      ]
+    },
+    {
+      "operation_id": "list_claims",
+      "module": "05-portal-claim",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/claims",
+      "auth": "session",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "self_or_admin",
+      "output": "ClaimPage",
+      "requirements": [
+        "FR09",
+        "FR10"
+      ],
+      "use_cases": [
+        "UC07",
+        "UC08"
+      ],
+      "rules": [
+        "DI18"
+      ]
+    },
+    {
+      "operation_id": "request_email_challenge",
+      "module": "05-portal-claim",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/claims/{claim_id}/email-challenges",
+      "auth": "session",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "claim_owner",
+      "output": "ChallengeView",
+      "requirements": [
+        "FR09"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "rules": [
+        "DI18"
+      ]
+    },
+    {
+      "operation_id": "verify_email_challenge",
+      "module": "05-portal-claim",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/claims/{claim_id}/email-verifications",
+      "auth": "session",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "claim_owner",
+      "output": "ClaimApplication",
+      "requirements": [
+        "FR09"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "rules": [
+        "DI18"
+      ]
+    },
+    {
+      "operation_id": "start_orcid",
+      "module": "05-portal-claim",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/claims/{claim_id}/orcid/start",
+      "auth": "session",
+      "idempotent": false,
+      "mutates": true,
+      "actor": "claim_owner",
+      "output": "AuthorizationRedirect",
+      "requirements": [
+        "FR09"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "rules": [
+        "DI18"
+      ]
+    },
+    {
+      "operation_id": "complete_orcid",
+      "module": "05-portal-claim",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/identity/orcid/callback",
+      "auth": "session",
+      "idempotent": false,
+      "mutates": true,
+      "actor": "same_logged_in_account",
+      "output": "ClaimApplication",
+      "requirements": [
+        "FR09"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "rules": [
+        "DI18"
+      ]
+    },
+    {
+      "operation_id": "record_manual_proof",
+      "module": "05-portal-claim",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/claims/{claim_id}/manual-control-evidence",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "non_applicant_admin",
+      "output": "ClaimApplication",
+      "requirements": [
+        "FR09",
+        "FR10"
+      ],
+      "use_cases": [
+        "UC07",
+        "UC08"
+      ],
+      "rules": [
+        "DI18"
+      ]
+    },
+    {
+      "operation_id": "supplement_claim",
+      "module": "05-portal-claim",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/claims/{claim_id}/evidence",
+      "auth": "session",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "claim_owner",
+      "output": "ClaimApplication",
+      "requirements": [
+        "FR09"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "rules": [
+        "DI18"
+      ]
+    },
+    {
+      "operation_id": "withdraw_claim",
+      "module": "05-portal-claim",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/claims/{claim_id}/withdraw",
+      "auth": "session",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "claim_owner",
+      "output": "ClaimApplication",
+      "requirements": [
+        "FR09"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "rules": [
+        "DI18"
+      ]
+    },
+    {
+      "operation_id": "decide_claim",
+      "module": "05-portal-claim",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/claims/{claim_id}/decision",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "non_applicant_admin",
+      "output": "ClaimApplication",
+      "requirements": [
+        "FR10",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC08",
+        "UC12"
+      ],
+      "rules": [
+        "DI18",
+        "DI19"
+      ]
+    },
+    {
+      "operation_id": "create_ownership_dispute",
+      "module": "05-portal-claim",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/ownership-disputes",
+      "auth": "session",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "authenticated",
+      "output": "OwnershipDispute",
+      "requirements": [
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI14",
+        "DI18"
+      ]
+    },
+    {
+      "operation_id": "withdraw_ownership_dispute",
+      "module": "05-portal-claim",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/ownership-disputes/{dispute_id}/withdraw",
+      "auth": "session",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "dispute_owner",
+      "output": "OwnershipDispute",
+      "requirements": [
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI18"
+      ]
+    },
+    {
+      "operation_id": "decide_ownership_dispute",
+      "module": "05-portal-claim",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/ownership-disputes/{dispute_id}/decision",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "uninvolved_admin",
+      "output": "OwnershipDispute",
+      "requirements": [
+        "FR16",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC03",
+        "UC12"
+      ],
+      "rules": [
+        "DI14",
+        "DI18"
+      ]
+    },
+    {
+      "operation_id": "save_submission",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/submissions",
+      "auth": "owner",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "active_owner",
+      "output": "Submission",
+      "requirements": [
+        "FR11"
+      ],
+      "use_cases": [
+        "UC09"
+      ],
+      "rules": [
+        "DI12"
+      ]
+    },
+    {
+      "operation_id": "submit_submission",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/submissions/{submission_id}/submit",
+      "auth": "owner",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "submission_owner",
+      "output": "Submission",
+      "requirements": [
+        "FR11"
+      ],
+      "use_cases": [
+        "UC09"
+      ],
+      "rules": [
+        "DI12"
+      ]
+    },
+    {
+      "operation_id": "withdraw_submission",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/submissions/{submission_id}/withdraw",
+      "auth": "owner",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "submission_owner",
+      "output": "Submission",
+      "requirements": [
+        "FR11"
+      ],
+      "use_cases": [
+        "UC09"
+      ],
+      "rules": [
+        "DI12"
+      ]
+    },
+    {
+      "operation_id": "decide_submission",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/submissions/{submission_id}/decision",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "non_submitter_admin",
+      "output": "Submission",
+      "requirements": [
+        "FR11",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC09",
+        "UC12"
+      ],
+      "rules": [
+        "DI11",
+        "DI12"
+      ]
+    },
+    {
+      "operation_id": "save_correction",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/corrections",
+      "auth": "owner",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "active_owner",
+      "output": "Correction",
+      "requirements": [
+        "FR11",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC09",
+        "UC03"
+      ],
+      "rules": [
+        "DI12",
+        "DI13"
+      ]
+    },
+    {
+      "operation_id": "submit_correction",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/corrections/{correction_id}/submit",
+      "auth": "owner",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "correction_owner",
+      "output": "Correction",
+      "requirements": [
+        "FR11",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC09",
+        "UC03"
+      ],
+      "rules": [
+        "DI12"
+      ]
+    },
+    {
+      "operation_id": "withdraw_correction",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/corrections/{correction_id}/withdraw",
+      "auth": "owner",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "correction_owner",
+      "output": "Correction",
+      "requirements": [
+        "FR11",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC09",
+        "UC03"
+      ],
+      "rules": [
+        "DI12"
+      ]
+    },
+    {
+      "operation_id": "decide_correction",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/corrections/{correction_id}/decision",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "non_submitter_admin",
+      "output": "Correction",
+      "requirements": [
+        "FR11",
+        "FR16",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC09",
+        "UC03",
+        "UC12"
+      ],
+      "rules": [
+        "DI12",
+        "DI13"
+      ]
+    },
+    {
+      "operation_id": "get_submission_or_correction",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/change-requests/{record_type}/{record_id}",
+      "auth": "session",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "self_or_reviewer",
+      "output": "SubmissionOrCorrection",
+      "requirements": [
+        "FR11",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC09",
+        "UC03"
+      ],
+      "rules": [
+        "DI12"
+      ]
+    },
+    {
+      "operation_id": "list_submissions_and_corrections",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/change-requests",
+      "auth": "session",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "self_or_admin",
+      "output": "SubmissionPage",
+      "requirements": [
+        "FR11",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC09",
+        "UC03"
+      ],
+      "rules": [
+        "DI12"
+      ]
+    },
+    {
+      "operation_id": "set_publication",
+      "module": "06-governance-taxonomy",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/publications/status",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "PublicationResult",
+      "requirements": [
+        "FR07",
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI10",
+        "DI11",
+        "DI21"
+      ]
+    },
+    {
+      "operation_id": "merge_achievements",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/achievements/merge",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "MergeResult",
+      "requirements": [
+        "FR04",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI13",
+        "DI14"
+      ]
+    },
+    {
+      "operation_id": "split_achievement",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/achievements/{achievement_id}/split",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "SplitResult",
+      "requirements": [
+        "FR04",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI14"
+      ]
+    },
+    {
+      "operation_id": "merge_scholars",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/scholars/merge",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "uninvolved_admin",
+      "output": "MergeResult",
+      "requirements": [
+        "FR04",
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI14"
+      ]
+    },
+    {
+      "operation_id": "split_scholar",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/scholars/{scholar_id}/split",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "uninvolved_admin",
+      "output": "SplitResult",
+      "requirements": [
+        "FR04",
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI14"
+      ]
+    },
+    {
+      "operation_id": "clear_manual_override",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/field-decisions/clear",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "AdminAchievementOrScholar",
+      "requirements": [
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI13"
+      ]
+    },
+    {
+      "operation_id": "get_statistics",
+      "module": "07-stats-coauthor",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/statistics/query",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "StatisticsResult",
+      "requirements": [
+        "FR12"
+      ],
+      "use_cases": [
+        "UC10"
+      ],
+      "rules": [
+        "DI21",
+        "DI22"
+      ]
+    },
+    {
+      "operation_id": "get_collaboration_graph",
+      "module": "07-stats-coauthor",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/collaboration/graph",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "GraphResult",
+      "requirements": [
+        "FR12",
+        "FR13"
+      ],
+      "use_cases": [
+        "UC10",
+        "UC11"
+      ],
+      "rules": [
+        "DI21",
+        "DI23"
+      ]
+    },
+    {
+      "operation_id": "get_shortest_path",
+      "module": "07-stats-coauthor",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/collaboration/shortest-path",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "PathResult",
+      "requirements": [
+        "FR13"
+      ],
+      "use_cases": [
+        "UC11"
+      ],
+      "rules": [
+        "DI21",
+        "DI23"
+      ]
+    },
+    {
+      "operation_id": "get_edge_evidence",
+      "module": "07-stats-coauthor",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/collaboration/edges/{source_scholar_id}/{target_scholar_id}/evidence",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "AchievementPage",
+      "requirements": [
+        "FR13"
+      ],
+      "use_cases": [
+        "UC11"
+      ],
+      "rules": [
+        "DI21",
+        "DI23"
+      ]
+    },
+    {
+      "operation_id": "list_notifications",
+      "module": "08-audit-ops",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/notifications",
+      "auth": "session",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "self",
+      "output": "NotificationPage",
+      "requirements": [
+        "FR09",
+        "FR10",
+        "FR11",
+        "FR15",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC07",
+        "UC08",
+        "UC09",
+        "UC12",
+        "UC03"
+      ],
+      "rules": [
+        "DI19"
+      ]
+    },
+    {
+      "operation_id": "read_notification",
+      "module": "08-audit-ops",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/notifications/{notification_id}/read",
+      "auth": "session",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "self",
+      "output": "Notification",
+      "requirements": [
+        "FR15"
+      ],
+      "use_cases": [
+        "UC12"
+      ],
+      "rules": [
+        "DI19"
+      ]
+    },
+    {
+      "operation_id": "retry_dead_letter",
+      "module": "08-audit-ops",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/delivery-dead-letters/{delivery_attempt_id}/retry",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "DeliveryAttempt",
+      "requirements": [
+        "FR15"
+      ],
+      "use_cases": [
+        "UC12"
+      ],
+      "rules": [
+        "DI19"
+      ]
+    },
+    {
+      "operation_id": "query_audit",
+      "module": "08-audit-ops",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/audit-logs",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "AuditPage",
+      "requirements": [
+        "FR15"
+      ],
+      "use_cases": [
+        "UC12"
+      ],
+      "rules": [
+        "DI19"
+      ]
+    },
+    {
+      "operation_id": "list_topics",
+      "module": "06-governance-taxonomy",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/topics",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "TopicPage",
+      "requirements": [
+        "FR05",
+        "FR06"
+      ],
+      "use_cases": [
+        "UC03",
+        "UC04"
+      ],
+      "rules": [
+        "DI15",
+        "DI20"
+      ]
+    },
+    {
+      "operation_id": "search_organizations",
+      "module": "06-governance-taxonomy",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/organizations",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "OrganizationPage",
+      "requirements": [
+        "FR06",
+        "FR12"
+      ],
+      "use_cases": [
+        "UC04",
+        "UC10"
+      ],
+      "rules": [
+        "DI20",
+        "DI22"
+      ]
+    },
+    {
+      "operation_id": "get_capabilities",
+      "module": "01-auth-sessions",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/capabilities",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "Capabilities",
+      "requirements": [
+        "FR01",
+        "FR09"
+      ],
+      "use_cases": [
+        "UC01",
+        "UC07"
+      ],
+      "rules": [
+        "DI24"
+      ]
+    },
+    {
+      "operation_id": "list_accounts",
+      "module": "01-auth-sessions",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/accounts",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "AccountPage",
+      "requirements": [
+        "FR01",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC01",
+        "UC12"
+      ],
+      "rules": [
+        "DI01",
+        "DI04"
+      ]
+    },
+    {
+      "operation_id": "list_collection_tasks",
+      "module": "02-collection-control",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/collection-tasks",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "CollectionTaskPage",
+      "requirements": [
+        "FR02",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "rules": [
+        "DI09"
+      ]
+    },
+    {
+      "operation_id": "get_review_case",
+      "module": "06-governance-taxonomy",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/review-cases/{case_id}",
+      "auth": "session",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "self_or_reviewer",
+      "output": "ReviewCase",
+      "requirements": [
+        "FR03",
+        "FR04",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI15"
+      ]
+    },
+    {
+      "operation_id": "list_mappings",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/classification-mappings",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "MappingPage",
+      "requirements": [
+        "FR05"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI15"
+      ]
+    },
+    {
+      "operation_id": "get_reclassification_task",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/reclassification-tasks/{task_id}",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "ReclassificationTask",
+      "requirements": [
+        "FR05",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI15"
+      ]
+    },
+    {
+      "operation_id": "list_disputes",
+      "module": "05-portal-claim",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/ownership-disputes",
+      "auth": "session",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "self_or_admin",
+      "output": "DisputePage",
+      "requirements": [
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI18"
+      ]
+    },
+    {
+      "operation_id": "get_dispute",
+      "module": "05-portal-claim",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/ownership-disputes/{dispute_id}",
+      "auth": "session",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "self_or_reviewer",
+      "output": "OwnershipDispute",
+      "requirements": [
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI18"
+      ]
+    },
+    {
+      "operation_id": "list_dead_letters",
+      "module": "08-audit-ops",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/delivery-dead-letters",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "DeliveryAttemptPage",
+      "requirements": [
+        "FR15"
+      ],
+      "use_cases": [
+        "UC12"
+      ],
+      "rules": [
+        "DI19"
+      ]
+    },
+    {
+      "operation_id": "upload_import_file",
+      "module": "02-collection-control",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/import-files",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "StoredImportFile",
+      "requirements": [
+        "FR02",
+        "FR03"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "rules": [
+        "DI09"
+      ]
+    },
+    {
+      "operation_id": "set_manual_override",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/field-decisions/manual",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "AdminAchievementOrScholar",
+      "requirements": [
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI13"
+      ]
+    },
+    {
+      "operation_id": "reject_candidate",
+      "module": "06-governance-taxonomy",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/candidates/reject",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "CandidateResult",
+      "requirements": [
+        "FR03",
+        "FR04",
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI10",
+        "DI11"
+      ]
+    },
+    {
+      "operation_id": "set_contribution_status",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/contributions/{contribution_id}/status",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "Contribution",
+      "requirements": [
+        "FR04",
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI10",
+        "DI13"
+      ]
+    },
+    {
+      "operation_id": "retire_classification_mapping",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/classification-mappings/{mapping_id}/retire",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "Mapping",
+      "requirements": [
+        "FR05"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI15"
+      ]
+    },
+    {
+      "operation_id": "expire_pending_accounts",
+      "module": "01-auth-sessions",
+      "wave": "wave2",
+      "exposure": "internal_only",
+      "method": null,
+      "path": null,
+      "auth": "internal",
+      "idempotent": false,
+      "mutates": true,
+      "actor": "maintenance_worker",
+      "output": "MaintenanceResult",
+      "requirements": [
+        "FR01",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC01",
+        "UC12"
+      ],
+      "rules": [
+        "DI02"
+      ]
+    },
+    {
+      "operation_id": "submit_governance_issue",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/governance-issues",
+      "auth": "owner",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "active_owner",
+      "output": "ReviewCase",
+      "requirements": [
+        "FR04",
+        "FR05",
+        "FR11",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03",
+        "UC09"
+      ],
+      "rules": [
+        "DI12",
+        "DI13",
+        "DI15",
+        "DI30"
+      ]
+    },
+    {
+      "operation_id": "save_organization",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/organizations",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "Organization",
+      "requirements": [
+        "FR04",
+        "FR12",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI06",
+        "DI13",
+        "DI14"
+      ]
+    },
+    {
+      "operation_id": "merge_organizations",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/organizations/merge",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "MergeResult",
+      "requirements": [
+        "FR04",
+        "FR12",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03"
+      ],
+      "rules": [
+        "DI06",
+        "DI14"
+      ]
+    },
+    {
+      "operation_id": "submit_privacy_request",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/privacy-requests",
+      "auth": "public",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "visitor_or_authenticated",
+      "output": "PrivacyRequest",
+      "requirements": [
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03",
+        "UC06"
+      ],
+      "rules": [
+        "DI32",
+        "DI18"
+      ]
+    },
+    {
+      "operation_id": "decide_privacy_request",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/privacy-requests/{privacy_request_id}/decision",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "uninvolved_admin",
+      "output": "PrivacyRequest",
+      "requirements": [
+        "FR08",
+        "FR15",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03",
+        "UC12"
+      ],
+      "rules": [
+        "DI32",
+        "DI21",
+        "DI13"
+      ]
+    },
+    {
+      "operation_id": "release_binding",
+      "module": "05-portal-claim",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/scholars/{scholar_id}/binding/release",
+      "auth": "owner",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "active_owner",
+      "output": "OwnershipBinding",
+      "requirements": [
+        "FR11",
+        "FR15",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC09",
+        "UC12"
+      ],
+      "rules": [
+        "DI32"
+      ]
+    },
+    {
+      "operation_id": "withdraw_privacy_request",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/privacy-requests/{privacy_request_id}/withdraw",
+      "auth": "public_or_session",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "requester_or_token_holder",
+      "output": "PrivacyRequest",
+      "requirements": [
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03",
+        "UC06"
+      ],
+      "rules": [
+        "DI32"
+      ]
+    },
+    {
+      "operation_id": "get_privacy_request",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/privacy-requests/{privacy_request_id}",
+      "auth": "session",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "self_or_uninvolved_reviewer",
+      "output": "PrivacyRequest",
+      "requirements": [
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03",
+        "UC06"
+      ],
+      "rules": [
+        "DI04",
+        "DI32"
+      ]
+    }
+  ]
+}

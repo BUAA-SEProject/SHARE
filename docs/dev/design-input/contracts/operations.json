@@ -566,6 +566,7 @@
       "input_fields": [
         "task_id",
         "execution_version",
+        "batch_seq",
         "source_envelopes",
         "cursor"
       ],
@@ -575,12 +576,13 @@
         "DI09",
         "DI13"
       ],
-      "success": "原子提交规范数据、来源、计数、进度和发布待办",
+      "success": "按 (task_id, batch_seq) 唯一回执原子提交规范数据、来源、计数、进度和发布待办；重投返回原回执",
       "exceptions": "409 stopped_or_stale_execution; 503 storage_failure",
       "mutates": true,
       "required_inputs": [
         "task_id",
         "execution_version",
+        "batch_seq",
         "source_envelopes"
       ],
       "optional_inputs": [
@@ -868,7 +870,7 @@
         "DI20",
         "DI21"
       ],
-      "success": "先过滤后按SPEC排序，精确total和10分钟快照；search_query.mode必填且只能为achievement，不匹配422；每页返回前逐项核对公开状态，移除已下架对象并给出visibility_adjusted与removed_in_page（DI21）；每页返回前逐项核对公开状态，移除已下架对象并给出visibility_adjusted与removed_in_page（DI21）",
+      "success": "先过滤后按SP03(2.2)精确DOI/题名置顶与字段加权BM25排序；total为查询时刻索引命中数，每页返回前逐项核对权威公开状态，移除已下架对象并给出visibility_adjusted与removed_in_page（DI20/DI21）",
       "exceptions": "422 invalid; 400 bad_cursor; 409 query_changed; 410 cursor_expired",
       "mutates": false,
       "required_inputs": [
@@ -895,7 +897,7 @@
         "DI20",
         "DI21"
       ],
-      "success": "不同学者ID分行，代表成果为最新2项；search_query.mode必填且只能为scholar，不匹配422；每页返回前逐项核对公开状态，移除已下架对象并给出visibility_adjusted与removed_in_page（DI21）；每页返回前逐项核对公开状态，移除已下架对象并给出visibility_adjusted与removed_in_page（DI21）",
+      "success": "不同学者ID分行，代表成果为最新2项；total为查询时刻索引命中数，search_query.mode必填且只能为scholar，不匹配422；每页返回前逐项核对权威公开状态并给出visibility_adjusted与removed_in_page（DI20/DI21）",
       "exceptions": "422 invalid; 400 bad_cursor; 409 query_changed; 410 cursor_expired",
       "mutates": false,
       "required_inputs": [
@@ -978,7 +980,7 @@
         "DI20",
         "DI21"
       ],
-      "success": "仅已确认关联且已发布成果；沿用查询范围；search_query.mode必填且只能为achievement，不匹配422；每页返回前逐项核对公开状态，移除已下架对象并给出visibility_adjusted与removed_in_page（DI21）；每页返回前逐项核对公开状态，移除已下架对象并给出visibility_adjusted与removed_in_page（DI21）",
+      "success": "仅已确认关联且已发布成果；沿用查询范围；total为查询时刻索引命中数，search_query.mode必填且只能为achievement，不匹配422；每页返回前逐项核对权威公开状态并给出visibility_adjusted与removed_in_page（DI20/DI21）",
       "exceptions": "404 hidden; 400 bad_cursor; 409 query_changed; 410 cursor_expired",
       "mutates": false,
       "required_inputs": [
@@ -2010,7 +2012,7 @@
         "DI21",
         "DI22"
       ],
-      "success": "返回计数、排名、缺失量、覆盖率、版本和截止日期；仅受下架影响的分片在重建期间返回503，其余照常（DI21）；仅受下架影响的分片在重建期间返回503，其余照常（DI21）",
+      "success": "返回计数、排名、缺失量、覆盖率、版本和截止日期；受下架影响汇总未刷新完成前返回503 VIEW_REBUILDING，其余照常；跨维度组合过滤由权威表按成果ID去重兜底（DI21/DI22/ADR05）",
       "exceptions": "422 invalid; 503 view_rebuilding",
       "mutates": false,
       "required_inputs": [
@@ -2038,7 +2040,7 @@
         "DI21",
         "DI23"
       ],
-      "success": "完整图计数，确定性选择最多200展示节点；仅受下架影响的分片在重建期间返回503，其余照常（DI21）；仅受下架影响的分片在重建期间返回503，其余照常（DI21）",
+      "success": "返回最多200展示节点与完整计数；超5000节点或200000边422；下架后逐边核对证据，受影响预计算汇总重建期间返回503，其余照常（DI21/DI23）",
       "exceptions": "422 range_too_large; 503 view_rebuilding",
       "mutates": false,
       "required_inputs": [
@@ -2066,7 +2068,7 @@
         "DI21",
         "DI23"
       ],
-      "success": "完整过滤子图上BFS；过长路径返回完整列表；仅受下架影响的分片在重建期间返回503，其余照常（DI21）；仅受下架影响的分片在重建期间返回503，其余照常（DI21）",
+      "success": "在完整过滤子图上确定性BFS返回最短路径及边证据；下架后逐边核对公开状态，不暴露已下架论文（DI21/DI23）",
       "exceptions": "422 RANGE_TOO_LARGE; 422 ENDPOINT_OUTSIDE_SCOPE; 503 VIEW_REBUILDING",
       "mutates": false,
       "required_inputs": [
@@ -2801,6 +2803,7 @@
       ],
       "actor": "admin",
       "input_fields": [
+        "organization_id",
         "organization_spec",
         "expected_version",
         "reason"
@@ -2819,8 +2822,12 @@
         "expected_version",
         "reason"
       ],
-      "optional_inputs": [],
-      "conditional_inputs": []
+      "optional_inputs": [
+        "organization_id"
+      ],
+      "conditional_inputs": [
+        "create expected_version=0 without organization_id; update expected_version>=1 with organization_id"
+      ]
     },
     {
       "id": "merge_organizations",
@@ -2836,7 +2843,7 @@
       "input_fields": [
         "organization_ids",
         "survivor_id",
-        "expected_version",
+        "expected_versions",
         "reason"
       ],
       "output": "MergeResult",
@@ -2850,11 +2857,13 @@
       "required_inputs": [
         "organization_ids",
         "survivor_id",
-        "expected_version",
+        "expected_versions",
         "reason"
       ],
       "optional_inputs": [],
-      "conditional_inputs": []
+      "conditional_inputs": [
+        "expected_versions must contain every UUID in organization_ids"
+      ]
     },
     {
       "id": "submit_privacy_request",
@@ -2910,7 +2919,8 @@
         "privacy_request_id",
         "expected_version",
         "decision",
-        "reason"
+        "reason",
+        "patch"
       ],
       "output": "PrivacyRequest",
       "rules": [
@@ -2918,17 +2928,21 @@
         "DI21",
         "DI13"
       ],
-      "success": "approve hide_portal使学者hidden并撤销绑定(privacy_hidden)；approve correct_profile写字段级人工值；reject须理由；全部留审计",
+      "success": "approve hide_portal使学者hidden并撤销绑定(privacy_hidden)；approve correct_profile按patch写入字段级人工值（不解析reason自由文本）；reject须理由；全部留审计",
       "exceptions": "403 involved; 409 version_or_state_conflict; 422 invalid_input",
       "mutates": true,
-      "conditional_inputs": [],
+      "conditional_inputs": [
+        "patch required iff decision=approve and privacy_request_type=correct_profile"
+      ],
       "required_inputs": [
         "privacy_request_id",
         "expected_version",
         "decision",
         "reason"
       ],
-      "optional_inputs": []
+      "optional_inputs": [
+        "patch"
+      ]
     },
     {
       "id": "release_binding",
@@ -2961,7 +2975,71 @@
         "reason"
       ],
       "optional_inputs": []
+    },
+    {
+      "id": "withdraw_privacy_request",
+      "requirements": [
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03",
+        "UC06"
+      ],
+      "actor": "requester_or_token_holder",
+      "input_fields": [
+        "privacy_request_id",
+        "expected_version",
+        "withdraw_token",
+        "reason"
+      ],
+      "output": "PrivacyRequest",
+      "rules": [
+        "DI32"
+      ],
+      "success": "已登录原发起人凭会话或匿名发起人凭联系邮箱一次性withdraw_token将submitted态撤回转withdrawn，终态不可变更并留审计",
+      "exceptions": "403 not_requester_or_invalid_token; 404 missing; 409 version_or_state_conflict; 422 invalid_input",
+      "mutates": true,
+      "required_inputs": [
+        "privacy_request_id",
+        "expected_version"
+      ],
+      "optional_inputs": [
+        "withdraw_token",
+        "reason"
+      ],
+      "conditional_inputs": [
+        "withdraw_token required iff requester submitted anonymously without account session"
+      ]
+    },
+    {
+      "id": "get_privacy_request",
+      "requirements": [
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03",
+        "UC06"
+      ],
+      "actor": "self_or_uninvolved_reviewer",
+      "input_fields": [
+        "privacy_request_id"
+      ],
+      "output": "PrivacyRequest",
+      "rules": [
+        "DI04",
+        "DI32"
+      ],
+      "success": "经身份与回避检查后返回当前版本、状态及审核所需材料；涉事管理员返回403，无权私有读取返回404",
+      "exceptions": "401 unauthenticated; 403 involved; 404 missing_or_unauthorized",
+      "mutates": false,
+      "required_inputs": [
+        "privacy_request_id"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
     }
   ],
-  "version": "2.1"
+  "version": "2.2"
 }

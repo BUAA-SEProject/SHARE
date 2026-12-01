@@ -650,5 +650,21 @@
     "type": "string",
     "format": "uuid",
     "definition": "DI32"
+  },
+  "organization_id": {
+    "type": "string",
+    "format": "uuid",
+    "definition": "DI06/DI14 机构平台 UUID；save_organization 创建时不传且 expected_version=0，更新时必填且 expected_version>=1"
+  },
+  "batch_seq": {
+    "type": "integer",
+    "minimum": 1,
+    "definition": "DI09/ADR02 采集任务内从 1 递增的批次序号，与 task_id 组成唯一批次回执键"
+  },
+  "withdraw_token": {
+    "type": "string",
+    "min_length": 16,
+    "max_length": 128,
+    "definition": "DI32 匿名访客提交隐私异议后发至其已验证联系邮箱的一次性撤回令牌（已登录发起人可省略）"
   }
 }

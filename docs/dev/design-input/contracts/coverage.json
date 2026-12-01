@@ -157,7 +157,9 @@
         "reject_candidate",
         "set_contribution_status",
         "submit_privacy_request",
-        "decide_privacy_request"
+        "decide_privacy_request",
+        "withdraw_privacy_request",
+        "get_privacy_request"
       ],
       "cases": [
         "AC09",
@@ -168,7 +170,8 @@
         "AC43",
         "AC44",
         "AC52",
-        "AC55"
+        "AC55",
+        "AC60"
       ]
     },
     "FR09": {
@@ -317,7 +320,8 @@
         "AC36",
         "AC39",
         "AC46",
-        "AC56"
+        "AC56",
+        "AC60"
       ]
     },
     "FR16": {
@@ -352,7 +356,9 @@
         "merge_organizations",
         "submit_privacy_request",
         "decide_privacy_request",
-        "release_binding"
+        "release_binding",
+        "withdraw_privacy_request",
+        "get_privacy_request"
       ],
       "cases": [
         "AC20",
@@ -372,7 +378,8 @@
         "AC53",
         "AC55",
         "AC56",
-        "AC58"
+        "AC58",
+        "AC60"
       ]
     }
   },
@@ -445,7 +452,9 @@
       "save_organization",
       "merge_organizations",
       "submit_privacy_request",
-      "decide_privacy_request"
+      "decide_privacy_request",
+      "withdraw_privacy_request",
+      "get_privacy_request"
     ],
     "UC04": [
       "search_achievements",
@@ -460,7 +469,9 @@
       "create_scholar",
       "get_scholar",
       "list_scholar_achievements",
-      "submit_privacy_request"
+      "submit_privacy_request",
+      "withdraw_privacy_request",
+      "get_privacy_request"
     ],
     "UC07": [
       "create_claim",
