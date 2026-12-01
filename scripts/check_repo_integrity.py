@@ -101,6 +101,31 @@ def check_json_and_openapi():
     if op_ids != oa_all_ids:
         errors.append(f"operations.json vs openapi.json mismatch: {op_ids ^ oa_all_ids}")
 
+    # Deep OpenAPI schema hygiene checks (prevent literal field names / wrong scalar types)
+    schemas = openapi.get('components', {}).get('schemas', {})
+    for sname, sdef in schemas.items():
+        for pname in (sdef.get('properties') or {}):
+            if any(ch in pname for ch in '=|()[]: '):
+                errors.append(f"malformed OpenAPI property name: {sname}.{pname}")
+    cap_props = schemas.get('Resp_Capabilities', {}).get('properties', {})
+    expected_cap_keys = {'registration', 'claim_email', 'claim_orcid', 'claim_manual', 'maintenance'}
+    if set(cap_props.keys()) != expected_cap_keys or any(v.get('type') != 'boolean' for v in cap_props.values()):
+        errors.append(f"Resp_Capabilities must have exact 5 boolean fields, got {cap_props}")
+    if schemas.get('Resp_PathResult', {}).get('properties', {}).get('found', {}).get('type') != 'boolean':
+        errors.append("Resp_PathResult.found must be boolean")
+    claim_body_props = (
+        openapi.get('paths', {})
+        .get('/claims', {})
+        .get('post', {})
+        .get('requestBody', {})
+        .get('content', {})
+        .get('application/json', {})
+        .get('schema', {})
+        .get('properties', {})
+    )
+    if 'multi_portal_reason' not in claim_body_props:
+        errors.append("create_claim missing optional multi_portal_reason for AC57")
+
     acc_path = ROOT / 'docs/dev/design-input/contracts/acceptance.json'
     acc = json.loads(acc_path.read_text(encoding='utf-8'))['cases']
     statuses = {}

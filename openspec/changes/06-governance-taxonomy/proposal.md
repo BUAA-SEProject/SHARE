@@ -28,11 +28,13 @@
 - `contributions (governance)`
 
 **跨模块同事务交接约定（表所有权不变，通过 `&mut PgTransaction` 组合）**：
-- 导出 `ReviewCaseTxWriter::open_auto_case(&mut tx, ...)` 供 `03` 建自动复核案。
-- 批准 `hide_portal` 时同事务调用 `05` 导出的 `BindingTxWriter::revoke_for_privacy_hide`；批准补录时调用 `02` 导出的 `ManualSourceTxWriter`；治理决定同事务调用 `08` 导出的 `NotificationTxWriter`；重分类调用 `03` 导出的 `ClassificationTxWriter`。
+- 在 `share-mod-governance/src/lib.rs` 实现 `review_case_tx_writer()`（`ReviewCaseTxWriter::open_auto_case`）供 `03` 建自动复核案。
+- 批准 `hide_portal` 时同事务调用 `state.tx_services.binding.revoke_for_privacy_hide`；批准补录调用 `state.tx_services.manual_source`；治理决定调用 `state.tx_services.notification`；重分类调用 `state.tx_services.classification`（均已预装配至 `AppState`）。
 
 **禁止修改清单**：
 - backend/crates/share-core/
+- backend/crates/share-storage/
+- backend/apps/
 - infra/postgres/migrations/0001_initial_schema.sql
 - 其他 share-mod-* 目录
 

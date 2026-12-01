@@ -17,11 +17,13 @@
 - `outbox_consumer_deliveries (notifier)`
 
 **跨模块同事务交接约定（表所有权不变，通过 `&mut PgTransaction` 组合）**：
-- 导出 `NotificationTxWriter::enqueue_in_app_and_email(&mut tx, ...)` 供 `05`/`06` 同事务写站内通知与邮件待办；邮件实际发送保持异步。
+- 在 `share-mod-ops/src/lib.rs` 实现 `notification_tx_writer()`（`NotificationTxWriter::enqueue_in_app_and_email`）供 `05`/`06` 通过 `state.tx_services.notification` 同事务写站内通知与邮件待办。
+- 实现已预接至 `apps/share-projector` 的 `run_notifier_tick(state: &AppState)`（支持 `cargo run -p share-projector -- --once` 验收）。
 
 **禁止修改清单**：
 - audit_logs 仅只读查询，禁止删改历史审计
 - backend/crates/share-core/
+- backend/apps/
 
 ## 2 负责的逻辑操作清单
 

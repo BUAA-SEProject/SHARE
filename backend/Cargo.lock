@@ -1319,6 +1319,7 @@ name = "share-api"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "chrono",
  "http",
  "serde",
  "serde_json",
@@ -1345,9 +1346,14 @@ dependencies = [
 name = "share-collector"
 version = "0.1.0"
 dependencies = [
+ "share-core",
+ "share-mod-claim",
  "share-mod-collection",
  "share-mod-etl",
+ "share-mod-governance",
+ "share-mod-ops",
  "share-storage",
+ "sqlx",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -1385,6 +1391,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "share-core",
+ "share-storage",
 ]
 
 [[package]]
@@ -1447,10 +1454,16 @@ dependencies = [
 name = "share-projector"
 version = "0.1.0"
 dependencies = [
+ "share-core",
+ "share-mod-claim",
+ "share-mod-collection",
+ "share-mod-etl",
+ "share-mod-governance",
  "share-mod-ops",
  "share-mod-search",
  "share-mod-stats",
  "share-storage",
+ "sqlx",
  "tokio",
  "tracing",
  "tracing-subscriber",

@@ -1,15 +1,17 @@
 //! Wave 0（00-foundation）冻结验收集成测试。
 //! 运行条件：环境变量 `DATABASE_URL` 指向已执行 Schema v2 的 PostgreSQL 17 实例。
 
-use axum::body::to_bytes;
+use axum::{Router, body::to_bytes, middleware, routing::get};
+use chrono::{Duration, Utc};
 use http::{Request, StatusCode, header};
-use share_api::build_app;
-use share_core::{AppState, HEADER_REQUEST_ID};
+use share_api::{build_app, build_app_state};
+use share_core::{AppError, AppState, HEADER_REQUEST_ID, request_id_and_no_store_middleware};
 use share_domain::{AuditResult, OutboxConsumer};
 use share_storage::{
     AppConfig, AuditLogInput, IdempotencyAcquire, IdempotencyScope, OutboxEventInput, StorageError,
     acquire_idempotency, complete_idempotency_in_tx, connect_pg_pool, ensure_initial_schema,
-    publish_outbox_in_tx, record_audit_in_tx, sha256_hex,
+    lookup_active_session, publish_outbox_in_tx, record_audit_in_tx, release_idempotency,
+    sha256_hex,
 };
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -29,8 +31,9 @@ async fn setup_state() -> Option<AppState> {
         smtp_port: None,
         orcid_configured: false,
         openalex_configured: false,
+        maintenance_mode: false,
     };
-    Some(AppState::new(pool, config))
+    Some(build_app_state(pool, config))
 }
 
 #[tokio::test]
@@ -60,9 +63,11 @@ async fn middleware_sets_request_id_and_no_store_on_health_and_capabilities() {
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(json["status"], "ok");
     assert_eq!(json["database"], "ok");
-    assert_eq!(json["capabilities"]["manual_claim_enabled"], true);
-    assert_eq!(json["capabilities"]["email_registration_enabled"], false);
+    assert_eq!(json["capabilities"]["claim_manual"], true);
+    assert_eq!(json["capabilities"]["registration"], false);
+    assert_eq!(json["capabilities"]["maintenance"], false);
 
+    // 验证 GET /api/v1/capabilities 严格返回 responses.json#Capabilities 规定的 5 个布尔字段
     let cap_req = Request::builder()
         .uri("/api/v1/capabilities")
         .body(axum::body::Body::empty())
@@ -70,6 +75,84 @@ async fn middleware_sets_request_id_and_no_store_on_health_and_capabilities() {
     let cap_resp = app.oneshot(cap_req).await.unwrap();
     assert_eq!(cap_resp.status(), StatusCode::OK);
     assert!(cap_resp.headers().contains_key(HEADER_REQUEST_ID));
+    let cap_body = to_bytes(cap_resp.into_body(), 65536).await.unwrap();
+    let cap_json: serde_json::Value = serde_json::from_slice(&cap_body).unwrap();
+    let cap_obj = cap_json.as_object().unwrap();
+    assert_eq!(cap_obj.len(), 5, "capabilities must contain exactly 5 public boolean flags");
+    assert_eq!(cap_json["registration"], false);
+    assert_eq!(cap_json["claim_email"], false);
+    assert_eq!(cap_json["claim_orcid"], false);
+    assert_eq!(cap_json["claim_manual"], true);
+    assert_eq!(cap_json["maintenance"], false);
+    assert!(!cap_obj.contains_key("openalex_key_configured"));
+}
+
+#[tokio::test]
+async fn error_response_matches_request_id_header_and_sets_retry_after_on_429() {
+    async fn conflict_handler() -> Result<&'static str, AppError> {
+        Err(AppError::Conflict {
+            code: "VERSION_CONFLICT",
+            message: "expected version mismatch".to_string(),
+        })
+    }
+
+    async fn rate_limited_handler() -> Result<&'static str, AppError> {
+        Err(AppError::rate_limited("too many requests", 45))
+    }
+
+    let app = Router::new()
+        .route("/conflict", get(conflict_handler))
+        .route("/rate-limit", get(rate_limited_handler))
+        .layer(middleware::from_fn(request_id_and_no_store_middleware));
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/conflict")
+                .header(HEADER_REQUEST_ID, "req-err-sync-001")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        resp.headers().get(HEADER_REQUEST_ID).unwrap().to_str().unwrap(),
+        "req-err-sync-001"
+    );
+    let body = to_bytes(resp.into_body(), 65536).await.unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["code"], "VERSION_CONFLICT");
+    assert_eq!(json["request_id"], "req-err-sync-001");
+
+    let rl_resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/rate-limit")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rl_resp.status(), StatusCode::TOO_MANY_REQUESTS);
+    let hdr_req_id = rl_resp
+        .headers()
+        .get(HEADER_REQUEST_ID)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        rl_resp.headers().get(header::RETRY_AFTER).unwrap().to_str().unwrap(),
+        "45"
+    );
+    let rl_body = to_bytes(rl_resp.into_body(), 65536).await.unwrap();
+    let rl_json: serde_json::Value = serde_json::from_slice(&rl_body).unwrap();
+    assert_eq!(rl_json["code"], "RATE_LIMITED");
+    assert_eq!(rl_json["retryable"], true);
+    assert_eq!(rl_json["request_id"], hdr_req_id);
+    assert_ne!(rl_json["request_id"], "pending-request-id");
 }
 
 #[tokio::test]
@@ -123,16 +206,25 @@ async fn outbox_and_audit_transaction_rolls_back_and_commits_atomically() {
         tx.rollback().await.unwrap();
     }
 
-    let rb_count: i64 = sqlx::query_scalar(
+    let rb_outbox_count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM outbox_events WHERE object_public_id = $1",
     )
     .bind(obj_rb)
     .fetch_one(&state.pool)
     .await
     .unwrap();
-    assert_eq!(rb_count, 0, "rolled-back outbox event must not persist");
+    assert_eq!(rb_outbox_count, 0, "rolled-back outbox event must not persist");
 
-    // 2. 提交路径：同事务扇出 3 个独立消费者与 1 条审计，随后清理测试数据
+    let rb_audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE target_public_id = $1",
+    )
+    .bind(obj_rb)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    assert_eq!(rb_audit_count, 0, "rolled-back audit log must not persist");
+
+    // 2. 提交路径：同事务扇出 3 个独立消费者并写入 1 条审计，提交后两者均可见
     let obj_ok = Uuid::new_v4();
     {
         let mut tx = state.pool.begin().await.unwrap();
@@ -154,6 +246,25 @@ async fn outbox_and_audit_transaction_rolls_back_and_commits_atomically() {
         )
         .await
         .unwrap();
+        record_audit_in_tx(
+            &mut tx,
+            AuditLogInput {
+                actor_kind: "system",
+                actor_account_db_id: None,
+                operator_id: None,
+                operation_id: "set_publication",
+                target_kind: "achievement",
+                target_public_id: Some(obj_ok),
+                result: AuditResult::Succeeded,
+                before_version: Some(1),
+                after_version: Some(2),
+                reason: Some("commit_test"),
+                request_id: "req-ok-1",
+                details: serde_json::json!({"published": true}),
+            },
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
     }
 
@@ -171,7 +282,21 @@ async fn outbox_and_audit_transaction_rolls_back_and_commits_atomically() {
     .unwrap();
     assert_eq!(consumer_count, 3);
 
+    let ok_audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE target_public_id = $1 AND request_id = 'req-ok-1'",
+    )
+    .bind(obj_ok)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    assert_eq!(ok_audit_count, 1, "committed audit log must persist atomically");
+
     sqlx::query("DELETE FROM outbox_events WHERE object_public_id = $1")
+        .bind(obj_ok)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM audit_logs WHERE target_public_id = $1")
         .bind(obj_ok)
         .execute(&state.pool)
         .await
@@ -179,7 +304,7 @@ async fn outbox_and_audit_transaction_rolls_back_and_commits_atomically() {
 }
 
 #[tokio::test]
-async fn idempotency_replays_original_response_and_rejects_payload_mismatch() {
+async fn idempotency_replays_rejects_mismatch_and_releases_on_rollback() {
     let Some(state) = setup_state().await else {
         eprintln!("skipping live DB test: DATABASE_URL not set");
         return;
@@ -190,8 +315,8 @@ async fn idempotency_replays_original_response_and_rejects_payload_mismatch() {
     let hash_a = sha256_hex(b"{\"scholar_id\":\"a\"}");
     let hash_b = sha256_hex(b"{\"scholar_id\":\"b\"}");
 
-    // 1. 首次抢占并提交完成响应
-    let rec_id = match acquire_idempotency(
+    // 1. 模拟业务失败回滚：释放 in_progress 占位后同键可立即重试成功
+    let aborted_id = match acquire_idempotency(
         &state.pool,
         IdempotencyScope {
             actor_key: &actor,
@@ -207,6 +332,25 @@ async fn idempotency_replays_original_response_and_rejects_payload_mismatch() {
         IdempotencyAcquire::Acquired(id) => id,
         other => panic!("expected Acquired, got {other:?}"),
     };
+    release_idempotency(&state.pool, aborted_id).await.unwrap();
+
+    // 2. 重试抢占并提交完成响应
+    let rec_id = match acquire_idempotency(
+        &state.pool,
+        IdempotencyScope {
+            actor_key: &actor,
+            operation_id: "create_claim",
+            target_id: "",
+            idempotency_key: &key,
+            request_hash: &hash_a,
+        },
+    )
+    .await
+    .unwrap()
+    {
+        IdempotencyAcquire::Acquired(id) => id,
+        other => panic!("expected Acquired after release, got {other:?}"),
+    };
 
     let mut tx = state.pool.begin().await.unwrap();
     let original_body = serde_json::json!({"claim_id": "11111111-1111-4111-8111-111111111111", "status": "submitted"});
@@ -215,7 +359,10 @@ async fn idempotency_replays_original_response_and_rejects_payload_mismatch() {
         .unwrap();
     tx.commit().await.unwrap();
 
-    // 2. 同键同载荷重放：返回首次 201 与原 JSON 体（DI17）
+    // 已提交的记录调用 release_idempotency 不得被误删
+    release_idempotency(&state.pool, rec_id).await.unwrap();
+
+    // 3. 同键同载荷重放：返回首次 201 与原 JSON 体（DI17）
     let replay = acquire_idempotency(
         &state.pool,
         IdempotencyScope {
@@ -236,7 +383,7 @@ async fn idempotency_replays_original_response_and_rejects_payload_mismatch() {
         other => panic!("expected Replayed, got {other:?}"),
     }
 
-    // 3. 同键不同载荷：返回 IdempotencyKeyReused (409)
+    // 4. 同键不同载荷：返回 IdempotencyKeyReused (409)
     let conflict = acquire_idempotency(
         &state.pool,
         IdempotencyScope {
@@ -252,6 +399,72 @@ async fn idempotency_replays_original_response_and_rejects_payload_mismatch() {
 
     sqlx::query("DELETE FROM idempotency_records WHERE id = $1")
         .bind(rec_id)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn lookup_active_session_slides_idle_window_capped_by_absolute_expiry() {
+    let Some(state) = setup_state().await else {
+        eprintln!("skipping live DB test: DATABASE_URL not set");
+        return;
+    };
+
+    let suffix = Uuid::new_v4().simple().to_string();
+    let username = format!("u_{}", &suffix[..12]);
+    let email = format!("{username}@example.edu");
+    let raw_secret = format!("session-secret-{suffix}");
+    let secret_hash = sha256_hex(raw_secret.as_bytes());
+    let csrf_hash = sha256_hex(b"csrf-token-test");
+
+    let account_id: i64 = sqlx::query_scalar(
+        r#"
+        INSERT INTO accounts (username, username_lower, display_name, email, email_normalized, password_hash, status)
+        VALUES ($1, lower($1), 'Freeze Tester', $2, lower($2), 'argon2id$placeholder', 'active')
+        RETURNING id
+        "#,
+    )
+    .bind(&username)
+    .bind(&email)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+
+    let now = Utc::now();
+    let initial_idle = now + Duration::minutes(2);
+    let absolute_exp = now + Duration::minutes(10);
+
+    sqlx::query(
+        r#"
+        INSERT INTO sessions (account_id, secret_hash, csrf_token_hash, idle_expires_at, absolute_expires_at)
+        VALUES ($1, $2, $3, $4, $5)
+        "#,
+    )
+    .bind(account_id)
+    .bind(&secret_hash)
+    .bind(&csrf_hash)
+    .bind(initial_idle)
+    .bind(absolute_exp)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    let verified = lookup_active_session(&state.pool, &raw_secret)
+        .await
+        .unwrap()
+        .expect("active session must be found");
+    assert!(
+        verified.idle_expires_at > initial_idle,
+        "active request must slide idle_expires_at forward"
+    );
+    assert!(
+        verified.idle_expires_at <= verified.absolute_expires_at,
+        "slid idle_expires_at must never exceed absolute_expires_at"
+    );
+
+    sqlx::query("DELETE FROM accounts WHERE id = $1")
+        .bind(account_id)
         .execute(&state.pool)
         .await
         .unwrap();

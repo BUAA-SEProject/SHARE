@@ -1,12 +1,12 @@
 {
-  "generated_at": "2026-12-01T16:38:02+08:00",
+  "generated_at": "2026-12-01T17:17:38+08:00",
   "scope": "AGENTS.md, README.md and docs/ (dev sources and evidence, course requirements, deliverables, reading copies, archive); excludes docs/dev/records, dist, scripts, tmp",
   "excludes_self": true,
   "files": [
     {
       "path": "AGENTS.md",
-      "bytes": 5719,
-      "sha256": "baeb787cf7c13791832f022219f68c9f0c39db619e6dad5b7bfd923fe4b850c8"
+      "bytes": 7347,
+      "sha256": "cb7a480dad8790f1c98ee6182a4fbb0e06be9c7058d6059bbcf883f2673ab923"
     },
     {
       "path": "README.md",
@@ -1055,8 +1055,8 @@
     },
     {
       "path": "docs/dev/agentic/03-AI生成与人工修正案例.md",
-      "bytes": 4358,
-      "sha256": "4baae3c5ef5110534eba4838519f744ae149929d159c69eec9204138d1b74fb3"
+      "bytes": 6229,
+      "sha256": "994783babef6994ef5fdbc3bd70513593de4b172781a52525b300f7a96bef3ad"
     },
     {
       "path": "docs/dev/agentic/04-AI与人工审查对比及覆盖率追踪.md",
@@ -1070,53 +1070,53 @@
     },
     {
       "path": "docs/dev/agentic/modules/01-auth-sessions.md",
-      "bytes": 374,
-      "sha256": "ead599c45e59fcd7ea9ac13515b60da3b15f6bd7bebaaa763c2f88ca931013e7"
+      "bytes": 1928,
+      "sha256": "1cf86e55bdb107f63e5659244948bd7c65a0b16719974d7cd9f4288e2ebf2e12"
     },
     {
       "path": "docs/dev/agentic/modules/02-collection-control.md",
-      "bytes": 389,
-      "sha256": "905ffab38bba27f0af49e37ab66afa50c6e7133d2eb3cf487ffeafd640a0443a"
+      "bytes": 1943,
+      "sha256": "2a0d2d96f15c5078d9da7fef96538bdb19f63dc365994cd2cde5e6cca5140e98"
     },
     {
       "path": "docs/dev/agentic/modules/03-etl-pipeline.md",
-      "bytes": 371,
-      "sha256": "31af3012efed8aa004799384d1c518b13d557bf68f09f082ad351d94000b6198"
+      "bytes": 1925,
+      "sha256": "b0316cc3bb59f891c91b4bb960a05280be0cf46f276ba97f88cc14557ede819f"
     },
     {
       "path": "docs/dev/agentic/modules/04-search-projection.md",
-      "bytes": 386,
-      "sha256": "f9a35e1c2bad6a4312d1b540569f97d1cd47214318bdde5ddf94f804dfef0f02"
+      "bytes": 1940,
+      "sha256": "30bece95ba3192382760a43bc93189c10654ac74b83db2360024c040f2f3bb25"
     },
     {
       "path": "docs/dev/agentic/modules/05-portal-claim.md",
-      "bytes": 371,
-      "sha256": "5d86bdbb7b70bef6c5689b93e25e68d77390069da9b41b69485cc74e807dc202"
+      "bytes": 1925,
+      "sha256": "cca683e5a6777dc360d375eb593a12305f324940f0ce602984738e2737715589"
     },
     {
       "path": "docs/dev/agentic/modules/06-governance-taxonomy.md",
-      "bytes": 392,
-      "sha256": "eb28bf683eca124879a704ccafc149df4c94bc11708ddb730950eb31583cfd52"
+      "bytes": 1946,
+      "sha256": "587ee2254cc5c0651ae4ebd2dbd617a4becf52cd9e2a41ea732cc6f7a768e496"
     },
     {
       "path": "docs/dev/agentic/modules/07-stats-coauthor.md",
-      "bytes": 377,
-      "sha256": "db442a324aa171098ef328a7b08f2c6d413439b2e48bdfb462d5a2b42ffc2da0"
+      "bytes": 1931,
+      "sha256": "c75665217ca1d94b61ad7caf0d85ce0aa9552a6c600b279c71c644d5c64d6104"
     },
     {
       "path": "docs/dev/agentic/modules/08-audit-ops.md",
-      "bytes": 362,
-      "sha256": "beb89706693bb93e92f31fea0b358f8702bb66c8a9eb2df9369c67d8d0ccf485"
+      "bytes": 1916,
+      "sha256": "8534dd061f4b509103a196c6844b548e8abcf6287533742f9fc7aef516296327"
     },
     {
       "path": "docs/dev/agentic/modules/09-web-public.md",
-      "bytes": 365,
-      "sha256": "f6e2399916513ed67c7640ced371129aeed9f14d0e02e28e8ef5977b674b6f68"
+      "bytes": 1919,
+      "sha256": "d68eb0e65e935ce6144c2f4f231a9eedc288f1008098abe4429014fa55b33ca2"
     },
     {
       "path": "docs/dev/agentic/modules/10-web-console.md",
-      "bytes": 368,
-      "sha256": "4dd164b1a42ac7e0bdd66f8dbfeff63d2b09ae19eff1f36fab90c29affde61b1"
+      "bytes": 1922,
+      "sha256": "d74b1823ff63b2f2e870cf9b0507f3443a1cf4b143ea6d5d1cd0c8c3ac444460"
     },
     {
       "path": "docs/dev/architecture/00-阅读入口.md",
@@ -1260,13 +1260,13 @@
     },
     {
       "path": "docs/dev/contracts/openapi.json",
-      "bytes": 477456,
-      "sha256": "e48a25d62f4aef3180daf30999b397b9c1040fee21198e2c5302e499b2fab98a"
+      "bytes": 483261,
+      "sha256": "4fd9ecda9db1082a5a4018ef9f1e8d6e20ca4596a08b1e298eca493105901a90"
     },
     {
       "path": "docs/dev/contracts/operation-routing.json",
-      "bytes": 49976,
-      "sha256": "644498d4143660079dba4f296508988f3d4cf27476500aac3d90023a0bfda8ee"
+      "bytes": 49992,
+      "sha256": "7043b2f1d92f44ee874a89929ff8dbd630f02bd33be3171ddde24c0b24d71719"
     },
     {
       "path": "docs/dev/design-input/00-设计输入与阅读顺序.md",
@@ -1335,13 +1335,13 @@
     },
     {
       "path": "docs/dev/design-input/contracts/fields.json",
-      "bytes": 19446,
-      "sha256": "3f5a788ea3375c35fb0bda1e804238ce48dc2b9737e9bdeeff38fe85c6b61575"
+      "bytes": 19721,
+      "sha256": "e96a901ba15f1faf3c132735fdacbf5295d71b8788123de36a98e54e19ca552e"
     },
     {
       "path": "docs/dev/design-input/contracts/operations.json",
-      "bytes": 71772,
-      "sha256": "56ec4dfb1d50e91fcfb0a1e18746ac4dcef1c27fad4bd8bafc2071c0be7de43d"
+      "bytes": 71976,
+      "sha256": "3dd156f56b8c1b705b420dfdff42e65e2f6056ced3bac219f31458d2c49d0224"
     },
     {
       "path": "docs/dev/design-input/contracts/payload-schemas.json",
@@ -1406,7 +1406,7 @@
     {
       "path": "docs/dev/design-input/validation.json",
       "bytes": 3412,
-      "sha256": "92832b37001ce2c20155c99539f9d8a3ab88671669b314978eaafe8eb25a4ff6"
+      "sha256": "0b8f92e7cb4dac92f650718ac35668bc73efb021e0a3431183b7efc858373072"
     },
     {
       "path": "docs/dev/evidence/README.md",
@@ -2015,8 +2015,8 @@
     },
     {
       "path": "docs/dev/requirements/2-modeling/acceptance/验收执行模板.md",
-      "bytes": 3570,
-      "sha256": "d7df407601336edeb8112ef9963fb63cf2224fbe1ace259acf2e3d290d58ce0a"
+      "bytes": 3579,
+      "sha256": "77d564ef90455d3772feef366317b3401bbd2e186d2857bd794f26f315aa9b9f"
     },
     {
       "path": "docs/dev/requirements/2-modeling/models/01-系统用例图.png",

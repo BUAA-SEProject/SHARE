@@ -1,7 +1,6 @@
 //! SHARE API 服务启动入口（ADR06 / ADR08）。
 
-use share_api::build_app;
-use share_core::AppState;
+use share_api::{build_app, build_app_state};
 use share_storage::{AppConfig, connect_pg_pool, ensure_initial_schema};
 use std::net::SocketAddr;
 use tracing_subscriber::EnvFilter;
@@ -18,7 +17,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pool = connect_pg_pool(&config.database_url, 16).await?;
     ensure_initial_schema(&pool).await?;
 
-    let app = build_app(AppState::new(pool, config));
+    let app = build_app(build_app_state(pool, config));
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr, "share-api listening");
     axum::serve(listener, app).await?;

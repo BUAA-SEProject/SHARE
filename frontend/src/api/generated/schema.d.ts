@@ -1163,7 +1163,7 @@ export interface paths {
          * create_claim (wave1)
          * @description 创建已提交/unverified，两个版本均为1
          *
-         *     规则：DI18；异常：409 bound_or_existing_pending; 422 missing_materials
+         *     规则：DI18, DI32；异常：409 bound_or_existing_pending; 422 missing_materials|missing_multi_portal_reason
          */
         post: operations["create_claim"];
         delete?: never;
@@ -2544,7 +2544,8 @@ export interface components {
         Resp_AccountPending: {
             /** Format: uuid */
             id: string;
-            "status=pending": string;
+            /** @enum {string} */
+            status: "pending";
             /** Format: date-time */
             activation_expires_at: string;
             /** Format: date-time */
@@ -2554,7 +2555,8 @@ export interface components {
         Resp_AccountActive: {
             /** Format: uuid */
             id: string;
-            "status=active": string;
+            /** @enum {string} */
+            status: "active";
             username: string;
             display_name: string;
         };
@@ -2584,9 +2586,11 @@ export interface components {
             /** Format: date-time */
             absolute_expires_at: string;
             active_bindings: {
+                /** Format: uuid */
                 id: string;
+                /** Format: uuid */
                 scholar_id: string;
-                version: string;
+                version: number;
             }[];
             csrf_token: string;
         };
@@ -2596,12 +2600,12 @@ export interface components {
             id: string;
             name: string;
             kind: string;
-            allowed_types: string;
+            allowed_types: string[];
             review_note: string | null;
-            allowed_hosts: string;
-            entrypoints: string;
+            allowed_hosts: string[];
+            entrypoints: string[];
             use_basis: string;
-            credential_configured: string;
+            credential_configured: boolean;
             mapping_version: string;
             schedule: {
                 [key: string]: unknown;
@@ -2610,7 +2614,7 @@ export interface components {
                 [key: string]: unknown;
             };
             status: string;
-            stale: string;
+            stale: boolean;
             version: number;
             /** Format: date-time */
             last_success_at: string;
@@ -2630,24 +2634,32 @@ export interface components {
             scope: {
                 [key: string]: unknown;
             };
-            batch_size: string;
+            batch_size: number;
             data_scope: string;
             processed_count: number;
             new_count: number;
             updated_count: number;
             duplicate_count: number;
             quarantined_count: number;
-            quarantine_reason_counts: string;
-            auxiliary_entity_counts: string;
+            quarantine_reason_counts: {
+                [key: string]: unknown;
+            };
+            auxiliary_entity_counts: {
+                [key: string]: unknown;
+            };
             /** @description masked admin only */
             cursor: string;
             execution_version: number;
             version: number;
-            error: string | null;
+            error: {
+                [key: string]: unknown;
+            } | null;
             /** Format: date-time */
             created_at: string;
             ended_at: string | null;
-            publication_progress: string;
+            publication_progress: {
+                [key: string]: unknown;
+            };
         };
         /** @description Baseline 2.2 response contract for ImportPreview */
         Resp_ImportPreview: {
@@ -2660,7 +2672,7 @@ export interface components {
             mapping_version: string;
             /** @description max20 */
             sample_rows: components["schemas"]["ImportPreviewRow"][];
-            invalid_rows: string;
+            invalid_rows: number;
             estimated_records: number | null;
             /** Format: date-time */
             expires_at: string;
@@ -2674,12 +2686,16 @@ export interface components {
             updated_count: number;
             duplicate_count: number;
             quarantined_count: number;
-            quarantine_reason_counts: string;
-            auxiliary_entity_counts: string;
+            quarantine_reason_counts: {
+                [key: string]: unknown;
+            };
+            auxiliary_entity_counts: {
+                [key: string]: unknown;
+            };
             committed_cursor: string;
             /** Format: date-time */
             saved_at: string;
-            publication_pending: string;
+            publication_pending: boolean;
         };
         /** @description Baseline 2.2 response contract for Scholar */
         Resp_Scholar: {
@@ -2691,12 +2707,14 @@ export interface components {
             topic_ids: string[];
             status: string;
             version: number;
-            source_refs: string;
+            source_refs: {
+                [key: string]: unknown;
+            }[];
             claim_state: string;
             /** Format: date-time */
             public_updated_at: string;
             ordered_achievement_ids: string[];
-            portal_version: string;
+            portal_version: number;
         };
         /** @description Baseline 2.2 response contract for Contribution */
         Resp_Contribution: {
@@ -2707,7 +2725,7 @@ export interface components {
             role: string;
             source_person_ref: string;
             scholar_id: string | null;
-            order: string | null;
+            order: number | null;
             status: string;
             evidence_ref: string;
             version: number;
@@ -2731,6 +2749,7 @@ export interface components {
             source_system: string;
             source_version: string;
             source_code: string;
+            /** Format: uuid */
             target_topic_id: string;
             mapping_version: string;
             evidence_url: string;
@@ -2746,8 +2765,8 @@ export interface components {
             status: string;
             total: number;
             processed: number;
-            skipped_manual: string;
-            failed: string;
+            skipped_manual: number;
+            failed: number;
             /** Format: date-time */
             created_at: string;
             ended_at: string | null;
@@ -2771,7 +2790,7 @@ export interface components {
             }[];
             proof_expires_at: string | null;
             reason: string | null;
-            ownership_conflict: string;
+            ownership_conflict: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -2784,7 +2803,7 @@ export interface components {
             challenge_id: string;
             /** Format: date-time */
             expires_at: string;
-            retry_after_seconds: string;
+            retry_after_seconds: number;
         };
         /** @description Baseline 2.2 response contract for AuthorizationRedirect */
         Resp_AuthorizationRedirect: {
@@ -2797,12 +2816,13 @@ export interface components {
         Resp_OwnershipDispute: {
             /** Format: uuid */
             id: string;
+            /** Format: uuid */
             claimant_id: string;
             /** Format: uuid */
             scholar_id: string;
             /** Format: uuid */
             binding_id: string;
-            expected_binding_version: string;
+            expected_binding_version: number;
             /** @description self/reviewer only */
             materials: {
                 [key: string]: unknown;
@@ -2818,10 +2838,13 @@ export interface components {
         Resp_Submission: {
             /** Format: uuid */
             id: string;
+            /** Format: uuid */
             submitter_id: string;
             /** Format: uuid */
             scholar_id: string;
-            achievement_spec: string;
+            achievement_spec: {
+                [key: string]: unknown;
+            };
             materials: {
                 [key: string]: unknown;
             }[];
@@ -2838,11 +2861,15 @@ export interface components {
         Resp_Correction: {
             /** Format: uuid */
             id: string;
+            /** Format: uuid */
             submitter_id: string;
             target_type: string;
+            /** Format: uuid */
             target_id: string;
-            target_version: string;
-            patch: string;
+            target_version: number;
+            patch: {
+                [key: string]: unknown;
+            }[];
             materials: {
                 [key: string]: unknown;
             }[];
@@ -2861,8 +2888,9 @@ export interface components {
             severity: string;
             case_type: string;
             type: string;
+            /** Format: uuid */
             target_id: string;
-            source_record_version: string;
+            source_record_version: number;
             candidates: components["schemas"]["ReviewCandidate"][];
             evidence: {
                 [key: string]: unknown;
@@ -2876,10 +2904,10 @@ export interface components {
             resolved_at: string | null;
             submitted_by: string | null;
             target_type: string;
-            target_version: string | null;
+            target_version: number | null;
             proposal: components["schemas"]["GovernanceProposal"] | null;
             decision_payload: components["schemas"]["ReviewDecisionPayload"] | null;
-            source_record_ids: Record<string, never>[];
+            source_record_ids: string[];
             quarantine_reason: string | null;
         };
         /** @description Baseline 2.2 response contract for Achievement */
@@ -2888,46 +2916,60 @@ export interface components {
             id: string;
             type: string;
             title: string;
-            statistical_year: string | null;
+            statistical_year: number | null;
             date_precision: string;
             publication_status: string;
             data_scope: string;
             version: number;
-            identifiers: string;
+            identifiers: {
+                [key: string]: unknown;
+            }[];
             type_details: {
                 [key: string]: unknown;
             };
-            contributions: string;
-            organization_relations: string;
-            classifications: string;
-            keywords: string;
-            source_refs: string;
+            contributions: {
+                [key: string]: unknown;
+            }[];
+            organization_relations: {
+                [key: string]: unknown;
+            }[];
+            classifications: {
+                [key: string]: unknown;
+            }[];
+            keywords: string[];
+            source_refs: {
+                [key: string]: unknown;
+            }[];
             /** Format: date-time */
             updated_at: string;
         };
         /** @description Baseline 2.2 response contract for PublicationResult */
         Resp_PublicationResult: {
+            /** Format: uuid */
             target_id: string;
             status: string;
             version: number;
-            public_visibility_version: string;
-            views_rebuilding: string;
+            public_visibility_version: number;
+            views_rebuilding: boolean;
         };
         /** @description Baseline 2.2 response contract for MergeResult */
         Resp_MergeResult: {
             /** Format: uuid */
             survivor_id: string;
             absorbed_ids: string[];
-            new_version: string;
+            new_version: number;
+            /** Format: uuid */
             change_id: string;
-            public_visibility_version: string;
+            public_visibility_version: number;
         };
         /** @description Baseline 2.2 response contract for SplitResult */
         Resp_SplitResult: {
+            /** Format: uuid */
             original_id: string;
             replacement_ids: string[];
+            /** Format: uuid */
             change_id: string;
-            public_visibility_version: string;
+            public_visibility_version: number;
         };
         /** @description Baseline 2.2 response contract for StatisticsResult */
         Resp_StatisticsResult: {
@@ -2954,12 +2996,15 @@ export interface components {
         /** @description Baseline 2.2 response contract for GraphResult */
         Resp_GraphResult: {
             nodes: {
+                /** Format: uuid */
                 id: string;
                 name: string;
                 degree: number;
             }[];
             edges: {
+                /** Format: uuid */
                 source_id: string;
+                /** Format: uuid */
                 target_id: string;
                 weight: number;
             }[];
@@ -2983,18 +3028,20 @@ export interface components {
         };
         /** @description Baseline 2.2 response contract for PathResult */
         Resp_PathResult: {
-            found: string;
+            found: boolean;
             ordered_scholar_ids: string[];
             edges: {
+                /** Format: uuid */
                 source_id: string;
+                /** Format: uuid */
                 target_id: string;
-                evidence_total: string;
+                evidence_total: number;
             }[];
             hops: number | null;
             graph_omitted: boolean;
             display_graph: components["schemas"]["Resp_GraphResult"] | null;
             data_version: number;
-            public_visibility_version: string;
+            public_visibility_version: number;
             data_scope: string;
             real_count: number;
             simulated_count: number;
@@ -3011,9 +3058,11 @@ export interface components {
             id: string;
             /** Format: uuid */
             event_id: string;
+            /** Format: uuid */
             recipient_id: string;
             summary: string;
             target_type: string;
+            /** Format: uuid */
             target_id: string;
             /** Format: date-time */
             created_at: string;
@@ -3025,8 +3074,10 @@ export interface components {
             id: string;
             /** Format: uuid */
             event_id: string;
+            /** Format: uuid */
             recipient_id: string;
-            "channel=email": string;
+            /** @enum {string} */
+            channel: "email";
             status: string;
             attempt_count: number;
             last_error_code: string | null;
@@ -3036,37 +3087,41 @@ export interface components {
         };
         /** @description Baseline 2.2 response contract for Capabilities */
         Resp_Capabilities: {
-            registration: string;
-            claim_email: string;
-            claim_orcid: string;
-            claim_manual: string;
-            maintenance: string;
+            registration: boolean;
+            claim_email: boolean;
+            claim_orcid: boolean;
+            claim_manual: boolean;
+            maintenance: boolean;
         };
         /** @description Baseline 2.2 response contract for AchievementDetailOrRedirect */
         Resp_AchievementDetailOrRedirect: {
-            "kind=detail|merged|split": string;
+            /** @enum {string} */
+            kind: "detail" | "merged" | "split";
             achievement: components["schemas"]["PublicAchievement"] | null;
             replacement_ids: string[];
             public_message: string | null;
         };
         /** @description Baseline 2.2 response contract for ScholarDetailOrRedirect */
         Resp_ScholarDetailOrRedirect: {
-            "kind=detail|merged": string;
+            /** @enum {string} */
+            kind: "detail" | "merged";
             scholar: components["schemas"]["PublicScholar"] | null;
             replacement_ids: string[];
             public_message: string | null;
         };
         /** @description Baseline 2.2 response contract for SubmissionOrCorrection */
         Resp_SubmissionOrCorrection: {
-            "record_type=submission|correction": string;
-            record: string;
+            /** @enum {string} */
+            record_type: "submission" | "correction";
+            record: components["schemas"]["Resp_Submission"] | components["schemas"]["Resp_Correction"];
         };
         /** @description Baseline 2.2 response contract for StoredImportFile */
         Resp_StoredImportFile: {
             file_ref: string;
             sha256: string;
-            size_bytes: string;
+            size_bytes: number;
             format: string;
+            /** Format: uuid */
             uploaded_by: string;
             /** Format: date-time */
             expires_at: string;
@@ -3074,8 +3129,10 @@ export interface components {
         /** @description Baseline 2.2 response contract for CandidateResult */
         Resp_CandidateResult: {
             target_type: string;
+            /** Format: uuid */
             target_id: string;
-            "status=rejected": string;
+            /** @enum {string} */
+            status: "rejected";
             version: number;
             review_case_id: string | null;
         };
@@ -3084,6 +3141,7 @@ export interface components {
             processed_count: number;
             removed_count: number;
             skipped_count: number;
+            /** Format: uuid */
             run_id: string;
         };
         /** @description Baseline 2.2 response contract for AdminAchievementOrScholar */
@@ -3091,7 +3149,9 @@ export interface components {
             target_type: string;
             achievement: components["schemas"]["Resp_Achievement"] | null;
             scholar: components["schemas"]["Resp_Scholar"] | null;
-            field_decisions: string;
+            field_decisions: {
+                [key: string]: unknown;
+            };
         };
         /** @description Baseline 2.2 response contract for PublicAchievement */
         Resp_PublicAchievement: {
@@ -3099,20 +3159,30 @@ export interface components {
             id: string;
             type: string;
             title: string;
-            statistical_year: string | null;
+            statistical_year: number | null;
             date_precision: string;
             data_scope: string;
             type_details: components["schemas"]["AchievementTypeDetails"];
-            identifiers: string;
-            authors_display: string;
-            confirmed_scholars: string;
+            identifiers: {
+                [key: string]: unknown;
+            }[];
+            authors_display: string[];
+            confirmed_scholars: {
+                [key: string]: unknown;
+            }[];
             /** @description role,id,name */
-            organization_relations: string;
+            organization_relations: {
+                [key: string]: unknown;
+            }[];
             /** @description system,version,code,name */
-            classifications: string;
-            keywords: string;
+            classifications: {
+                [key: string]: unknown;
+            }[];
+            keywords: string[];
             /** @description public_url,source_name,captured_at */
-            source_refs: string;
+            source_refs: {
+                [key: string]: unknown;
+            }[];
             /** Format: date-time */
             updated_at: string;
         };
@@ -3160,9 +3230,7 @@ export interface components {
         };
         /** @description Baseline 2.2 response contract for SubmissionPage */
         Resp_SubmissionPage: {
-            items: {
-                [key: string]: unknown;
-            }[];
+            items: (components["schemas"]["Resp_Submission"] | components["schemas"]["Resp_Correction"])[];
             next_cursor: string | null;
             page_size: number;
             /** @description count current query at first page */
@@ -3296,16 +3364,20 @@ export interface components {
         Resp_AuditEntry: {
             /** Format: uuid */
             id: string;
+            /** Format: uuid */
             actor_id: string;
             role: string;
             target_type: string;
+            /** Format: uuid */
             target_id: string;
             action: string;
             reason: string;
-            before_version: string | null;
-            after_version: string | null;
+            before_version: number | null;
+            after_version: number | null;
             /** @description no secrets */
-            field_diff: string;
+            field_diff: {
+                [key: string]: unknown;
+            };
             request_id: string;
             /** Format: date-time */
             occurred_at: string;
@@ -3315,7 +3387,9 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
-            source_mappings: string;
+            source_mappings: {
+                [key: string]: unknown;
+            }[];
             version: number;
         };
         /** @description Baseline 2.2 response contract for AchievementSummary */
@@ -3324,25 +3398,29 @@ export interface components {
             id: string;
             type: string;
             title: string;
-            statistical_year: string | null;
-            authors_display: string;
+            statistical_year: number | null;
+            authors_display: string[];
             confirmed_scholar_ids: string[];
-            organization_roles: string;
-            source_names: string;
+            organization_roles: {
+                [key: string]: unknown;
+            }[];
+            source_names: string[];
             data_scope: string;
-            missing_fields: string;
+            missing_fields: string[];
         };
         /** @description Baseline 2.2 response contract for ScholarSummary */
         Resp_ScholarSummary: {
             /** Format: uuid */
             id: string;
             name: string;
-            source_affiliation_and_years: string;
+            source_affiliation_and_years: string[];
             /** @description max2 */
-            representative_achievements: string;
+            representative_achievements: {
+                [key: string]: unknown;
+            }[];
             claim_state: string;
             portal_url: string;
-            missing_fields: string;
+            missing_fields: string[];
         };
         /** @description Baseline 2.2 response contract for PublicScholar */
         Resp_PublicScholar: {
@@ -5846,6 +5924,8 @@ export interface operations {
                      * @description See DI rules on its operation
                      */
                     email?: string;
+                    /** @description Required when an account already holds >=1 active scholar binding and submits an additional portal claim (DI32/AC57); optional/omitted for first-time claim */
+                    multi_portal_reason?: string;
                 };
             };
         };
@@ -5861,7 +5941,7 @@ export interface operations {
                     "application/json": components["schemas"]["Resp_ClaimApplication"];
                 };
             };
-            /** @description 409 bound_or_existing_pending; 422 missing_materials */
+            /** @description 409 bound_or_existing_pending; 422 missing_materials|missing_multi_portal_reason */
             default: {
                 headers: {
                     [name: string]: unknown;

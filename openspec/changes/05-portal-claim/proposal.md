@@ -21,12 +21,14 @@
 - `scholars (portal display fields: biography/display_topic_ids/ordered_achievement_ids)`
 
 **跨模块同事务交接约定（表所有权不变，通过 `&mut PgTransaction` 组合）**：
-- 批准/驳回/撤销事务内调用 `08` 导出的 `NotificationTxWriter::enqueue_in_app_and_email(&mut tx, ...)` 写站内通知与异步邮件待办。
-- 导出 `BindingTxWriter::revoke_for_privacy_hide(&mut tx, ...)` 供 `06` 批准 `hide_portal` 时同事务撤销 active 绑定。
+- 批准/驳回/撤销事务内通过 `state.tx_services.notification.enqueue_in_app_and_email(&mut tx, ...)` 写站内通知与异步邮件待办（已由 `00-foundation` 装配）。
+- 在 `share-mod-claim/src/lib.rs` 实现 `binding_tx_writer()`（`BindingTxWriter::revoke_for_privacy_hide`）供 `06` 批准 `hide_portal` 时同事务撤销 active 绑定。
 - 只读查询 `06` 拥有的 `organization_email_domains`（status=active）核验机构邮箱域名。
 
 **禁止修改清单**：
 - backend/crates/share-core/
+- backend/crates/share-storage/
+- backend/apps/
 - infra/postgres/migrations/0001_initial_schema.sql
 - 其他 share-mod-* 目录
 

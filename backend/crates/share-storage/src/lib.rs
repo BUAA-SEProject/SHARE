@@ -30,17 +30,18 @@ pub struct AppConfig {
     pub smtp_port: Option<u16>,
     pub orcid_configured: bool,
     pub openalex_configured: bool,
+    pub maintenance_mode: bool,
 }
 
-/// 公开可见的渠道能力快照（不含任何凭据明文或主机秘密，DI24 / AC59）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// 公开可见的渠道能力快照（不含任何凭据明文或内部密钥状态，严格对齐 `responses.json#Capabilities` 与 DI24 / AC59）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CapabilitiesSnapshot {
-    pub email_registration_enabled: bool,
-    pub email_claim_enabled: bool,
-    pub orcid_claim_enabled: bool,
-    pub manual_claim_enabled: bool,
-    pub openalex_key_configured: bool,
+    pub registration: bool,
+    pub claim_email: bool,
+    pub claim_orcid: bool,
+    pub claim_manual: bool,
+    pub maintenance: bool,
 }
 
 impl AppConfig {
@@ -62,6 +63,13 @@ impl AppConfig {
         let orcid_configured =
             non_empty_env("ORCID_CLIENT_ID").is_some() && non_empty_env("ORCID_CLIENT_SECRET").is_some();
         let openalex_configured = non_empty_env("OPENALEX_API_KEY").is_some();
+        let maintenance_mode = matches!(
+            non_empty_env("MAINTENANCE_MODE")
+                .as_deref()
+                .map(str::to_ascii_lowercase)
+                .as_deref(),
+            Some("1" | "true" | "yes" | "on")
+        );
 
         Ok(Self {
             app_env,
@@ -74,17 +82,18 @@ impl AppConfig {
             smtp_port,
             orcid_configured,
             openalex_configured,
+            maintenance_mode,
         })
     }
 
     pub fn capabilities(&self) -> CapabilitiesSnapshot {
         let smtp_ok = self.smtp_host.is_some();
         CapabilitiesSnapshot {
-            email_registration_enabled: smtp_ok,
-            email_claim_enabled: smtp_ok,
-            orcid_claim_enabled: self.orcid_configured,
-            manual_claim_enabled: true,
-            openalex_key_configured: self.openalex_configured,
+            registration: smtp_ok && !self.maintenance_mode,
+            claim_email: smtp_ok && !self.maintenance_mode,
+            claim_orcid: self.orcid_configured && !self.maintenance_mode,
+            claim_manual: !self.maintenance_mode,
+            maintenance: self.maintenance_mode,
         }
     }
 }
@@ -329,7 +338,33 @@ pub async fn acquire_idempotency(
         .await?;
 
         let Some(row) = existing else {
-            return Err(StorageError::OperationInProgress);
+            // 若并发占位方因业务回滚已释放 `in_progress` 锁，则立即重试抢占一次
+            let retried: Option<i64> = sqlx::query_scalar(
+                r#"
+                INSERT INTO idempotency_records (
+                    actor_key, operation_id, target_id, idempotency_key, request_hash, status, expires_at
+                )
+                VALUES ($1, $2, $3, $4, $5, 'in_progress', $6)
+                ON CONFLICT (actor_key, operation_id, target_id, idempotency_key) DO NOTHING
+                RETURNING id
+                "#,
+            )
+            .bind(scope.actor_key)
+            .bind(scope.operation_id)
+            .bind(scope.target_id)
+            .bind(scope.idempotency_key)
+            .bind(scope.request_hash)
+            .bind(expires_at)
+            .fetch_optional(pool)
+            .await?;
+            if let Some(record_id) = retried {
+                return Ok(IdempotencyAcquire::Acquired(record_id));
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(StorageError::OperationInProgress);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            continue;
         };
 
         let existing_hash: String = row.get("request_hash");
@@ -352,6 +387,21 @@ pub async fn acquire_idempotency(
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
+}
+
+/// 业务事务失败或回滚时释放未提交的 `in_progress` 幂等占位（仅删除 `status = 'in_progress'` 行），
+/// 避免同键在 24 小时内持续返回 409 `OPERATION_IN_PROGRESS`。
+pub async fn release_idempotency(pool: &PgPool, record_id: i64) -> Result<(), StorageError> {
+    sqlx::query(
+        r#"
+        DELETE FROM idempotency_records
+        WHERE id = $1 AND status = 'in_progress'
+        "#,
+    )
+    .bind(record_id)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 pub async fn complete_idempotency_in_tx(
@@ -387,6 +437,7 @@ pub struct VerifiedSession {
     pub absolute_expires_at: DateTime<Utc>,
 }
 
+/// 核验服务端会话并在有效活动时原子刷新 `last_seen_at` 与 30 分钟空闲滑窗（不超过 `absolute_expires_at`）。
 pub async fn lookup_active_session(
     pool: &PgPool,
     raw_cookie_secret: &str,
@@ -394,20 +445,23 @@ pub async fn lookup_active_session(
     let secret_hash = sha256_hex(raw_cookie_secret.as_bytes());
     let row = sqlx::query(
         r#"
-        SELECT s.public_id AS session_public_id,
-               s.account_id AS account_db_id,
-               a.public_id AS account_public_id,
-               a.is_admin,
-               s.csrf_token_hash,
-               s.idle_expires_at,
-               s.absolute_expires_at
-        FROM sessions s
-        JOIN accounts a ON a.id = s.account_id
-        WHERE s.secret_hash = $1
+        UPDATE sessions AS s
+        SET last_seen_at = now(),
+            idle_expires_at = LEAST(now() + INTERVAL '30 minutes', s.absolute_expires_at)
+        FROM accounts AS a
+        WHERE s.account_id = a.id
+          AND s.secret_hash = $1
           AND s.revoked_at IS NULL
           AND s.idle_expires_at > now()
           AND s.absolute_expires_at > now()
           AND a.status = 'active'
+        RETURNING s.public_id AS session_public_id,
+                  s.account_id AS account_db_id,
+                  a.public_id AS account_public_id,
+                  a.is_admin,
+                  s.csrf_token_hash,
+                  s.idle_expires_at,
+                  s.absolute_expires_at
         "#,
     )
     .bind(secret_hash)

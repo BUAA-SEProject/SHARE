@@ -2910,7 +2910,7 @@
         "additionalProperties": false,
         "required": [
           "id",
-          "status=pending",
+          "status",
           "activation_expires_at",
           "reservation_expires_at"
         ],
@@ -2919,8 +2919,11 @@
             "type": "string",
             "format": "uuid"
           },
-          "status=pending": {
-            "type": "string"
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending"
+            ]
           },
           "activation_expires_at": {
             "type": "string",
@@ -2944,7 +2947,7 @@
         "additionalProperties": false,
         "required": [
           "id",
-          "status=active",
+          "status",
           "username",
           "display_name"
         ],
@@ -2953,8 +2956,11 @@
             "type": "string",
             "format": "uuid"
           },
-          "status=active": {
-            "type": "string"
+          "status": {
+            "type": "string",
+            "enum": [
+              "active"
+            ]
           },
           "username": {
             "type": "string"
@@ -3069,13 +3075,15 @@
               ],
               "properties": {
                 "id": {
-                  "type": "string"
+                  "type": "string",
+                  "format": "uuid"
                 },
                 "scholar_id": {
-                  "type": "string"
+                  "type": "string",
+                  "format": "uuid"
                 },
                 "version": {
-                  "type": "string"
+                  "type": "integer"
                 }
               }
             }
@@ -3130,7 +3138,10 @@
             "type": "string"
           },
           "allowed_types": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "review_note": {
             "anyOf": [
@@ -3143,16 +3154,22 @@
             ]
           },
           "allowed_hosts": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "entrypoints": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "use_basis": {
             "type": "string"
           },
           "credential_configured": {
-            "type": "string"
+            "type": "boolean"
           },
           "mapping_version": {
             "type": "string"
@@ -3169,7 +3186,7 @@
             "type": "string"
           },
           "stale": {
-            "type": "string"
+            "type": "boolean"
           },
           "version": {
             "type": "integer"
@@ -3263,7 +3280,7 @@
             "additionalProperties": true
           },
           "batch_size": {
-            "type": "string"
+            "type": "integer"
           },
           "data_scope": {
             "type": "string"
@@ -3284,10 +3301,12 @@
             "type": "integer"
           },
           "quarantine_reason_counts": {
-            "type": "string"
+            "type": "object",
+            "additionalProperties": true
           },
           "auxiliary_entity_counts": {
-            "type": "string"
+            "type": "object",
+            "additionalProperties": true
           },
           "cursor": {
             "type": "string",
@@ -3302,7 +3321,8 @@
           "error": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "object",
+                "additionalProperties": true
               },
               {
                 "type": "null"
@@ -3325,7 +3345,8 @@
             ]
           },
           "publication_progress": {
-            "type": "string"
+            "type": "object",
+            "additionalProperties": true
           }
         },
         "x-share-fields": [
@@ -3393,7 +3414,8 @@
             "description": "max20"
           },
           "invalid_rows": {
-            "type": "string"
+            "type": "integer",
+            "minimum": 0
           },
           "estimated_records": {
             "anyOf": [
@@ -3460,10 +3482,12 @@
             "type": "integer"
           },
           "quarantine_reason_counts": {
-            "type": "string"
+            "type": "object",
+            "additionalProperties": true
           },
           "auxiliary_entity_counts": {
-            "type": "string"
+            "type": "object",
+            "additionalProperties": true
           },
           "committed_cursor": {
             "type": "string"
@@ -3473,7 +3497,7 @@
             "format": "date-time"
           },
           "publication_pending": {
-            "type": "string"
+            "type": "boolean"
           }
         },
         "x-share-fields": [
@@ -3539,7 +3563,11 @@
             "type": "integer"
           },
           "source_refs": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
           },
           "claim_state": {
             "type": "string"
@@ -3556,7 +3584,7 @@
             }
           },
           "portal_version": {
-            "type": "string"
+            "type": "integer"
           }
         },
         "x-share-fields": [
@@ -3618,7 +3646,7 @@
           "order": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "integer"
               },
               {
                 "type": "null"
@@ -3737,7 +3765,8 @@
             "type": "string"
           },
           "target_topic_id": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "mapping_version": {
             "type": "string"
@@ -3798,10 +3827,10 @@
             "type": "integer"
           },
           "skipped_manual": {
-            "type": "string"
+            "type": "integer"
           },
           "failed": {
-            "type": "string"
+            "type": "integer"
           },
           "created_at": {
             "type": "string",
@@ -3911,7 +3940,7 @@
             ]
           },
           "ownership_conflict": {
-            "type": "string"
+            "type": "boolean"
           },
           "created_at": {
             "type": "string",
@@ -3935,7 +3964,8 @@
           "manual_verification_requested_by": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "uuid"
               },
               {
                 "type": "null"
@@ -3980,7 +4010,7 @@
             "format": "date-time"
           },
           "retry_after_seconds": {
-            "type": "string"
+            "type": "integer"
           }
         },
         "x-share-fields": [
@@ -4035,7 +4065,8 @@
             "format": "uuid"
           },
           "claimant_id": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "scholar_id": {
             "type": "string",
@@ -4046,7 +4077,7 @@
             "format": "uuid"
           },
           "expected_binding_version": {
-            "type": "string"
+            "type": "integer"
           },
           "materials": {
             "type": "array",
@@ -4124,14 +4155,16 @@
             "format": "uuid"
           },
           "submitter_id": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "scholar_id": {
             "type": "string",
             "format": "uuid"
           },
           "achievement_spec": {
-            "type": "string"
+            "type": "object",
+            "additionalProperties": true
           },
           "materials": {
             "type": "array",
@@ -4149,7 +4182,8 @@
           "result_achievement_id": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "uuid"
               },
               {
                 "type": "null"
@@ -4213,19 +4247,25 @@
             "format": "uuid"
           },
           "submitter_id": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "target_type": {
             "type": "string"
           },
           "target_id": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "target_version": {
-            "type": "string"
+            "type": "integer"
           },
           "patch": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
           },
           "materials": {
             "type": "array",
@@ -4316,10 +4356,11 @@
             "type": "string"
           },
           "target_id": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "source_record_version": {
-            "type": "string"
+            "type": "integer"
           },
           "candidates": {
             "type": "array",
@@ -4378,7 +4419,8 @@
           "submitted_by": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "uuid"
               },
               {
                 "type": "null"
@@ -4391,7 +4433,7 @@
           "target_version": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "integer"
               },
               {
                 "type": "null"
@@ -4421,10 +4463,8 @@
           "source_record_ids": {
             "type": "array",
             "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [],
-              "properties": {}
+              "type": "string",
+              "format": "uuid"
             }
           },
           "quarantine_reason": {
@@ -4498,7 +4538,7 @@
           "statistical_year": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "integer"
               },
               {
                 "type": "null"
@@ -4518,26 +4558,49 @@
             "type": "integer"
           },
           "identifiers": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
           },
           "type_details": {
             "type": "object",
             "additionalProperties": true
           },
           "contributions": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
           },
           "organization_relations": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
           },
           "classifications": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
           },
           "keywords": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "source_refs": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
           },
           "updated_at": {
             "type": "string",
@@ -4576,7 +4639,8 @@
         ],
         "properties": {
           "target_id": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "status": {
             "type": "string"
@@ -4585,10 +4649,10 @@
             "type": "integer"
           },
           "public_visibility_version": {
-            "type": "string"
+            "type": "integer"
           },
           "views_rebuilding": {
-            "type": "string"
+            "type": "boolean"
           }
         },
         "x-share-fields": [
@@ -4623,13 +4687,14 @@
             }
           },
           "new_version": {
-            "type": "string"
+            "type": "integer"
           },
           "change_id": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "public_visibility_version": {
-            "type": "string"
+            "type": "integer"
           }
         },
         "x-share-fields": [
@@ -4652,7 +4717,8 @@
         ],
         "properties": {
           "original_id": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "replacement_ids": {
             "type": "array",
@@ -4662,10 +4728,11 @@
             }
           },
           "change_id": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "public_visibility_version": {
-            "type": "string"
+            "type": "integer"
           }
         },
         "x-share-fields": [
@@ -4816,7 +4883,8 @@
               ],
               "properties": {
                 "id": {
-                  "type": "string"
+                  "type": "string",
+                  "format": "uuid"
                 },
                 "name": {
                   "type": "string"
@@ -4839,10 +4907,12 @@
               ],
               "properties": {
                 "source_id": {
-                  "type": "string"
+                  "type": "string",
+                  "format": "uuid"
                 },
                 "target_id": {
-                  "type": "string"
+                  "type": "string",
+                  "format": "uuid"
                 },
                 "weight": {
                   "type": "integer"
@@ -4957,7 +5027,7 @@
         ],
         "properties": {
           "found": {
-            "type": "string"
+            "type": "boolean"
           },
           "ordered_scholar_ids": {
             "type": "array",
@@ -4978,13 +5048,15 @@
               ],
               "properties": {
                 "source_id": {
-                  "type": "string"
+                  "type": "string",
+                  "format": "uuid"
                 },
                 "target_id": {
-                  "type": "string"
+                  "type": "string",
+                  "format": "uuid"
                 },
                 "evidence_total": {
-                  "type": "string"
+                  "type": "integer"
                 }
               }
             }
@@ -5016,7 +5088,7 @@
             "type": "integer"
           },
           "public_visibility_version": {
-            "type": "string"
+            "type": "integer"
           },
           "data_scope": {
             "type": "string"
@@ -5099,7 +5171,8 @@
             "format": "uuid"
           },
           "recipient_id": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "summary": {
             "type": "string"
@@ -5108,7 +5181,8 @@
             "type": "string"
           },
           "target_id": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "created_at": {
             "type": "string",
@@ -5145,7 +5219,7 @@
           "id",
           "event_id",
           "recipient_id",
-          "channel=email",
+          "channel",
           "status",
           "attempt_count",
           "last_error_code",
@@ -5162,10 +5236,14 @@
             "format": "uuid"
           },
           "recipient_id": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
-          "channel=email": {
-            "type": "string"
+          "channel": {
+            "type": "string",
+            "enum": [
+              "email"
+            ]
           },
           "status": {
             "type": "string"
@@ -5224,19 +5302,19 @@
         ],
         "properties": {
           "registration": {
-            "type": "string"
+            "type": "boolean"
           },
           "claim_email": {
-            "type": "string"
+            "type": "boolean"
           },
           "claim_orcid": {
-            "type": "string"
+            "type": "boolean"
           },
           "claim_manual": {
-            "type": "string"
+            "type": "boolean"
           },
           "maintenance": {
-            "type": "string"
+            "type": "boolean"
           }
         },
         "x-share-fields": [
@@ -5252,14 +5330,19 @@
         "description": "Baseline 2.2 response contract for AchievementDetailOrRedirect",
         "additionalProperties": false,
         "required": [
-          "kind=detail|merged|split",
+          "kind",
           "achievement",
           "replacement_ids",
           "public_message"
         ],
         "properties": {
-          "kind=detail|merged|split": {
-            "type": "string"
+          "kind": {
+            "type": "string",
+            "enum": [
+              "detail",
+              "merged",
+              "split"
+            ]
           },
           "achievement": {
             "anyOf": [
@@ -5301,14 +5384,18 @@
         "description": "Baseline 2.2 response contract for ScholarDetailOrRedirect",
         "additionalProperties": false,
         "required": [
-          "kind=detail|merged",
+          "kind",
           "scholar",
           "replacement_ids",
           "public_message"
         ],
         "properties": {
-          "kind=detail|merged": {
-            "type": "string"
+          "kind": {
+            "type": "string",
+            "enum": [
+              "detail",
+              "merged"
+            ]
           },
           "scholar": {
             "anyOf": [
@@ -5350,15 +5437,26 @@
         "description": "Baseline 2.2 response contract for SubmissionOrCorrection",
         "additionalProperties": false,
         "required": [
-          "record_type=submission|correction",
+          "record_type",
           "record"
         ],
         "properties": {
-          "record_type=submission|correction": {
-            "type": "string"
+          "record_type": {
+            "type": "string",
+            "enum": [
+              "submission",
+              "correction"
+            ]
           },
           "record": {
-            "type": "string"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Resp_Submission"
+              },
+              {
+                "$ref": "#/components/schemas/Resp_Correction"
+              }
+            ]
           }
         },
         "x-share-fields": [
@@ -5386,13 +5484,14 @@
             "type": "string"
           },
           "size_bytes": {
-            "type": "string"
+            "type": "integer"
           },
           "format": {
             "type": "string"
           },
           "uploaded_by": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "expires_at": {
             "type": "string",
@@ -5415,7 +5514,7 @@
         "required": [
           "target_type",
           "target_id",
-          "status=rejected",
+          "status",
           "version",
           "review_case_id"
         ],
@@ -5424,10 +5523,14 @@
             "type": "string"
           },
           "target_id": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
-          "status=rejected": {
-            "type": "string"
+          "status": {
+            "type": "string",
+            "enum": [
+              "rejected"
+            ]
           },
           "version": {
             "type": "integer"
@@ -5435,7 +5538,8 @@
           "review_case_id": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "uuid"
               },
               {
                 "type": "null"
@@ -5472,7 +5576,8 @@
             "type": "integer"
           },
           "run_id": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           }
         },
         "x-share-fields": [
@@ -5517,7 +5622,8 @@
             ]
           },
           "field_decisions": {
-            "type": "string"
+            "type": "object",
+            "additionalProperties": true
           }
         },
         "x-share-fields": [
@@ -5562,7 +5668,7 @@
           "statistical_year": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "integer"
               },
               {
                 "type": "null"
@@ -5579,27 +5685,53 @@
             "$ref": "#/components/schemas/AchievementTypeDetails"
           },
           "identifiers": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
           },
           "authors_display": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "confirmed_scholars": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
           },
           "organization_relations": {
-            "type": "string",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            },
             "description": "role,id,name"
           },
           "classifications": {
-            "type": "string",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            },
             "description": "system,version,code,name"
           },
           "keywords": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "source_refs": {
-            "type": "string",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            },
             "description": "public_url,source_name,captured_at"
           },
           "updated_at": {
@@ -5849,8 +5981,14 @@
           "items": {
             "type": "array",
             "items": {
-              "type": "object",
-              "additionalProperties": true
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/Resp_Submission"
+                },
+                {
+                  "$ref": "#/components/schemas/Resp_Correction"
+                }
+              ]
             }
           },
           "next_cursor": {
@@ -6492,7 +6630,8 @@
             "format": "uuid"
           },
           "actor_id": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "role": {
             "type": "string"
@@ -6501,7 +6640,8 @@
             "type": "string"
           },
           "target_id": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "action": {
             "type": "string"
@@ -6512,7 +6652,7 @@
           "before_version": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "integer"
               },
               {
                 "type": "null"
@@ -6522,7 +6662,7 @@
           "after_version": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "integer"
               },
               {
                 "type": "null"
@@ -6530,7 +6670,8 @@
             ]
           },
           "field_diff": {
-            "type": "string",
+            "type": "object",
+            "additionalProperties": true,
             "description": "no secrets"
           },
           "request_id": {
@@ -6575,7 +6716,11 @@
             "type": "string"
           },
           "source_mappings": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
           },
           "version": {
             "type": "integer"
@@ -6618,7 +6763,7 @@
           "statistical_year": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "integer"
               },
               {
                 "type": "null"
@@ -6626,7 +6771,10 @@
             ]
           },
           "authors_display": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "confirmed_scholar_ids": {
             "type": "array",
@@ -6636,16 +6784,26 @@
             }
           },
           "organization_roles": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
           },
           "source_names": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "data_scope": {
             "type": "string"
           },
           "missing_fields": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "x-share-fields": [
@@ -6683,10 +6841,17 @@
             "type": "string"
           },
           "source_affiliation_and_years": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "representative_achievements": {
-            "type": "string",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            },
             "description": "max2"
           },
           "claim_state": {
@@ -6696,7 +6861,10 @@
             "type": "string"
           },
           "missing_fields": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "x-share-fields": [
@@ -7460,7 +7628,8 @@
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/SourcePartition"
-                    }
+                    },
+                    "minItems": 2
                   },
                   "field_choices": {
                     "$ref": "#/components/schemas/FieldChoices"
@@ -8846,7 +9015,9 @@
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/Evidence"
-                    }
+                    },
+                    "minItems": 1,
+                    "maxItems": 5
                   },
                   "reason": {
                     "type": "string",
@@ -8980,7 +9151,9 @@
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/Evidence"
-                    }
+                    },
+                    "minItems": 1,
+                    "maxItems": 5
                   },
                   "reason": {
                     "type": "string",
@@ -9560,7 +9733,9 @@
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/Evidence"
-                    }
+                    },
+                    "minItems": 1,
+                    "maxItems": 5
                   },
                   "expected_version": {
                     "type": "integer",
@@ -10850,7 +11025,9 @@
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/Evidence"
-                    }
+                    },
+                    "minItems": 1,
+                    "maxItems": 5
                   },
                   "reason": {
                     "type": "string",
@@ -10963,7 +11140,9 @@
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/Evidence"
-                    }
+                    },
+                    "minItems": 1,
+                    "maxItems": 5
                   }
                 },
                 "required": [
@@ -11210,7 +11389,8 @@
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/ContributionPartition"
-                    }
+                    },
+                    "minItems": 2
                   },
                   "retained_partition": {
                     "type": "integer",
@@ -12813,11 +12993,12 @@
           "05-portal-claim"
         ],
         "summary": "create_claim (wave1)",
-        "description": "创建已提交/unverified，两个版本均为1\n\n规则：DI18；异常：409 bound_or_existing_pending; 422 missing_materials",
+        "description": "创建已提交/unverified，两个版本均为1\n\n规则：DI18, DI32；异常：409 bound_or_existing_pending; 422 missing_materials|missing_multi_portal_reason",
         "x-share-module": "05-portal-claim",
         "x-share-wave": "wave1",
         "x-share-rules": [
-          "DI18"
+          "DI18",
+          "DI32"
         ],
         "x-share-requirements": [
           "FR09"
@@ -12857,7 +13038,7 @@
             }
           },
           "default": {
-            "description": "409 bound_or_existing_pending; 422 missing_materials",
+            "description": "409 bound_or_existing_pending; 422 missing_materials|missing_multi_portal_reason",
             "content": {
               "application/json": {
                 "schema": {
@@ -12907,13 +13088,21 @@
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/Material"
-                    }
+                    },
+                    "minItems": 1,
+                    "maxItems": 5
                   },
                   "email": {
                     "type": "string",
                     "format": "email",
                     "maxLength": 254,
                     "description": "See DI rules on its operation"
+                  },
+                  "multi_portal_reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000,
+                    "description": "Required when an account already holds >=1 active scholar binding and submits an additional portal claim (DI32/AC57); optional/omitted for first-time claim"
                   }
                 },
                 "required": [
@@ -13561,7 +13750,9 @@
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/Material"
-                    }
+                    },
+                    "minItems": 1,
+                    "maxItems": 5
                   },
                   "email": {
                     "type": "string",
@@ -14317,7 +14508,9 @@
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/Material"
-                    }
+                    },
+                    "minItems": 1,
+                    "maxItems": 5
                   }
                 },
                 "required": [
@@ -14666,7 +14859,9 @@
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/Material"
-                    }
+                    },
+                    "minItems": 1,
+                    "maxItems": 5
                   },
                   "reason": {
                     "type": "string",
@@ -15145,7 +15340,9 @@
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/Material"
-                    }
+                    },
+                    "minItems": 1,
+                    "maxItems": 5
                   },
                   "reason": {
                     "type": "string",
@@ -15552,7 +15749,9 @@
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/Material"
-                    }
+                    },
+                    "minItems": 1,
+                    "maxItems": 5
                   },
                   "reason": {
                     "type": "string",
@@ -16613,7 +16812,9 @@
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/Material"
-                    }
+                    },
+                    "minItems": 1,
+                    "maxItems": 5
                   }
                 },
                 "required": [

@@ -8,9 +8,9 @@
 
 ## 2 关键实现约束与必防反例
 
-- 使用 `openapi-typescript` 从 `docs/dev/contracts/openapi.json` 生成的强类型 `schema.d.ts` 与 `openapi-fetch` 调用接口。
-- 覆盖公开成果/学者检索（分面筛选、排序说明、下架短页提示、真实/模拟范围标识）、四类成果详情页、学者门户页。
-- 使用 ECharts 展示机构排名/领域分布/热词趋势，使用交互式图谱组件展示最多 200 节点合作网络、最短路径高亮与逐边论文证据抽屉。
+- 使用 `frontend/src/api/client.ts` 中的强类型 `apiClient`（基于 `docs/dev/contracts/openapi.json` 生成的 `schema.d.ts`）。
+- 覆盖公开成果/学者检索（分面筛选、排序说明、下架短页提示、真实/模拟范围标识）、四类成果详情页（按 `kind: "detail" | "merged" | "split"` 渲染重定向提示）、学者门户页。
+- `echarts@^5.6.0` 已由 `00-foundation` 预装在 `frontend/package.json`：使用 ECharts 展示机构排名/领域分布/热词趋势，以及最多 200 节点的交互式合作网络力导向图、最短路径高亮与逐边论文证据抽屉。
 
 ## 3 提交前自检命令
 

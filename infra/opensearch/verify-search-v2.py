@@ -44,8 +44,8 @@ def build_work_search(q, is_doi=False, pit_id=None, search_after=None, size=20):
         # SP03 4.1: 完整 DOI 在切词前识别，不把 DOI 内标点拆成普通关键词
         match_clause = {'term': {'doi': {'value': norm_q, 'boost': 100000.0}}}
     else:
-        # SP03 4.1: 按空白与标点切分为去重查询词，并允许跨字段组合命中
-        raw_terms = re.split(r'[\s,;:/\\|()\[\]{}"\'，。；：、]+', norm_q)
+        # SP03 4.1: 按空白与常见中英文标点（含句点与连字符）切分为去重查询词，并允许跨字段组合命中
+        raw_terms = re.split(r'[\s,.;:\-/\\|()\[\]{}"\'，。；：、]+', norm_q)
         terms = list(dict.fromkeys(t for t in raw_terms if t))
         all_terms_must = [
             {
@@ -155,11 +155,13 @@ def main():
     assert ids_title[0] == w1, f'Expected exact title {w1} first, got {ids_title}'
     assert set(ids_title) == {w1, w2, w4}, f'Expected 3 matches, got {ids_title}'
 
-    # 3. Cross-field all-terms recall: both whitespace and punctuation separated ("neural osdi" & "neural,osdi")
+    # 3. Cross-field all-terms recall: whitespace, comma, dot and hyphen separated
     res_cross = req('POST', f'/{WORKS_IDX}/_search', build_work_search('neural osdi'))
     res_cross_punct = req('POST', f'/{WORKS_IDX}/_search', build_work_search('neural,osdi'))
+    res_cross_hyphen = req('POST', f'/{WORKS_IDX}/_search', build_work_search('neural-osdi.systems'))
     assert [h['_id'] for h in res_cross['hits']['hits']] == [w3], res_cross
     assert [h['_id'] for h in res_cross_punct['hits']['hits']] == [w3], res_cross_punct
+    assert [h['_id'] for h in res_cross_hyphen['hits']['hits']] == [w3], res_cross_hyphen
 
     # 4. PIT + search_after two-page pagination (size=2)
     pit = req('POST', f'/{WORKS_IDX}/_search/point_in_time?keep_alive=2m')['pit_id']
@@ -231,11 +233,34 @@ def main():
     # s1 (exact name) MUST outrank s3 (alias), and s2 (wrong org) MUST be filtered out
     assert [h['_id'] for h in res_sch['hits']['hits']] == [s1, s3], res_sch
 
-    # Exact ORCID matches s1 uniquely
-    res_orcid = req('POST', f'/{SCHOLARS_IDX}/_search', {
-        'query': {'bool': {'filter': [{'term': {'publication_status': 'published'}}], 'must': [{'term': {'orcid': '0000-0001-2345-6789'}}]}}
+    # Verify ORCID (tier 4, boost 10000) outranks exact name (tier 3, boost 1000) & alias (tier 2, boost 100) in same query
+    s4 = '10000000-0000-4000-8000-000000000004'
+    req('PUT', f'/{SCHOLARS_IDX}/_doc/{s4}', {
+        'public_id': s4, 'data_scope': 'real', 'publication_status': 'published', 'claim_state': 'unclaimed',
+        'orcid': None, 'normalized_name': '0000-0001-2345-6789', 'name': '0000-0001-2345-6789',
+        'aliases_exact': [], 'aliases': [], 'confirmed_works': [],
+        'source_version': 1, 'updated_at': '2026-12-01T00:00:00Z',
     })
-    assert [h['_id'] for h in res_orcid['hits']['hits']] == [s1], res_orcid
+    req('POST', f'/{SCHOLARS_IDX}/_refresh')
+    res_orcid_rank = req('POST', f'/{SCHOLARS_IDX}/_search', {
+        'query': {
+            'bool': {
+                'filter': [{'term': {'publication_status': 'published'}}],
+                'must': [{
+                    'bool': {
+                        'should': [
+                            {'term': {'orcid': {'value': '0000-0001-2345-6789', 'boost': 10000.0}}},
+                            {'term': {'normalized_name': {'value': '0000-0001-2345-6789', 'boost': 1000.0}}},
+                            {'term': {'aliases_exact': {'value': '0000-0001-2345-6789', 'boost': 100.0}}},
+                        ],
+                        'minimum_should_match': 1,
+                    }
+                }],
+            }
+        },
+        'sort': [{'_score': {'order': 'desc'}}, {'public_id': {'order': 'asc'}}],
+    })
+    assert [h['_id'] for h in res_orcid_rank['hits']['hits']] == [s1, s4], res_orcid_rank
 
     delete_if_exists(WORKS_IDX)
     delete_if_exists(SCHOLARS_IDX)

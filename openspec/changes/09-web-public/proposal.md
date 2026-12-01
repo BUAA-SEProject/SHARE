@@ -21,6 +21,7 @@
 - backend/
 - frontend/src/api/generated/（仅由脚本自动生成）
 - frontend/src/router/index.ts
+- frontend/package.json
 
 ## 2 负责的逻辑操作清单
 

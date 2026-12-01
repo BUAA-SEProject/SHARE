@@ -147,12 +147,19 @@ def field_to_schema(fname, fdef, payload_defs):
         return {'$ref': f'#/components/schemas/{ref_name}'}
     if 'items_schema' in fdef:
         ref_name = fdef['items_schema'].split('/')[-1]
-        return {'type': 'array', 'items': {'$ref': f'#/components/schemas/{ref_name}'}}
+        s = {'type': 'array', 'items': {'$ref': f'#/components/schemas/{ref_name}'}}
+        if 'min_items' in fdef:
+            s['minItems'] = fdef['min_items']
+        if 'max_items' in fdef:
+            s['maxItems'] = fdef['max_items']
+        return s
     t = fdef.get('type', 'string')
     if t == 'array':
         item_t = fdef.get('items', 'string')
         item_schema = {'type': 'string', 'format': 'uuid'} if item_t == 'uuid' else {'type': 'string'}
         s = {'type': 'array', 'items': item_schema}
+        if 'min_items' in fdef:
+            s['minItems'] = fdef['min_items']
         if 'max_items' in fdef:
             s['maxItems'] = fdef['max_items']
         return s
@@ -166,9 +173,17 @@ def field_to_schema(fname, fdef, payload_defs):
     return s
 
 
+def _resolve_named_ref(type_name, payload_defs, resp_names):
+    if type_name in payload_defs:
+        return {'$ref': f'#/components/schemas/{type_name}'}
+    if type_name in resp_names:
+        return {'$ref': f'#/components/schemas/Resp_{type_name}'}
+    return None
+
+
 def parse_response_field_schema(raw_expr, payload_defs, resp_names):
-    """Parse responses.json field declarations like 'items:PublicAchievement[]' or 'next_cursor|null'
-    into strict OpenAPI 3.1.0 property schemas so frontend codegen gets real typed fields."""
+    """Parse responses.json field declarations like 'items:PublicAchievement[]', 'found:boolean',
+    'kind=detail|merged|split', or 'next_cursor|null' into strict OpenAPI 3.1.0 property schemas."""
     note = ''
     expr = raw_expr.strip()
     m_paren = re.search(r'\(([^)]+)\)$', expr)
@@ -177,9 +192,23 @@ def parse_response_field_schema(raw_expr, payload_defs, resp_names):
         expr = expr[:m_paren.start()].strip()
 
     nullable = False
-    if '|null' in expr:
+    if expr.endswith('|null'):
+        nullable = True
+        expr = expr[:-5].strip()
+    elif '|null' in expr:
         nullable = True
         expr = expr.replace('|null', '').strip()
+
+    # Handle literal/enum shorthand like 'kind=detail|merged|split' or 'status=pending'
+    if '=' in expr and ':' not in expr.split('=', 1)[0]:
+        name, raw_enum = [p.strip() for p in expr.split('=', 1)]
+        enum_vals = [v.strip() for v in raw_enum.split('|') if v.strip()]
+        schema = {'type': 'string', 'enum': enum_vals}
+        if nullable:
+            schema = {'anyOf': [schema, {'type': 'null'}]}
+        if note:
+            schema['description'] = note
+        return name, schema
 
     type_hint = None
     if ':' in expr:
@@ -187,54 +216,115 @@ def parse_response_field_schema(raw_expr, payload_defs, resp_names):
     else:
         name = expr
 
-    # Handle inline tuple/object shorthand like nodes:[id,name,degree]
+    # Handle inline tuple/object shorthand like nodes:[id,name,degree] or edges:[source_id,target_id,evidence_total]
     if type_hint and type_hint.startswith('[') and type_hint.endswith(']'):
         inner_keys = [k.strip() for k in type_hint[1:-1].split(',') if k.strip()]
-        item_props = {
-            k: ({'type': 'integer'} if k in ('degree', 'weight', 'count') else {'type': 'string'})
-            for k in inner_keys
-        }
-        schema = {
-            'type': 'array',
-            'items': {
-                'type': 'object',
-                'additionalProperties': False,
-                'required': inner_keys,
-                'properties': item_props,
-            },
-        }
+        if not inner_keys:
+            item_schema = {'type': 'string', 'format': 'uuid'} if name.endswith('_ids') else {'type': 'string'}
+            schema = {'type': 'array', 'items': item_schema}
+        else:
+            item_props = {}
+            for k in inner_keys:
+                if k in ('degree', 'weight', 'count', 'version', 'evidence_total'):
+                    item_props[k] = {'type': 'integer'}
+                elif k in ('id', 'scholar_id', 'source_id', 'target_id'):
+                    item_props[k] = {'type': 'string', 'format': 'uuid'}
+                else:
+                    item_props[k] = {'type': 'string'}
+            schema = {
+                'type': 'array',
+                'items': {
+                    'type': 'object',
+                    'additionalProperties': False,
+                    'required': inner_keys,
+                    'properties': item_props,
+                },
+            }
     elif type_hint and type_hint.endswith('[]'):
         base_t = type_hint[:-2].strip()
-        if base_t in payload_defs:
-            schema = {'type': 'array', 'items': {'$ref': f'#/components/schemas/{base_t}'}}
-        elif base_t in resp_names:
-            schema = {'type': 'array', 'items': {'$ref': f'#/components/schemas/Resp_{base_t}'}}
+        if '|' in base_t:
+            variants = [v.strip() for v in base_t.split('|') if v.strip()]
+            refs = [_resolve_named_ref(v, payload_defs, resp_names) or {'type': 'object', 'additionalProperties': True} for v in variants]
+            schema = {'type': 'array', 'items': {'oneOf': refs}}
         else:
-            schema = {'type': 'array', 'items': {'type': 'object', 'additionalProperties': True}}
+            ref = _resolve_named_ref(base_t, payload_defs, resp_names)
+            schema = {'type': 'array', 'items': ref if ref else {'type': 'object', 'additionalProperties': True}}
     elif type_hint:
-        if type_hint in payload_defs:
-            schema = {'$ref': f'#/components/schemas/{type_hint}'}
-        elif type_hint in resp_names:
-            schema = {'$ref': f'#/components/schemas/Resp_{type_hint}'}
-        else:
+        if type_hint == 'boolean':
+            schema = {'type': 'boolean'}
+        elif type_hint == 'integer' or type_hint.startswith('integer'):
+            schema = {'type': 'integer'}
+            m_ge = re.search(r'>=\s*(-?\d+)', type_hint)
+            if m_ge:
+                schema['minimum'] = int(m_ge.group(1))
+        elif type_hint == 'number':
+            schema = {'type': 'number'}
+        elif type_hint == 'string':
             schema = {'type': 'string'}
+        elif type_hint == 'object':
+            schema = {'type': 'object', 'additionalProperties': True}
+        elif '|' in type_hint:
+            variants = [v.strip() for v in type_hint.split('|') if v.strip()]
+            refs = [_resolve_named_ref(v, payload_defs, resp_names) or {'type': 'object', 'additionalProperties': True} for v in variants]
+            schema = {'oneOf': refs}
+        else:
+            ref = _resolve_named_ref(type_hint, payload_defs, resp_names)
+            schema = ref if ref else {'type': 'string'}
     else:
         # Infer concrete scalar/array/object type from canonical field naming
-        if name in ('id', 'scholar_id', 'account_id', 'achievement_id', 'claim_id', 'source_id', 'task_id', 'parent_id', 'survivor_id', 'replacement_id', 'event_id', 'session_id', 'organization_id', 'topic_id', 'mapping_id', 'case_id', 'dispute_id', 'binding_id', 'preview_id', 'file_id', 'notification_id', 'delivery_attempt_id'):
+        if name in (
+            'id', 'scholar_id', 'account_id', 'achievement_id', 'claim_id', 'source_id', 'task_id',
+            'parent_id', 'survivor_id', 'replacement_id', 'original_id', 'event_id', 'session_id',
+            'organization_id', 'topic_id', 'target_topic_id', 'mapping_id', 'case_id', 'dispute_id',
+            'binding_id', 'preview_id', 'file_id', 'notification_id', 'delivery_attempt_id',
+            'target_id', 'recipient_id', 'actor_id', 'claimant_id', 'submitter_id',
+            'result_achievement_id', 'review_case_id', 'submitted_by', 'uploaded_by',
+            'manual_verification_requested_by', 'change_id', 'run_id',
+        ):
             schema = {'type': 'string', 'format': 'uuid'}
-        elif name.endswith('_ids') or name in ('absorbed_ids', 'replacement_ids', 'path_scholar_ids'):
+        elif name.endswith('_ids') or name in ('absorbed_ids', 'replacement_ids', 'ordered_scholar_ids'):
             schema = {'type': 'array', 'items': {'type': 'string', 'format': 'uuid'}}
         elif name.endswith('_at') or name in ('cutoff_at', 'expires_at', 'generated_at', 'checked_at'):
             schema = {'type': 'string', 'format': 'date-time'}
-        elif name in ('total', 'page_size', 'version', 'evidence_version', 'data_version', 'execution_version', 'real_count', 'simulated_count', 'removed_in_page', 'total_achievements', 'unknown_year_count', 'unknown_organization_count', 'total_nodes', 'total_edges', 'hops', 'processed', 'inserted', 'updated', 'duplicated', 'quarantined', 'attempts', 'byte_size', 'total_rows', 'invalid_rows', 'estimated_records') or name.endswith('_count'):
+        elif name in (
+            'total', 'page_size', 'batch_size', 'version', 'new_version', 'target_version',
+            'portal_version', 'evidence_version', 'data_version', 'execution_version',
+            'public_visibility_version', 'source_record_version', 'expected_binding_version',
+            'before_version', 'after_version', 'real_count', 'simulated_count', 'removed_in_page',
+            'total_achievements', 'unknown_year_count', 'unknown_organization_count',
+            'total_nodes', 'total_edges', 'hops', 'processed', 'inserted', 'updated', 'duplicated',
+            'quarantined', 'skipped_manual', 'failed', 'attempts', 'byte_size', 'size_bytes',
+            'total_rows', 'invalid_rows', 'estimated_records', 'retry_after_seconds',
+            'statistical_year', 'order',
+        ) or name.endswith('_count'):
             schema = {'type': 'integer'}
         elif name in ('keyword_coverage',):
             schema = {'type': 'number'}
-        elif name in ('visibility_adjusted', 'has_more', 'display_truncated', 'graph_omitted', 'found', 'published', 'active', 'administrator', 'ownership_conflict', 'stale', 'ok'):
+        elif name in (
+            'visibility_adjusted', 'has_more', 'display_truncated', 'graph_omitted', 'found',
+            'published', 'active', 'administrator', 'ownership_conflict', 'stale', 'ok',
+            'credential_configured', 'publication_pending', 'views_rebuilding',
+            'registration', 'claim_email', 'claim_orcid', 'claim_manual', 'maintenance',
+        ):
             schema = {'type': 'boolean'}
-        elif name in ('items', 'results', 'rows', 'nodes', 'edges', 'candidates', 'materials', 'sample_rows', 'aliases', 'roles', 'active_bindings', 'evidence', 'channels'):
-            schema = {'type': 'array', 'items': {'type': 'object', 'additionalProperties': True}} if name not in ('aliases', 'roles') else {'type': 'array', 'items': {'type': 'string'}}
-        elif name in ('applied_filters', 'filters', 'sort_explanation', 'counts', 'quarantine_reason_counts', 'auxiliary_entity_counts', 'decision_payload', 'proposal', 'details', 'budget', 'schedule', 'scope', 'type_details'):
+        elif name in (
+            'aliases', 'roles', 'keywords', 'allowed_types', 'allowed_hosts', 'entrypoints',
+            'authors_display', 'source_names', 'missing_fields', 'source_affiliation_and_years',
+        ):
+            schema = {'type': 'array', 'items': {'type': 'string'}}
+        elif name in (
+            'items', 'results', 'rows', 'nodes', 'edges', 'candidates', 'materials', 'sample_rows',
+            'active_bindings', 'evidence', 'channels', 'contributions', 'organization_relations',
+            'classifications', 'source_refs', 'confirmed_scholars', 'source_mappings',
+            'organization_roles', 'representative_achievements', 'identifiers', 'patch',
+        ):
+            schema = {'type': 'array', 'items': {'type': 'object', 'additionalProperties': True}}
+        elif name in (
+            'applied_filters', 'filters', 'sort_explanation', 'counts', 'quarantine_reason_counts',
+            'auxiliary_entity_counts', 'decision_payload', 'proposal', 'details', 'budget',
+            'schedule', 'scope', 'type_details', 'achievement_spec', 'field_decisions',
+            'field_diff', 'publication_progress', 'error',
+        ):
             schema = {'type': 'object', 'additionalProperties': True}
         else:
             schema = {'type': 'string'}

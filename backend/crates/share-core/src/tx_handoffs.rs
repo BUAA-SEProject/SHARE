@@ -8,6 +8,8 @@
 use async_trait::async_trait;
 use share_domain::{AccountId, ReviewCaseId, ScholarId, SourceId, TaskId};
 use share_storage::PgTx;
+use std::fmt;
+use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::AppError;
@@ -109,4 +111,116 @@ pub trait ClassificationTxWriter: Send + Sync {
         target_topic_public_id: Uuid,
         mapping_version: &str,
     ) -> Result<bool, AppError>;
+}
+
+/// 跨模块同事务交接服务注册表：由 `apps/share-api`、`apps/share-collector`、`apps/share-projector`
+/// 一次性装配各业务 crate 的真实实现并注入 `AppState`，彻底消除业务 crate 之间的 Cargo 循环依赖。
+#[derive(Clone)]
+pub struct TxServices {
+    pub collection_task: Arc<dyn CollectionTaskTxWriter>,
+    pub manual_source: Arc<dyn ManualSourceTxWriter>,
+    pub review_case: Arc<dyn ReviewCaseTxWriter>,
+    pub binding: Arc<dyn BindingTxWriter>,
+    pub notification: Arc<dyn NotificationTxWriter>,
+    pub classification: Arc<dyn ClassificationTxWriter>,
+}
+
+impl fmt::Debug for TxServices {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TxServices").finish_non_exhaustive()
+    }
+}
+
+impl TxServices {
+    /// 用于单模块隔离单测的默认占位实现（调用未实现的跨模块方法时返回 503）。
+    pub fn unimplemented() -> Self {
+        let stub = Arc::new(UnimplementedTxWriter);
+        Self {
+            collection_task: stub.clone(),
+            manual_source: stub.clone(),
+            review_case: stub.clone(),
+            binding: stub.clone(),
+            notification: stub.clone(),
+            classification: stub,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct UnimplementedTxWriter;
+
+fn not_implemented(owner: &'static str, op: &'static str) -> AppError {
+    AppError::Unavailable {
+        code: "TX_HANDOFF_NOT_IMPLEMENTED",
+        message: format!("cross-module tx handoff `{op}` owned by `{owner}` is not implemented yet"),
+        retryable: false,
+    }
+}
+
+#[async_trait]
+impl CollectionTaskTxWriter for UnimplementedTxWriter {
+    async fn commit_batch_progress(
+        &self,
+        _tx: &mut PgTx<'_>,
+        _update: BatchProgressUpdate,
+    ) -> Result<(), AppError> {
+        Err(not_implemented("02-collection-control", "commit_batch_progress"))
+    }
+}
+
+#[async_trait]
+impl ManualSourceTxWriter for UnimplementedTxWriter {
+    async fn ensure_manual_public_source(
+        &self,
+        _tx: &mut PgTx<'_>,
+        _use_basis: &str,
+    ) -> Result<SourceId, AppError> {
+        Err(not_implemented("02-collection-control", "ensure_manual_public_source"))
+    }
+}
+
+#[async_trait]
+impl ReviewCaseTxWriter for UnimplementedTxWriter {
+    async fn open_auto_case(
+        &self,
+        _tx: &mut PgTx<'_>,
+        _input: AutoReviewCaseInput,
+    ) -> Result<ReviewCaseId, AppError> {
+        Err(not_implemented("06-governance-taxonomy", "open_auto_case"))
+    }
+}
+
+#[async_trait]
+impl BindingTxWriter for UnimplementedTxWriter {
+    async fn revoke_for_privacy_hide(
+        &self,
+        _tx: &mut PgTx<'_>,
+        _scholar_id: ScholarId,
+    ) -> Result<Option<AccountId>, AppError> {
+        Err(not_implemented("05-portal-claim", "revoke_for_privacy_hide"))
+    }
+}
+
+#[async_trait]
+impl NotificationTxWriter for UnimplementedTxWriter {
+    async fn enqueue_in_app_and_email(
+        &self,
+        _tx: &mut PgTx<'_>,
+        _input: NotificationEnqueueInput,
+    ) -> Result<Uuid, AppError> {
+        Err(not_implemented("08-audit-ops", "enqueue_in_app_and_email"))
+    }
+}
+
+#[async_trait]
+impl ClassificationTxWriter for UnimplementedTxWriter {
+    async fn apply_reclassification(
+        &self,
+        _tx: &mut PgTx<'_>,
+        _achievement_public_id: Uuid,
+        _target_topic_public_id: Uuid,
+        _mapping_version: &str,
+    ) -> Result<bool, AppError> {
+        Err(not_implemented("03-etl-pipeline", "apply_reclassification"))
+    }
 }

@@ -23,6 +23,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+chrono.workspace = true
 http.workspace = true
 share-domain = { path = "../../crates/share-domain" }
 tower.workspace = true

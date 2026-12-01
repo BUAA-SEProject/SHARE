@@ -57,12 +57,16 @@ MODULES = [
         'wave': 'wave1',
         'owner_dirs': ['backend/crates/share-mod-auth/', 'docs/dev/agentic/modules/01-auth-sessions.md'],
         'write_tables': ['accounts', 'auth_tokens', 'sessions'],
-        'tx_handoffs': ['调用 `share-core` 审计与 Outbox 写入器；导出 `SessionVerifier` 供 `00-foundation` 中间件装配。'],
-        'forbidden': ['backend/crates/share-core/', 'infra/postgres/migrations/0001_initial_schema.sql', '其他 share-mod-* 目录'],
+        'tx_handoffs': [
+            '调用 `share-storage` 审计与 Outbox 写入器；复用 `share_core::authenticate_request` 与 `share_storage::lookup_active_session`（已实现 30 分钟空闲滑窗与绝对时限封顶，无需重复实现 `SessionVerifier`）。',
+            '本模块是 `GET /api/v1/capabilities`（`get_capabilities`）的唯一路由所有者，已在 `share-mod-auth/src/lib.rs` 预注册。',
+        ],
+        'forbidden': ['backend/crates/share-core/', 'backend/crates/share-storage/', 'backend/apps/', 'infra/postgres/migrations/0001_initial_schema.sql', '其他 share-mod-* 目录'],
         'focus_notes': [
             '严格按 DI01—DI03 实现：注册建 pending + 30 分钟一次性激活令牌；SMTP 缺失返回 503 不留半成品账号。',
-            '第 6 次登录按账号串行锁定并淘汰最早建立的有效会话；空闲 30 分钟 / 绝对 12 小时双时限。',
+            '第 6 次登录按账号串行锁定并淘汰最早建立的有效会话；空闲 30 分钟 / 绝对 12 小时双时限（活跃请求自动滑动续期且不超过绝对上限）。',
             'login 与 get_session 同时返回 `X-CSRF-Token` 响应头与 `SessionView.csrf_token`；`session_id` 为 `public_id`，绝不等于 Cookie 凭据。',
+            '严格按 `proposal.md` 操作表决定是否强制 `Idempotency-Key`（如 `register`/`login`/`logout` 为 `idempotent: no`）。',
             'set_admin_role 为受限维护命令（internal_only），禁止收回最后一个有效管理员。',
         ],
         'verify_cmd': 'cd backend && cargo test -p share-mod-auth',
@@ -74,10 +78,10 @@ MODULES = [
         'owner_dirs': ['backend/crates/share-mod-collection/', 'docs/dev/agentic/modules/02-collection-control.md'],
         'write_tables': ['data_sources', 'stored_import_files', 'import_previews', 'collection_tasks'],
         'tx_handoffs': [
-            '导出 `CollectionTaskTxWriter::commit_batch_progress(&mut tx, ...)` 供 `03-etl-pipeline` 在批次事务内原子更新游标、四类计数与租约校验。',
-            '导出 `ManualSourceTxWriter::ensure_manual_public_source(&mut tx, ...)` 供 `06-governance-taxonomy` 批准补录时登记 `manual_public` 来源。',
+            '在 `share-mod-collection/src/lib.rs` 实现并替换 `collection_task_tx_writer()`（`CollectionTaskTxWriter`）与 `manual_source_tx_writer()`（`ManualSourceTxWriter`）返回值；已由 `00-foundation` 自动注入 `AppState.tx_services`。',
+            '实现已预接至 `apps/share-collector` 的 `run_scheduler_tick(state: &AppState)`（可通过 `cargo run -p share-collector -- --once` 联调）。',
         ],
-        'forbidden': ['backend/crates/share-core/', 'infra/postgres/migrations/0001_initial_schema.sql', '其他 share-mod-* 目录'],
+        'forbidden': ['backend/crates/share-core/', 'backend/crates/share-storage/', 'backend/apps/', 'infra/postgres/migrations/0001_initial_schema.sql', '其他 share-mod-* 目录'],
         'focus_notes': [
             '支持 `api`/`html`/`file`/`manual_public` 四类取得方式；新建来源一律 disabled；凭据只存 `credential_ref`（DI07/DI12/DI24/DI31）。',
             'upload_import_file 采用 `multipart/form-data` 二进制上传（JSONL/文本 PDF ≤20MiB），预览 30 分钟有效且单次消费。',
@@ -88,7 +92,7 @@ MODULES = [
     },
     {
         'id': '03-etl-pipeline',
-        'title': '多源适配清洗、去重消歧、批次回执与真实连通种子导入',
+        'title': '四类多源适配清洗、去重消歧、批次回执与实库入库',
         'wave': 'wave1',
         'owner_dirs': ['backend/crates/share-mod-etl/', 'docs/dev/agentic/modules/03-etl-pipeline.md'],
         'write_tables': [
@@ -98,15 +102,15 @@ MODULES = [
             'achievement_classifications',
         ],
         'tx_handoffs': [
-            '在同一批次事务内调用 `02` 导出的 `CollectionTaskTxWriter::commit_batch_progress` 推进游标与四类计数，并调用 `06` 导出的 `ReviewCaseTxWriter::open_auto_case` 建立自动复核案。',
-            '导出 `ClassificationTxWriter::apply_reclassification(&mut tx, ...)` 供 `06` 执行存量重分类。',
+            '在同一批次事务内通过 `state.tx_services.collection_task.commit_batch_progress(&mut tx, ...)` 推进游标与四类计数，并通过 `state.tx_services.review_case.open_auto_case(&mut tx, ...)` 建立自动复核案（已由 `00-foundation` 装配，零循环依赖）。',
+            '在 `share-mod-etl/src/lib.rs` 实现 `classification_tx_writer()`（供 `06` 存量重分类）与已预接至 `apps/share-collector` 的 `run_batch_worker_tick(state: &AppState)`（支持 `cargo run -p share-collector -- --once` 验收）。',
         ],
-        'forbidden': ['backend/crates/share-core/', 'infra/postgres/migrations/0001_initial_schema.sql', '其他 share-mod-* 目录'],
+        'forbidden': ['backend/crates/share-core/', 'backend/crates/share-storage/', 'backend/apps/', 'infra/postgres/migrations/0001_initial_schema.sql', '其他 share-mod-* 目录'],
         'focus_notes': [
-            '实现 SP01 清洗、SP02 去重与作者消歧；缺申请号专利以 `achievement_id=NULL` 存入 `source_records`。',
+            '与 `08-audit-ops` 职责清晰分离：`08` 负责准备/生成三层数据集输入文件（487 真实归档种子 + 1 万课程集 + 100 万基准集），`03` 统一负责论文、专利、科研项目、科研获奖四类数据的多源适配、清洗、去重消歧与规范入库。',
+            '实现 SP01 清洗、SP02 去重与作者消歧：覆盖 OpenAlex API（论文）、NSF Awards API（项目）及国内专利/获奖规范文件适配；缺申请号的 64 条待关联专利以 `achievement_id=NULL` 存入 `source_records` 并隔离，不得虚计入规范成果数。',
             '单批次按 `(task_id, batch_seq)` 唯一回执同事务提交规范数据、来源映射、计数、游标与 Outbox；提交前重检租约与停止状态。',
-            '优先实现 OpenAlex（CC0 免费 Key，带稳定作者 ID/机构/关键词）+ 归档 487 条真实四类种子离线导入 + NSF Awards API 适配器。',
-            '核心清洗与消歧模块测试行覆盖率目标 ≥80%（课程 NFR09 必查项）。',
+            'M2 须支撑 ≥10,000 条去重规范成果实际入库；核心清洗与消歧模块测试行覆盖率目标 ≥80%（课程 NFR09 必查项，使用 `cargo llvm-cov -p share-mod-etl` 核验）。',
         ],
         'verify_cmd': 'cd backend && cargo test -p share-mod-etl',
     },
@@ -116,8 +120,11 @@ MODULES = [
         'wave': 'wave1',
         'owner_dirs': ['backend/crates/share-mod-search/', 'docs/dev/agentic/modules/04-search-projection.md'],
         'write_tables': ['outbox_consumer_deliveries (search_projector)', 'OpenSearch: share_works, share_scholars'],
-        'tx_handoffs': ['对 PostgreSQL 权威业务表严格只读；消费 `outbox_events` 时仅更新 `consumer_name = search_projector` 的投递行。'],
-        'forbidden': ['禁止写 PostgreSQL 业务权威表', 'backend/crates/share-core/'],
+        'tx_handoffs': [
+            '对 PostgreSQL 权威业务表严格只读；消费 `outbox_events` 时仅更新 `consumer_name = search_projector` 的投递行。',
+            '实现已预接至 `apps/share-projector` 的 `run_projector_tick(state: &AppState)`（支持 `cargo run -p share-projector -- --once` 验收）。',
+        ],
+        'forbidden': ['禁止写 PostgreSQL 业务权威表', 'backend/crates/share-core/', 'backend/apps/'],
         'focus_notes': [
             '按基线 2.2 / ADR07 实现精确规范 DOI（切词前识别，等级 3）与完整题名（等级 2）置顶 + 字段加权 BM25（`title^5/keywords^3/author_names^2/venue^1`）+ 年份/UUID 决胜。',
             '查询按空白与标点拆词，允许跨字段组合命中；使用 PIT + `search_after` 10 分钟不透明游标（400/409/410）；`total` 为查询时刻索引命中总数（ADR04）。',
@@ -137,13 +144,13 @@ MODULES = [
             'scholars (portal display fields: biography/display_topic_ids/ordered_achievement_ids)',
         ],
         'tx_handoffs': [
-            '批准/驳回/撤销事务内调用 `08` 导出的 `NotificationTxWriter::enqueue_in_app_and_email(&mut tx, ...)` 写站内通知与异步邮件待办。',
-            '导出 `BindingTxWriter::revoke_for_privacy_hide(&mut tx, ...)` 供 `06` 批准 `hide_portal` 时同事务撤销 active 绑定。',
+            '批准/驳回/撤销事务内通过 `state.tx_services.notification.enqueue_in_app_and_email(&mut tx, ...)` 写站内通知与异步邮件待办（已由 `00-foundation` 装配）。',
+            '在 `share-mod-claim/src/lib.rs` 实现 `binding_tx_writer()`（`BindingTxWriter::revoke_for_privacy_hide`）供 `06` 批准 `hide_portal` 时同事务撤销 active 绑定。',
             '只读查询 `06` 拥有的 `organization_email_domains`（status=active）核验机构邮箱域名。',
         ],
-        'forbidden': ['backend/crates/share-core/', 'infra/postgres/migrations/0001_initial_schema.sql', '其他 share-mod-* 目录'],
+        'forbidden': ['backend/crates/share-core/', 'backend/crates/share-storage/', 'backend/apps/', 'infra/postgres/migrations/0001_initial_schema.sql', '其他 share-mod-* 目录'],
         'focus_notes': [
-            '保留 04-认领认证接口与规模验收.md 既定 12 条路由；允许 1—5 条公开 HTTPS 材料，禁止私有附件；首次申请 `reason` 可空，多门户须填 `multi_portal_reason`；统一渠道枚举 `email/orcid/manual`。',
+            '保留 04-认领认证接口与规模验收.md 既定 12 条路由；允许 1—5 条公开 HTTPS 材料，禁止私有附件；`create_claim` 已支持可选 `multi_portal_reason`（首次认领可省略，账号已有 ≥1 个有效绑定时必填，缺失返 422 满足 AC57）；统一渠道枚举 `email/orcid/manual`。',
             'ORCID `start_orcid` 与 `complete_orcid` 均返回 302 `Location` 重定向，完成回调跳至不含 `code/state` 的同源结果页；换码须在事务外执行。',
             '批准事务锁定门户行 + 校验非自审/双版本/7 天有效证明 + `ux_ownership_bindings_one_active`；冲突使用 SAVEPOINT 回滚并记录 409 + 冲突尝试审计（AC17）。',
             '支持主动解除绑定（DI32 `release_binding`）与绑定争议撤销（不自动转移权限，立即失效旧编辑会话）。',
@@ -162,10 +169,10 @@ MODULES = [
             'achievements (governance)', 'scholars (governance)', 'contributions (governance)',
         ],
         'tx_handoffs': [
-            '导出 `ReviewCaseTxWriter::open_auto_case(&mut tx, ...)` 供 `03` 建自动复核案。',
-            '批准 `hide_portal` 时同事务调用 `05` 导出的 `BindingTxWriter::revoke_for_privacy_hide`；批准补录时调用 `02` 导出的 `ManualSourceTxWriter`；治理决定同事务调用 `08` 导出的 `NotificationTxWriter`；重分类调用 `03` 导出的 `ClassificationTxWriter`。',
+            '在 `share-mod-governance/src/lib.rs` 实现 `review_case_tx_writer()`（`ReviewCaseTxWriter::open_auto_case`）供 `03` 建自动复核案。',
+            '批准 `hide_portal` 时同事务调用 `state.tx_services.binding.revoke_for_privacy_hide`；批准补录调用 `state.tx_services.manual_source`；治理决定调用 `state.tx_services.notification`；重分类调用 `state.tx_services.classification`（均已预装配至 `AppState`）。',
         ],
-        'forbidden': ['backend/crates/share-core/', 'infra/postgres/migrations/0001_initial_schema.sql', '其他 share-mod-* 目录'],
+        'forbidden': ['backend/crates/share-core/', 'backend/crates/share-storage/', 'backend/apps/', 'infra/postgres/migrations/0001_initial_schema.sql', '其他 share-mod-* 目录'],
         'focus_notes': [
             '波次 1 优先交付最小必需子集：`list_topics`、`search_organizations`、`list/get/resolve_review_case`、`link_contributor`、`set_publication`、`reject_candidate`。',
             '波次 2 补齐补录/更正、成果/学者/机构合并拆分（含 `organization_email_domains` 核验登记）、字段决定、分类退役与 DI32 隐私异议完整闭环（`submit/get/withdraw/decide_privacy_request`，含访客一次性 `withdraw_token` 与 `correct_profile` 结构化 `patch`）。',
@@ -182,13 +189,16 @@ MODULES = [
             'stat_summary_meta', 'stat_org_yearly', 'stat_topic_yearly',
             'stat_keyword_yearly', 'coauthor_edge_evidences', 'outbox_consumer_deliveries (stats_projector)',
         ],
-        'tx_handoffs': ['对业务权威表严格只读；消费 `outbox_events` 时仅更新 `consumer_name = stats_projector` 的投递行。'],
-        'forbidden': ['禁止写 PostgreSQL 业务权威表', 'backend/crates/share-core/'],
+        'tx_handoffs': [
+            '对业务权威表严格只读；消费 `outbox_events` 时仅更新 `consumer_name = stats_projector` 的投递行。',
+            '实现已预接至 `apps/share-projector` 的 `run_projector_tick(state: &AppState)`（支持 `cargo run -p share-projector -- --once` 验收）。',
+        ],
+        'forbidden': ['禁止写 PostgreSQL 业务权威表', 'backend/crates/share-core/', 'backend/apps/'],
         'focus_notes': [
             '前置至波次 1 交付！确保真实连通种子导入后即可演示“A→B→C 最短合作路径 + 逐边论文证据 + 下架后路径消失”。',
             '严格遵循 DI21/AC33/ADR05：受下架影响汇总未刷新前返回 `503 VIEW_REBUILDING`，其余照常；对跨维度组合过滤（如按领域筛选机构排名）由权威已发布表按成果 ID 去重兜底。',
             '严格遵循 DI23：仅已发布论文 confirmed 作者连无向边，超 5000 节点或 200000 边返回 422 `RANGE_TOO_LARGE`，Rust 内存确定性 BFS（按学者 UUID 升序）亚毫秒完成。',
-            '核心统计与图计算模块测试行覆盖率目标 ≥80%（课程 NFR09 必查项）。',
+            '核心统计与图计算模块测试行覆盖率目标 ≥80%（课程 NFR09 必查项，使用 `cargo llvm-cov -p share-mod-stats` 核验）。',
         ],
         'verify_cmd': 'cd backend && cargo test -p share-mod-stats',
     },
@@ -198,12 +208,15 @@ MODULES = [
         'wave': 'wave1',
         'owner_dirs': ['backend/crates/share-mod-ops/', 'docs/dev/agentic/modules/08-audit-ops.md'],
         'write_tables': ['notifications', 'notification_delivery_attempts', 'outbox_consumer_deliveries (notifier)'],
-        'tx_handoffs': ['导出 `NotificationTxWriter::enqueue_in_app_and_email(&mut tx, ...)` 供 `05`/`06` 同事务写站内通知与邮件待办；邮件实际发送保持异步。'],
-        'forbidden': ['audit_logs 仅只读查询，禁止删改历史审计', 'backend/crates/share-core/'],
+        'tx_handoffs': [
+            '在 `share-mod-ops/src/lib.rs` 实现 `notification_tx_writer()`（`NotificationTxWriter::enqueue_in_app_and_email`）供 `05`/`06` 通过 `state.tx_services.notification` 同事务写站内通知与邮件待办。',
+            '实现已预接至 `apps/share-projector` 的 `run_notifier_tick(state: &AppState)`（支持 `cargo run -p share-projector -- --once` 验收）。',
+        ],
+        'forbidden': ['audit_logs 仅只读查询，禁止删改历史审计', 'backend/crates/share-core/', 'backend/apps/'],
         'focus_notes': [
             '实现管理员审计分页查询（严格脱敏，排除密码/验证码/证明正文）与用户站内通知列表/已读。',
-            '实现 notifier 后台进程：对接本地 Mailpit / SMTP，最多 5 次重试转 dead，支持按 `delivery_attempt_id` 精确重发最新死信（DI19/DI31）。',
-            '提供三层数据集 CLI 工具：离线导入 487 条真实归档种子、生成 1 万条课程演示闭环集、生成 100 万条 CR02 压测基准集（输出 `dataset_manifest` 校验和）。',
+            '实现 notifier 后台逻辑：对接本地 Mailpit / SMTP，最多 5 次重试转 dead，支持按 `delivery_attempt_id` 精确重发最新死信（DI19/DI31）。',
+            '提供三层数据集输入准备与生成 CLI 工具（与 `03` 明确分工：`08` 产出规范输入文件与 `dataset_manifest` 校验和，`03` ETL 负责实际入库）：① 487 条真实四类归档种子打包（显式标注 64 条缺申请号待关联专利）；② 1 万条课程演示闭环输入集；③ 100 万条 CR02 压测基准输入集。',
         ],
         'verify_cmd': 'cd backend && cargo test -p share-mod-ops',
     },
@@ -214,11 +227,11 @@ MODULES = [
         'owner_dirs': ['frontend/src/features/public/', 'docs/dev/agentic/modules/09-web-public.md'],
         'write_tables': ['无（仅通过 OpenAPI 3.1 客户端调用 /api/v1）'],
         'tx_handoffs': ['导出 `publicRoutes` 数组供 `00-foundation` 维护的 `frontend/src/router/index.ts` 挂载。'],
-        'forbidden': ['backend/', 'frontend/src/api/generated/（仅由脚本自动生成）', 'frontend/src/router/index.ts'],
+        'forbidden': ['backend/', 'frontend/src/api/generated/（仅由脚本自动生成）', 'frontend/src/router/index.ts', 'frontend/package.json'],
         'focus_notes': [
-            '使用 `openapi-typescript` 从 `docs/dev/contracts/openapi.json` 生成的强类型 `schema.d.ts` 与 `openapi-fetch` 调用接口。',
-            '覆盖公开成果/学者检索（分面筛选、排序说明、下架短页提示、真实/模拟范围标识）、四类成果详情页、学者门户页。',
-            '使用 ECharts 展示机构排名/领域分布/热词趋势，使用交互式图谱组件展示最多 200 节点合作网络、最短路径高亮与逐边论文证据抽屉。',
+            '使用 `frontend/src/api/client.ts` 中的强类型 `apiClient`（基于 `docs/dev/contracts/openapi.json` 生成的 `schema.d.ts`）。',
+            '覆盖公开成果/学者检索（分面筛选、排序说明、下架短页提示、真实/模拟范围标识）、四类成果详情页（按 `kind: "detail" | "merged" | "split"` 渲染重定向提示）、学者门户页。',
+            '`echarts@^5.6.0` 已由 `00-foundation` 预装在 `frontend/package.json`：使用 ECharts 展示机构排名/领域分布/热词趋势，以及最多 200 节点的交互式合作网络力导向图、最短路径高亮与逐边论文证据抽屉。',
         ],
         'verify_cmd': 'cd frontend && npm run type-check && npm run build',
     },
@@ -229,10 +242,10 @@ MODULES = [
         'owner_dirs': ['frontend/src/features/console/', 'docs/dev/agentic/modules/10-web-console.md'],
         'write_tables': ['无（仅通过 OpenAPI 3.1 客户端调用 /api/v1）'],
         'tx_handoffs': ['导出 `consoleRoutes` 数组供 `00-foundation` 维护的 `frontend/src/router/index.ts` 挂载。'],
-        'forbidden': ['backend/', 'frontend/src/api/generated/（仅由脚本自动生成）', 'frontend/src/router/index.ts'],
+        'forbidden': ['backend/', 'frontend/src/api/generated/（仅由脚本自动生成）', 'frontend/src/router/index.ts', 'frontend/package.json'],
         'focus_notes': [
-            '个人侧：注册/激活/登录/改密（从 `login`/`get_session` 同步取得 `csrf_token` 并在写请求附加 `X-CSRF-Token` 与 `Idempotency-Key`）、7 态门户认领向导（1—5 公开 HTTPS 链接）、ORCID 302 回调结果页、门户简介与排序维护、补录/更正与隐私异议。',
-            '管理侧：来源登记启停、multipart 文件上传与 30 分钟预览、采集任务进度/停止/恢复、认领审核（含冲突标记与自审提示）、复核队列、治理合并拆分、审计与死信重发。',
+            '个人侧：注册/激活/登录/改密（`apiClient` 自动捕获并回传 `X-CSRF-Token`，幂等写操作附带 `generateIdempotencyKey()`）、7 态门户认领向导（1—5 公开 HTTPS 链接、多门户时传 `multi_portal_reason`）、ORCID 授权启动必须使用 `startOrcidNavigation(claimId)` 触发浏览器顶层 302 导航、门户简介与排序维护、补录/更正与隐私异议。',
+            '管理侧：来源登记启停、multipart 文件上传必须使用 `uploadImportFile({ file, declaredFormat })`（发送真实 `FormData`）与 30 分钟预览、采集任务进度/停止/恢复、认领审核（含冲突标记与自审提示）、复核队列、治理合并拆分、审计与死信重发。',
             '界面隐藏按钮绝不替代服务端鉴权。',
         ],
         'verify_cmd': 'cd frontend && npm run type-check && npm run build',
@@ -331,15 +344,43 @@ def main():
         cdir = OPENSPEC_DIR / 'changes' / mid
         (cdir / 'specs').mkdir(parents=True, exist_ok=True)
 
-        # Create isolated per-module Agentic evidence file if absent (never overwrite!)
+        # Create or upgrade untouched placeholder per-module Agentic evidence file (never overwrite real records!)
         if mid != '00-foundation':
             mod_ag = agentic_mod_dir / f'{mid}.md'
-            if not mod_ag.exists():
+            is_placeholder = (
+                not mod_ag.exists()
+                or '待编码填写（仅本模块开发者编辑，避免多人写同一汇总表冲突）' in mod_ag.read_text(encoding='utf-8')
+            )
+            if is_placeholder:
                 mod_ag.write_text(
-                    f'# Agentic Coding 模块记录：`{mid}`\n\n'
+                    f'# Agentic Coding 模块证据记录：`{mid}`\n\n'
                     f'- **对应任务包**：[`openspec/changes/{mid}/`](../../../../openspec/changes/{mid}/proposal.md)\n'
-                    f'- **代码提交与测试覆盖率**：待编码填写（仅本模块开发者编辑，避免多人写同一汇总表冲突）\n'
-                    f'- **提示词版本与 AI→人工修正案例**：待编码据实记录\n',
+                    f'- **负责人**：待填写\n'
+                    f'- **PR / Commit 链接**：待编码填写（仅本模块开发者编辑，避免多人写同一汇总表冲突）\n\n'
+                    f'## 1 规范-代码-测试映射与覆盖率（第三章① / ⑤）\n\n'
+                    f'| Operation / AC 编号 | 实现文件与函数 | 自动化测试文件 | 行覆盖率（`cargo llvm-cov` / 前端构建） | 状态 |\n'
+                    f'| --- | --- | --- | --- | --- |\n'
+                    f'| 待填 | 待填 | 待填 | 待实测 | `not_executed` |\n\n'
+                    f'## 2 智能体五类任务应用实录与能力边界（第三章③）\n\n'
+                    f'| 任务类型 | 实际使用场景（贴出具体文件/提交） | AI 产出有效部分 | AI 局限/边界与人工接管点 |\n'
+                    f'| --- | --- | --- | --- |\n'
+                    f'| 模块/代码生成 | 待据实填写 | 待填 | 待填 |\n'
+                    f'| 代码续写与补全 | 待据实填写 | 待填 | 待填 |\n'
+                    f'| 代码解释与依赖梳理 | 待据实填写 | 待填 | 待填 |\n'
+                    f'| 单元测试与集成测试生成 | 待据实填写 | 待填 | 待填 |\n'
+                    f'| 调试与缺陷修复 | 待据实填写 | 待填 | 待填 |\n\n'
+                    f'## 3 实际提示词资产（第三章⑥，须保留正文、版本与效果评价，严禁含密钥/令牌）\n\n'
+                    f'| 编号 | 用途 | 版本 | 使用模型/工具 | 效果评价与迭代原因 |\n'
+                    f'| --- | --- | --- | --- | --- |\n'
+                    f'| P-{mid[:2]}-01 | 待填 | v1.0 | 待填 | 待填 |\n\n'
+                    f'### 提示词正文摘录（脱敏）\n\n'
+                    f'```text\n'
+                    f'（编码期粘贴实际使用的完整提示词正文，严禁包含任何密码、Cookie、API Key 或真实凭据）\n'
+                    f'```\n\n'
+                    f'## 4 AI 审查 vs 人工审查对比与 AI→人工修正案例（第三章③ / ⑤）\n\n'
+                    f'- **AI 审查发现项**：待填写\n'
+                    f'- **人工审查额外发现项（AI 漏检）**：待填写\n'
+                    f'- **关键 AI→人工修正案例**：问题现象 → 发现方式 → 人工决策与修改 → 复测命令与结果\n',
                     encoding='utf-8',
                 )
 

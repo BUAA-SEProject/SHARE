@@ -8,8 +8,8 @@
 
 ## 2 关键实现约束与必防反例
 
-- 个人侧：注册/激活/登录/改密（从 `login`/`get_session` 同步取得 `csrf_token` 并在写请求附加 `X-CSRF-Token` 与 `Idempotency-Key`）、7 态门户认领向导（1—5 公开 HTTPS 链接）、ORCID 302 回调结果页、门户简介与排序维护、补录/更正与隐私异议。
-- 管理侧：来源登记启停、multipart 文件上传与 30 分钟预览、采集任务进度/停止/恢复、认领审核（含冲突标记与自审提示）、复核队列、治理合并拆分、审计与死信重发。
+- 个人侧：注册/激活/登录/改密（`apiClient` 自动捕获并回传 `X-CSRF-Token`，幂等写操作附带 `generateIdempotencyKey()`）、7 态门户认领向导（1—5 公开 HTTPS 链接、多门户时传 `multi_portal_reason`）、ORCID 授权启动必须使用 `startOrcidNavigation(claimId)` 触发浏览器顶层 302 导航、门户简介与排序维护、补录/更正与隐私异议。
+- 管理侧：来源登记启停、multipart 文件上传必须使用 `uploadImportFile({ file, declaredFormat })`（发送真实 `FormData`）与 30 分钟预览、采集任务进度/停止/恢复、认领审核（含冲突标记与自审提示）、复核队列、治理合并拆分、审计与死信重发。
 - 界面隐藏按钮绝不替代服务端鉴权。
 
 ## 3 提交前自检命令

@@ -1036,14 +1036,16 @@
         "scholar_id",
         "control_channel",
         "materials",
-        "email"
+        "email",
+        "multi_portal_reason"
       ],
       "output": "ClaimApplication",
       "rules": [
-        "DI18"
+        "DI18",
+        "DI32"
       ],
       "success": "创建已提交/unverified，两个版本均为1",
-      "exceptions": "409 bound_or_existing_pending; 422 missing_materials",
+      "exceptions": "409 bound_or_existing_pending; 422 missing_materials|missing_multi_portal_reason",
       "mutates": true,
       "required_inputs": [
         "scholar_id",
@@ -1051,10 +1053,12 @@
         "materials"
       ],
       "optional_inputs": [
-        "email"
+        "email",
+        "multi_portal_reason"
       ],
       "conditional_inputs": [
-        "email required iff control_channel=email"
+        "email required iff control_channel=email",
+        "multi_portal_reason required iff account already has >=1 active scholar binding (AC57)"
       ]
     },
     {

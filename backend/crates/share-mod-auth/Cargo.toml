@@ -6,3 +6,4 @@ edition.workspace = true
 [dependencies]
 axum.workspace = true
 share-core = { path = "../share-core" }
+share-storage = { path = "../share-storage" }

@@ -18,11 +18,13 @@
 - `collection_tasks`
 
 **跨模块同事务交接约定（表所有权不变，通过 `&mut PgTransaction` 组合）**：
-- 导出 `CollectionTaskTxWriter::commit_batch_progress(&mut tx, ...)` 供 `03-etl-pipeline` 在批次事务内原子更新游标、四类计数与租约校验。
-- 导出 `ManualSourceTxWriter::ensure_manual_public_source(&mut tx, ...)` 供 `06-governance-taxonomy` 批准补录时登记 `manual_public` 来源。
+- 在 `share-mod-collection/src/lib.rs` 实现并替换 `collection_task_tx_writer()`（`CollectionTaskTxWriter`）与 `manual_source_tx_writer()`（`ManualSourceTxWriter`）返回值；已由 `00-foundation` 自动注入 `AppState.tx_services`。
+- 实现已预接至 `apps/share-collector` 的 `run_scheduler_tick(state: &AppState)`（可通过 `cargo run -p share-collector -- --once` 联调）。
 
 **禁止修改清单**：
 - backend/crates/share-core/
+- backend/crates/share-storage/
+- backend/apps/
 - infra/postgres/migrations/0001_initial_schema.sql
 - 其他 share-mod-* 目录
 

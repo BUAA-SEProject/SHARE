@@ -300,6 +300,12 @@
     },
     "items_schema": "payload-schemas.json#/$defs/Material"
   },
+  "multi_portal_reason": {
+    "type": "string",
+    "definition": "Required when an account already holds >=1 active scholar binding and submits an additional portal claim (DI32/AC57); optional/omitted for first-time claim",
+    "min_length": 1,
+    "max_length": 1000
+  },
   "new_password": {
     "type": "string",
     "definition": "See DI rules on its operation",

@@ -1,15 +1,29 @@
 //! 模块 `share-mod-ops`（OpenSpec Change: `openspec/changes/08-audit-ops/`）
-//! 职责：审计查询、站内通知、邮件死信重发与数据生成器
+//! 职责：审计查询、站内通知、邮件死信重发、数据生成器与通知写入器
 //! 开发前请阅读对应 `proposal.md` 确认允许写入的数据库表白名单与跨模块同事务 trait。
 
 use axum::Router;
-use share_core::AppState;
+use share_core::{
+    AppError, AppState,
+    tx_handoffs::{NotificationTxWriter, UnimplementedTxWriter},
+};
+use std::sync::Arc;
 
 pub const MODULE_ID: &str = "08-audit-ops";
 
 /// 挂载至 `/api/v1` 下的模块子路由（由 `00-foundation` 预装配，开发者只需在此添加本模块路由）。
 pub fn router() -> Router<AppState> {
     Router::new()
+}
+
+/// 导出供 `05-portal-claim` 与 `06-governance-taxonomy` 通过 `state.tx_services.notification` 调用的同事务通知写入器。
+pub fn notification_tx_writer() -> Arc<dyn NotificationTxWriter> {
+    Arc::new(UnimplementedTxWriter)
+}
+
+/// 由 `apps/share-projector` 循环调用的 `notifier` Outbox 消费与邮件投递 tick（返回本轮处理的事件数）。
+pub async fn run_notifier_tick(_state: &AppState) -> Result<usize, AppError> {
+    Ok(0)
 }
 
 #[cfg(test)]
@@ -20,5 +34,6 @@ mod tests {
     fn module_identity_matches_openspec_change() {
         assert_eq!(MODULE_ID, "08-audit-ops");
         let _r: Router<AppState> = router();
+        let _w = notification_tx_writer();
     }
 }

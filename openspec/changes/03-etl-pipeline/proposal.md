@@ -1,4 +1,4 @@
-# Change Proposal: `03-etl-pipeline` — 多源适配清洗、去重消歧、批次回执与真实连通种子导入
+# Change Proposal: `03-etl-pipeline` — 四类多源适配清洗、去重消歧、批次回执与实库入库
 
 - **所属波次**：`wave1`
 - **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../docs/dev/contracts/operation-routing.json)）
@@ -24,11 +24,13 @@
 - `achievement_classifications`
 
 **跨模块同事务交接约定（表所有权不变，通过 `&mut PgTransaction` 组合）**：
-- 在同一批次事务内调用 `02` 导出的 `CollectionTaskTxWriter::commit_batch_progress` 推进游标与四类计数，并调用 `06` 导出的 `ReviewCaseTxWriter::open_auto_case` 建立自动复核案。
-- 导出 `ClassificationTxWriter::apply_reclassification(&mut tx, ...)` 供 `06` 执行存量重分类。
+- 在同一批次事务内通过 `state.tx_services.collection_task.commit_batch_progress(&mut tx, ...)` 推进游标与四类计数，并通过 `state.tx_services.review_case.open_auto_case(&mut tx, ...)` 建立自动复核案（已由 `00-foundation` 装配，零循环依赖）。
+- 在 `share-mod-etl/src/lib.rs` 实现 `classification_tx_writer()`（供 `06` 存量重分类）与已预接至 `apps/share-collector` 的 `run_batch_worker_tick(state: &AppState)`（支持 `cargo run -p share-collector -- --once` 验收）。
 
 **禁止修改清单**：
 - backend/crates/share-core/
+- backend/crates/share-storage/
+- backend/apps/
 - infra/postgres/migrations/0001_initial_schema.sql
 - 其他 share-mod-* 目录
 

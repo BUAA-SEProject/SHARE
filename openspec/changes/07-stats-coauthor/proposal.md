@@ -21,10 +21,12 @@
 
 **跨模块同事务交接约定（表所有权不变，通过 `&mut PgTransaction` 组合）**：
 - 对业务权威表严格只读；消费 `outbox_events` 时仅更新 `consumer_name = stats_projector` 的投递行。
+- 实现已预接至 `apps/share-projector` 的 `run_projector_tick(state: &AppState)`（支持 `cargo run -p share-projector -- --once` 验收）。
 
 **禁止修改清单**：
 - 禁止写 PostgreSQL 业务权威表
 - backend/crates/share-core/
+- backend/apps/
 
 ## 2 负责的逻辑操作清单
 

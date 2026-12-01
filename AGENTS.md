@@ -68,7 +68,14 @@ dsh --profile headless --patch '.\.dsh\review.patch.yml' '只阅读指定文件�
 ## 7 多智能体并行开发约定（Baseline 2.2 / Architecture 1.4 / OpenSpec）
 
 - **唯一开发权威**：可观察业务行为以 `docs/dev/design-input/`（DI01—DI32、97 操作、60 AC）、`docs/dev/contracts/openapi.json`（OpenAPI 3.1.0）与 `infra/postgres/migrations/0001_initial_schema.sql`（Schema v2）为准；`dist/01组-自定义名称8-构件设计成果.zip` 仅作课程快照与 UI 布局参考。
-- **技术栈边界（ADR08）**：后端为 `backend/`（Rust Cargo Workspace：`Axum` + `SQLx` + `Serde`），前端为 `frontend/`（Vue 3 + TypeScript + Vite + `openapi-typescript`）；对外标识统一小写 `public_id uuid`，认证统一 PostgreSQL 服务端 Cookie 会话 + CSRF Token，外部请求结构体一律 `#[serde(deny_unknown_fields)]`。
-- **OpenSpec 模块隔离**：接手开发前必读 `openspec/changes/<change-id>/` 的 `proposal.md`、`design.md`、`specs/delta.md`、`tasks.md`。严禁修改白名单外的共享文件（如 `share-core`、已锁定迁移、其他 `share-mod-*` 目录）；如遇底座缺口立即上报。
-- **提交前红绿灯**：运行对应模块验证命令与 `make check-all`；严禁虚报测试通过；编码期同步在 `docs/dev/agentic/` 留存规范-代码映射、提示词与 AI→人工修正真实案例。
+- **技术栈边界（ADR08）**：后端为 `backend/`（Rust Cargo Workspace：`Axum` + `SQLx` + `Serde`），前端为 `frontend/`（Vue 3 + TypeScript + Vite + `openapi-typescript` + `echarts`）；对外标识统一小写 `public_id uuid`，认证统一 PostgreSQL 服务端 Cookie 会话 + CSRF Token，外部请求结构体一律 `#[serde(deny_unknown_fields)]`。
+- **核心数据流（ADR02 / ADR03 / ADR06）**：
+  `多源输入（OpenAlex / NSF / 487 真实归档种子 / 离线文件 / 1 万与 100 万基准集）` → `share-collector`（`02` 调度控制 + `03` 四类成果 ETL 清洗/去重消歧/批次回执） → `PostgreSQL 17 权威库 + 同事务 Outbox & 审计` → `share-projector`（`04` OpenSearch 双索引投影 / `07` 统计汇总投影 / `08` 站内通知与 Mailpit 异步邮件） → `share-api`（`/api/v1` 统一鉴权、幂等与逐页可见性核对） → `Vue 3 前端`（`09` 公开站与图谱 / `10` 工作台与治理后台）。
+- **常用开发与验证命令**：
+  - 本地环境与中间件：`make env`、`make infra-up`、`make verify-schema`、`make init-search`、`make verify-search`
+  - 后端检查与启动：`cd backend && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`；运行服务：`cargo run -p share-api`、`cargo run -p share-collector -- --once`、`cargo run -p share-projector -- --once`；覆盖率：`cargo llvm-cov -p share-mod-etl -p share-mod-search -p share-mod-stats --summary-only`
+  - 前端检查与启动：`cd frontend && npm run gen:api && npm run type-check && npm run build`；开发服：`npm run dev`
+  - 全仓契约与链接门禁：`make check-all`
+- **OpenSpec 模块隔离与共享依赖治理**：接手开发前必读 `openspec/changes/<change-id>/` 的 `proposal.md`、`design.md`、`specs/delta.md`、`tasks.md` 与 `openspec/specs/00-foundation.md`。严禁修改白名单外的共享文件（如 `share-core`、`share-storage`、已锁定迁移、`apps/*`、`frontend/src/router/index.ts` 或其他 `share-mod-*` 目录）；后端模块可在自身 `share-mod-*/Cargo.toml` 新增依赖，共享 `backend/Cargo.lock` 冲突由集成负责人统一合并；如遇底座缺口立即上报。
+- **提交前红绿灯**：运行对应模块验证命令与 `make check-all`；严禁虚报测试通过；编码期同步在 `docs/dev/agentic/modules/<change-id>.md` 如实留存规范-代码映射、五类 AI 应用记录、完整提示词与 AI→人工修正真实案例。
 

@@ -30,7 +30,7 @@ modules:
     title: "来源登记、文件上传预览与采集任务调度控制"
   - id: 03-etl-pipeline
     wave: wave1
-    title: "多源适配清洗、去重消歧、批次回执与真实连通种子导入"
+    title: "四类多源适配清洗、去重消歧、批次回执与实库入库"
   - id: 04-search-projection
     wave: wave1
     title: "OpenSearch 检索投影、精准置顶加权 BM25、PIT 分页与逐页可见性核对"

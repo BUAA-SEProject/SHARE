@@ -1,15 +1,29 @@
 //! 模块 `share-mod-etl`（OpenSpec Change: `openspec/changes/03-etl-pipeline/`）
-//! 职责：多源适配清洗、去重消歧与批次回执
+//! 职责：多源适配清洗、去重消歧、批次回执与存量重分类写入器
 //! 开发前请阅读对应 `proposal.md` 确认允许写入的数据库表白名单与跨模块同事务 trait。
 
 use axum::Router;
-use share_core::AppState;
+use share_core::{
+    AppError, AppState,
+    tx_handoffs::{ClassificationTxWriter, UnimplementedTxWriter},
+};
+use std::sync::Arc;
 
 pub const MODULE_ID: &str = "03-etl-pipeline";
 
 /// 挂载至 `/api/v1` 下的模块子路由（由 `00-foundation` 预装配，开发者只需在此添加本模块路由）。
 pub fn router() -> Router<AppState> {
     Router::new()
+}
+
+/// 导出供 `06-governance-taxonomy` 通过 `state.tx_services.classification` 调用的存量重分类写入器。
+pub fn classification_tx_writer() -> Arc<dyn ClassificationTxWriter> {
+    Arc::new(UnimplementedTxWriter)
+}
+
+/// 由 `apps/share-collector` 循环调用的 ETL 批次处理 tick（返回本轮处理的批次数）。
+pub async fn run_batch_worker_tick(_state: &AppState) -> Result<usize, AppError> {
+    Ok(0)
 }
 
 #[cfg(test)]
@@ -20,5 +34,6 @@ mod tests {
     fn module_identity_matches_openspec_change() {
         assert_eq!(MODULE_ID, "03-etl-pipeline");
         let _r: Router<AppState> = router();
+        let _w = classification_tx_writer();
     }
 }

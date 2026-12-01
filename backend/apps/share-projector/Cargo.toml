@@ -4,10 +4,16 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+share-core = { path = "../../crates/share-core" }
 share-storage = { path = "../../crates/share-storage" }
+share-mod-collection = { path = "../../crates/share-mod-collection" }
+share-mod-etl = { path = "../../crates/share-mod-etl" }
 share-mod-search = { path = "../../crates/share-mod-search" }
+share-mod-claim = { path = "../../crates/share-mod-claim" }
+share-mod-governance = { path = "../../crates/share-mod-governance" }
 share-mod-stats = { path = "../../crates/share-mod-stats" }
 share-mod-ops = { path = "../../crates/share-mod-ops" }
+sqlx.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

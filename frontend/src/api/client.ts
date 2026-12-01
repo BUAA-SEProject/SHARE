@@ -11,6 +11,8 @@ import createClient, { type Middleware } from 'openapi-fetch'
 import type { components, paths } from './generated/schema'
 
 export type ApiErrorResponse = components['schemas']['ErrorResponse']
+export type StoredImportFile = components['schemas']['Resp_StoredImportFile']
+export type DeclaredImportFormat = 'jsonl' | 'pdf'
 export const API_BASE_URL = '/api/v1'
 
 let csrfTokenMemory: string | null = null
@@ -55,3 +57,53 @@ export const apiClient = createClient<paths>({
 })
 
 apiClient.use(csrfMiddleware)
+
+/**
+ * 强类型 multipart 上传辅助（对应 `POST /api/v1/admin/import-files` / `upload_import_file`）。
+ * 浏览器侧直接发送真实 `File` -> `FormData`（不强行序列化为 string），自动携带 Cookie、CSRF 与 24 小时幂等键。
+ */
+export async function uploadImportFile(params: {
+  file: File
+  declaredFormat: DeclaredImportFormat
+  idempotencyKey?: string
+}): Promise<{ data?: StoredImportFile; error?: ApiErrorResponse; status: number }> {
+  const formData = new FormData()
+  formData.append('file_bytes', params.file, params.file.name)
+  formData.append('declared_format', params.declaredFormat)
+
+  const headers = new Headers()
+  headers.set('Idempotency-Key', params.idempotencyKey ?? generateIdempotencyKey('upload'))
+  if (csrfTokenMemory) {
+    headers.set('X-CSRF-Token', csrfTokenMemory)
+  }
+
+  const response = await fetch(`${API_BASE_URL}/admin/import-files`, {
+    method: 'POST',
+    credentials: 'include',
+    headers,
+    body: formData,
+  })
+
+  const headerToken = response.headers.get('X-CSRF-Token')
+  if (headerToken) {
+    setCsrfToken(headerToken)
+  }
+
+  const payload = await response.json().catch(() => null)
+  if (response.ok) {
+    return { data: payload as StoredImportFile, status: response.status }
+  }
+  return { error: (payload ?? undefined) as ApiErrorResponse | undefined, status: response.status }
+}
+
+/**
+ * ORCID OAuth 启动入口必须使用浏览器顶层导航（`GET /api/v1/claims/{claim_id}/orcid/start` 返回 302），
+ * 不能通过 `fetch` / `apiClient` 后台拉取，避免跨源交互页无法跳转。
+ */
+export function buildOrcidStartUrl(claimId: string): string {
+  return `${API_BASE_URL}/claims/${encodeURIComponent(claimId)}/orcid/start`
+}
+
+export function startOrcidNavigation(claimId: string): void {
+  window.location.assign(buildOrcidStartUrl(claimId))
+}

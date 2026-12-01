@@ -19,23 +19,31 @@ use uuid::Uuid;
 
 pub mod tx_handoffs;
 
+use crate::tx_handoffs::TxServices;
+
 pub const HEADER_REQUEST_ID: &str = "x-request-id";
 pub const HEADER_CSRF_TOKEN: &str = "x-csrf-token";
 pub const HEADER_IDEMPOTENCY_KEY: &str = "idempotency-key";
 pub const SESSION_COOKIE_NAME: &str = "share_session";
 
-/// 注入到 Axum Router 的共享应用状态。
+/// 注入到 Axum Router 与后台工作进程的共享应用状态。
 #[derive(Debug, Clone)]
 pub struct AppState {
     pub pool: PgPool,
     pub config: Arc<AppConfig>,
+    pub tx_services: TxServices,
 }
 
 impl AppState {
     pub fn new(pool: PgPool, config: AppConfig) -> Self {
+        Self::with_tx_services(pool, config, TxServices::unimplemented())
+    }
+
+    pub fn with_tx_services(pool: PgPool, config: AppConfig, tx_services: TxServices) -> Self {
         Self {
             pool,
             config: Arc::new(config),
+            tx_services,
         }
     }
 }
@@ -94,8 +102,11 @@ pub enum AppError {
     PayloadTooLarge(String),
     #[error("unprocessable ({code}): {message}")]
     Unprocessable { code: &'static str, message: String },
-    #[error("rate limited: {0}")]
-    RateLimited(String),
+    #[error("rate limited (retry after {retry_after_seconds}s): {message}")]
+    RateLimited {
+        message: String,
+        retry_after_seconds: u64,
+    },
     #[error("unavailable ({code}): {message}")]
     Unavailable {
         code: &'static str,
@@ -106,7 +117,18 @@ pub enum AppError {
     Internal(String),
 }
 
+/// 内部扩展标记：供请求追踪中间件把真实 `X-Request-Id` 同步写入 `ErrorResponse` JSON 正文。
+#[derive(Debug, Clone)]
+struct PendingErrorResponse(ErrorResponse);
+
 impl AppError {
+    pub fn rate_limited(message: impl Into<String>, retry_after_seconds: u64) -> Self {
+        Self::RateLimited {
+            message: message.into(),
+            retry_after_seconds: retry_after_seconds.max(1),
+        }
+    }
+
     pub fn status_code(&self) -> StatusCode {
         match self {
             Self::BadRequest { .. } => StatusCode::BAD_REQUEST,
@@ -117,7 +139,7 @@ impl AppError {
             Self::Gone { .. } => StatusCode::GONE,
             Self::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Unprocessable { .. } => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
+            Self::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::Unavailable { .. } => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -133,7 +155,7 @@ impl AppError {
             Self::Gone { code, message } => (*code, message.clone(), false),
             Self::PayloadTooLarge(m) => ("PAYLOAD_TOO_LARGE", m.clone(), false),
             Self::Unprocessable { code, message } => (*code, message.clone(), false),
-            Self::RateLimited(m) => ("RATE_LIMITED", m.clone(), true),
+            Self::RateLimited { message, .. } => ("RATE_LIMITED", message.clone(), true),
             Self::Unavailable {
                 code,
                 message,
@@ -182,8 +204,22 @@ impl From<StorageError> for AppError {
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let status = self.status_code();
-        let body = self.to_response("pending-request-id");
-        let mut resp = (status, Json(body)).into_response();
+        let retry_after = match &self {
+            Self::RateLimited {
+                retry_after_seconds,
+                ..
+            } => Some((*retry_after_seconds).max(1)),
+            _ => None,
+        };
+        let fallback_id = Uuid::new_v4().to_string();
+        let body = self.to_response(fallback_id);
+        let mut resp = (status, Json(body.clone())).into_response();
+        resp.extensions_mut().insert(PendingErrorResponse(body));
+        if let Some(secs) = retry_after
+            && let Ok(val) = HeaderValue::from_str(&secs.to_string())
+        {
+            resp.headers_mut().insert(header::RETRY_AFTER, val);
+        }
         resp.headers_mut().insert(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-store"),
@@ -193,6 +229,7 @@ impl IntoResponse for AppError {
 }
 
 /// 统一请求追踪与 `Cache-Control: no-store` 中间件（不记录任何 Cookie、令牌或凭据，DI27）。
+/// 当下游返回 `AppError` 时，自动将真实 `req_id` 同步注入 JSON `ErrorResponse.request_id`，保证头体一致。
 pub async fn request_id_and_no_store_middleware(mut req: Request, next: Next) -> Response {
     let req_id = req
         .headers()
@@ -208,6 +245,22 @@ pub async fn request_id_and_no_store_middleware(mut req: Request, next: Next) ->
     req.extensions_mut().insert(RequestId(req_id.clone()));
 
     let mut resp = next.run(req).await;
+    if let Some(PendingErrorResponse(mut err_body)) = resp.extensions_mut().remove::<PendingErrorResponse>() {
+        let status = resp.status();
+        let preserved_headers = resp.headers().clone();
+        err_body.request_id = req_id.clone();
+        let mut rebuilt = (status, Json(err_body)).into_response();
+        for (name, value) in preserved_headers {
+            if let Some(hname) = name
+                && hname != header::CONTENT_LENGTH
+                && hname != header::CONTENT_TYPE
+            {
+                rebuilt.headers_mut().append(hname, value);
+            }
+        }
+        resp = rebuilt;
+    }
+
     if let Ok(val) = HeaderValue::from_str(&req_id) {
         resp.headers_mut()
             .insert(HeaderName::from_static(HEADER_REQUEST_ID), val);
