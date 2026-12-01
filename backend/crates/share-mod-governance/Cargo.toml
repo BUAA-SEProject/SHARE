@@ -1,0 +1,4 @@
+[package]
+name = "share-mod-governance"
+version.workspace = true
+edition.workspace = true

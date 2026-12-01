@@ -1,0 +1,60 @@
+{
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 0,
+    "analysis": {
+      "filter": {
+        "share_cjk_pairs": {
+          "type": "cjk_bigram",
+          "output_unigrams": true
+        }
+      },
+      "normalizer": {
+        "share_lower": {
+          "type": "custom",
+          "filter": ["lowercase", "trim"]
+        }
+      },
+      "analyzer": {
+        "share_cjk": {
+          "type": "custom",
+          "tokenizer": "standard",
+          "filter": ["cjk_width", "lowercase", "share_cjk_pairs"]
+        }
+      }
+    }
+  },
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "public_id": { "type": "keyword" },
+      "type": { "type": "keyword" },
+      "data_scope": { "type": "keyword" },
+      "publication_status": { "type": "keyword" },
+      "statistical_year": { "type": "short" },
+      "has_year": { "type": "boolean" },
+      "doi": { "type": "keyword", "normalizer": "share_lower" },
+      "normalized_title": { "type": "keyword", "normalizer": "share_lower", "ignore_above": 1000 },
+      "title": { "type": "text", "analyzer": "share_cjk" },
+      "keywords": {
+        "type": "text",
+        "analyzer": "share_cjk",
+        "fields": { "raw": { "type": "keyword", "normalizer": "share_lower", "ignore_above": 256 } }
+      },
+      "author_names": { "type": "text", "analyzer": "share_cjk" },
+      "venue": { "type": "text", "analyzer": "share_cjk" },
+      "scholar_ids": { "type": "keyword" },
+      "topic_ids": { "type": "keyword" },
+      "organization_ids": { "type": "keyword" },
+      "organization_roles": {
+        "type": "nested",
+        "properties": {
+          "organization_id": { "type": "keyword" },
+          "role": { "type": "keyword" }
+        }
+      },
+      "source_version": { "type": "long" },
+      "updated_at": { "type": "date" }
+    }
+  }
+}

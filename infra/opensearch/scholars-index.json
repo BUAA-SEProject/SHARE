@@ -1,0 +1,53 @@
+{
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 0,
+    "analysis": {
+      "filter": {
+        "share_cjk_pairs": {
+          "type": "cjk_bigram",
+          "output_unigrams": true
+        }
+      },
+      "normalizer": {
+        "share_lower": {
+          "type": "custom",
+          "filter": ["lowercase", "trim"]
+        }
+      },
+      "analyzer": {
+        "share_cjk": {
+          "type": "custom",
+          "tokenizer": "standard",
+          "filter": ["cjk_width", "lowercase", "share_cjk_pairs"]
+        }
+      }
+    }
+  },
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "public_id": { "type": "keyword" },
+      "data_scope": { "type": "keyword" },
+      "publication_status": { "type": "keyword" },
+      "claim_state": { "type": "keyword" },
+      "orcid": { "type": "keyword", "normalizer": "share_lower" },
+      "normalized_name": { "type": "keyword", "normalizer": "share_lower", "ignore_above": 256 },
+      "name": { "type": "text", "analyzer": "share_cjk" },
+      "aliases_exact": { "type": "keyword", "normalizer": "share_lower", "ignore_above": 256 },
+      "aliases": { "type": "text", "analyzer": "share_cjk" },
+      "confirmed_works": {
+        "type": "nested",
+        "properties": {
+          "achievement_id": { "type": "keyword" },
+          "type": { "type": "keyword" },
+          "statistical_year": { "type": "short" },
+          "topic_ids": { "type": "keyword" },
+          "affiliation_org_id": { "type": "keyword" }
+        }
+      },
+      "source_version": { "type": "long" },
+      "updated_at": { "type": "date" }
+    }
+  }
+}

@@ -64,3 +64,11 @@ dsh --profile headless --patch '.\.dsh\review.patch.yml' '只阅读指定文件�
 - 先说明结果，再给出依据、风险和下一步。
 - 使用简洁、准确的中文；明确写出对象名称、状态和编号。
 - 对不确定、未执行和未签核事项如实标记，不用夸张结论替代证据。
+
+## 7 多智能体并行开发约定（Baseline 2.2 / Architecture 1.4 / OpenSpec）
+
+- **唯一开发权威**：可观察业务行为以 `docs/dev/design-input/`（DI01—DI32、97 操作、60 AC）、`docs/dev/contracts/openapi.json`（OpenAPI 3.1.0）与 `infra/postgres/migrations/0001_initial_schema.sql`（Schema v2）为准；`dist/01组-自定义名称8-构件设计成果.zip` 仅作课程快照与 UI 布局参考。
+- **技术栈边界（ADR08）**：后端为 `backend/`（Rust Cargo Workspace：`Axum` + `SQLx` + `Serde`），前端为 `frontend/`（Vue 3 + TypeScript + Vite + `openapi-typescript`）；对外标识统一小写 `public_id uuid`，认证统一 PostgreSQL 服务端 Cookie 会话 + CSRF Token，外部请求结构体一律 `#[serde(deny_unknown_fields)]`。
+- **OpenSpec 模块隔离**：接手开发前必读 `openspec/changes/<change-id>/` 的 `proposal.md`、`design.md`、`specs/delta.md`、`tasks.md`。严禁修改白名单外的共享文件（如 `share-core`、已锁定迁移、其他 `share-mod-*` 目录）；如遇底座缺口立即上报。
+- **提交前红绿灯**：运行对应模块验证命令与 `make check-all`；严禁虚报测试通过；编码期同步在 `docs/dev/agentic/` 留存规范-代码映射、提示词与 AI→人工修正真实案例。
+

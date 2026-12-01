@@ -1,0 +1,34 @@
+# Change Proposal: `08-audit-ops` — 审计查询、站内通知、邮件死信重发与分层数据生成器
+
+- **所属波次**：`wave1`
+- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../docs/dev/contracts/operation-routing.json)）
+- **涉及需求与规则**：FR：`FR09, FR10, FR11, FR15, FR16`；DI：`DI19`
+- **涉及验收场景**：`AC30, AC31, AC39`（当前全部 `not_executed`）
+
+## 1 独占代码与数据库写入白名单（严禁越界）
+
+**允许修改的目录 / 文件**：
+- `backend/crates/share-mod-ops/`
+- `docs/dev/agentic/modules/08-audit-ops.md`
+
+**允许写入的数据存储对象**：
+- `notifications`
+- `notification_delivery_attempts`
+- `outbox_consumer_deliveries (notifier)`
+
+**跨模块同事务交接约定（表所有权不变，通过 `&mut PgTransaction` 组合）**：
+- 导出 `NotificationTxWriter::enqueue_in_app_and_email(&mut tx, ...)` 供 `05`/`06` 同事务写站内通知与邮件待办；邮件实际发送保持异步。
+
+**禁止修改清单**：
+- audit_logs 仅只读查询，禁止删改历史审计
+- backend/crates/share-core/
+
+## 2 负责的逻辑操作清单
+
+| Operation ID | 波次 | 暴露方式 | 路由 | 鉴权 | 幂等 |
+| --- | --- | --- | --- | --- | --- |
+| `list_notifications` | `wave1` | `http` | `GET /api/v1/notifications` | `session` | `no` |
+| `read_notification` | `wave1` | `http` | `POST /api/v1/notifications/{notification_id}/read` | `session` | `yes` |
+| `retry_dead_letter` | `wave2` | `http` | `POST /api/v1/admin/delivery-dead-letters/{delivery_attempt_id}/retry` | `admin` | `yes` |
+| `query_audit` | `wave1` | `http` | `GET /api/v1/admin/audit-logs` | `admin` | `no` |
+| `list_dead_letters` | `wave2` | `http` | `GET /api/v1/admin/delivery-dead-letters` | `admin` | `no` |

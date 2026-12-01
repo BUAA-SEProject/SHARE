@@ -1,0 +1,4 @@
+[package]
+name = "share-mod-stats"
+version.workspace = true
+edition.workspace = true

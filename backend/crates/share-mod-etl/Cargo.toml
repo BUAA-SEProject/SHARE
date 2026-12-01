@@ -1,0 +1,4 @@
+[package]
+name = "share-mod-etl"
+version.workspace = true
+edition.workspace = true

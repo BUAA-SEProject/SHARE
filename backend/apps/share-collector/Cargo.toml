@@ -1,0 +1,9 @@
+[package]
+name = "share-collector"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+share-storage = { path = "../../crates/share-storage" }
+share-mod-collection = { path = "../../crates/share-mod-collection" }
+share-mod-etl = { path = "../../crates/share-mod-etl" }

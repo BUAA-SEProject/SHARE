@@ -1,0 +1,4 @@
+[package]
+name = "share-mod-ops"
+version.workspace = true
+edition.workspace = true
