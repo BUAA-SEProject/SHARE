@@ -1,16 +1,44 @@
 # Local credentials and tool configuration
 .dsh/
+.env
+.env.local
+.env.*.local
 
 # Temporary renders, caches, and Python bytecode
 tmp/
 __pycache__/
 **/__pycache__/
 *.pyc
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Node / frontend build outputs (keep root dist/ for course submission ZIPs)
+node_modules/
+**/node_modules/
+.next/
+.nuxt/
+.vite/
+apps/*/dist/
+web/dist/
+frontend/dist/
+
+# Java / Go / general build outputs
+target/
+build/
+coverage/
+*.log
 
 # Editor, OS and Office lock files
 .DS_Store
+Thumbs.db
 ~$*
 *.swp
+.idea/
+*.iml
 
 # Local cleanup backups are kept outside the workspace; do not add them if copied here.
 *-cleanup-backup-*/

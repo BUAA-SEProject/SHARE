@@ -12,6 +12,7 @@
 | `dev/requirements/` | 三个阶段的正文和模型：`1-research` 需求调研（作业1）、`2-modeling` 需求建模（作业2）、`3-analysis` 需求分析（作业3）、`shared` 团队与通用记录 | 维护来源 |
 | `dev/design-input/` | 统一设计输入：规则、契约 JSON、补充模型、实现路线图 | 维护来源 |
 | `dev/architecture/` | 架构调研、架构设计说明书、逻辑/部署架构图、ADR 及架构阶段过程文档（作业4） | 维护来源 |
+| `dev/component-design/` | 构件设计机器可读成果：PostgreSQL DDL、OpenSearch 映射与样例、OpenAPI 3.0.3、UI 原型与 E-R 模型（作业5） | 开发引用 |
 | `dev/evidence/` | 数据源实测、外部调研报告原件、当前材料清单 | 证据 |
 | `dev/records/` | `reviews` 人工核对与变更记录；`ai-runs` 双组模型的提示词、原始回答和取舍 | 过程记录 |
 | [`course/`](course/README.md) | 课程提交 | — |

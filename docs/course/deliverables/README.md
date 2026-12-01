@@ -12,6 +12,7 @@
 | `shared/` | 作业1、2 共用：团队信息、AI声明、修改记录、自查清单，以及当前15页汇报PPT（课堂评审修订版） |
 | `design-input/` | 系统设计输入的 Word 与 PDF 汇编 |
 | `4-architecture/` | 作业4 架构设计：`docx`、`pptx`、`pdf` 分格式保存 |
+| `5-component/` | 作业5 构件设计：`docx/` 保存数据库、UI、接口、其他构件、过程记录与 AI 声明 6 份 Word 说明书；配套 DDL/OpenAPI/索引映射/原型见 [`docs/dev/component-design/`](../../dev/component-design/00-阅读入口.md) |
 
 作业3当前课堂幻灯片为2.3课堂版（11页），在幻灯片页面维护，导出为 `3-analysis/06-需求分析汇报-01组-自定义名称8-2.3课堂版.pptx`，同名PDF（字体已嵌入）用于备用播放。课堂图的源文件在 `docs/dev/requirements/3-analysis/models/classroom/`。2.1版和2.2课堂版已移入 `docs/archive/deliverables/`（停用旧版PPT：作业1/2课堂评审前版本，作业3的10月23日旧版、2.1版和2.2课堂版）。更新后运行 `python scripts/build_analysis_submission.py` 重新打包。
 

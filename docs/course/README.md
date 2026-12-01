@@ -5,7 +5,7 @@
 | 目录 | 内容 | 入口 |
 | --- | --- | --- |
 | `requirements/` | 课程任务书、各次作业的展示与提交要求、架构讲义的转写、页图和原件 PDF | [课程依据](requirements/README.md) |
-| `deliverables/` | 按作业分目录的 Word、PDF、PPT：`1-research`、`2-modeling`、`3-analysis`、`4-architecture`、`shared`（作业1/2共用）、`design-input` | [课堂与提交文件](deliverables/README.md) |
+| `deliverables/` | 按作业分目录的 Word、PDF、PPT：`1-research`、`2-modeling`、`3-analysis`、`4-architecture`、`5-component`、`shared`（作业1/2共用）、`design-input` | [课堂与提交文件](deliverables/README.md) |
 | `reading/` | 已提交 Office/PDF 文件的 Markdown 阅读版 | [全部文档阅读索引](reading/01-全部文档阅读索引.md) |
 
 停用的旧版课堂材料在 `docs/archive/deliverables/`，不能冒充当前提交基线。
