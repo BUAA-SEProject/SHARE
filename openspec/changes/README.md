@@ -1,13 +1,13 @@
 # SHARE 全局并行开发任务包索引（OpenSpec Changes）
 
-本目录将基线 2.2（97 项逻辑操作、60 项 AC）按“零写冲突 + 显式跨模块同事务 trait”边界拆分为 11 个标准任务包，供 10 名团队成员各自使用 AI 智能体并行认领开发。
+本目录将基线 2.2（97 项逻辑操作、60 项 AC）按“零写冲突 + 7 个跨模块同事务 trait”边界拆分为 11 个标准任务包，供 10 名团队成员各自使用 AI 智能体并行认领开发。详细用法见 [`openspec/README.md`](../README.md) 与 [`openspec/DISPATCH.md`](../DISPATCH.md)。
 
-## 启动顺序（严格遵循冻结门槛）
+## 启动顺序与当前状态
 
-1. **波次 0（必须先由主控实现并冻结）**：[`00-foundation`](00-foundation/proposal.md) 完成 Axum 公共中间件、SQLx 池、24h 幂等、Outbox 事务封装、5 个跨模块同事务 trait 与 Vue 子路由挂载点，并跑通波次 0 冻结验证。
-2. **波次 1（核心闭环 + 合作网络创新，全员并行）**：`01-auth-sessions`、`02-collection-control`、`03-etl-pipeline`、`04-search-projection`、`05-portal-claim`、`07-stats-coauthor`、`08-audit-ops`、`09-web-public`、`10-web-console`（以及 `06-governance-taxonomy` 的波次 1 最小复核/发布子集）。
+1. **波次 0（已完成冻结验证）**：[`00-foundation`](../specs/00-foundation.md) 已完成 Axum 公共中间件、SQLx 池、24h 幂等与 fencing、Outbox 事务封装与事件常量、7 个跨模块同事务 trait 装配、worker `--once` 预接与 Vue 双子路由挂载并冻结。
+2. **波次 1（核心闭环 + 合作网络创新，全员立即并行）**：`01-auth-sessions`、`02-collection-control`、`03-etl-pipeline`、`04-search-projection`、`05-portal-claim`、`07-stats-coauthor`、`08-audit-ops`、`09-web-public`、`10-web-console`（以及 `06-governance-taxonomy` 的波次 1 最小复核/发布子集）。
 3. **波次 2（完整治理与课程 1 万条演示）**：`06-governance-taxonomy` 完整治理操作、绑定争议与死信重发。
-4. **波次 3（CR02 百万压测与全量 AC 回归）**：在 `08-audit-ops` 冻结百万数据集并完成 AC01—AC60 真实运行归档。
+4. **波次 3（CR02 百万压测与全量 AC 回归）**：在 `08-audit-ops` 生成百万模拟基准输入并由 `03` 入库，完成 AC01—AC60 真实运行归档。
 
 ## 任务包总表
 

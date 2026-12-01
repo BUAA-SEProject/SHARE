@@ -2,7 +2,7 @@
 
 ## 1 项目范围
 
-- 工作目录是 `D:\Code\SHARE`。Windows 操作优先使用 PowerShell，文件读写统一使用 UTF-8。
+- 工作目录为本仓库根目录（跨平台支持 macOS / Linux / Windows WSL2 或 Git Bash；文件读写统一使用 UTF-8）。
 - Markdown、JSON 契约、PlantUML 和验收模板是当前维护来源；Word、PDF、PPT 和 PNG 是展示或提交快照。
 - 目录按用途分区：`docs/dev` 为开发参考（需求、设计输入、架构、证据、过程记录），`docs/course` 为课程提交（课程要求、生成的提交文件、阅读版），`docs/archive` 为停用材料，`dist` 为提交 ZIP。
 - 第 1 组使用 GPT，第 2 组使用 DeepSeek。正式项目文档只说明两组的分工、差异、取舍和人工责任，不写运行器、会话、退出码或内部诊断细节。
@@ -72,10 +72,14 @@ dsh --profile headless --patch '.\.dsh\review.patch.yml' '只阅读指定文件�
 - **核心数据流（ADR02 / ADR03 / ADR06）**：
   `多源输入（OpenAlex / NSF / 487 真实归档种子 / 离线文件 / 1 万与 100 万基准集）` → `share-collector`（`02` 调度控制 + `03` 四类成果 ETL 清洗/去重消歧/批次回执） → `PostgreSQL 17 权威库 + 同事务 Outbox & 审计` → `share-projector`（`04` OpenSearch 双索引投影 / `07` 统计汇总投影 / `08` 站内通知与 Mailpit 异步邮件） → `share-api`（`/api/v1` 统一鉴权、幂等与逐页可见性核对） → `Vue 3 前端`（`09` 公开站与图谱 / `10` 工作台与治理后台）。
 - **常用开发与验证命令**：
-  - 本地环境与中间件：`make env`、`make infra-up`、`make verify-schema`、`make init-search`、`make verify-search`
-  - 后端检查与启动：`cd backend && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`；运行服务：`cargo run -p share-api`、`cargo run -p share-collector -- --once`、`cargo run -p share-projector -- --once`；覆盖率：`cargo llvm-cov -p share-mod-etl -p share-mod-search -p share-mod-stats --summary-only`
+  - 本地环境与中间件：`make env`、`make infra-up`、`make init-storage`（初始化 RustFS/S3 私有桶）、`make verify-schema`、`make init-search`、`make verify-search`
+  - 后端检查与启动：`cd backend && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`；运行服务：`cargo run -p share-api`、`cargo run -p share-collector -- --once`、`cargo run -p share-projector -- --once`；`internal_only` CLI 放在对应模块 crate 的 `[[bin]]`（如 `cargo run -p share-mod-auth --bin set-admin-role`、`cargo run -p share-mod-ops --bin gen-dataset`）；覆盖率：`cargo llvm-cov -p share-mod-etl -p share-mod-search -p share-mod-stats --summary-only`
   - 前端检查与启动：`cd frontend && npm run gen:api && npm run type-check && npm run build`；开发服：`npm run dev`
-  - 全仓契约与链接门禁：`make check-all`
-- **OpenSpec 模块隔离与共享依赖治理**：接手开发前必读 `openspec/changes/<change-id>/` 的 `proposal.md`、`design.md`、`specs/delta.md`、`tasks.md` 与 `openspec/specs/00-foundation.md`。严禁修改白名单外的共享文件（如 `share-core`、`share-storage`、已锁定迁移、`apps/*`、`frontend/src/router/index.ts` 或其他 `share-mod-*` 目录）；后端模块可在自身 `share-mod-*/Cargo.toml` 新增依赖，共享 `backend/Cargo.lock` 冲突由集成负责人统一合并；如遇底座缺口立即上报。
+  - 全仓契约与链接门禁：`make check-all`（自动加载 `.env` 并跑文档、契约与 Rust 测试）
+- **OpenSpec 使用方法与模块隔离（无需安装外部 CLI，详见 `openspec/README.md`）**：
+  1. 接手模块前必读 `openspec/specs/00-foundation.md`（含冻结的 7 个跨模块 trait、Outbox 事件字典、`08`→`03` 数据集格式、前后端共享路由表与单模块测试范例）及本包 `openspec/changes/<change-id>/{proposal.md,design.md,specs/delta.md,tasks.md}`。
+  2. 编码前先按 `proposal.md` 接口组细化 `tasks.md`，每完成 2 项勾选 `- [x]` 并向人工汇报；严禁修改 `proposal.md` / `design.md` / `specs/delta.md` 降级需求。
+  3. 严禁修改白名单外的共享文件（如 `share-core`、`share-storage`、已锁定迁移、`apps/*`、`frontend/src/router/index.ts`、`frontend/package.json` 或其他 `share-mod-*` 目录）；后端模块可在自身 `share-mod-*/Cargo.toml` 新增依赖并提交随之更新的 `backend/Cargo.lock`（冲突由集成负责人统一合并），写共享基础表统一调用 `share-storage` 辅助函数；如遇底座缺口立即停止并上报。
+  4. PR 合入并验收通过后，由集成负责人将既成能力归档至 `openspec/specs/<change-id>.md` 与 `openspec/changes/archive/`。
 - **提交前红绿灯**：运行对应模块验证命令与 `make check-all`；严禁虚报测试通过；编码期同步在 `docs/dev/agentic/modules/<change-id>.md` 如实留存规范-代码映射、五类 AI 应用记录、完整提示词与 AI→人工修正真实案例。
 

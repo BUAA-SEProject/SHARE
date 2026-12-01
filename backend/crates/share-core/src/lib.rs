@@ -1,6 +1,6 @@
 //! 共享应用层内核（00-foundation 冻结底座）。
 //! 提供 AppState、统一 AppError -> HTTP 响应、X-Request-Id / Cache-Control: no-store 中间件、
-//! Cookie 会话与 CSRF / Idempotency-Key 校验辅助，以及 5 个跨模块同事务 trait。
+//! Cookie 会话与 CSRF / Idempotency-Key 校验辅助，以及 7 个跨模块同事务 trait 与 `TxServices`。
 //! 组员模块只读引用本 crate，严禁私自修改。
 
 use axum::{

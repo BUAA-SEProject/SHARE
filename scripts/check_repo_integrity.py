@@ -3,7 +3,7 @@
 Checks:
 1. Relative Markdown links in root docs, docs/dev/, docs/course/, openspec/ and dist/提交操作说明.md.
 2. JSON syntax for design-input contracts, unified OpenAPI 3.1 / operation-routing, OpenSearch v2 mappings, and component-design snapshots.
-3. 100% 1-to-1 bijection between operations.json (96 ops), operation-routing.json, and openapi.json (HTTP + internal_only).
+3. 100% 1-to-1 bijection between operations.json (97 ops), operation-routing.json, and openapi.json (HTTP + internal_only).
 4. acceptance.json retains all scenarios with honest execution status counts.
 5. PlantUML/PNG pairing under docs/dev/architecture/models and docs/dev/design-input/models.
 6. Office ZIP/XML integrity for docs/course/deliverables/5-component/docx/*.docx.

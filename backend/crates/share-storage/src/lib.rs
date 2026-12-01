@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use share_domain::{AccountId, AuditResult, OutboxConsumer, is_valid_idempotency_key};
 use sqlx::{PgPool, Postgres, Row, Transaction, postgres::PgPoolOptions};
 use std::env;
+use std::fmt;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -17,27 +18,76 @@ pub const INITIAL_MIGRATION_SQL: &str =
 
 pub type PgTx<'a> = Transaction<'a, Postgres>;
 
-/// 运行时配置（DI24：严禁将密码或外部凭据写入日志或公开响应）。
-#[derive(Debug, Clone)]
+/// 运行时配置（DI24：自定义 `Debug` 对全部密钥与连接串脱敏，严禁将密码或外部凭据写入日志或公开响应）。
+#[derive(Clone)]
 pub struct AppConfig {
     pub app_env: String,
     pub api_host: String,
     pub api_port: u16,
+    pub app_secret: String,
     pub public_base_url: Option<String>,
     pub trust_proxy_headers: bool,
     pub database_url: String,
     pub opensearch_url: String,
+    pub opensearch_works_index: String,
+    pub opensearch_scholars_index: String,
     pub s3_endpoint: Option<String>,
+    pub s3_region: String,
+    pub s3_access_key: Option<String>,
+    pub s3_secret_key: Option<String>,
+    pub s3_bucket_raw_sources: String,
+    pub s3_bucket_claim_proofs: String,
     pub smtp_host: Option<String>,
     pub smtp_port: Option<u16>,
     pub smtp_from: Option<String>,
     pub smtp_tls_enabled: bool,
+    pub smtp_password: Option<String>,
     pub smtp_secret_configured: bool,
+    pub orcid_client_id: Option<String>,
+    pub orcid_client_secret: Option<String>,
     pub orcid_configured: bool,
     pub orcid_redirect_uri: Option<String>,
     pub orcid_env: Option<String>,
+    pub openalex_api_key: Option<String>,
     pub openalex_configured: bool,
     pub maintenance_mode: bool,
+}
+
+impl fmt::Debug for AppConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppConfig")
+            .field("app_env", &self.app_env)
+            .field("api_host", &self.api_host)
+            .field("api_port", &self.api_port)
+            .field("app_secret", &"[REDACTED]")
+            .field("public_base_url", &self.public_base_url)
+            .field("trust_proxy_headers", &self.trust_proxy_headers)
+            .field("database_url", &"[REDACTED]")
+            .field("opensearch_url", &self.opensearch_url)
+            .field("opensearch_works_index", &self.opensearch_works_index)
+            .field("opensearch_scholars_index", &self.opensearch_scholars_index)
+            .field("s3_endpoint", &self.s3_endpoint)
+            .field("s3_region", &self.s3_region)
+            .field("s3_access_key", &self.s3_access_key.as_ref().map(|_| "[REDACTED]"))
+            .field("s3_secret_key", &self.s3_secret_key.as_ref().map(|_| "[REDACTED]"))
+            .field("s3_bucket_raw_sources", &self.s3_bucket_raw_sources)
+            .field("s3_bucket_claim_proofs", &self.s3_bucket_claim_proofs)
+            .field("smtp_host", &self.smtp_host)
+            .field("smtp_port", &self.smtp_port)
+            .field("smtp_from", &self.smtp_from)
+            .field("smtp_tls_enabled", &self.smtp_tls_enabled)
+            .field("smtp_password", &self.smtp_password.as_ref().map(|_| "[REDACTED]"))
+            .field("smtp_secret_configured", &self.smtp_secret_configured)
+            .field("orcid_client_id", &self.orcid_client_id.as_ref().map(|_| "[REDACTED]"))
+            .field("orcid_client_secret", &self.orcid_client_secret.as_ref().map(|_| "[REDACTED]"))
+            .field("orcid_configured", &self.orcid_configured)
+            .field("orcid_redirect_uri", &self.orcid_redirect_uri)
+            .field("orcid_env", &self.orcid_env)
+            .field("openalex_api_key", &self.openalex_api_key.as_ref().map(|_| "[REDACTED]"))
+            .field("openalex_configured", &self.openalex_configured)
+            .field("maintenance_mode", &self.maintenance_mode)
+            .finish()
+    }
 }
 
 /// 公开可见的渠道能力快照（不含任何凭据明文或内部密钥状态，严格对齐 `responses.json#Capabilities` 与 DI24 / AC59）。
@@ -58,45 +108,78 @@ impl AppConfig {
             .map_err(|_| StorageError::MissingConfig("DATABASE_URL"))?;
         let opensearch_url =
             env::var("OPENSEARCH_URL").unwrap_or_else(|_| "http://127.0.0.1:9200".to_string());
+        let opensearch_works_index =
+            non_empty_env("OPENSEARCH_WORKS_INDEX").unwrap_or_else(|| "share_works".to_string());
+        let opensearch_scholars_index = non_empty_env("OPENSEARCH_SCHOLARS_INDEX")
+            .unwrap_or_else(|| "share_scholars".to_string());
         let api_host = env::var("API_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
         let api_port = env::var("API_PORT")
             .ok()
             .and_then(|v| v.parse::<u16>().ok())
             .unwrap_or(8000);
         let app_env = env::var("APP_ENV").unwrap_or_else(|_| "development".to_string());
+        let app_secret = match non_empty_env("APP_SECRET") {
+            Some(s) => s,
+            None if matches!(app_env.as_str(), "development" | "test") => {
+                "share-dev-local-only-app-secret-do-not-use-in-prod".to_string()
+            }
+            None => return Err(StorageError::MissingConfig("APP_SECRET")),
+        };
         let public_base_url = non_empty_env("PUBLIC_BASE_URL");
         let trust_proxy_headers = parse_bool_env("TRUST_PROXY_HEADERS");
         let s3_endpoint = non_empty_env("S3_ENDPOINT");
+        let s3_region = non_empty_env("S3_REGION").unwrap_or_else(|| "us-east-1".to_string());
+        let s3_access_key = non_empty_env("S3_ACCESS_KEY");
+        let s3_secret_key = non_empty_env("S3_SECRET_KEY");
+        let s3_bucket_raw_sources = non_empty_env("S3_BUCKET_RAW_SOURCES")
+            .unwrap_or_else(|| "share-raw-sources".to_string());
+        let s3_bucket_claim_proofs = non_empty_env("S3_BUCKET_CLAIM_PROOFS")
+            .unwrap_or_else(|| "share-claim-proofs".to_string());
         let smtp_host = non_empty_env("SMTP_HOST");
         let smtp_port = env::var("SMTP_PORT").ok().and_then(|v| v.parse::<u16>().ok());
         let smtp_from = non_empty_env("SMTP_FROM");
         let smtp_tls_enabled = parse_bool_env("SMTP_TLS_ENABLED");
+        let smtp_password = non_empty_env("SMTP_PASSWORD");
         let smtp_secret_configured =
-            non_empty_env("SMTP_PASSWORD").is_some() || non_empty_env("SMTP_SECRET_REF").is_some();
-        let orcid_configured =
-            non_empty_env("ORCID_CLIENT_ID").is_some() && non_empty_env("ORCID_CLIENT_SECRET").is_some();
+            smtp_password.is_some() || non_empty_env("SMTP_SECRET_REF").is_some();
+        let orcid_client_id = non_empty_env("ORCID_CLIENT_ID");
+        let orcid_client_secret = non_empty_env("ORCID_CLIENT_SECRET");
+        let orcid_configured = orcid_client_id.is_some() && orcid_client_secret.is_some();
         let orcid_redirect_uri = non_empty_env("ORCID_REDIRECT_URI");
         let orcid_env = non_empty_env("ORCID_ENV").filter(|v| v == "production" || v == "sandbox");
-        let openalex_configured = non_empty_env("OPENALEX_API_KEY").is_some();
+        let openalex_api_key = non_empty_env("OPENALEX_API_KEY");
+        let openalex_configured = openalex_api_key.is_some();
         let maintenance_mode = parse_bool_env("MAINTENANCE_MODE");
 
         Ok(Self {
             app_env,
             api_host,
             api_port,
+            app_secret,
             public_base_url,
             trust_proxy_headers,
             database_url,
             opensearch_url,
+            opensearch_works_index,
+            opensearch_scholars_index,
             s3_endpoint,
+            s3_region,
+            s3_access_key,
+            s3_secret_key,
+            s3_bucket_raw_sources,
+            s3_bucket_claim_proofs,
             smtp_host,
             smtp_port,
             smtp_from,
             smtp_tls_enabled,
+            smtp_password,
             smtp_secret_configured,
+            orcid_client_id,
+            orcid_client_secret,
             orcid_configured,
             orcid_redirect_uri,
             orcid_env,
+            openalex_api_key,
             openalex_configured,
             maintenance_mode,
         })
@@ -189,6 +272,42 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     hex::encode(hasher.finalize())
+}
+
+/// RFC 2104 HMAC-SHA256 确定性派生与当前 `share_session` Cookie 绑定的 CSRF Token（ADR08 / DI02）。
+/// 数据库 `sessions.csrf_token_hash` 仅存 `sha256_hex(csrf_token.as_bytes())`；
+/// `login` 与 `get_session` 均可由服务端 `app_secret` + HttpOnly Cookie 原值无状态重算同一 Token，
+/// 既不在数据库留存明文，又支持浏览器刷新与多标签页同时保持有效。
+pub fn derive_csrf_token(app_secret: &str, raw_session_secret: &str) -> String {
+    const BLOCK_SIZE: usize = 64;
+    let key_bytes = app_secret.as_bytes();
+    let mut key_block = [0u8; BLOCK_SIZE];
+    if key_bytes.len() > BLOCK_SIZE {
+        let mut h = Sha256::new();
+        h.update(key_bytes);
+        let digest = h.finalize();
+        key_block[..32].copy_from_slice(&digest);
+    } else {
+        key_block[..key_bytes.len()].copy_from_slice(key_bytes);
+    }
+
+    let mut ipad = [0x36u8; BLOCK_SIZE];
+    let mut opad = [0x5cu8; BLOCK_SIZE];
+    for i in 0..BLOCK_SIZE {
+        ipad[i] ^= key_block[i];
+        opad[i] ^= key_block[i];
+    }
+
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(b"share-csrf-v1:");
+    inner.update(raw_session_secret.as_bytes());
+    let inner_hash = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_hash);
+    hex::encode(outer.finalize())
 }
 
 /// 写入 Outbox 事件并同事务扇出至指定消费者队列（ADR03）。

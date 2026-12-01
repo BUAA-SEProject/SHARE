@@ -14,26 +14,54 @@ use uuid::Uuid;
 
 use crate::AppError;
 
-/// 批次进度更新载荷（03-etl-pipeline -> 02-collection-control）。
+/// 批次进度更新载荷（03-etl-pipeline -> 02-collection-control，ADR02）。
 #[derive(Debug, Clone)]
 pub struct BatchProgressUpdate {
     pub task_id: TaskId,
     pub expected_execution_version: i64,
+    pub lease_token: Uuid,
     pub processed_delta: i64,
     pub new_delta: i64,
     pub updated_delta: i64,
     pub duplicate_delta: i64,
     pub quarantined_delta: i64,
+    pub quarantine_reason_counts_delta: serde_json::Value,
+    pub auxiliary_entity_counts_delta: serde_json::Value,
     pub next_cursor: Option<serde_json::Value>,
 }
 
-/// 1. 表所有者：`02-collection-control`；调用方：`03-etl-pipeline`（批次同事务推进游标与计数，ADR02）。
+/// 采集任务失败/重试终结载荷（03-etl-pipeline -> 02-collection-control，DI08）。
+#[derive(Debug, Clone)]
+pub struct TaskFailureUpdate {
+    pub task_id: TaskId,
+    pub expected_execution_version: i64,
+    pub lease_token: Uuid,
+    pub retryable: bool,
+    pub error_code: String,
+    pub error_message: String,
+}
+
+/// 1. 表所有者：`02-collection-control`；调用方：`03-etl-pipeline`（同事务校验租约、推进游标/计数与终结任务，ADR02）。
 #[async_trait]
 pub trait CollectionTaskTxWriter: Send + Sync {
     async fn commit_batch_progress(
         &self,
         tx: &mut PgTx<'_>,
         update: BatchProgressUpdate,
+    ) -> Result<(), AppError>;
+
+    async fn mark_task_succeeded(
+        &self,
+        tx: &mut PgTx<'_>,
+        task_id: TaskId,
+        expected_execution_version: i64,
+        lease_token: Uuid,
+    ) -> Result<(), AppError>;
+
+    async fn mark_task_failed_or_retrying(
+        &self,
+        tx: &mut PgTx<'_>,
+        update: TaskFailureUpdate,
     ) -> Result<(), AppError>;
 }
 
@@ -193,6 +221,24 @@ impl CollectionTaskTxWriter for UnimplementedTxWriter {
         _update: BatchProgressUpdate,
     ) -> Result<(), AppError> {
         Err(not_implemented("02-collection-control", "commit_batch_progress"))
+    }
+
+    async fn mark_task_succeeded(
+        &self,
+        _tx: &mut PgTx<'_>,
+        _task_id: TaskId,
+        _expected_execution_version: i64,
+        _lease_token: Uuid,
+    ) -> Result<(), AppError> {
+        Err(not_implemented("02-collection-control", "mark_task_succeeded"))
+    }
+
+    async fn mark_task_failed_or_retrying(
+        &self,
+        _tx: &mut PgTx<'_>,
+        _update: TaskFailureUpdate,
+    ) -> Result<(), AppError> {
+        Err(not_implemented("02-collection-control", "mark_task_failed_or_retrying"))
     }
 }
 

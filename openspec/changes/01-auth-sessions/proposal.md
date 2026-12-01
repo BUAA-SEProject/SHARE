@@ -10,11 +10,13 @@
 **允许修改的目录 / 文件**：
 - `backend/crates/share-mod-auth/`
 - `docs/dev/agentic/modules/01-auth-sessions.md`
+- `backend/Cargo.lock`（仅因修改自身 `Cargo.toml` 依赖自动产生时允许提交，PR 冲突由集成负责人统一合并）
 
 **允许写入的数据存储对象**：
 - `accounts`
 - `auth_tokens`
 - `sessions`
+- 共享基础设施表（`idempotency_records`、`audit_logs`、`outbox_events`、`outbox_consumer_deliveries`）须通过 `share-storage` 辅助函数写入，严禁手写裸 SQL 绕过
 
 **跨模块同事务交接约定（表所有权不变，通过 `&mut PgTransaction` 组合）**：
 - 调用 `share-storage` 审计与 Outbox 写入器；复用 `share_core::authenticate_request` 与 `share_storage::lookup_active_session`（已实现 30 分钟空闲滑窗与绝对时限封顶，无需重复实现 `SessionVerifier`）。

@@ -10,6 +10,7 @@
 **允许修改的目录 / 文件**：
 - `backend/crates/share-mod-claim/`
 - `docs/dev/agentic/modules/05-portal-claim.md`
+- `backend/Cargo.lock`（仅因修改自身 `Cargo.toml` 依赖自动产生时允许提交，PR 冲突由集成负责人统一合并）
 
 **允许写入的数据存储对象**：
 - `claim_applications`
@@ -19,6 +20,7 @@
 - `ownership_bindings`
 - `ownership_disputes`
 - `scholars (portal display fields: biography/display_topic_ids/ordered_achievement_ids)`
+- 共享基础设施表（`idempotency_records`、`audit_logs`、`outbox_events`、`outbox_consumer_deliveries`）须通过 `share-storage` 辅助函数写入，严禁手写裸 SQL 绕过
 
 **跨模块同事务交接约定（表所有权不变，通过 `&mut PgTransaction` 组合）**：
 - 批准/驳回/撤销事务内通过 `state.tx_services.notification.enqueue_in_app_and_email(&mut tx, ...)` 写站内通知与异步邮件待办（已由 `00-foundation` 装配）。

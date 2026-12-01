@@ -10,6 +10,7 @@
 **允许修改的目录 / 文件**：
 - `backend/crates/share-mod-stats/`
 - `docs/dev/agentic/modules/07-stats-coauthor.md`
+- `backend/Cargo.lock`（仅因修改自身 `Cargo.toml` 依赖自动产生时允许提交，PR 冲突由集成负责人统一合并）
 
 **允许写入的数据存储对象**：
 - `stat_summary_meta`
@@ -18,6 +19,7 @@
 - `stat_keyword_yearly`
 - `coauthor_edge_evidences`
 - `outbox_consumer_deliveries (stats_projector)`
+- 共享基础设施表（`idempotency_records`、`audit_logs`、`outbox_events`、`outbox_consumer_deliveries`）须通过 `share-storage` 辅助函数写入，严禁手写裸 SQL 绕过
 
 **跨模块同事务交接约定（表所有权不变，通过 `&mut PgTransaction` 组合）**：
 - 对业务权威表严格只读；消费 `outbox_events` 时仅更新 `consumer_name = stats_projector` 的投递行。

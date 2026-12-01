@@ -1,6 +1,6 @@
 # SHARE 全员任务派发单（10 人并行开发开箱即用）
 
-> **底座状态**：`00-foundation` 已完成实现、跨模块 `TxServices` 与后台进程预装配、真机验证并冻结（详见 [`openspec/specs/00-foundation.md`](specs/00-foundation.md)），**现在可以直接向全员发布 `01`—`10` 全部任务包**！
+> **底座状态**：`00-foundation` 已完成实现、跨模块 `TxServices`、Outbox 字典、共享前端路由与后台进程预装配、真机验证并冻结（详见 [`openspec/specs/00-foundation.md`](specs/00-foundation.md)，OpenSpec 用法速查见 [`openspec/README.md`](README.md)），**现在可以直接向全员发布 `01`—`10` 全部任务包**！
 
 ---
 
@@ -10,23 +10,24 @@
 # 1. 拉取最新 main（包含已冻结的 00-foundation 底座）
 git pull origin main
 
-# 2. 切出你认领模块的独立分支（严禁直接在 main 开发）
+# 2. 切出你认领模块的独立分支（严禁直接在 main 开发；先在群里确认编号防重）
 git checkout -b feat/<change-id>
 
-# 3. 准备本地基础设施（PostgreSQL 17 + OpenSearch 2.18 + MinIO + Mailpit）
+# 3. 准备本地基础设施（PostgreSQL 17 + OpenSearch 2.18 + RustFS/S3 + Mailpit）
 make env
 make infra-up
+make init-storage
 make init-search
 
-# 4. 确认本机工具链正常
+# 4. 确认本机工具链与数据库测试全绿（自动加载 .env；Windows 请在 WSL2 / Git Bash 运行）
 make check-all
 ```
 
 **全员必须遵守的 4 条防撞车铁律（已写入根目录 `AGENTS.md`）**：
-1. **只改白名单目录**：只能改各自任务包 `proposal.md` 声明的 `backend/crates/share-mod-*` 或 `frontend/src/features/*` 与 `docs/dev/agentic/modules/<id>.md`；**严禁修改 `share-core`、`share-storage`、`0001_initial_schema.sql`、`backend/apps/*`、`frontend/src/router/index.ts` 或他人模块目录**。
-   - **共享依赖治理**：后端模块可在自己的 `backend/crates/share-mod-*/Cargo.toml` 新增依赖，共享 `backend/Cargo.lock` 的合并冲突由下方指定的“集成与答辩总负责人”在合入 PR 时统一解决；前端图表/图谱库 `echarts@^5.6.0` 已由 `00-foundation` 预装在 `frontend/package.json` 与 `package-lock.json` 中，`09`/`10` 直接 `import * as echarts from 'echarts'` 即可。
-2. **跨模块同事务走 `state.tx_services`**：不要直接写他人模块的表，也不要让业务 crate 互相依赖。各表所有者在自己的 `src/lib.rs` 实现对应的 `*_tx_writer()` 工厂函数，调用方直接从 `state.tx_services.<service>` 调用（已在 `apps/share-api`、`apps/share-collector`、`apps/share-projector` 预装配）；后台消费模块直接填充已预接的 `run_scheduler_tick` / `run_batch_worker_tick` / `run_projector_tick` / `run_notifier_tick` 即可，支持 `cargo run -p share-collector -- --once` 与 `cargo run -p share-projector -- --once` 联调。
-3. **契约零漂移**：所有输入结构必须 `#[serde(deny_unknown_fields)]`，路径、参数、状态码与响应字段严格对照 [`docs/dev/contracts/openapi.json`](../docs/dev/contracts/openapi.json)。
+1. **只改白名单目录**：只能改各自任务包 `proposal.md` 声明的 `backend/crates/share-mod-*` 或 `frontend/src/features/*`、本包 `tasks.md`（仅勾选进度）与 `docs/dev/agentic/modules/<id>.md`；**严禁修改 `share-core`、`share-storage`、`0001_initial_schema.sql`、`backend/apps/*`、`frontend/src/router/index.ts`、`frontend/package.json` 或他人模块目录**。
+   - **共享依赖与基础表治理**：后端模块可在自己的 `backend/crates/share-mod-*/Cargo.toml` 新增依赖并提交随之产生的 `backend/Cargo.lock`（合并冲突由集成总负责人统一解决），写 4 张共享基础表统一调用 `share-storage` 辅助函数；`internal_only` CLI 放在本 crate `[[bin]]`；前端图表/图谱库 `echarts@^5.6.0` 已由 `00-foundation` 预装，`09`/`10` 直接 `import * as echarts from 'echarts'` 即可。
+2. **跨模块同事务走 `state.tx_services`**：不要直接写他人模块的表，也不要让业务 crate 互相依赖。各表所有者在自己的 `src/lib.rs` 实现对应的 `*_tx_writer()` 工厂函数，调用方直接从 `state.tx_services.<service>` 调用；Outbox 事件统一引用 `share_domain::outbox_events` 常量；后台消费模块直接填充已预接的 `run_scheduler_tick` / `run_batch_worker_tick` / `run_projector_tick` / `run_notifier_tick` 即可，支持 `cargo run -p share-collector -- --once` 与 `cargo run -p share-projector -- --once` 联调。
+3. **契约零漂移**：所有输入结构必须 `#[serde(deny_unknown_fields)]`，路径、参数、状态码与响应字段严格对照 [`docs/dev/contracts/openapi.json`](../docs/dev/contracts/openapi.json)；后端模块 `router()` 注册**不含 `/api/v1` 前缀**的相对路径并使用 Axum 0.8 `{param}` 语法；前后端跳转路径严格遵守 [`00-foundation.md`](specs/00-foundation.md) §3.3 共享路由表。
 4. **提 PR 前红绿灯**：必须通过各自模块测试、`cargo clippy --workspace --all-targets -- -D warnings`（后端）或 `npm run type-check && npm run build`（前端），以及 `make check-all`，并如实填写本模块 [`docs/dev/agentic/modules/<id>.md`](../docs/dev/agentic/README.md) 的规范映射、五类 AI 应用、提示词正文与 AI→人工修正记录。
 
 ---
@@ -61,8 +62,8 @@ make check-all
    - 本任务包全部 4 份文件：`openspec/changes/<change-id>/{proposal.md,design.md,specs/delta.md,tasks.md}`
    - `docs/dev/contracts/openapi.json` 中本模块对应的路径与 Schema 定义
 2. 严禁修改 `proposal.md` 白名单之外的任何共享文件（尤其是 `share-core`、`share-storage`、`0001_initial_schema.sql`、`backend/apps/*`、`frontend/src/router/index.ts` 及其他模块目录）。跨模块同事务一律通过 `state.tx_services` 调用冻结 trait 并在本 crate 导出自己的 `*_tx_writer()`；后台任务直接实现本 crate 预接的 `run_*_tick`；前端路由一律写在各自 `features/*/routes.ts`。如发现底座缺口立即停止并上报。
-3. 后端所有外部输入结构体必须启用 `#[serde(deny_unknown_fields)]`，对外 ID 一律使用 `public_id` 小写 UUID；严格按 `proposal.md` 操作表逐项执行鉴权、版本号乐观锁与幂等（仅 **HTTP** `idempotent: yes` 操作强制 `Idempotency-Key` 头并调用 `acquire_idempotency` / `complete_idempotency_in_tx` / `release_idempotency`；内部 `process_batch` 按 `(task_id, batch_seq)` 批次回执保证幂等；`idempotent: no` 如注册/登录/退出不强加幂等头），并写脱敏审计。前端 JSON 请求使用 `frontend/src/api/client.ts` 的 `apiClient`，multipart 上传使用 `uploadImportFile`，ORCID 302 授权启动使用浏览器顶层导航 `startOrcidNavigation`。
-4. 预计超过 1 小时的任务，每完成 `tasks.md` 中 2 个子项即暂停汇报当前 diff 与测试结果，待人工确认后再继续。
+3. 后端所有外部输入结构体必须启用 `#[serde(deny_unknown_fields)]`，对外 ID 一律使用 `public_id` 小写 UUID，子路由不含 `/api/v1` 前缀且路径参数用 Axum 0.8 `{param}` 语法，Outbox 事件统一引用 `share_domain::outbox_events` 常量；严格按 `proposal.md` 操作表逐项执行鉴权、版本号乐观锁与幂等（仅 **HTTP** `idempotent: yes` 操作强制 `Idempotency-Key` 头并调用 `acquire_idempotency` / `complete_idempotency_in_tx` / `release_idempotency`；内部 `process_batch` 按 `(task_id, batch_seq)` 批次回执保证幂等；`idempotent: no` 如注册/登录/退出不强加幂等头），并写脱敏审计。前端严格遵守 `00-foundation.md` §3.3 共享路由表，JSON 请求使用 `frontend/src/api/client.ts` 的 `apiClient`，multipart 上传使用 `uploadImportFile`，ORCID 302 授权启动使用浏览器顶层导航 `startOrcidNavigation`。
+4. 写代码前先按 `proposal.md` 接口组/页面清单将 `tasks.md` 细化为原子子项；预计超过 1 小时的任务，每完成 `tasks.md` 中 2 个子项即勾选 `- [x]` 并暂停汇报当前 diff 与测试结果，待人工确认后再继续。
 5. 提交前必须运行本模块 `design.md` 中的验证命令、`cargo clippy --workspace --all-targets -- -D warnings`（或前端 `npm run type-check && npm run build`）以及 `make check-all`，并贴出真实输出；同步按模板完善 `docs/dev/agentic/modules/<change-id>.md`（规范映射、五类 AI 应用、提示词正文与版本、AI/人工审查对比及修正案例）。严禁虚报测试通过。
 ```
 

@@ -1,8 +1,8 @@
 # Implementation Tasks: `09-web-public`
 
-- [ ] 1. 通读根目录 `AGENTS.md`、本目录 `proposal.md` 与 `design.md`，确认目录、写表白名单与跨模块同事务 trait。
-- [ ] 2. 在独占目录内实现领域类型、严格输入校验（拒绝未知字段）与显式错误映射。
-- [ ] 3. 实现仓储层 / 客户端调用，确保双键 UUID、版本号乐观锁、跨模块同事务交接与审计/outbox 写入合规。
-- [ ] 4. 挂载路由或入口命令，严格对照 `docs/dev/contracts/openapi.json` 校验路径、状态码与响应结构。
-- [ ] 5. 编写单元测试与 `specs/delta.md` 对应集成测试，运行 `cd frontend && npm run type-check && npm run build` 全部通过。
-- [ ] 6. 在本模块专属证据文件 `docs/dev/agentic/modules/09-web-public.md` 登记规范-代码映射、提示词记录与 AI→人工修正案例（主控统一汇编总表）。
+- [ ] 1. 通读 `AGENTS.md`、`openspec/specs/00-foundation.md`（冻结共享路由表）、本包 `proposal.md`/`design.md` 与 `frontend/src/api/client.ts`。
+- [ ] 2. 在 `frontend/src/features/public/routes.ts` 注册冻结路由（`/`、`/works/:id`、`/scholars/:id`、`/stats`、`/coauthor`），并搭建可选 `VITE_USE_MOCK=true` 本地模拟开关。
+- [ ] 3. 实现公开成果/学者双模式检索页（分面筛选、排序解释、`data_scope` 标识、下架短页提示与 PIT 翻页）。
+- [ ] 4. 实现四类成果详情页（含 `merged`/`split` 重定向卡片）与学者门户页（含“认领此门户”跳 `/console/claims/new` 入口）。
+- [ ] 5. 使用预装 `echarts` 实现统计仪表盘（机构排名/领域分布/热词趋势/`503 VIEW_REBUILDING` 提示）与合作网络最短路径图及逐边论文证据抽屉。
+- [ ] 6. 逐条对照 `specs/delta.md`（FE-PUB-01~04）手测联调，运行 `cd frontend && npm run gen:api && npm run type-check && npm run build` 与 `make check-all`，并在 `docs/dev/agentic/modules/09-web-public.md` 登记 Agentic 证据。

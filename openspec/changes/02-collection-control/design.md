@@ -9,7 +9,7 @@
 ## 2 关键实现约束与必防反例
 
 - 支持 `api`/`html`/`file`/`manual_public` 四类取得方式；新建来源一律 disabled；凭据只存 `credential_ref`（DI07/DI12/DI24/DI31）。
-- upload_import_file 采用 `multipart/form-data` 二进制上传（JSONL/文本 PDF ≤20MiB），预览 30 分钟有效且单次消费。
+- upload_import_file 采用 `multipart/form-data` 二进制上传（JSONL/文本 PDF ≤20MiB），通过 `state.config.s3_*` 写入 RustFS/S3 私有桶 `s3_bucket_raw_sources`；预览 30 分钟有效且单次消费。
 - 每来源最多一个 queued/running/retrying 任务（部分唯一索引兜底）；停止递增 execution_version 并撤销租约。
 - 网络抓取与重定向必须执行逐跳 DNS 解析 IP 检查，阻断本地/回环/私网/云元数据地址，最多 3 次重定向（DI09）。
 

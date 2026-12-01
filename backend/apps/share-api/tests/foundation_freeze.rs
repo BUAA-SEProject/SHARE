@@ -11,9 +11,9 @@ use share_core::{
 use share_domain::{AuditResult, OutboxConsumer};
 use share_storage::{
     AppConfig, AuditLogInput, IdempotencyAcquire, IdempotencyScope, OutboxEventInput, StorageError,
-    acquire_idempotency, complete_idempotency_in_tx, connect_pg_pool, ensure_initial_schema,
-    lookup_active_session, publish_outbox_in_tx, record_audit_in_tx, release_idempotency,
-    sha256_hex,
+    acquire_idempotency, complete_idempotency_in_tx, connect_pg_pool, derive_csrf_token,
+    ensure_initial_schema, lookup_active_session, publish_outbox_in_tx, record_audit_in_tx,
+    release_idempotency, sha256_hex,
 };
 use std::net::SocketAddr;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -25,29 +25,65 @@ fn test_config(database_url: String) -> AppConfig {
         app_env: "test".to_string(),
         api_host: "127.0.0.1".to_string(),
         api_port: 0,
+        app_secret: "test-app-secret-for-csrf-derivation-only".to_string(),
         public_base_url: None,
         trust_proxy_headers: false,
         database_url,
         opensearch_url: "http://127.0.0.1:9200".to_string(),
-        s3_endpoint: None,
+        opensearch_works_index: "share_works".to_string(),
+        opensearch_scholars_index: "share_scholars".to_string(),
+        s3_endpoint: Some("http://127.0.0.1:9000".to_string()),
+        s3_region: "us-east-1".to_string(),
+        s3_access_key: Some("test-s3-key".to_string()),
+        s3_secret_key: Some("super-secret-s3-value".to_string()),
+        s3_bucket_raw_sources: "share-raw-sources".to_string(),
+        s3_bucket_claim_proofs: "share-claim-proofs".to_string(),
         smtp_host: Some("127.0.0.1".to_string()),
         smtp_port: Some(1025),
         smtp_from: None,
         smtp_tls_enabled: false,
-        smtp_secret_configured: false,
+        smtp_password: Some("super-secret-smtp-pass".to_string()),
+        smtp_secret_configured: true,
+        orcid_client_id: Some("orcid-id".to_string()),
+        orcid_client_secret: Some("super-secret-orcid-value".to_string()),
         orcid_configured: true,
         orcid_redirect_uri: None,
         orcid_env: Some("sandbox".to_string()),
-        openalex_configured: false,
+        openalex_api_key: Some("super-secret-openalex-key".to_string()),
+        openalex_configured: true,
         maintenance_mode: false,
     }
 }
 
 async fn setup_state() -> Option<AppState> {
+    let _ = dotenvy::dotenv();
     let database_url = std::env::var("DATABASE_URL").ok()?;
     let pool = connect_pg_pool(&database_url, 5).await.expect("connect pg");
     ensure_initial_schema(&pool).await.expect("ensure schema");
     Some(build_app_state(pool, test_config(database_url)))
+}
+
+#[test]
+fn app_config_debug_redacts_secrets_and_csrf_derivation_is_deterministic() {
+    let cfg = test_config("postgresql://u:secret-db-pass@127.0.0.1:5432/share".to_string());
+    let dbg = format!("{cfg:?}");
+    for secret in [
+        "test-app-secret-for-csrf-derivation-only",
+        "secret-db-pass",
+        "super-secret-s3-value",
+        "super-secret-smtp-pass",
+        "super-secret-orcid-value",
+        "super-secret-openalex-key",
+    ] {
+        assert!(!dbg.contains(secret), "AppConfig Debug leaked secret: {secret}");
+    }
+
+    let t1 = derive_csrf_token(&cfg.app_secret, "raw-cookie-session-1");
+    let t2 = derive_csrf_token(&cfg.app_secret, "raw-cookie-session-1");
+    let t3 = derive_csrf_token(&cfg.app_secret, "raw-cookie-session-2");
+    assert_eq!(t1, t2, "get_session must re-derive identical csrf_token on page refresh");
+    assert_ne!(t1, t3, "different sessions must have distinct csrf_tokens");
+    assert_eq!(t1.len(), 64);
 }
 
 #[tokio::test]

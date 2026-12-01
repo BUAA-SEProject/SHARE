@@ -139,6 +139,35 @@ impl OutboxConsumer {
     }
 }
 
+/// 冻结的跨模块 Outbox 事件字典（ADR03 / 00-foundation 契约）。
+/// 写入方（`03`/`05`/`06`）与消费方（`04`/`07`/`08`）必须统一引用此处常量，禁止手写魔术字符串。
+pub mod outbox_events {
+    pub const PRIORITY_VISIBILITY_TIGHTEN: i16 = 1;
+    pub const PRIORITY_NORMAL: i16 = 10;
+
+    pub mod object_kind {
+        pub const ACHIEVEMENT: &str = "achievement";
+        pub const SCHOLAR: &str = "scholar";
+        pub const CLAIM: &str = "claim";
+        pub const DISPUTE: &str = "dispute";
+        pub const PRIVACY_REQUEST: &str = "privacy_request";
+        pub const NOTIFICATION: &str = "notification";
+        pub const ORGANIZATION: &str = "organization";
+        pub const TOPIC: &str = "topic";
+    }
+
+    pub mod event_type {
+        pub const ACHIEVEMENT_UPSERTED: &str = "ACHIEVEMENT_UPSERTED";
+        pub const ACHIEVEMENT_HIDDEN: &str = "ACHIEVEMENT_HIDDEN";
+        pub const ACHIEVEMENT_MERGED: &str = "ACHIEVEMENT_MERGED";
+        pub const ACHIEVEMENT_SPLIT: &str = "ACHIEVEMENT_SPLIT";
+        pub const SCHOLAR_UPSERTED: &str = "SCHOLAR_UPSERTED";
+        pub const SCHOLAR_HIDDEN: &str = "SCHOLAR_HIDDEN";
+        pub const SCHOLAR_MERGED: &str = "SCHOLAR_MERGED";
+        pub const NOTIFICATION_CREATED: &str = "NOTIFICATION_CREATED";
+    }
+}
+
 /// 审计执行结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

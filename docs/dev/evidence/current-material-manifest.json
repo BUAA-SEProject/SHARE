@@ -1,12 +1,12 @@
 {
-  "generated_at": "2026-12-01T17:37:57+08:00",
+  "generated_at": "2026-12-01T18:16:10+08:00",
   "scope": "AGENTS.md, README.md and docs/ (dev sources and evidence, course requirements, deliverables, reading copies, archive); excludes docs/dev/records, dist, scripts, tmp",
   "excludes_self": true,
   "files": [
     {
       "path": "AGENTS.md",
-      "bytes": 7347,
-      "sha256": "cb7a480dad8790f1c98ee6182a4fbb0e06be9c7058d6059bbcf883f2673ab923"
+      "bytes": 8308,
+      "sha256": "81721bf591f45663365fd813dd7b0a7216d74de48ab7321799d97d5a29bdb947"
     },
     {
       "path": "README.md",
@@ -1045,13 +1045,13 @@
     },
     {
       "path": "docs/dev/agentic/01-规范与代码对应表.md",
-      "bytes": 2098,
-      "sha256": "ddc6b644ee2dba92962b23876b7af4a845f2d80bcd48f2822ec9f4b698280fda"
+      "bytes": 2272,
+      "sha256": "b36c1654b7b4dbe29a36dfefddd237c090a691a67dfac3d0f2fb47b27e1d80d6"
     },
     {
       "path": "docs/dev/agentic/02-提示词资产清单.md",
-      "bytes": 2345,
-      "sha256": "51408aea40a88fb9b5ad76dbd3bed42c0a71d65700a4d6cf1cdfb6bed8995ade"
+      "bytes": 4441,
+      "sha256": "5d11d16dd1ff0a7870f4264de00623c9eabafad9b3e61a5356eb1154cec487bb"
     },
     {
       "path": "docs/dev/agentic/03-AI生成与人工修正案例.md",
@@ -1065,8 +1065,8 @@
     },
     {
       "path": "docs/dev/agentic/README.md",
-      "bytes": 1445,
-      "sha256": "d1ea7d3fd3dcccd2afa968beab527d12b47a41c9352f48a0eb2672409eaa8b2a"
+      "bytes": 1719,
+      "sha256": "d6135afc3b62ed835b074d62f2a8621bd6fc8c8a26409f1301e38ee23575d88d"
     },
     {
       "path": "docs/dev/agentic/modules/01-auth-sessions.md",

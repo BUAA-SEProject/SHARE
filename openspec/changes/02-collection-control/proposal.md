@@ -10,15 +10,17 @@
 **允许修改的目录 / 文件**：
 - `backend/crates/share-mod-collection/`
 - `docs/dev/agentic/modules/02-collection-control.md`
+- `backend/Cargo.lock`（仅因修改自身 `Cargo.toml` 依赖自动产生时允许提交，PR 冲突由集成负责人统一合并）
 
 **允许写入的数据存储对象**：
 - `data_sources`
 - `stored_import_files`
 - `import_previews`
 - `collection_tasks`
+- 共享基础设施表（`idempotency_records`、`audit_logs`、`outbox_events`、`outbox_consumer_deliveries`）须通过 `share-storage` 辅助函数写入，严禁手写裸 SQL 绕过
 
 **跨模块同事务交接约定（表所有权不变，通过 `&mut PgTransaction` 组合）**：
-- 在 `share-mod-collection/src/lib.rs` 实现并替换 `collection_task_tx_writer()`（`CollectionTaskTxWriter`）与 `manual_source_tx_writer()`（`ManualSourceTxWriter`）返回值；已由 `00-foundation` 自动注入 `AppState.tx_services`。
+- 在 `share-mod-collection/src/lib.rs` 实现并替换 `collection_task_tx_writer()`（`CollectionTaskTxWriter`：含 `commit_batch_progress`、`mark_task_succeeded`、`mark_task_failed_or_retrying` 及 `lease_token`/拒绝与附属计数更新）与 `manual_source_tx_writer()`（`ManualSourceTxWriter`）；已由 `00-foundation` 自动注入 `AppState.tx_services`。
 - 实现已预接至 `apps/share-collector` 的 `run_scheduler_tick(state: &AppState)`（可通过 `cargo run -p share-collector -- --once` 联调）。
 
 **禁止修改清单**：

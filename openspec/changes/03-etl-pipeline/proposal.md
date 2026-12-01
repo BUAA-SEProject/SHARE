@@ -10,6 +10,7 @@
 **允许修改的目录 / 文件**：
 - `backend/crates/share-mod-etl/`
 - `docs/dev/agentic/modules/03-etl-pipeline.md`
+- `backend/Cargo.lock`（仅因修改自身 `Cargo.toml` 依赖自动产生时允许提交，PR 冲突由集成负责人统一合并）
 
 **允许写入的数据存储对象**：
 - `collection_batch_receipts`
@@ -22,9 +23,10 @@
 - `contributions (ingest)`
 - `achievement_organizations`
 - `achievement_classifications`
+- 共享基础设施表（`idempotency_records`、`audit_logs`、`outbox_events`、`outbox_consumer_deliveries`）须通过 `share-storage` 辅助函数写入，严禁手写裸 SQL 绕过
 
 **跨模块同事务交接约定（表所有权不变，通过 `&mut PgTransaction` 组合）**：
-- 在同一批次事务内通过 `state.tx_services.collection_task.commit_batch_progress(&mut tx, ...)` 推进游标与四类计数，并通过 `state.tx_services.review_case.open_auto_case(&mut tx, ...)` 建立自动复核案（已由 `00-foundation` 装配，零循环依赖）。
+- 在同一批次事务内通过 `state.tx_services.collection_task`（`commit_batch_progress` / `mark_task_succeeded` / `mark_task_failed_or_retrying`）推进游标、计数与终结状态，并通过 `state.tx_services.review_case.open_auto_case(&mut tx, ...)` 建立自动复核案；Outbox 事件统一引用 `share_domain::outbox_events` 常量。
 - 在 `share-mod-etl/src/lib.rs` 实现 `classification_tx_writer()`（供 `06` 存量重分类）、`achievement_lineage_tx_writer()`（供 `06` 合并/拆分同事务迁移 `source_records` 与重建 `achievement_organizations`，满足 DI14/AC21/AC22）与已预接至 `apps/share-collector` 的 `run_batch_worker_tick(state: &AppState)`（支持 `cargo run -p share-collector -- --once` 验收）。
 
 **禁止修改清单**：
