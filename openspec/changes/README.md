@@ -4,7 +4,7 @@
 
 ## 启动顺序（严格遵循冻结门槛）
 
-1. **波次 0（必须先由主控实现并冻结）**：[`00-foundation`](00-foundation/proposal.md) 完成 Axum 公共中间件、SQLx 池、24h 幂等、Outbox 事务封装、5 个跨模块同事务 trait 与 Vue 子路由挂载点，并跑通波次 0 冻结验证。
+1. **波次 0（已完成实现并冻结验证）**：[`00-foundation`](00-foundation/proposal.md) 已归档至 [`openspec/specs/00-foundation.md`](../specs/00-foundation.md)，可直接按 [`openspec/DISPATCH.md`](../DISPATCH.md) 派发波次 1 并行任务。
 2. **波次 1（核心闭环 + 合作网络创新，全员并行）**：`01-auth-sessions`、`02-collection-control`、`03-etl-pipeline`、`04-search-projection`、`05-portal-claim`、`07-stats-coauthor`、`08-audit-ops`、`09-web-public`、`10-web-console`（以及 `06-governance-taxonomy` 的波次 1 最小复核/发布子集）。
 3. **波次 2（完整治理与课程 1 万条演示）**：`06-governance-taxonomy` 完整治理操作、绑定争议与死信重发。
 4. **波次 3（CR02 百万压测与全量 AC 回归）**：在 `08-audit-ops` 冻结百万数据集并完成 AC01—AC60 真实运行归档。

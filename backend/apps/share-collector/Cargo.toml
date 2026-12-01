@@ -7,3 +7,6 @@ edition.workspace = true
 share-storage = { path = "../../crates/share-storage" }
 share-mod-collection = { path = "../../crates/share-mod-collection" }
 share-mod-etl = { path = "../../crates/share-mod-etl" }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

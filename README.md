@@ -20,7 +20,7 @@
 
 ## 常用入口
 
-- **开始开发**：[开发启动指南](DEVELOPMENT.md)、[OpenSpec 并行任务包](openspec/changes/README.md)、[统一 OpenAPI 3.1](docs/dev/contracts/openapi.json)、[Schema v2 迁移](infra/postgres/migrations/0001_initial_schema.sql)
+- **开始开发**：[全员任务派发单（直接转发认领）](openspec/DISPATCH.md)、[开发启动指南](DEVELOPMENT.md)、[OpenSpec 并行任务包](openspec/changes/README.md)、[已冻结底座说明](openspec/specs/00-foundation.md)
 - **设计与需求基线**：[统一设计输入](docs/dev/design-input/00-设计输入与阅读顺序.md)、[实现路线图](docs/dev/design-input/09-实现路线图.md)、[架构 1.4 与 ADR](docs/dev/architecture/00-阅读入口.md)、[三阶段需求正文](docs/dev/requirements/00-材料索引与使用说明.md)
 - **证据与 Agentic 资产**：[Agentic Coding 交付目录](docs/dev/agentic/README.md)、[实际数据源调查及测试](docs/dev/evidence/data-source-tests/2026-10-24/README.md)、[基线 2.2 收敛记录](docs/dev/records/reviews/2026-12-01-基线2.2与架构1.4收敛记录.md)
 - **课程提交**：[课堂与提交文件](docs/course/deliverables/README.md)、[构件设计快照](docs/dev/component-design/00-阅读入口.md)、[架构设计成果包](dist/01组-自定义名称8-架构设计成果.zip)、[提交操作说明](dist/提交操作说明.md)

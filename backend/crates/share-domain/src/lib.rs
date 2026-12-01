@@ -4,26 +4,46 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// 强类型公开标识包装，避免不同业务对象 UUID 在编译期混传（DI05 / ADR08）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct AccountId(pub Uuid);
+macro_rules! define_public_id {
+    ($name:ident) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(pub Uuid);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct ScholarId(pub Uuid);
+        impl $name {
+            pub fn new() -> Self {
+                Self(Uuid::new_v4())
+            }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct AchievementId(pub Uuid);
+            pub fn into_inner(self) -> Uuid {
+                self.0
+            }
+        }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct OrganizationId(pub Uuid);
+        impl Default for $name {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+    };
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct ClaimId(pub Uuid);
+define_public_id!(AccountId);
+define_public_id!(ScholarId);
+define_public_id!(AchievementId);
+define_public_id!(OrganizationId);
+define_public_id!(TopicId);
+define_public_id!(MappingId);
+define_public_id!(SourceId);
+define_public_id!(TaskId);
+define_public_id!(ClaimId);
+define_public_id!(DisputeId);
+define_public_id!(SubmissionId);
+define_public_id!(CorrectionId);
+define_public_id!(ReviewCaseId);
+define_public_id!(PrivacyRequestId);
+define_public_id!(NotificationId);
+define_public_id!(DeliveryAttemptId);
 
 /// 数据范围（DI20 / BR06）：真实数据与模拟演示严格分离。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,6 +76,17 @@ pub enum AchievementStatus {
     Rejected,
 }
 
+/// 学者发布状态（DI10 / states.json）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ScholarStatus {
+    Candidate,
+    Published,
+    Hidden,
+    Merged { replacement_id: ScholarId },
+    Rejected,
+}
+
 /// 认领申请 7 态生命周期（DI18 / states.json）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -80,6 +111,51 @@ pub enum ControlStatus {
     ManualVerified,
 }
 
+/// 认领与异议控制验证渠道（DI18 / DI32）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlChannel {
+    Email,
+    Orcid,
+    Manual,
+}
+
+/// Outbox 独立消费者名称（ADR03 / Schema v2）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutboxConsumer {
+    SearchProjector,
+    StatsProjector,
+    Notifier,
+}
+
+impl OutboxConsumer {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::SearchProjector => "search_projector",
+            Self::StatsProjector => "stats_projector",
+            Self::Notifier => "notifier",
+        }
+    }
+}
+
+/// 审计执行结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuditResult {
+    Succeeded,
+    Failed,
+}
+
+impl AuditResult {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Succeeded => "succeeded",
+            Self::Failed => "failed",
+        }
+    }
+}
+
 /// 统一错误响应体（DI04 / 04-认领认证接口与规模验收.md §3）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -90,6 +166,12 @@ pub struct ErrorResponse {
     pub retryable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub details: Option<serde_json::Value>,
+}
+
+/// DI17 幂等键格式校验：16—128 个可见 ASCII 字符（0x21..=0x7E）。
+pub fn is_valid_idempotency_key(key: &str) -> bool {
+    let bytes = key.as_bytes();
+    (16..=128).contains(&bytes.len()) && bytes.iter().all(|b| (0x21..=0x7E).contains(b))
 }
 
 #[cfg(test)]
@@ -110,5 +192,13 @@ mod tests {
         let val = serde_json::to_value(&st).expect("serialize");
         assert_eq!(val["status"], "merged");
         assert_eq!(val["replacement_id"], "00000000-0000-0000-0000-000000000000");
+    }
+
+    #[test]
+    fn idempotency_key_matches_di17_rules() {
+        assert!(!is_valid_idempotency_key("too-short"));
+        assert!(is_valid_idempotency_key("idem-key-1234567890"));
+        assert!(!is_valid_idempotency_key("has space inside 123456"));
+        assert!(!is_valid_idempotency_key(&"a".repeat(129)));
     }
 }

@@ -1,3 +1,426 @@
-//! 基础设施存储抽象层：PostgreSQL 连接与迁移基线、OpenSearch 客户端、对象存储接口（00-foundation）。
+//! 基础设施存储抽象层（00-foundation 冻结底座）。
+//! 提供配置检查（DI24 不回显密钥值）、PostgreSQL 连接池与迁移、
+//! Outbox 事务扇出、审计写入、24 小时幂等记录与服务端会话查询。
+
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use share_domain::{AccountId, AuditResult, OutboxConsumer, is_valid_idempotency_key};
+use sqlx::{PgPool, Postgres, Row, Transaction, postgres::PgPoolOptions};
+use std::env;
+use thiserror::Error;
+use uuid::Uuid;
 
 pub const INITIAL_MIGRATION_PATH: &str = "infra/postgres/migrations/0001_initial_schema.sql";
+pub const INITIAL_MIGRATION_SQL: &str =
+    include_str!("../../../../infra/postgres/migrations/0001_initial_schema.sql");
+
+pub type PgTx<'a> = Transaction<'a, Postgres>;
+
+/// 运行时配置（DI24：严禁将密码或外部凭据写入日志或公开响应）。
+#[derive(Debug, Clone)]
+pub struct AppConfig {
+    pub app_env: String,
+    pub api_host: String,
+    pub api_port: u16,
+    pub database_url: String,
+    pub opensearch_url: String,
+    pub s3_endpoint: Option<String>,
+    pub smtp_host: Option<String>,
+    pub smtp_port: Option<u16>,
+    pub orcid_configured: bool,
+    pub openalex_configured: bool,
+}
+
+/// 公开可见的渠道能力快照（不含任何凭据明文或主机秘密，DI24 / AC59）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilitiesSnapshot {
+    pub email_registration_enabled: bool,
+    pub email_claim_enabled: bool,
+    pub orcid_claim_enabled: bool,
+    pub manual_claim_enabled: bool,
+    pub openalex_key_configured: bool,
+}
+
+impl AppConfig {
+    pub fn from_env() -> Result<Self, StorageError> {
+        let _ = dotenvy::dotenv();
+        let database_url = env::var("DATABASE_URL")
+            .map_err(|_| StorageError::MissingConfig("DATABASE_URL"))?;
+        let opensearch_url =
+            env::var("OPENSEARCH_URL").unwrap_or_else(|_| "http://127.0.0.1:9200".to_string());
+        let api_host = env::var("API_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
+        let api_port = env::var("API_PORT")
+            .ok()
+            .and_then(|v| v.parse::<u16>().ok())
+            .unwrap_or(8000);
+        let app_env = env::var("APP_ENV").unwrap_or_else(|_| "development".to_string());
+        let s3_endpoint = non_empty_env("S3_ENDPOINT");
+        let smtp_host = non_empty_env("SMTP_HOST");
+        let smtp_port = env::var("SMTP_PORT").ok().and_then(|v| v.parse::<u16>().ok());
+        let orcid_configured =
+            non_empty_env("ORCID_CLIENT_ID").is_some() && non_empty_env("ORCID_CLIENT_SECRET").is_some();
+        let openalex_configured = non_empty_env("OPENALEX_API_KEY").is_some();
+
+        Ok(Self {
+            app_env,
+            api_host,
+            api_port,
+            database_url,
+            opensearch_url,
+            s3_endpoint,
+            smtp_host,
+            smtp_port,
+            orcid_configured,
+            openalex_configured,
+        })
+    }
+
+    pub fn capabilities(&self) -> CapabilitiesSnapshot {
+        let smtp_ok = self.smtp_host.is_some();
+        CapabilitiesSnapshot {
+            email_registration_enabled: smtp_ok,
+            email_claim_enabled: smtp_ok,
+            orcid_claim_enabled: self.orcid_configured,
+            manual_claim_enabled: true,
+            openalex_key_configured: self.openalex_configured,
+        }
+    }
+}
+
+fn non_empty_env(name: &str) -> Option<String> {
+    env::var(name)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+#[derive(Debug, Error)]
+pub enum StorageError {
+    #[error("missing required configuration key: {0}")]
+    MissingConfig(&'static str),
+    #[error("database error: {0}")]
+    Db(#[from] sqlx::Error),
+    #[error("invalid idempotency key format (DI17 requires 16-128 visible ASCII chars)")]
+    InvalidIdempotencyKey,
+    #[error("idempotency key reused with different request payload")]
+    IdempotencyKeyReused,
+    #[error("concurrent operation with same idempotency key is still in progress")]
+    OperationInProgress,
+}
+
+pub async fn connect_pg_pool(database_url: &str, max_connections: u32) -> Result<PgPool, StorageError> {
+    let pool = PgPoolOptions::new()
+        .max_connections(max_connections)
+        .connect(database_url)
+        .await?;
+    Ok(pool)
+}
+
+/// 在空库执行 Schema v2 初始迁移（仅在 `accounts` 尚不存在时执行）。
+pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
+    let exists: Option<String> = sqlx::query_scalar("SELECT to_regclass('public.accounts')::text")
+        .fetch_one(pool)
+        .await?;
+    if exists.is_none() {
+        sqlx::raw_sql(INITIAL_MIGRATION_SQL).execute(pool).await?;
+    }
+    Ok(())
+}
+
+/// 统一 SHA-256 十六进制摘要（用于请求体哈希、会话/令牌哈希等）。
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hex::encode(hasher.finalize())
+}
+
+/// 写入 Outbox 事件并同事务扇出至指定消费者队列（ADR03）。
+pub struct OutboxEventInput<'a> {
+    pub object_kind: &'a str,
+    pub object_public_id: Uuid,
+    pub object_version: i64,
+    pub event_type: &'a str,
+    pub priority: i16,
+    pub payload: serde_json::Value,
+    pub consumers: &'a [OutboxConsumer],
+}
+
+pub async fn publish_outbox_in_tx(
+    tx: &mut PgTx<'_>,
+    input: OutboxEventInput<'_>,
+) -> Result<Uuid, StorageError> {
+    let row = sqlx::query(
+        r#"
+        INSERT INTO outbox_events (object_kind, object_public_id, object_version, event_type, priority, payload)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (object_kind, object_public_id, object_version, event_type)
+        DO UPDATE SET priority = LEAST(outbox_events.priority, EXCLUDED.priority)
+        RETURNING id, public_id
+        "#,
+    )
+    .bind(input.object_kind)
+    .bind(input.object_public_id)
+    .bind(input.object_version)
+    .bind(input.event_type)
+    .bind(input.priority)
+    .bind(&input.payload)
+    .fetch_one(&mut **tx)
+    .await?;
+
+    let event_db_id: i64 = row.get("id");
+    let event_public_id: Uuid = row.get("public_id");
+
+    for consumer in input.consumers {
+        sqlx::query(
+            r#"
+            INSERT INTO outbox_consumer_deliveries (outbox_event_id, consumer_name)
+            VALUES ($1, $2)
+            ON CONFLICT (outbox_event_id, consumer_name) DO NOTHING
+            "#,
+        )
+        .bind(event_db_id)
+        .bind(consumer.as_str())
+        .execute(&mut **tx)
+        .await?;
+    }
+
+    Ok(event_public_id)
+}
+
+/// 写入追加式审计日志（FR15 / DI27）。
+pub struct AuditLogInput<'a> {
+    pub actor_kind: &'a str,
+    pub actor_account_db_id: Option<i64>,
+    pub operator_id: Option<&'a str>,
+    pub operation_id: &'a str,
+    pub target_kind: &'a str,
+    pub target_public_id: Option<Uuid>,
+    pub result: AuditResult,
+    pub before_version: Option<i64>,
+    pub after_version: Option<i64>,
+    pub reason: Option<&'a str>,
+    pub request_id: &'a str,
+    pub details: serde_json::Value,
+}
+
+pub async fn record_audit_in_tx(
+    tx: &mut PgTx<'_>,
+    input: AuditLogInput<'_>,
+) -> Result<Uuid, StorageError> {
+    let public_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO audit_logs (
+            actor_kind, actor_account_id, operator_id, operation_id,
+            target_kind, target_public_id, result, before_version, after_version,
+            reason, request_id, details
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        RETURNING public_id
+        "#,
+    )
+    .bind(input.actor_kind)
+    .bind(input.actor_account_db_id)
+    .bind(input.operator_id)
+    .bind(input.operation_id)
+    .bind(input.target_kind)
+    .bind(input.target_public_id)
+    .bind(input.result.as_str())
+    .bind(input.before_version)
+    .bind(input.after_version)
+    .bind(input.reason)
+    .bind(input.request_id)
+    .bind(&input.details)
+    .fetch_one(&mut **tx)
+    .await?;
+
+    Ok(public_id)
+}
+
+/// 24 小时幂等抢占结果（DI17）。
+#[derive(Debug, Clone)]
+pub enum IdempotencyAcquire {
+    /// 首次执行：获得本次幂等记录数据库 ID，业务完成后须调用 `complete_idempotency`。
+    Acquired(i64),
+    /// 同键同载荷重放：直接返回首次已提交的 `(HTTP 状态码, JSON 响应体)`。
+    Replayed {
+        status: u16,
+        body: serde_json::Value,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct IdempotencyScope<'a> {
+    pub actor_key: &'a str,
+    pub operation_id: &'a str,
+    pub target_id: &'a str,
+    pub idempotency_key: &'a str,
+    pub request_hash: &'a str,
+}
+
+/// 按 DI17 执行 24 小时作用域幂等检查与并发等待（最多等待 5 秒后返 `OperationInProgress`）。
+pub async fn acquire_idempotency(
+    pool: &PgPool,
+    scope: IdempotencyScope<'_>,
+) -> Result<IdempotencyAcquire, StorageError> {
+    if !is_valid_idempotency_key(scope.idempotency_key) {
+        return Err(StorageError::InvalidIdempotencyKey);
+    }
+
+    let now = Utc::now();
+    let expires_at = now + Duration::hours(24);
+
+    // 清理该键已过期条目，确保 24 小时后可安全复用
+    sqlx::query(
+        r#"
+        DELETE FROM idempotency_records
+        WHERE actor_key = $1 AND operation_id = $2 AND target_id = $3 AND idempotency_key = $4
+          AND expires_at <= $5
+        "#,
+    )
+    .bind(scope.actor_key)
+    .bind(scope.operation_id)
+    .bind(scope.target_id)
+    .bind(scope.idempotency_key)
+    .bind(now)
+    .execute(pool)
+    .await?;
+
+    let inserted: Option<i64> = sqlx::query_scalar(
+        r#"
+        INSERT INTO idempotency_records (
+            actor_key, operation_id, target_id, idempotency_key, request_hash, status, expires_at
+        )
+        VALUES ($1, $2, $3, $4, $5, 'in_progress', $6)
+        ON CONFLICT (actor_key, operation_id, target_id, idempotency_key) DO NOTHING
+        RETURNING id
+        "#,
+    )
+    .bind(scope.actor_key)
+    .bind(scope.operation_id)
+    .bind(scope.target_id)
+    .bind(scope.idempotency_key)
+    .bind(scope.request_hash)
+    .bind(expires_at)
+    .fetch_optional(pool)
+    .await?;
+
+    if let Some(record_id) = inserted {
+        return Ok(IdempotencyAcquire::Acquired(record_id));
+    }
+
+    // 已存在未过期记录：检查哈希并在 in_progress 时最多轮询等待 5 秒（DI17）
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let existing = sqlx::query(
+            r#"
+            SELECT request_hash, status, response_status, response_body
+            FROM idempotency_records
+            WHERE actor_key = $1 AND operation_id = $2 AND target_id = $3 AND idempotency_key = $4
+              AND expires_at > now()
+            "#,
+        )
+        .bind(scope.actor_key)
+        .bind(scope.operation_id)
+        .bind(scope.target_id)
+        .bind(scope.idempotency_key)
+        .fetch_optional(pool)
+        .await?;
+
+        let Some(row) = existing else {
+            return Err(StorageError::OperationInProgress);
+        };
+
+        let existing_hash: String = row.get("request_hash");
+        if existing_hash != scope.request_hash {
+            return Err(StorageError::IdempotencyKeyReused);
+        }
+
+        let status: String = row.get("status");
+        if status == "completed" {
+            let code: i16 = row.get("response_status");
+            let body: serde_json::Value = row.get("response_body");
+            return Ok(IdempotencyAcquire::Replayed {
+                status: code as u16,
+                body,
+            });
+        }
+
+        if tokio::time::Instant::now() >= deadline {
+            return Err(StorageError::OperationInProgress);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+pub async fn complete_idempotency_in_tx(
+    tx: &mut PgTx<'_>,
+    record_id: i64,
+    status: u16,
+    body: &serde_json::Value,
+) -> Result<(), StorageError> {
+    sqlx::query(
+        r#"
+        UPDATE idempotency_records
+        SET status = 'completed', response_status = $2, response_body = $3
+        WHERE id = $1
+        "#,
+    )
+    .bind(record_id)
+    .bind(status as i16)
+    .bind(body)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// 服务端已验证会话快照（从 PostgreSQL 实时核验账号状态与双时限，DI02 / DI04）。
+#[derive(Debug, Clone)]
+pub struct VerifiedSession {
+    pub session_public_id: Uuid,
+    pub account_db_id: i64,
+    pub account_public_id: AccountId,
+    pub is_admin: bool,
+    pub csrf_token_hash: String,
+    pub idle_expires_at: DateTime<Utc>,
+    pub absolute_expires_at: DateTime<Utc>,
+}
+
+pub async fn lookup_active_session(
+    pool: &PgPool,
+    raw_cookie_secret: &str,
+) -> Result<Option<VerifiedSession>, StorageError> {
+    let secret_hash = sha256_hex(raw_cookie_secret.as_bytes());
+    let row = sqlx::query(
+        r#"
+        SELECT s.public_id AS session_public_id,
+               s.account_id AS account_db_id,
+               a.public_id AS account_public_id,
+               a.is_admin,
+               s.csrf_token_hash,
+               s.idle_expires_at,
+               s.absolute_expires_at
+        FROM sessions s
+        JOIN accounts a ON a.id = s.account_id
+        WHERE s.secret_hash = $1
+          AND s.revoked_at IS NULL
+          AND s.idle_expires_at > now()
+          AND s.absolute_expires_at > now()
+          AND a.status = 'active'
+        "#,
+    )
+    .bind(secret_hash)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.map(|r| VerifiedSession {
+        session_public_id: r.get("session_public_id"),
+        account_db_id: r.get("account_db_id"),
+        account_public_id: AccountId(r.get("account_public_id")),
+        is_admin: r.get("is_admin"),
+        csrf_token_hash: r.get("csrf_token_hash"),
+        idle_expires_at: r.get("idle_expires_at"),
+        absolute_expires_at: r.get("absolute_expires_at"),
+    }))
+}

@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-01T16:25:55+08:00",
+  "generated_at": "2026-12-01T16:38:02+08:00",
   "scope": "AGENTS.md, README.md and docs/ (dev sources and evidence, course requirements, deliverables, reading copies, archive); excludes docs/dev/records, dist, scripts, tmp",
   "excludes_self": true,
   "files": [
@@ -10,8 +10,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 3515,
-      "sha256": "4aecf46d36850648fade08e0b1da8da514e377b0e7a3fa4ab41d016492c36c09"
+      "bytes": 3518,
+      "sha256": "ff38d4d527cff511cfb6030db9ccd2674442d597df664d085c2beb9f3474946a"
     },
     {
       "path": "docs/00-文档治理.md",
@@ -1045,8 +1045,8 @@
     },
     {
       "path": "docs/dev/agentic/01-规范与代码对应表.md",
-      "bytes": 2075,
-      "sha256": "e06c31dd4cf06e6df2e18c967bc4086d356abc64e6aa67db7b9c2b44bd360f02"
+      "bytes": 2098,
+      "sha256": "ddc6b644ee2dba92962b23876b7af4a845f2d80bcd48f2822ec9f4b698280fda"
     },
     {
       "path": "docs/dev/agentic/02-提示词资产清单.md",

@@ -1,0 +1,112 @@
+//! 跨模块同事务交接 trait（00-foundation 冻结契约，解决 ADR01 表独占权与原子事务组合）。
+//!
+//! 规则：
+//! - 每张 PostgreSQL 表仅由其所属模块写入；
+//! - 跨模块需要同事务提交时，调用方开启 `PgTx` 并传给表所有者导出的 trait 方法；
+//! - 严禁模块直接绕过 trait 写他模块的表。
+
+use async_trait::async_trait;
+use share_domain::{AccountId, ReviewCaseId, ScholarId, SourceId, TaskId};
+use share_storage::PgTx;
+use uuid::Uuid;
+
+use crate::AppError;
+
+/// 批次进度更新载荷（03-etl-pipeline -> 02-collection-control）。
+#[derive(Debug, Clone)]
+pub struct BatchProgressUpdate {
+    pub task_id: TaskId,
+    pub expected_execution_version: i64,
+    pub processed_delta: i64,
+    pub new_delta: i64,
+    pub updated_delta: i64,
+    pub duplicate_delta: i64,
+    pub quarantined_delta: i64,
+    pub next_cursor: Option<serde_json::Value>,
+}
+
+/// 1. 表所有者：`02-collection-control`；调用方：`03-etl-pipeline`（批次同事务推进游标与计数，ADR02）。
+#[async_trait]
+pub trait CollectionTaskTxWriter: Send + Sync {
+    async fn commit_batch_progress(
+        &self,
+        tx: &mut PgTx<'_>,
+        update: BatchProgressUpdate,
+    ) -> Result<(), AppError>;
+}
+
+/// 1b. 表所有者：`02-collection-control`；调用方：`06-governance-taxonomy`（补录批准登记 `manual_public` 来源，DI12）。
+#[async_trait]
+pub trait ManualSourceTxWriter: Send + Sync {
+    async fn ensure_manual_public_source(
+        &self,
+        tx: &mut PgTx<'_>,
+        use_basis: &str,
+    ) -> Result<SourceId, AppError>;
+}
+
+/// 自动复核单建案载荷（03-etl-pipeline -> 06-governance-taxonomy）。
+#[derive(Debug, Clone)]
+pub struct AutoReviewCaseInput {
+    pub case_type: String,
+    pub severity: String,
+    pub target_type: Option<String>,
+    pub target_public_id: Option<Uuid>,
+    pub source_record_ids: Vec<Uuid>,
+    pub quarantine_reason: Option<String>,
+    pub candidates: serde_json::Value,
+}
+
+/// 2. 表所有者：`06-governance-taxonomy`；调用方：`03-etl-pipeline`（冲突/隔离自动入复核队列，DI15）。
+#[async_trait]
+pub trait ReviewCaseTxWriter: Send + Sync {
+    async fn open_auto_case(
+        &self,
+        tx: &mut PgTx<'_>,
+        input: AutoReviewCaseInput,
+    ) -> Result<ReviewCaseId, AppError>;
+}
+
+/// 3. 表所有者：`05-portal-claim`；调用方：`06-governance-taxonomy`（批准 DI32 `hide_portal` 时同事务撤销 active 绑定）。
+#[async_trait]
+pub trait BindingTxWriter: Send + Sync {
+    async fn revoke_for_privacy_hide(
+        &self,
+        tx: &mut PgTx<'_>,
+        scholar_id: ScholarId,
+    ) -> Result<Option<AccountId>, AppError>;
+}
+
+/// 站内通知与异步邮件入队载荷（05/06 -> 08-audit-ops，DI19）。
+#[derive(Debug, Clone)]
+pub struct NotificationEnqueueInput {
+    pub recipient_account_id: AccountId,
+    pub event_id: Uuid,
+    pub template_code: String,
+    pub target_kind: Option<String>,
+    pub target_public_id: Option<Uuid>,
+    pub summary: String,
+    pub enqueue_email: bool,
+}
+
+/// 4. 表所有者：`08-audit-ops`；调用方：`05-portal-claim`、`06-governance-taxonomy`。
+#[async_trait]
+pub trait NotificationTxWriter: Send + Sync {
+    async fn enqueue_in_app_and_email(
+        &self,
+        tx: &mut PgTx<'_>,
+        input: NotificationEnqueueInput,
+    ) -> Result<Uuid, AppError>;
+}
+
+/// 5. 表所有者：`03-etl-pipeline`；调用方：`06-governance-taxonomy`（批准映射后显式存量重分类，DI15）。
+#[async_trait]
+pub trait ClassificationTxWriter: Send + Sync {
+    async fn apply_reclassification(
+        &self,
+        tx: &mut PgTx<'_>,
+        achievement_public_id: Uuid,
+        target_topic_public_id: Uuid,
+        mapping_version: &str,
+    ) -> Result<bool, AppError>;
+}

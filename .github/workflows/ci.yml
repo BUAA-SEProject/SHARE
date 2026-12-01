@@ -1,0 +1,80 @@
+name: SHARE CI Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  docs-and-contracts:
+    name: Docs, Links & Baseline 2.2 Contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install jsonschema
+        run: pip install jsonschema
+      - name: Validate design-input contracts
+        run: python3 scripts/validate_design_input.py
+      - name: Check repo links, OpenAPI bijection & secret scan
+        run: python3 scripts/check_repo_integrity.py
+
+  backend-rust:
+    name: Rust Workspace, Clippy & PostgreSQL 17 Freeze Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: share
+          POSTGRES_USER: share_dev
+          POSTGRES_PASSWORD: share_dev_local_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U share_dev -d share"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DATABASE_URL: postgresql://share_dev:share_dev_local_only@127.0.0.1:5432/share
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client and verify Schema v2
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f infra/postgres/migrations/0001_initial_schema.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f infra/postgres/verify_schema_v2.sql
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Clippy (-D warnings)
+        working-directory: backend
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Workspace Unit & Integration Tests
+        working-directory: backend
+        run: cargo test --workspace
+
+  frontend-vue:
+    name: Vue 3 Type-Check, OpenAPI Codegen & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Generate API types & build
+        working-directory: frontend
+        run: |
+          npm run gen:api
+          npm run type-check
+          npm run build

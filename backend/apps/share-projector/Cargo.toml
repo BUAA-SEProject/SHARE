@@ -8,3 +8,6 @@ share-storage = { path = "../../crates/share-storage" }
 share-mod-search = { path = "../../crates/share-mod-search" }
 share-mod-stats = { path = "../../crates/share-mod-stats" }
 share-mod-ops = { path = "../../crates/share-mod-ops" }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
