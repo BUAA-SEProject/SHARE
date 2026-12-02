@@ -2,6 +2,11 @@
 //! 职责：账号注册、激活、服务端会话、权限管理与公开能力快照（`GET /api/v1/capabilities`）
 //! 开发前请阅读对应 `proposal.md` 确认允许写入的数据库表白名单与共享 `share_core::authenticate_request` 鉴权辅助。
 
+pub mod admin_inputs;
+pub mod auth_inputs;
+mod input_fields;
+pub mod registration;
+
 use axum::{Json, Router, extract::State, routing::get};
 use share_core::AppState;
 use share_storage::CapabilitiesSnapshot;
