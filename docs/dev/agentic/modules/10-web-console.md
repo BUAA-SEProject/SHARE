@@ -64,3 +64,336 @@ Please author `console/tests/admin.mjs` exporting async `checkAdmin(page, expect
 - **AI 审查发现项**：原 ORCID URL 缺少版本参数，公开门户响应无法提供编辑的并发版本和现有排序。
 - **人工审查额外发现项（AI 漏检）**：本次未取得人工代码审查结论。
 - **关键修正记录**：浏览器测试点击注册链接后输入到了即将切换的登录表单。增加注册标题等待后重跑，注册链路通过。该修改由智能体完成，人工复核待进行。
+
+## 5 ORCID 底座问题上报
+
+**拟上报给集成负责人**。`10-web-console` 的设计与 FE-CON-02 要求使用冻结助手 `startOrcidNavigation(claimId)` 发起浏览器顶层导航。助手只接收认领 ID，但 `GET /api/v1/claims/{claim_id}/orcid/start` 的 OpenAPI 契约要求查询参数 `evidence_version`。
+
+使用现有助手会漏传必填参数。工作台现用底座 URL 构造器追加 `evidence_version` 后发起顶层导航，已通过本地 HTTP 302 回调验证。请集成负责人确认并同步共享助手的版本参数。同步后由本模块改回调用共享助手并复测。真实 ORCID 服务仍待联调。
+
+- [技术设计](../../../../openspec/changes/10-web-console/design.md)
+- [FE-CON-02 验收要求](../../../../openspec/changes/10-web-console/specs/delta.md#fe-con-02-门户认领-7-态向导orcid-302-跳转与门户维护)
+- [冻结导航助手](../../../../frontend/src/api/client.ts)
+- [工作台当前调用](../../../../frontend/src/features/console/personal/ClaimDetailView.vue)
+
+## 6 人工复核
+
+| 项目 | 需要确认 | 记录 |
+| --- | --- | --- |
+| 改动与契约 | 分支 diff、白名单和任务清单。确认 ORCID 助手、门户编辑快照和绑定争议版本的依赖及接手人。 | 待复核 |
+| 测试证据 | 核对下方实际输出。确认本地 Mock 与真实系统验收的状态，记录需要补验的 403 和 409 及 FE-CON-01 至 03。 | 待复核 |
+
+复核后记录复核人、日期与结论。若人工提出修改，补记修改依据、涉及文件及复测结果。开发阶段的逐批确认按实际情况保留。
+
+
+## 7 实际命令输出
+
+2026-12-02 在 `feat/10-web-console` 上复跑提交 `d91982f` 的代码，以下输出采集于本次文档补录前。API 类型生成在临时副本执行，生成结果按换行归一后与仓库完全一致。
+
+<details>
+<summary>前端类型生成、类型检查、构建和浏览器 Mock</summary>
+
+```text
+SHARE frontend validation (source commit d91982f, Node v24.22.3)
+
+npm run gen:api [isolated frontend copy]
+
+> share-frontend@0.1.0 gen:api
+> openapi-typescript ../docs/dev/contracts/openapi.json -o src/api/generated/schema.d.ts
+
+✨ openapi-typescript 7.13.0
+🚀 ../docs/dev/contracts/openapi.json → src/api/generated/schema.d.ts [604.5ms]
+exit code: 0
+PASS generated schema matches tracked schema after LF normalization
+
+npm run type-check
+
+> share-frontend@0.1.0 type-check
+> vue-tsc --noEmit
+
+exit code: 0
+npm run build
+
+> share-frontend@0.1.0 build
+> vue-tsc --noEmit && vite build
+
+vite v6.4.6 building for production...
+transforming...
+✓ 121 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                                                0.43 kB │ gzip:  0.32 kB
+dist/assets/ReviewsView-Bjw6G6l2.css                                           0.07 kB │ gzip:  0.08 kB
+dist/assets/ChangesReviewView-DFe8t10d.css                                     0.07 kB │ gzip:  0.08 kB
+dist/assets/AuditView-BXdxdOgs.css                                             0.07 kB │ gzip:  0.08 kB
+dist/assets/ClaimMaterials-CpXfmCcL.css                                        0.15 kB │ gzip:  0.13 kB
+dist/assets/ClaimNewView-CUjzA3kq.css                                          0.19 kB │ gzip:  0.15 kB
+dist/assets/ClaimDetailView-GruBeU0s.css                                       0.57 kB │ gzip:  0.28 kB
+dist/assets/PortalView-CepSTLJT.css                                            0.61 kB │ gzip:  0.29 kB
+dist/assets/SubmissionsView-Ccw3XQoF.css                                       0.76 kB │ gzip:  0.36 kB
+dist/assets/AuthView-BqIZyJA8.css                                              0.78 kB │ gzip:  0.37 kB
+dist/assets/index-DmrOmFwz.css                                                 5.01 kB │ gzip:  1.57 kB
+dist/assets/_plugin-vue_export-helper-DlAUqK2U.js                              0.09 kB │ gzip:  0.10 kB
+dist/assets/ReviewMaterials.vue_vue_type_script_setup_true_lang-CEI_GYNN.js    0.87 kB │ gzip:  0.58 kB
+dist/assets/admin-data-DKitVV_p.js                                             1.09 kB │ gzip:  0.71 kB
+dist/assets/claims-BzrftJEH.js                                                 1.49 kB │ gzip:  0.84 kB
+dist/assets/admin-editors-DKQXE1oZ.js                                          1.79 kB │ gzip:  0.97 kB
+dist/assets/ClaimMaterials-BSeYSzfN.js                                         2.03 kB │ gzip:  1.11 kB
+dist/assets/PatchFields.vue_vue_type_script_setup_true_lang-Jn-ye-qc.js        2.75 kB │ gzip:  1.29 kB
+dist/assets/ConsoleHomeView-CepPScsf.js                                        2.78 kB │ gzip:  1.27 kB
+dist/assets/ClaimListView-BfKh2pF0.js                                          2.85 kB │ gzip:  1.50 kB
+dist/assets/DeadLettersView-Cq0YpI-a.js                                        3.49 kB │ gzip:  1.69 kB
+dist/assets/AuditView-BemjEB2z.js                                              3.92 kB │ gzip:  1.93 kB
+dist/assets/ClaimNewView-QWMHOEDl.js                                           5.50 kB │ gzip:  2.57 kB
+dist/assets/AuthView-BF9K2NPT.js                                               6.98 kB │ gzip:  2.88 kB
+dist/assets/ImportView-D7o6BSQi.js                                             7.42 kB │ gzip:  3.32 kB
+dist/assets/SourcesView-Bf3BZnIH.js                                            8.33 kB │ gzip:  3.30 kB
+dist/assets/ClaimsReviewView-Bbd7IjQK.js                                       9.02 kB │ gzip:  3.59 kB
+dist/assets/TasksView-6gMi_dgQ.js                                              9.14 kB │ gzip:  3.55 kB
+dist/assets/ChangesReviewView-B0fo-BvW.js                                      9.98 kB │ gzip:  3.66 kB
+dist/assets/PortalView-BGDfw0FJ.js                                            10.22 kB │ gzip:  3.95 kB
+dist/assets/ClaimDetailView-tNRgLldR.js                                       11.86 kB │ gzip:  4.41 kB
+dist/assets/ReviewsView-f-5ABv3l.js                                           12.59 kB │ gzip:  4.76 kB
+dist/assets/GovernanceView-Do9md5t_.js                                        13.73 kB │ gzip:  4.32 kB
+dist/assets/SubmissionsView-BHp0bvm8.js                                       50.84 kB │ gzip: 14.97 kB
+dist/assets/index-D5yNsOYu.js                                                122.73 kB │ gzip: 47.40 kB
+✓ built in 1.65s
+exit code: 0
+
+node src/features/console/tests/smoke.mjs [VITE_USE_MOCK=true, Edge]
+PASS FE-CON-01 Mock account forms, Cookie session restoration and CSRF
+PASS FE-CON-02 Mock claims and portal editing
+PASS Mock changes, notifications and privacy
+PASS FE-CON-03 Mock admin workflows
+exit code: 0
+```
+
+</details>
+
+<details>
+<summary>make check-all 完整输出（退出码 0）</summary>
+
+Rust 测试连接临时 PostgreSQL 17.12。输出中的本机临时目录替换为 `<TEMP>`。
+
+```text
+python3 scripts/check_repo_integrity.py
+{
+  "markdown_files_checked": 104,
+  "local_links_checked": 436,
+  "json_files_checked": 14,
+  "operations_bijection": {
+    "total": 97,
+    "http": 94,
+    "internal_only": 3
+  },
+  "acceptance_statuses": {
+    "not_executed": 60
+  },
+  "puml_png_pairs": 8,
+  "component_docx_checked": 6,
+  "secret_files_scanned": 177,
+  "secret_findings": [],
+  "errors": {
+    "broken_links": [],
+    "json_errors": [],
+    "missing_png": [],
+    "docx_errors": []
+  }
+}
+uv run --with jsonschema python3 scripts/validate_design_input.py
+{"status": "passed", "operations": 97, "fields": 116, "rules": 32, "functional_requirements": 16, "use_cases": 12, "acceptance_scenarios": 60, "schemas": 40, "schema_examples": 31, "scenario_execution": "not_executed; requirements only"}
+bash -lc 'set -a; [ -f .env ] && source .env; set +a; cd backend && cargo test --workspace'
+/etc/profile: line 118: which: command not found
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.98s
+     Running unittests src\lib.rs (<TEMP>\share-check-all-tools\target\debug\build\share-api/33a43d885f3fc52f\out\share_api-33a43d885f3fc52f.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs (<TEMP>\share-check-all-tools\target\debug\build\share-api/7e7d6846d7d2e3cc\out\share_api-7e7d6846d7d2e3cc.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\foundation_freeze.rs (<TEMP>\share-check-all-tools\target\debug\build\share-api/3d49fa166ec2ca2e\out\foundation_freeze-3d49fa166ec2ca2e.exe)
+
+running 7 tests
+test app_config_debug_redacts_secrets_and_csrf_derivation_is_deterministic ... ok
+test error_response_matches_request_id_header_and_sets_retry_after_on_429 ... ok
+test tcp_connect_info_populates_client_ip_extension_for_rate_limiting ... ok
+test middleware_sets_request_id_and_no_store_on_health_and_capabilities ... ok
+test idempotency_replays_rejects_mismatch_and_releases_on_rollback ... ok
+test outbox_and_audit_transaction_rolls_back_and_commits_atomically ... ok
+test lookup_active_session_slides_idle_window_capped_by_absolute_expiry ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+     Running unittests src\main.rs (<TEMP>\share-check-all-tools\target\debug\build\share-collector/1a5a71b657ad57cc\out\share_collector-1a5a71b657ad57cc.exe)
+
+running 1 test
+test tests::pass_runs_subsequent_ticks_and_propagates_first_error_for_once_mode ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (<TEMP>\share-check-all-tools\target\debug\build\share-core/7e7050b86456fe54\out\share_core-7e7050b86456fe54.exe)
+
+running 2 tests
+test tests::maps_conflict_to_error_response ... ok
+test tests::extracts_session_cookie_and_validates_idempotency_key ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (<TEMP>\share-check-all-tools\target\debug\build\share-domain/5f27b8397cfce8ce\out\share_domain-5f27b8397cfce8ce.exe)
+
+running 3 tests
+test tests::idempotency_key_matches_di17_rules ... ok
+test tests::achievement_status_tagged_serialization ... ok
+test tests::error_response_rejects_unknown_fields ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (<TEMP>\share-check-all-tools\target\debug\build\share-mod-auth/fb4c128a334785ec\out\share_mod_auth-fb4c128a334785ec.exe)
+
+running 1 test
+test tests::module_identity_matches_openspec_change ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (<TEMP>\share-check-all-tools\target\debug\build\share-mod-claim/9ea8889e000fb2b6\out\share_mod_claim-9ea8889e000fb2b6.exe)
+
+running 1 test
+test tests::module_identity_matches_openspec_change ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (<TEMP>\share-check-all-tools\target\debug\build\share-mod-collection/bf67b33c3e8b37e8\out\share_mod_collection-bf67b33c3e8b37e8.exe)
+
+running 1 test
+test tests::module_identity_matches_openspec_change ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (<TEMP>\share-check-all-tools\target\debug\build\share-mod-etl/21bca43a142e6b5f\out\share_mod_etl-21bca43a142e6b5f.exe)
+
+running 1 test
+test tests::module_identity_matches_openspec_change ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (<TEMP>\share-check-all-tools\target\debug\build\share-mod-governance/06003c09820a030c\out\share_mod_governance-06003c09820a030c.exe)
+
+running 1 test
+test tests::module_identity_matches_openspec_change ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (<TEMP>\share-check-all-tools\target\debug\build\share-mod-ops/f0f3b0bec38fa120\out\share_mod_ops-f0f3b0bec38fa120.exe)
+
+running 1 test
+test tests::module_identity_matches_openspec_change ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (<TEMP>\share-check-all-tools\target\debug\build\share-mod-search/0bf64425abd615a3\out\share_mod_search-0bf64425abd615a3.exe)
+
+running 1 test
+test tests::module_identity_matches_openspec_change ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (<TEMP>\share-check-all-tools\target\debug\build\share-mod-stats/b88c099fef8ce5b4\out\share_mod_stats-b88c099fef8ce5b4.exe)
+
+running 1 test
+test tests::module_identity_matches_openspec_change ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs (<TEMP>\share-check-all-tools\target\debug\build\share-projector/034eacb6e2d89abf\out\share_projector-034eacb6e2d89abf.exe)
+
+running 1 test
+test tests::pass_isolates_failures_and_propagates_first_error_for_once_mode ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (<TEMP>\share-check-all-tools\target\debug\build\share-storage/27eba57bf5472ca9\out\share_storage-27eba57bf5472ca9.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests share_api
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests share_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests share_domain
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests share_mod_auth
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests share_mod_claim
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests share_mod_collection
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests share_mod_etl
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests share_mod_governance
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests share_mod_ops
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests share_mod_search
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests share_mod_stats
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests share_storage
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+</details>
