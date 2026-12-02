@@ -1,0 +1,76 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted } from 'vue'
+import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
+import { mockEnabled, useRequest } from './console-api'
+import { useConsoleSession } from './session'
+import './console.css'
+
+const state = useConsoleSession()
+const route = useRoute()
+const router = useRouter()
+const { pending, error, run } = useRequest()
+const inAdmin = computed(() => route.meta.consoleAccess === 'admin')
+const adminLinks = [
+  ['sources', '来源管理'], ['import', '文件导入'], ['tasks', '采集任务'],
+  ['claims', '认领审核'], ['reviews', '复核队列'], ['changes', '补录、更正与隐私'],
+  ['governance', '数据治理'], ['audit', '审计日志'], ['dead-letters', '投递死信'],
+] as const
+
+async function signOut() {
+  await run(async () => {
+    await state.signOut()
+    await router.replace({ name: 'console-login' })
+  })
+}
+
+function refreshOnFocus() {
+  if (state.session) void state.refreshSession()
+}
+
+onMounted(() => window.addEventListener('focus', refreshOnFocus))
+onUnmounted(() => window.removeEventListener('focus', refreshOnFocus))
+</script>
+
+<template>
+  <div class="console-shell">
+    <header class="console-header">
+      <div>
+        <RouterLink class="console-title" :to="{ name: 'console-home' }">工作台</RouterLink>
+        <span v-if="mockEnabled" class="console-badge">本地 Mock</span>
+      </div>
+      <div v-if="state.session" class="console-account">
+        <span>{{ state.session.account.display_name }}</span>
+        <RouterLink :to="{ name: 'console-change-password' }">修改密码</RouterLink>
+        <button class="console-secondary" type="button" :disabled="pending" @click="signOut">退出</button>
+      </div>
+      <RouterLink v-else :to="{ name: 'console-login' }">登录</RouterLink>
+    </header>
+    <nav class="console-nav" aria-label="工作台">
+      <RouterLink :to="{ name: 'console-home' }">概览</RouterLink>
+      <template v-if="state.session">
+        <RouterLink :class="{ 'console-current': route.path.startsWith('/console/claims') }" :to="{ name: 'console-claims' }">
+          门户认领
+        </RouterLink>
+        <RouterLink :to="{ name: 'console-portal' }">我的门户</RouterLink>
+        <RouterLink :to="{ name: 'console-submissions' }">业务办理</RouterLink>
+        <RouterLink v-if="state.isAdmin" to="/console/admin" :class="{ 'console-current': inAdmin }">管理后台</RouterLink>
+      </template>
+      <RouterLink v-else :to="{ name: 'console-submissions', query: { tab: 'privacy' } }">隐私异议</RouterLink>
+    </nav>
+    <nav v-if="inAdmin && state.isAdmin" class="console-admin-nav" aria-label="管理后台">
+      <RouterLink v-for="[path, label] in adminLinks" :key="path" :to="`/console/admin/${path}`">{{ label }}</RouterLink>
+    </nav>
+    <p v-if="state.capabilities?.maintenance" class="console-notice" role="status">平台正在维护，部分服务可能暂时不可用。</p>
+    <p v-if="state.capabilitiesError" class="console-notice" role="status">
+      {{ state.capabilitiesError }} <button type="button" class="console-secondary" @click="state.refreshCapabilities">重试</button>
+    </p>
+    <p v-if="state.sessionError || error" class="console-error" role="alert">{{ error || state.sessionError }}</p>
+    <div v-if="route.meta.consoleAccess && (!state.session || (inAdmin && !state.isAdmin))" class="console-card">
+      <p>会话已失效或权限不可用。</p>
+      <RouterLink :to="{ name: 'console-login', query: { next: route.fullPath } }">重新登录</RouterLink>
+    </div>
+    <RouterView v-else v-slot="{ Component, route: page }">
+      <component :is="Component" :key="page.name" />
+    </RouterView>
+  </div>
+</template>

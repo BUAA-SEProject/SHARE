@@ -1,0 +1,73 @@
+import { computed, shallowRef } from 'vue'
+import { defineStore } from 'pinia'
+import { apiClient, setCsrfToken } from '../../api/client'
+import type { components } from '../../api/generated/schema'
+import { ConsoleApiError, expectData, prepareConsoleApi } from './console-api'
+
+type Session = components['schemas']['Resp_SessionView']
+type Capabilities = components['schemas']['Resp_Capabilities']
+
+export const useConsoleSession = defineStore('console-session', () => {
+  const session = shallowRef<Session | null>(null)
+  const capabilities = shallowRef<Capabilities | null>(null)
+  const sessionError = shallowRef('')
+  const capabilitiesError = shallowRef('')
+  const isAdmin = computed(() => session.value?.account.role === 'admin')
+  let initialization: Promise<void> | undefined
+  let sessionRevision = 0
+
+  function setSession(value: Session | null) {
+    sessionRevision += 1
+    session.value = value
+    sessionError.value = ''
+    setCsrfToken(value?.csrf_token ?? null)
+  }
+
+  async function refreshSession() {
+    const revision = sessionRevision
+    try {
+      const current = expectData(await apiClient.GET('/auth/session'))
+      if (revision === sessionRevision) setSession(current)
+    } catch (cause) {
+      if (revision !== sessionRevision) return
+      if (cause instanceof ConsoleApiError && cause.status === 401) {
+        setSession(null)
+      } else {
+        sessionError.value = '暂时无法恢复会话。'
+      }
+    }
+  }
+
+  async function refreshCapabilities() {
+    try {
+      capabilities.value = expectData(await apiClient.GET('/capabilities'))
+      capabilitiesError.value = ''
+    } catch {
+      capabilities.value = null
+      capabilitiesError.value = '暂时无法获取服务能力。'
+    }
+  }
+
+  function initialize() {
+    return initialization ??= prepareConsoleApi()
+      .then(() => Promise.all([refreshSession(), refreshCapabilities()]))
+      .then(() => undefined)
+  }
+
+  async function signIn(username: string, password: string) {
+    const result = expectData(await apiClient.POST('/auth/login', { body: { username, password } }))
+    setSession(result)
+    return result
+  }
+
+  async function signOut() {
+    const result = await apiClient.POST('/auth/logout')
+    if (result.response.status !== 401) expectData(result)
+    setSession(null)
+  }
+
+  return {
+    session, capabilities, isAdmin, sessionError, capabilitiesError,
+    initialize, refreshSession, refreshCapabilities, setSession, signIn, signOut,
+  }
+})

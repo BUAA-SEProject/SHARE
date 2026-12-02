@@ -1,0 +1,187 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { apiClient } from '../../../api/client'
+import type { components } from '../../../api/generated/schema'
+import { expectData, useMutation } from '../console-api'
+import { useConsoleSession } from '../session'
+import MaterialFields from './MaterialFields.vue'
+import { cleanMaterials, copyMaterials, lines, uuidPattern, validPublicLink } from './records'
+
+type Schema = components['schemas']
+type Correction = Schema['Resp_Correction']
+type TargetType = 'achievement' | 'scholar'
+type FieldRule = {
+  label: string
+  max?: number
+  kind?: 'year' | 'list' | 'url'
+  nullable?: boolean
+  required?: boolean
+}
+type PatchRow = {
+  field: string
+  current: string
+  proposed: string
+  evidence?: Schema['Evidence'][]
+}
+
+const props = defineProps<{ draft?: Correction; targetId?: string; targetType?: TargetType }>()
+const emit = defineEmits<{ saved: [record: Correction] }>()
+const session = useConsoleSession()
+const { pending, error, runWrite } = useMutation()
+const bindings = computed(() => session.session?.active_bindings ?? [])
+const targetType = ref<TargetType>(props.draft ? props.draft.target_type === 'scholar' ? 'scholar' : 'achievement' : props.targetType ?? 'achievement')
+const targetId = ref(props.draft?.target_id ?? props.targetId ?? '')
+const targetVersion = ref<number | ''>(props.draft?.target_version ?? '')
+const materials = ref(copyMaterials(props.draft?.materials))
+
+const correctionFields: Record<TargetType, Record<string, FieldRule>> = {
+  achievement: {
+    title: { label: '题名', max: 500, required: true },
+    statistical_year: { label: '统计年份', kind: 'year', nullable: true },
+    keywords: { label: '关键词', kind: 'list', max: 100 },
+    'type_details.venue': { label: '论文发表刊物或会议', max: 500, nullable: true },
+    'type_details.abstract': { label: '论文摘要', max: 20000, nullable: true },
+    'type_details.open_access_url': { label: '论文开放获取链接', kind: 'url', max: 2048, nullable: true },
+    'type_details.program': { label: '项目计划或类别', max: 300, nullable: true },
+    'type_details.grade': { label: '获奖等级', max: 100, nullable: true },
+  },
+  scholar: {
+    name: { label: '姓名', max: 200, required: true },
+    aliases: { label: '别名', kind: 'list', max: 200 },
+    biography: { label: '简介', max: 2000 },
+  },
+}
+const availableFields = computed(() => correctionFields[targetType.value])
+const targetName = computed(() => targetType.value === 'achievement' ? '成果 ID' : '学者 ID')
+
+function textValue(value: unknown): string {
+  if (Array.isArray(value)) return value.join('\n')
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
+}
+
+const rows = ref<PatchRow[]>(props.draft?.patch.map((row) => ({
+  field: typeof row.field_name === 'string' ? row.field_name : '',
+  current: textValue(row.current_value),
+  proposed: textValue(row.proposed_value),
+  evidence: Array.isArray(row.evidence) ? row.evidence as Schema['Evidence'][] : undefined,
+})) ?? [{ field: '', current: '', proposed: '' }])
+
+function resetTarget() {
+  targetId.value = targetType.value === 'scholar' ? bindings.value[0]?.scholar_id ?? '' : ''
+  targetVersion.value = ''
+  rows.value = [{ field: '', current: '', proposed: '' }]
+}
+
+function parseValue(value: string, rule: FieldRule): string | number | string[] | null {
+  const text = value.trim()
+  if (!text && rule.required) throw new Error(`请填写${rule.label}的当前值和建议值。`)
+  if (!text && rule.nullable) return null
+  if (rule.kind === 'year') {
+    if (!/^[1-9]\d{3}$/.test(text)) throw new Error('统计年份应在 1000–9999 之间。')
+    return Number(text)
+  }
+  if (rule.kind === 'list') {
+    const values = lines(value)
+    if (values.length > 50 || values.some((item) => item.length > (rule.max ?? 200))) {
+      throw new Error(`${rule.label}最多填写 50 项，每项不超过 ${rule.max} 字符。`)
+    }
+    return values
+  }
+  if (rule.kind === 'url' && !validPublicLink(text)) throw new Error(`${rule.label}须使用公开 HTTPS 地址。`)
+  if (rule.max !== undefined && value.length > rule.max) throw new Error(`${rule.label}最多 ${rule.max} 字符。`)
+  return rule.kind === 'url' ? text : value
+}
+
+async function save() {
+  const record = await runWrite(async (key) => {
+    const version = targetVersion.value
+    if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
+      throw new Error('请输入有效的目标数据版本。')
+    }
+    const cleaned = cleanMaterials(materials.value)
+    const evidence: Schema['Evidence'][] = cleaned.map(({ url, explanation }) => ({ kind: 'public_url', url, explanation }))
+    const selected = new Set<string>()
+    const patch = rows.value.map((row) => {
+      const rule = availableFields.value[row.field]
+      if (!rule || selected.has(row.field)) throw new Error('每个可更正字段只能选择一次。')
+      selected.add(row.field)
+      const current = parseValue(row.current, rule)
+      const proposed = parseValue(row.proposed, rule)
+      if (JSON.stringify(current) === JSON.stringify(proposed)) throw new Error(`${rule.label}的建议值须与当前值不同。`)
+      return {
+        field_name: row.field, current_value: current, proposed_value: proposed,
+        evidence: row.evidence?.length ? row.evidence : evidence,
+      }
+    })
+    return expectData(await apiClient.POST('/corrections', {
+      params: { header: { 'Idempotency-Key': key } },
+      body: {
+        target_type: targetType.value, target_id: targetId.value, target_version: version,
+        ...(props.draft ? { correction_id: props.draft.id } : {}),
+        expected_version: props.draft?.version ?? 0, patch, materials: cleaned,
+      },
+    }))
+  })
+  if (record) emit('saved', record)
+}
+</script>
+
+<template>
+  <form class="console-form console-stack" @submit.prevent="save">
+    <h3>{{ draft ? '编辑更正草稿' : '新建信息更正' }}</h3>
+    <p v-if="!bindings.length" class="console-notice">
+      提交更正需要绑定学者门户。<RouterLink to="/console/claims/new">发起门户认领</RouterLink>
+    </p>
+    <fieldset :disabled="pending || !bindings.length" class="console-stack">
+      <legend>更正对象</legend>
+      <div class="console-grid">
+        <label>
+          对象类型
+          <select v-model="targetType" @change="resetTarget">
+            <option value="achievement">关联本人门户的成果</option>
+            <option value="scholar">本人门户</option>
+          </select>
+        </label>
+        <label v-if="targetType === 'scholar'">
+          {{ targetName }}
+          <select v-model="targetId" required>
+            <option value="" disabled>选择已绑定的学者门户</option>
+            <option v-for="binding in bindings" :key="binding.id" :value="binding.scholar_id">{{ binding.scholar_id }}</option>
+          </select>
+        </label>
+        <label v-else>
+          {{ targetName }}
+          <input v-model.trim="targetId" required :pattern="uuidPattern" />
+        </label>
+        <label>目标数据版本 <input v-model.number="targetVersion" type="number" required min="1" step="1" /></label>
+      </div>
+      <p class="console-muted">核对目标的当前版本与字段值后填写。身份标识、人员或机构关联及分类异议须走治理复核。</p>
+      <fieldset v-for="(row, index) in rows" :key="index" class="console-stack">
+        <legend>更正字段 {{ index + 1 }}</legend>
+        <label>
+          字段
+          <select v-model="row.field" required @change="row.current = ''; row.proposed = ''; row.evidence = undefined">
+            <option value="" disabled>选择字段</option>
+            <option v-for="(field, key) in availableFields" :key="key" :value="key"
+              :disabled="rows.some((other, rowIndex) => rowIndex !== index && other.field === key)"
+            >{{ field.label }}</option>
+          </select>
+        </label>
+        <p v-if="availableFields[row.field]?.kind === 'list'" class="console-muted">每行填写一项。</p>
+        <div class="console-grid">
+          <label>当前值 <textarea v-model="row.current" :required="availableFields[row.field]?.required" rows="2" /></label>
+          <label>建议值 <textarea v-model="row.proposed" :required="availableFields[row.field]?.required" rows="2" /></label>
+        </div>
+        <div v-if="rows.length > 1">
+          <button type="button" class="console-secondary" @click="rows.splice(index, 1)">删除字段 {{ index + 1 }}</button>
+        </div>
+      </fieldset>
+      <div v-if="rows.length < Object.keys(availableFields).length">
+        <button type="button" class="console-secondary" @click="rows.push({ field: '', current: '', proposed: '' })">添加更正字段</button>
+      </div>
+      <MaterialFields v-model="materials" />
+      <p v-if="error" class="console-error" role="alert">{{ error }}</p>
+      <div><button type="submit">{{ pending ? '正在保存…' : '保存更正草稿' }}</button></div>
+    </fieldset>
+  </form>
+</template>

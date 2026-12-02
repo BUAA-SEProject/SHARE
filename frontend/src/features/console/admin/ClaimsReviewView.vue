@@ -1,0 +1,179 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
+import { apiClient } from '../../../api/client'
+import { expectData, useMutation, useRequest } from '../console-api'
+import { useConsoleSession } from '../session'
+import { localDateInput, showDate, useAdminPage, type Schemas } from './admin-data'
+import ReviewMaterials from './ReviewMaterials.vue'
+
+type Claim = Schemas['Resp_ClaimApplication']
+type Decision = 'approve' | 'reject' | 'request_supplement'
+const states: Record<string, string> = {
+  submitted: '已提交', verifying: '验证中', needs_supplement: '待补充', pending_review: '待审核',
+  approved: '已通过', rejected: '已驳回', withdrawn: '已撤回',
+}
+const proofLabels: Record<string, string> = {
+  unverified: '未验证', verified: '已验证', expired: '已过期', failed: '验证失败', manual_verified: '人工验证通过',
+}
+const channels: Record<string, string> = { email: '机构邮箱', orcid: 'ORCID', manual: '人工核验' }
+const contactMethods = {
+  institution_public_email: '机构公开邮箱', institution_public_phone: '机构公开电话', public_institution_confirmation: '机构公开确认',
+}
+const session = useConsoleSession()
+const claimStatus = ref('')
+const claim = ref<Claim | null>(null)
+const decision = ref<Decision>('request_supplement')
+const decisionReason = ref('')
+const contactMethod = ref<keyof typeof contactMethods>('institution_public_email')
+const sourceUrl = ref('')
+const checkedAt = ref(localDateInput(Date.now()))
+const proofNote = ref('')
+const notice = ref('')
+
+const self = computed(() => claim.value?.account_id === session.session?.account.id)
+const canReview = computed(() => claim.value && !self.value && ['pending_review', '待审核'].includes(claim.value.claim_status))
+const canApprove = computed(() => {
+  const current = claim.value
+  return current && !current.ownership_conflict
+    && ['verified', 'manual_verified'].includes(current.control_status)
+    && Boolean(current.proof_expires_at && Date.parse(current.proof_expires_at) > Date.now())
+})
+const canRecordManual = computed(() => {
+  const current = claim.value
+  return current && !self.value && current.control_channel === 'manual' && Boolean(current.manual_verification_requested_at)
+    && ['submitted', 'verifying', 'needs_supplement', '已提交', '验证中', '待补充'].includes(current.claim_status)
+})
+const page = useAdminPage<Claim, string>(async (cursor, status) => expectData(await apiClient.GET('/claims', {
+  params: { query: { cursor, page_size: 20, claim_status: status || undefined } },
+})))
+const { rows, nextCursor, pending, error } = page
+const { pending: opening, error: openError, run } = useRequest()
+const { pending: writing, error: writeError, runWrite } = useMutation()
+const { pending: verifying, error: verifyError, runWrite: runManual } = useMutation()
+onMounted(() => page.reload(claimStatus.value))
+
+async function openClaim(id: string) {
+  if (claim.value?.id !== id) claim.value = null
+  notice.value = ''
+  const result = await run(async () => expectData(await apiClient.GET('/claims/{claim_id}', {
+    params: { path: { claim_id: id } },
+  })))
+  if (result) {
+    claim.value = result
+    decision.value = 'request_supplement'
+    decisionReason.value = ''
+    sourceUrl.value = ''
+    checkedAt.value = localDateInput(Date.now())
+    proofNote.value = ''
+  }
+}
+
+async function decide() {
+  const current = claim.value
+  if (!current || !canReview.value || (decision.value === 'approve' && !canApprove.value)) return
+  notice.value = ''
+  const result = await runWrite(async (key) => expectData(await apiClient.POST('/claims/{claim_id}/decision', {
+    params: { path: { claim_id: current.id }, header: { 'Idempotency-Key': key } },
+    body: { expected_version: current.version, decision: decision.value, reason: decisionReason.value.trim() },
+  })))
+  if (result) {
+    claim.value = result
+    decisionReason.value = ''
+    notice.value = '审核决定已保存。'
+    await page.reload(claimStatus.value)
+  }
+}
+
+async function verifyManually() {
+  const current = claim.value
+  if (!current || !canRecordManual.value) return
+  notice.value = ''
+  const result = await runManual(async (key) => expectData(await apiClient.POST('/claims/{claim_id}/manual-control-evidence', {
+    params: { path: { claim_id: current.id }, header: { 'Idempotency-Key': key } },
+    body: {
+      expected_version: current.version, evidence_version: current.evidence_version,
+      contact_method: contactMethod.value, public_source_url: sourceUrl.value.trim(),
+      checked_at: new Date(checkedAt.value).toISOString(), note: proofNote.value.trim(),
+    },
+  })))
+  if (result) {
+    claim.value = result
+    notice.value = '核验记录已保存，申请仍须独立审核。'
+    await page.reload(claimStatus.value)
+  }
+}
+</script>
+
+<template>
+  <section class="console-stack">
+    <header class="console-section-heading">
+      <h1>门户认领审核</h1>
+      <p>检查公开材料、核验结果和门户归属后作出审核决定。</p>
+    </header>
+    <section class="console-card console-stack">
+      <form class="console-form" @submit.prevent="page.reload(claimStatus)">
+        <label>申请状态
+          <select v-model="claimStatus"><option value="">全部状态</option><option v-for="(label, state) in states" :key="state" :value="state">{{ label }}</option></select>
+        </label>
+        <div class="console-actions"><button :disabled="pending">查询申请</button></div>
+      </form>
+      <p v-if="error" class="console-error" role="alert">{{ error }}</p>
+      <p v-else-if="pending && !rows.length" role="status">正在加载申请…</p>
+      <p v-else-if="!rows.length" class="console-muted">暂无符合条件的申请。</p>
+      <div v-if="rows.length" class="console-table-wrap">
+        <table class="console-table">
+          <thead><tr><th>申请 ID</th><th>门户 ID</th><th>状态</th><th>提交时间</th><th>操作</th></tr></thead>
+          <tbody><tr v-for="item in rows" :key="item.id">
+            <td>{{ item.id }}</td><td>{{ item.scholar_id }}</td>
+            <td>{{ states[item.claim_status] ?? item.claim_status }} <span v-if="item.ownership_conflict" class="console-badge">归属冲突</span></td>
+            <td>{{ showDate(item.created_at) }}</td>
+            <td><button class="console-secondary" :disabled="opening || writing || verifying" @click="openClaim(item.id)">查看</button></td>
+          </tr></tbody>
+        </table>
+      </div>
+      <div v-if="nextCursor"><button class="console-secondary" :disabled="pending" @click="page.more">加载更多</button></div>
+      <p v-if="openError" class="console-error" role="alert">{{ openError }}</p>
+    </section>
+
+    <section v-if="claim" class="console-card console-stack">
+      <div class="console-actions">
+        <h2>申请详情</h2>
+        <button class="console-secondary" :disabled="opening || writing || verifying" @click="openClaim(claim.id)">刷新详情</button>
+      </div>
+      <p>{{ claim.id }} · 申请版本 {{ claim.version }} · 材料版本 {{ claim.evidence_version }}</p>
+      <p>申请人 {{ claim.account_id }} · 门户 <RouterLink :to="'/scholars/' + claim.scholar_id">{{ claim.scholar_id }}</RouterLink></p>
+      <p>{{ states[claim.claim_status] ?? claim.claim_status }} · {{ channels[claim.control_channel] ?? claim.control_channel }} · {{ proofLabels[claim.control_status] ?? claim.control_status }}</p>
+      <p v-if="claim.proof_expires_at">证明到期 {{ showDate(claim.proof_expires_at) }}</p>
+      <p v-if="claim.reason">已有审核理由 · {{ claim.reason }}</p>
+      <p v-if="claim.multi_portal_reason" class="console-notice">多门户说明 · {{ claim.multi_portal_reason }}。如确认是同一公开身份的重复实体，应要求补充材料并走学者合并流程。</p>
+      <p v-if="claim.ownership_conflict" class="console-error" role="status">存在门户归属冲突，请先核对相关归属再处理批准。</p>
+      <p v-if="self" class="console-error" role="status">该申请由当前账号提交，须由另一位符合资格的管理员处理。</p>
+      <ReviewMaterials :materials="claim.materials" />
+      <p v-if="notice" class="console-notice" role="status">{{ notice }}</p>
+      <p v-if="verifyError || writeError" class="console-error" role="alert">{{ verifyError || writeError }}</p>
+      <form v-if="canRecordManual" class="console-form" @submit.prevent="verifyManually">
+        <h3>登记人工核验</h3>
+        <div class="console-grid">
+          <label>联系渠道<select v-model="contactMethod"><option v-for="(label, value) in contactMethods" :key="value" :value="value">{{ label }}</option></select></label>
+          <label>核验时间<input v-model="checkedAt" type="datetime-local" :max="localDateInput(Date.now())" required></label>
+          <label>公开来源 HTTPS 链接<input v-model.trim="sourceUrl" type="url" pattern="https://.+" maxlength="2048" required></label>
+          <label>核验说明<textarea v-model.trim="proofNote" required maxlength="1000"></textarea></label>
+        </div>
+        <div class="console-actions"><button :disabled="verifying || opening">保存核验记录</button></div>
+      </form>
+      <form v-if="canReview" class="console-form" @submit.prevent="decide">
+        <h3>审核决定</h3>
+        <label>决定
+          <select v-model="decision">
+            <option value="request_supplement">要求补充材料</option>
+            <option value="approve" :disabled="!canApprove">通过</option>
+            <option value="reject">驳回</option>
+          </select>
+        </label>
+        <label>理由<textarea v-model.trim="decisionReason" required maxlength="1000"></textarea></label>
+        <div class="console-actions"><button :disabled="writing || opening">提交审核决定</button></div>
+      </form>
+    </section>
+  </section>
+</template>
