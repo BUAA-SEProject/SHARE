@@ -1,4 +1,5 @@
-import { validMaterials, type Material } from '../personal/claims'
+import type { paths } from '../../../api/generated/schema'
+import { validMaterials, validUuid, type Material } from '../personal/claims'
 import { failure, iso, memberBindings, memberId, page, reply, scholarId, type MockContext, type Schema } from './core'
 
 type Claim = Schema['Resp_ClaimApplication']
@@ -6,9 +7,16 @@ type Scholar = Schema['Resp_Scholar']
 type Work = Schema['Resp_AchievementSummary']
 type Topic = Schema['Resp_Topic']
 type SessionBinding = Schema['Resp_SessionView']['active_bindings'][number]
+type DisputeBody = paths['/ownership-disputes']['post']['requestBody']['content']['application/json']
 
 const otherScholar = '10000000-0000-4000-8000-000000000002'
 const reviewScholar = '10000000-0000-4000-8000-000000000003'
+const boundPortal = {
+  id: '30000000-0000-4000-8000-000000000004',
+  scholar_id: '10000000-0000-4000-8000-000000000004',
+  ownerId: '20000000-0000-4000-8000-000000000003',
+  version: 2,
+}
 const initialClaim = '40000000-0000-4000-8000-000000000001'
 const topicId = '50000000-0000-4000-8000-000000000001'
 const secondTopicId = '50000000-0000-4000-8000-000000000002'
@@ -29,6 +37,7 @@ const scholars = [
   { ...sampleScholar(scholarId, '张明远'), biography: '研究方向为学术信息服务与知识图谱。', topic_ids: [topicId], ordered_achievement_ids: [workId] },
   sampleScholar(otherScholar, '林知远'),
   sampleScholar(reviewScholar, '陈佳宁'),
+  sampleScholar(boundPortal.scholar_id, '周明哲'),
 ]
 
 const topics: Topic[] = [
@@ -59,10 +68,20 @@ function bindingFor(id: string): SessionBinding | undefined {
   return memberBindings.find(({ scholar_id }) => scholar_id === id)
 }
 
+function activeBindingFor(id: string) {
+  if (id === boundPortal.scholar_id) return boundPortal
+  const binding = bindingFor(id)
+  return binding ? { ...binding, ownerId: memberId } : undefined
+}
+
+export function mockDisputeBindingVersion(id: string): number | undefined {
+  return id === boundPortal.scholar_id ? boundPortal.version : undefined
+}
+
 function publicScholar(scholar: Scholar, canEdit: boolean) {
   const value: Schema['PublicScholar'] = {
     id: scholar.id, name: scholar.name, aliases: scholar.aliases, biography: scholar.biography,
-    topic_ids: scholar.topic_ids, claim_state: bindingFor(scholar.id) ? 'claimed' : 'unclaimed', public_updated_at: scholar.public_updated_at,
+    topic_ids: scholar.topic_ids, claim_state: activeBindingFor(scholar.id) ? 'claimed' : 'unclaimed', public_updated_at: scholar.public_updated_at,
   }
   return canEdit ? { ...value, portal_version: scholar.portal_version, ordered_achievement_ids: scholar.ordered_achievement_ids } : value
 }
@@ -83,9 +102,7 @@ function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
 
-function claimPayload(body: MockContext['body']) {
-  const { control_channel: channel, materials, email } = body
-  if (channel !== 'email' && channel !== 'orcid' && channel !== 'manual') return undefined
+function parseMaterials(materials: unknown) {
   if (!Array.isArray(materials)) return undefined
   const links: Material[] = []
   for (const raw of materials) {
@@ -94,7 +111,14 @@ function claimPayload(body: MockContext['body']) {
       || typeof url !== 'string' || typeof explanation !== 'string') return undefined
     links.push({ kind, url, explanation })
   }
-  if (!validMaterials(links) || (channel === 'email' && (typeof email !== 'string' || !email.includes('@')))) return undefined
+  return validMaterials(links) ? links : undefined
+}
+
+function claimPayload(body: MockContext['body']) {
+  const { control_channel: channel, materials, email } = body
+  if (channel !== 'email' && channel !== 'orcid' && channel !== 'manual') return undefined
+  const links = parseMaterials(materials)
+  if (!links || (channel === 'email' && (typeof email !== 'string' || !email.includes('@')))) return undefined
   return { channel, links, email: channel === 'email' ? String(email) : '' }
 }
 
@@ -125,7 +149,7 @@ function createClaim(ctx: MockContext): Response {
   const reason = typeof ctx.body.multi_portal_reason === 'string' ? ctx.body.multi_portal_reason.trim() : ''
   if (!payload || reason.length > 1000) return failure(422, 'INVALID_INPUT', '请核对材料和验证信息。')
   if (!target) return failure(404, 'SCHOLAR_NOT_FOUND', '该学者门户不存在。')
-  if (bindingFor(target.id)) return failure(409, 'PORTAL_ALREADY_CLAIMED', '该门户已有有效绑定。')
+  if (activeBindingFor(target.id)) return failure(409, 'PORTAL_ALREADY_CLAIMED', '该门户已有有效绑定。')
   for (const claim of claims) expireProof(claim)
   if (claims.some((item) => item.account_id === ctx.accountId && item.scholar_id === target.id && openStatuses.has(item.claim_status))) {
     return failure(409, 'EXISTING_PENDING_CLAIM', '你已提交该门户的未决申请。')
@@ -143,6 +167,32 @@ function createClaim(ctx: MockContext): Response {
   return reply(claim, 201)
 }
 
+function createOwnershipDispute(ctx: MockContext): Response {
+  if (!ctx.role) return failure(401, 'SESSION_REQUIRED', '请先登录。')
+  const { scholar_id, expected_binding_version, reason } = ctx.body
+  const materials = parseMaterials(ctx.body.materials)
+  const fields = ['scholar_id', 'expected_binding_version', 'materials', 'reason']
+  if (typeof scholar_id !== 'string' || !validUuid(scholar_id)
+    || typeof expected_binding_version !== 'number' || !Number.isInteger(expected_binding_version) || expected_binding_version < 1
+    || typeof reason !== 'string' || !reason.trim() || reason.length > 1000
+    || !materials || Object.keys(ctx.body).some((field) => !fields.includes(field))) {
+    return failure(422, 'INVALID_INPUT', '请核对学者门户、绑定版本、公开材料和争议理由。')
+  }
+  const input: DisputeBody = { scholar_id, expected_binding_version, materials, reason: reason.trim() }
+  const binding = activeBindingFor(input.scholar_id)
+  if (!binding || binding.version !== input.expected_binding_version) {
+    return failure(409, 'VERSION_CONFLICT', '门户的有效绑定或版本已变化。')
+  }
+  if (binding.ownerId === ctx.accountId) {
+    return failure(409, 'BINDING_OWNED_BY_REQUESTER', '这是你自己的绑定，可在我的门户中解除。')
+  }
+  const dispute: Schema['Resp_OwnershipDispute'] = {
+    ...input, id: crypto.randomUUID(), claimant_id: ctx.accountId, binding_id: binding.id,
+    status: 'open', decision: null, version: 1, created_at: iso(),
+  }
+  return reply(dispute, 201)
+}
+
 function reviewClaim(ctx: MockContext, claim: Claim, action: string): Response {
   const { body } = ctx
   if (ctx.role !== 'admin' || claim.account_id === ctx.accountId) return failure(403, 'REVIEW_CONFLICT', '需要另一名管理员。')
@@ -157,7 +207,7 @@ function reviewClaim(ctx: MockContext, claim: Claim, action: string): Response {
   const { decision, reason } = body
   if (typeof reason !== 'string' || !reason.trim()) return failure(422, 'INVALID_INPUT', '请填写审核理由。')
   if (decision === 'approve') {
-    if (bindingFor(claim.scholar_id)) {
+    if (activeBindingFor(claim.scholar_id)) {
       claim.ownership_conflict = true
       return failure(409, 'PORTAL_ALREADY_CLAIMED', '该门户已有有效绑定。')
     }
@@ -281,6 +331,7 @@ function handleScholar(ctx: MockContext, id: string, action: string | undefined)
 
 export function handleClaims(ctx: MockContext): Response | undefined {
   const { method, path, url, body, role, accountId } = ctx
+  if (method === 'POST' && path === '/ownership-disputes') return createOwnershipDispute(ctx)
   if (method === 'GET' && path === '/topics') return reply({ items: topics, next_cursor: null, total: topics.length, page_size: topics.length })
   if (method === 'POST' && path === '/search/scholars') {
     const query = asRecord(body.search_query)
@@ -288,7 +339,7 @@ export function handleClaims(ctx: MockContext): Response | undefined {
     const matches = query.data_scope === 'simulated' ? [] : scholars.filter((scholar) => scholar.name.includes(name))
     const results: Schema['Resp_ScholarSummary'][] = matches.map((scholar) => ({
       id: scholar.id, name: scholar.name, source_affiliation_and_years: ['演示研究机构'], representative_achievements: [],
-      claim_state: bindingFor(scholar.id) ? 'claimed' : 'unclaimed', portal_url: '/scholars/' + scholar.id, missing_fields: [],
+      claim_state: activeBindingFor(scholar.id) ? 'claimed' : 'unclaimed', portal_url: '/scholars/' + scholar.id, missing_fields: [],
     }))
     return reply(searchResults(results, query))
   }

@@ -6,7 +6,8 @@ import type { components } from '../../../api/generated/schema'
 import { expectData, useMutation, useRequest } from '../console-api'
 import { useConsoleSession } from '../session'
 import ClaimMaterials from './ClaimMaterials.vue'
-import { availableChannels, cleanedMaterials, emptyMaterial, validMaterials, validUuid, type Channel } from './claims'
+import OwnershipDisputeForm from './OwnershipDisputeForm.vue'
+import { availableChannels, cleanedMaterials, emptyMaterial, validMaterials, validUuid, type Channel, type Material } from './claims'
 
 const route = useRoute()
 const router = useRouter()
@@ -24,13 +25,19 @@ const email = ref('')
 const reason = ref('')
 const materials = ref([emptyMaterial()])
 const formError = ref('')
-const conflict = ref(false)
+const conflict = ref<{ bound: boolean; scholarId: string; materials: Material[] } | null>(null)
+const disputeOpen = ref(false)
 
 watch(channels, (options) => {
   if (!options.some(({ value }) => value === controlChannel.value)) {
     controlChannel.value = options[0]?.value ?? ''
   }
 }, { immediate: true })
+
+watch(scholarId, () => {
+  conflict.value = null
+  disputeOpen.value = false
+})
 
 async function search() {
   const query = name.value.trim()
@@ -44,7 +51,8 @@ async function search() {
 
 async function submit() {
   formError.value = ''
-  conflict.value = false
+  conflict.value = null
+  disputeOpen.value = false
   const channel = controlChannel.value
   const links = cleanedMaterials(materials.value)
   const scholar = scholarId.value.trim()
@@ -75,7 +83,13 @@ async function submit() {
         ...(reason.value.trim() ? { multi_portal_reason: reason.value.trim() } : {}),
       },
     })
-    conflict.value = result.response.status === 409
+    if (result.response.status === 409 && scholarId.value.trim() === scholar) {
+      conflict.value = {
+        bound: result.error?.code === 'PORTAL_ALREADY_CLAIMED',
+        scholarId: scholar,
+        materials: links,
+      }
+    }
     return expectData(result)
   })
   if (claim) await router.push(`/console/claims/${claim.id}`)
@@ -131,11 +145,23 @@ async function submit() {
       </label>
       <p v-if="error || formError" class="console-error" role="alert">{{ formError || error }}</p>
       <div v-if="conflict" class="console-actions">
-        <RouterLink to="/console/claims">查看已有申请</RouterLink>
-        <RouterLink :to="{ path: '/console/submissions', query: { tab: 'privacy', scholar_id: scholarId } }">提交个人信息异议</RouterLink>
+        <button
+          v-if="conflict.bound"
+          type="button"
+          class="console-secondary"
+          :disabled="disputeOpen"
+          @click="disputeOpen = true"
+        >发起绑定争议</button>
+        <RouterLink v-else to="/console/claims">查看已有申请</RouterLink>
       </div>
       <div class="console-actions"><button type="submit" :disabled="pending">{{ pending ? '正在提交…' : '提交认领申请' }}</button></div>
     </form>
+    <OwnershipDisputeForm
+      v-if="conflict?.bound && disputeOpen"
+      :scholar-id="conflict.scholarId"
+      :initial-materials="conflict.materials"
+      @close="disputeOpen = false"
+    />
   </section>
 </template>
 

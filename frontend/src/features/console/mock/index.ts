@@ -79,7 +79,7 @@ function handleAuth({ path, body, role }: MockContext) {
 const publicReads = [
   '/search/scholars', '/search/achievements',
 ]
-const consolePaths = /^\/(?:auth|admin|claims|scholars|topics|submissions|corrections|change-requests|notifications|privacy-requests|review-cases)(?:\/|$)/
+const consolePaths = /^\/(?:auth|admin|claims|scholars|topics|submissions|corrections|change-requests|notifications|privacy-requests|review-cases|ownership-disputes)(?:\/|$)/
 
 async function respond(request: Request): Promise<Response | undefined> {
   const url = new URL(request.url)

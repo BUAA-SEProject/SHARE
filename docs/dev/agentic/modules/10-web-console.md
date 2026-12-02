@@ -10,7 +10,7 @@
 | 场景与规则 | 实现入口 | 自动化验证 | 前端验证结果 | 真实系统验收 |
 | --- | --- | --- | --- | --- |
 | FE-CON-01，DI02/03/17/24，AC01/03/04 | [会话 Store](../../../../frontend/src/features/console/session.ts)、[账号页面](../../../../frontend/src/features/console/AuthView.vue)、[路由](../../../../frontend/src/features/console/routes.ts) | [浏览器测试入口](../../../../frontend/src/features/console/tests/smoke.mjs) | Mock 通过，覆盖注册、激活、登录、管理员路由、刷新恢复、改密、重置和退出 | `not_executed` |
-| FE-CON-02，DI12/17/18/24/32，AC14–17/57 | [发起认领](../../../../frontend/src/features/console/personal/ClaimNewView.vue)、[认领详情](../../../../frontend/src/features/console/personal/ClaimDetailView.vue)、[个人门户](../../../../frontend/src/features/console/personal/PortalView.vue) | [认领与门户测试](../../../../frontend/src/features/console/tests/claims.mjs) | Mock 通过，覆盖七态显示、公开 HTTPS 材料、ORCID 回调、邮箱验证、版本和排序保存 | `not_executed` |
+| FE-CON-02，DI12/17/18/24/32，AC14–17/57 | [发起认领](../../../../frontend/src/features/console/personal/ClaimNewView.vue)、[认领详情](../../../../frontend/src/features/console/personal/ClaimDetailView.vue)、[绑定争议](../../../../frontend/src/features/console/personal/OwnershipDisputeForm.vue)、[个人门户](../../../../frontend/src/features/console/personal/PortalView.vue) | [认领与门户测试](../../../../frontend/src/features/console/tests/claims.mjs) | Mock 通过，覆盖七态显示、公开 HTTPS 材料、ORCID 回调、邮箱验证、绑定争议提交、版本和排序保存 | `not_executed` |
 | FE-CON-03，来源与任务、认领审核、复核、治理、审计和 DI31 | [后台路由](../../../../frontend/src/features/console/admin/routes.ts)、[导入](../../../../frontend/src/features/console/admin/ImportView.vue)、[治理](../../../../frontend/src/features/console/admin/GovernanceView.vue) | [后台测试](../../../../frontend/src/features/console/tests/admin.mjs) | Mock 通过，覆盖来源登记启用、真实 multipart 请求体、30 分钟预览、任务启停恢复、审核复核、合并拆分、审计分页、死信重发及 403、409、422 的错误消息和请求编号 | `not_executed` |
 | DI12/19/30/32，个人补录、更正、通知与隐私异议 | [业务办理](../../../../frontend/src/features/console/submissions/SubmissionsView.vue)、[后台决定](../../../../frontend/src/features/console/admin/ChangesReviewView.vue) | [业务办理测试](../../../../frontend/src/features/console/tests/business.mjs) | Mock 通过，覆盖补录保存/送审/撤回、更正送审、站内已读、本人查询与匿名撤回 | `not_executed` |
 | FE-CON-04 | [统一 OpenAPI 契约](../../contracts/openapi.json) | `npm run gen:api`、`npm run type-check`、`npm run build` | 全部通过，生成类型零内容差异 | 前端门禁通过 |
@@ -29,6 +29,7 @@
 - 从远端同步后，`origin/main` 仍为 `0e27003`。在 Windows 临时 PostgreSQL 17.12 上执行 Schema v2 初始迁移和 `verify_schema_v2.sql`，均通过。测试库使用本地回环地址。
 - 启动基线 `share-api` 并连接临时数据库进行 HTTP 检查。`GET /api/v1/health` 返回 200 且数据库状态为 `ok`，`GET /api/v1/capabilities` 返回 200 及五项能力字段。`GET /api/v1/auth/session`、`GET /api/v1/claims`、`GET /api/v1/scholars/{scholar_id}` 和 `PATCH /api/v1/scholars/{scholar_id}/portal` 均返回 404。
 - 真实门户验收需账号、认领和检索模块完成接口联调。编辑快照须由有权限的用户读取，包含与保存请求一致的版本号、当前主题及完整的成果排序。会话中的绑定版本用于解绑。相关业务验收仍为 `not_executed`。
+- 绑定争议表单已通过 Mock 提交验证。真实争议需要由认领模块提供针对目标门户的当前绑定版本，生产表单在版本接口合入前禁用提交。
 
 ## 2 智能体五类任务应用实录与能力边界（第三章③）
 
@@ -90,7 +91,7 @@ Confirmed: privacy request self-review via existing Mock handler and genuine ver
 | 改动与勾选 | 对照分支 diff、白名单、冻结路由和接口契约核对任务清单。 | 2026-12-02，孔祥超凡依据本次核对确认改动范围和任务勾选准确。 |
 | 测试与待联调事项 | 将命令输出与原始记录对照，核对 Mock 和真实系统验收状态。 | 2026-12-02，孔祥超凡依据本次核对确认验证记录和待联调事项准确。 |
 
-以上为对当前分支和证据的确认。开发阶段的逐批确认仍未完成。底座与认领后端的具体接手人待团队确认，模块由孔祥超凡跟进。复验需共享 ORCID 助手能传版本、认领后端提供争议所需绑定版本、门户接口提供编辑快照后再执行对应真实链路。
+以上确认覆盖 403 和 409 补测时的分支改动及证据（`ee43fd4`）。开发阶段的逐批确认仍未完成。底座与认领后端的具体接手人待团队确认，模块由孔祥超凡跟进。复验需共享 ORCID 助手能传版本、认领后端提供争议所需绑定版本、门户接口提供编辑快照后再执行对应真实链路。
 
 
 ## 7 实际命令输出
@@ -425,3 +426,24 @@ PASS FE-CON-03 Mock admin workflows
 ```
 
 同次变更的 API 类型生成、类型检查、构建及 `make check-all` 复跑通过。生成类型无内容差异，Rust 工作区 22 项测试通过。
+
+### 门户绑定争议补测
+
+2026-12-02 在 `feat/10-web-console` 上运行完整无头 Edge Mock 测试。认领他人已绑定的演示门户返回 409，页面显示冲突消息和请求编号并提供争议入口。HTTP 链接被表单拒绝，使用合规材料及版本 2 提交返回 201，页面显示争议编号和待处理状态，原绑定保持有效。
+
+另用生产构建和本地 HTTP 夹具验证，缺少真实绑定版本时表单禁止提交，未发送争议写请求。真实后端验收保持 `not_executed`。
+
+实际输出
+
+```text
+PASS FE-CON-01 Mock account forms, Cookie session restoration and CSRF
+PASS FE-CON-02 Mock bound portal conflict leads to ownership dispute submission
+PASS FE-CON-02 Mock claims and portal editing
+PASS Mock changes, notifications and privacy
+PASS FE-CON-03 Mock HTTP 409 optimistic version conflict shows message and request_id
+PASS FE-CON-03 Mock HTTP 403 privacy self-review refusal shows message and request_id
+PASS FE-CON-03 Mock admin workflows
+PASS production build: ownership dispute requires a live binding version and does not submit without it
+```
+
+同次变更的 API 类型生成、类型检查、构建和 `make check-all` 均通过。生成类型无内容差异，Rust 工作区 22 项测试通过。
