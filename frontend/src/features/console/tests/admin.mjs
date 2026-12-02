@@ -9,6 +9,100 @@ const adminSection = (page) => page.getByRole('navigation', { name: '管理后�
 const adminLink = (page, name) => adminSection(page).getByRole('link', { name, exact: true })
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 
+async function expectMutationError(page, expectText, expected, click) {
+  const { path, pathParams } = expected
+  // The browser Mock answers inside the API client. Observe the result of the
+  // actual UI call without replacing its response or reading session headers.
+  const observer = await page.evaluateHandle(async ({ path, pathParams }) => {
+    const { apiClient } = await import('/src/api/client.ts')
+    const post = apiClient.POST
+    const observation = {
+      result: null,
+      restore() { apiClient.POST = post },
+    }
+    apiClient.POST = async (requestPath, options) => {
+      const result = await post(requestPath, options)
+      if (requestPath === path && Object.entries(pathParams).every(([key, value]) => options?.params?.path?.[key] === value)) {
+        observation.result = {
+          status: result.response.status,
+          requestId: result.response.headers.get('X-Request-Id'),
+          error: result.error,
+          version: options?.body?.expected_version,
+        }
+      }
+      return result
+    }
+    return observation
+  }, { path, pathParams })
+
+  try {
+    await click()
+    await page.waitForFunction((observation) => observation.result !== null, observer)
+    const { status, requestId, error, version } = await observer.evaluate((observation) => observation.result)
+    assert.equal(status, expected.status)
+    assert.equal(version, expected.version)
+    assert.equal(error?.code, expected.code)
+    assert.equal(error?.message, expected.message)
+    assert.match(requestId, /^[0-9a-f-]{36}$/)
+    assert.equal(error.request_id, requestId)
+    await expectText(page.getByRole('alert'), `${expected.message}（请求编号 ${requestId}）`)
+  } finally {
+    await observer.evaluate((observation) => observation.restore())
+    await observer.dispose()
+  }
+}
+
+async function checkSourceVersionConflict(page, expectText, sourceRow) {
+  await button(sourceRow, '调整状态').click()
+  const { id, version } = await page.evaluate(async (name) => {
+    const { apiClient, generateIdempotencyKey } = await import('/src/api/client.ts')
+    const list = await apiClient.GET('/admin/sources')
+    const source = list.data?.items.find((item) => item.name === name)
+    if (!source) throw new Error('Mock source fixture not found')
+    const updated = await apiClient.POST('/admin/sources/{source_id}/status', {
+      params: { path: { source_id: source.id }, header: { 'Idempotency-Key': generateIdempotencyKey() } },
+      body: { expected_version: source.version, source_status: 'blocked', reason: '并发来源准入复核' },
+    })
+    if (updated.data?.version !== source.version + 1) throw new Error('Mock source fixture version did not advance')
+    return { id: source.id, version: source.version }
+  }, sourceName)
+  await page.getByLabel('操作理由').fill('启用本地演示来源')
+  await expectMutationError(page, expectText, {
+    path: '/admin/sources/{source_id}/status', pathParams: { source_id: id },
+    status: 409, version, code: 'VERSION_CONFLICT', message: '版本已更新，请刷新后重试。',
+  }, () => button(page, '保存状态').click())
+  await button(page, '刷新').click()
+  await expectText(sourceRow, '阻断')
+  await button(sourceRow, '调整状态').click()
+  console.log('PASS FE-CON-03 Mock HTTP 409 optimistic version conflict shows message and request_id')
+}
+
+async function checkPrivacySelfReview(page, expectText) {
+  const caseReason = '管理员本人发起的异议，用于验证审核回避。'
+  const selfRequest = await page.evaluate(async ({ scholarId, reason }) => {
+    const { apiClient, generateIdempotencyKey } = await import('/src/api/client.ts')
+    const result = await apiClient.POST('/privacy-requests', {
+      params: { header: { 'Idempotency-Key': generateIdempotencyKey() } },
+      body: {
+        scholar_id: scholarId, privacy_request_type: 'other', contact_email: 'self-review@example.org',
+        control_channel: 'manual', reason,
+        materials: [{ kind: 'institution_page', url: 'https://example.org/researchers', explanation: '公开机构名录' }],
+      },
+    })
+    if (result.response.status !== 201 || !result.data) throw new Error('Could not create self-review fixture')
+    return { id: result.data.id, version: result.data.version }
+  }, { scholarId: primaryScholarId, reason: caseReason })
+  await page.getByLabel('异议单号').fill(selfRequest.id)
+  await button(page, '查看异议').click()
+  await expectText(page.getByText(/^理由 · /), caseReason)
+  await page.getByLabel('审核理由').fill('提交审核结果以验证服务器回避规则。')
+  await expectMutationError(page, expectText, {
+    path: '/admin/privacy-requests/{privacy_request_id}/decision', pathParams: { privacy_request_id: selfRequest.id },
+    status: 403, version: selfRequest.version, code: 'FORBIDDEN', message: '此异议需要另一名管理员处理。',
+  }, () => button(page, '保存隐私异议决定').click())
+  console.log('PASS FE-CON-03 Mock HTTP 403 privacy self-review refusal shows message and request_id')
+}
+
 async function checkGovernance(page, expectText) {
   await adminLink(page, '数据治理').click()
   const merge = page.locator('form').filter({ has: page.getByRole('heading', { name: '对象合并', exact: true }) })
@@ -70,6 +164,7 @@ async function checkChangeReviews(page, expectText) {
   await privacyReview.getByLabel('审核理由').fill('已核对发起人的公开身份和更正依据。')
   await button(privacyReview, '保存隐私异议决定').click()
   await expectText(page.getByRole('status').filter({ hasText: '异议处理' }), '异议处理决定已保存')
+  await checkPrivacySelfReview(page, expectText)
 }
 
 export async function checkAdmin(page, expectText) {
@@ -84,7 +179,7 @@ export async function checkAdmin(page, expectText) {
   await button(page, '登记来源').click()
   const sourceRow = page.getByRole('row').filter({ hasText: sourceName })
   await expectText(sourceRow, '停用')
-  await button(sourceRow, '调整状态').click()
+  await checkSourceVersionConflict(page, expectText, sourceRow)
   await page.getByLabel('操作理由').fill('已完成来源准入核对')
   await button(page, '保存状态').click()
   await expectText(sourceRow, '启用')

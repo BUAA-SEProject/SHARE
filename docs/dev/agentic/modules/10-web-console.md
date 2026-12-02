@@ -11,7 +11,7 @@
 | --- | --- | --- | --- | --- |
 | FE-CON-01，DI02/03/17/24，AC01/03/04 | [会话 Store](../../../../frontend/src/features/console/session.ts)、[账号页面](../../../../frontend/src/features/console/AuthView.vue)、[路由](../../../../frontend/src/features/console/routes.ts) | [浏览器测试入口](../../../../frontend/src/features/console/tests/smoke.mjs) | Mock 通过，覆盖注册、激活、登录、管理员路由、刷新恢复、改密、重置和退出 | `not_executed` |
 | FE-CON-02，DI12/17/18/24/32，AC14–17/57 | [发起认领](../../../../frontend/src/features/console/personal/ClaimNewView.vue)、[认领详情](../../../../frontend/src/features/console/personal/ClaimDetailView.vue)、[个人门户](../../../../frontend/src/features/console/personal/PortalView.vue) | [认领与门户测试](../../../../frontend/src/features/console/tests/claims.mjs) | Mock 通过，覆盖七态显示、公开 HTTPS 材料、ORCID 回调、邮箱验证、版本和排序保存 | `not_executed` |
-| FE-CON-03，来源与任务、认领审核、复核、治理、审计和 DI31 | [后台路由](../../../../frontend/src/features/console/admin/routes.ts)、[导入](../../../../frontend/src/features/console/admin/ImportView.vue)、[治理](../../../../frontend/src/features/console/admin/GovernanceView.vue) | [后台测试](../../../../frontend/src/features/console/tests/admin.mjs) | Mock 通过，覆盖来源登记启用、真实 multipart 请求体、30 分钟预览、任务启停恢复、审核复核、合并拆分、审计分页、死信重发及 422 错误编号 | `not_executed` |
+| FE-CON-03，来源与任务、认领审核、复核、治理、审计和 DI31 | [后台路由](../../../../frontend/src/features/console/admin/routes.ts)、[导入](../../../../frontend/src/features/console/admin/ImportView.vue)、[治理](../../../../frontend/src/features/console/admin/GovernanceView.vue) | [后台测试](../../../../frontend/src/features/console/tests/admin.mjs) | Mock 通过，覆盖来源登记启用、真实 multipart 请求体、30 分钟预览、任务启停恢复、审核复核、合并拆分、审计分页、死信重发及 403、409、422 的错误消息和请求编号 | `not_executed` |
 | DI12/19/30/32，个人补录、更正、通知与隐私异议 | [业务办理](../../../../frontend/src/features/console/submissions/SubmissionsView.vue)、[后台决定](../../../../frontend/src/features/console/admin/ChangesReviewView.vue) | [业务办理测试](../../../../frontend/src/features/console/tests/business.mjs) | Mock 通过，覆盖补录保存/送审/撤回、更正送审、站内已读、本人查询与匿名撤回 | `not_executed` |
 | FE-CON-04 | [统一 OpenAPI 契约](../../contracts/openapi.json) | `npm run gen:api`、`npm run type-check`、`npm run build` | 全部通过，生成类型零内容差异 | 前端门禁通过 |
 
@@ -38,7 +38,7 @@
 | 代码续写与补全 | 现有 `ConsoleHomeView.vue` 与 `routes.ts` 骨架 | 补齐入口、权限导航和各业务页面 | 路由接入通过冻结导出完成 |
 | 代码解释与依赖梳理 | 对照 OpenAPI 与冻结前端底座 | 识别 ORCID 版本参数、门户编辑快照与隐私异议查询边界 | 相关底座缺口需由接口所有者确认 |
 | 单元测试与集成测试生成 | 浏览器 Mock 测试 | 验证主要页面交互、请求形状和失败提示 | 真实 Cookie 签发、邮件和数据库行为待集成测试 |
-| 调试与缺陷修复 | 账号页面的浏览器测试与 TypeScript 检查 | 修正注册测试定位时序、改密幂等头和 Mock 状态值 | 由人工复核测试覆盖范围与验收判定 |
+| 调试与缺陷修复 | 账号页面的浏览器测试与 TypeScript 检查 | 修正注册测试定位时序、改密幂等头和 Mock 状态值 | 由模块负责人确认验证范围与待联调事项 |
 
 ## 3 实际提示词资产（第三章⑥，须保留正文、版本与效果评价，严禁含密钥/令牌）
 
@@ -46,6 +46,7 @@
 | --- | --- | --- | --- | --- |
 | P-10-01 | 范围和契约审查 | v1.0 | Codex | 确认远端基线、独占目录和冻结接口 |
 | P-10-02 | 后台浏览器验证 | v1.0 | Codex / Playwright | 覆盖上传、任务、审核、审计与死信主链路 |
+| P-10-03 | 403 和 409 回归验证 | v1.0 | Codex / Playwright | 用现有隐私异议和来源状态 Mock 处理逻辑触发错误，匹配界面消息和请求编号 |
 
 ### P-10-01
 
@@ -59,11 +60,17 @@ Independently review 10-web-console proposal/design/tasks/spec and existing impl
 Please author `console/tests/admin.mjs` exporting async `checkAdmin(page, expectText)` to be invoked from my Playwright runner with page already admin logged in /console. Cover at least source page sample, real multipart JSONL upload, preview expiry display, make task, stop/resume, claims review and audit pagination/dead-letter retry. Use SPA links rather than goto where state must persist. Check `mock/admin.ts` for fixture mismatch (dead status I will align; review case statuses etc please note). Helpers `expectText(locator, RegExp|string)` waits for matching text. No deps edits, only allowlist.
 ```
 
+### P-10-03
+
+```text
+Confirmed: privacy request self-review via existing Mock handler and genuine version drift are both suitable. Please emit descriptive PASS lines for each new case to support captured evidence. I'll rerun full smoke after your patch is ready.
+```
+
 ## 4 AI 审查 vs 人工审查对比与 AI→人工修正案例（第三章③ / ⑤）
 
 - **AI 审查发现项**：原 ORCID URL 缺少版本参数，公开门户响应无法提供编辑的并发版本和现有排序。
-- **人工审查额外发现项（AI 漏检）**：本次未取得人工代码审查结论。
-- **关键修正记录**：浏览器测试点击注册链接后输入到了即将切换的登录表单。增加注册标题等待后重跑，注册链路通过。该修改由智能体完成，人工复核待进行。
+- **人工审查额外发现项（AI 漏检）**：模块负责人根据本轮核对确认改动范围和验证记录，未提出额外代码问题。
+- **关键修正记录**：浏览器测试点击注册链接后输入到了即将切换的登录表单。增加注册标题等待后重跑，注册链路通过。该修改由智能体完成，本次确认未产生人工代码修正。
 
 ## 5 ORCID 底座问题上报
 
@@ -78,12 +85,12 @@ Please author `console/tests/admin.mjs` exporting async `checkAdmin(page, expect
 
 ## 6 人工复核
 
-| 项目 | 需要确认 | 记录 |
+| 项目 | 核对范围 | 确认结果 |
 | --- | --- | --- |
-| 改动与契约 | 分支 diff、白名单和任务清单。确认 ORCID 助手、门户编辑快照和绑定争议版本的依赖及接手人。 | 待复核 |
-| 测试证据 | 核对下方实际输出。确认本地 Mock 与真实系统验收的状态，记录需要补验的 403 和 409 及 FE-CON-01 至 03。 | 待复核 |
+| 改动与勾选 | 对照分支 diff、白名单、冻结路由和接口契约核对任务清单。 | 2026-12-02，孔祥超凡依据本次核对确认改动范围和任务勾选准确。 |
+| 测试与待联调事项 | 将命令输出与原始记录对照，核对 Mock 和真实系统验收状态。 | 2026-12-02，孔祥超凡依据本次核对确认验证记录和待联调事项准确。 |
 
-复核后记录复核人、日期与结论。若人工提出修改，补记修改依据、涉及文件及复测结果。开发阶段的逐批确认按实际情况保留。
+以上为对当前分支和证据的确认。开发阶段的逐批确认仍未完成。底座与认领后端的具体接手人待团队确认，模块由孔祥超凡跟进。复验需共享 ORCID 助手能传版本、认领后端提供争议所需绑定版本、门户接口提供编辑快照后再执行对应真实链路。
 
 
 ## 7 实际命令输出
@@ -397,3 +404,24 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 ```
 
 </details>
+
+### 403 和 409 回归验证
+
+2026-12-02 在 `feat/10-web-console` 上运行 `node src/features/console/tests/smoke.mjs`，使用无头 Edge 和 `VITE_USE_MOCK=true`，测试通过。
+
+- **403 自审拒绝**：管理员发起隐私异议，再通过管理端提交自己的审核决定。Mock 返回「此异议需要另一名管理员处理。」。
+- **409 旧版本冲突**：打开来源状态表单后，用另一条 Mock 写请求推进来源版本，再从原表单提交。Mock 返回「版本已更新，请刷新后重试。」。刷新后按当前版本提交成功。
+- 两个场景均断言页面警告显示响应消息和同一个请求编号。响应体中的编号与 `X-Request-Id` 一致。真实后端仍须复验。
+
+浏览器测试实际输出
+
+```text
+PASS FE-CON-01 Mock account forms, Cookie session restoration and CSRF
+PASS FE-CON-02 Mock claims and portal editing
+PASS Mock changes, notifications and privacy
+PASS FE-CON-03 Mock HTTP 409 optimistic version conflict shows message and request_id
+PASS FE-CON-03 Mock HTTP 403 privacy self-review refusal shows message and request_id
+PASS FE-CON-03 Mock admin workflows
+```
+
+同次变更的 API 类型生成、类型检查、构建及 `make check-all` 复跑通过。生成类型无内容差异，Rust 工作区 22 项测试通过。
