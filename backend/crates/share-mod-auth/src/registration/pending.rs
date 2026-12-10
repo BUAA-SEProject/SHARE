@@ -1,29 +1,19 @@
 //! Registration staging. The caller owns the transaction: do not commit a pending
 //! account before the activation delivery step has succeeded. No HTTP route here.
 use super::RegisterRequest;
-use argon2::{Algorithm, Argon2, Params, PasswordHasher, Version, password_hash::SaltString};
+use crate::activation::{insert_activation_token, new_mail_token};
+use crate::password::hash_password;
 use chrono::{DateTime, Utc};
-use rand_core::{OsRng, RngCore};
 use serde::Serialize;
+use serde_json::{Value, json};
 use share_core::AppError;
 use share_domain::{AccountId, AuditResult};
-use share_storage::{AuditLogInput, CapabilitiesSnapshot, PgTx, record_audit_in_tx, sha256_hex};
-use tokio::sync::Semaphore;
+use share_storage::{AuditLogInput, CapabilitiesSnapshot, PgTx, record_audit_in_tx};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-// PHC strings encode algorithm, version, parameters and a fresh 128-bit salt.
-// Upgrade on verified login, not by hashing a stored PHC string a second time.
-const MEMORY_KIB: u32 = 19 * 1024;
-const PASSES: u32 = 2;
-const LANES: u32 = 1;
-static HASH_SLOTS: Semaphore = Semaphore::const_new(4);
-
 fn storage_failure() -> AppError {
     AppError::Internal("注册存储失败".into())
-}
-fn crypto_failure() -> AppError {
-    AppError::Internal("无法生成注册凭据".into())
 }
 
 /// No credentials in Debug, Serialize, a DB connection string or a query literal.
@@ -99,35 +89,8 @@ impl PreparedRegistration {
             email_normalized: email_key,
             password,
         } = request;
-        let password = Zeroizing::new(password);
-        let slot = HASH_SLOTS
-            .try_acquire()
-            .map_err(|_| AppError::Unavailable {
-                code: "HASH_CAPACITY",
-                message: "密码服务繁忙".into(),
-                retryable: true,
-            })?;
-        let password_phc = tokio::task::spawn_blocking(move || {
-            let _slot = slot;
-            let mut salt = [0u8; 16];
-            OsRng
-                .try_fill_bytes(&mut salt)
-                .map_err(|_| crypto_failure())?;
-            let salt = SaltString::encode_b64(&salt).map_err(|_| crypto_failure())?;
-            let params =
-                Params::new(MEMORY_KIB, PASSES, LANES, Some(32)).map_err(|_| crypto_failure())?;
-            Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-                .hash_password(password.as_bytes(), &salt)
-                .map(|phc| Zeroizing::new(phc.to_string()))
-                .map_err(|_| crypto_failure())
-        })
-        .await
-        .map_err(|_| crypto_failure())??;
-        let mut entropy = Zeroizing::new([0u8; 32]);
-        OsRng
-            .try_fill_bytes(&mut *entropy)
-            .map_err(|_| crypto_failure())?;
-        let activation = Zeroizing::new(hex::encode(&entropy[..]));
+        let password_phc = hash_password(Zeroizing::new(password)).await?;
+        let activation = new_mail_token()?;
         Ok(Self {
             username,
             display_name,
@@ -143,6 +106,17 @@ impl PreparedRegistration {
         tx: &mut PgTx<'_>,
         request_id: &str,
     ) -> Result<RegistrationDecision, AppError> {
+        self.stage_in_tx_with_details(tx, request_id, json!({}))
+            .await
+    }
+
+    /// For mail orchestration pass only `MailRatePermit::audit_details()`, never request fields.
+    pub async fn stage_in_tx_with_details(
+        self,
+        tx: &mut PgTx<'_>,
+        request_id: &str,
+        details: Value,
+    ) -> Result<RegistrationDecision, AppError> {
         // Keep the two business unique indexes as the concurrent authority. DO NOTHING
         // allows the duplicate branch to write a redacted audit in the same transaction.
         let account: Option<(i64,Uuid,DateTime<Utc>)> = sqlx::query_as(
@@ -157,19 +131,12 @@ impl PreparedRegistration {
             if !duplicate {
                 return Err(storage_failure());
             }
-            register_audit(tx, request_id, None).await?;
+            register_audit(tx, request_id, None, details).await?;
             return Ok(RegistrationDecision::Duplicate);
         };
-        let activation_expires_at = sqlx::query_scalar(
-            "INSERT INTO auth_tokens (account_id,token_kind,token_hash,expires_at) \
-             VALUES ($1,'activation',$2,now()+interval '30 minutes') RETURNING expires_at",
-        )
-        .bind(internal_id)
-        .bind(sha256_hex(self.activation.as_bytes()))
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(|_| storage_failure())?;
-        register_audit(tx, request_id, Some(id)).await?;
+        let activation_expires_at =
+            insert_activation_token(tx, internal_id, &self.activation).await?;
+        register_audit(tx, request_id, Some(id), details).await?;
         Ok(RegistrationDecision::Pending(PendingDelivery {
             view: AccountPending {
                 id: AccountId(id),
@@ -187,6 +154,7 @@ async fn register_audit(
     tx: &mut PgTx<'_>,
     request_id: &str,
     id: Option<Uuid>,
+    details: Value,
 ) -> Result<(), AppError> {
     record_audit_in_tx(
         tx,
@@ -212,7 +180,7 @@ async fn register_audit(
                 Some("duplicate")
             },
             request_id,
-            details: serde_json::json!({}),
+            details,
         },
     )
     .await

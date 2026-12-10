@@ -77,3 +77,69 @@ test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - **AI 开发、续写与自查**：沿用上轮 DTO 和冻结审计接口，补全仓储、错误分支与测试。测试分别覆盖真实提交的跨连接可见性、显式回滚、审计写失败、并发冲突、大小写与 IDNA 唯一性。实际在 3 个 SQLx 隔离库加载冻结迁移；另有 1 项不依赖数据库的关闭渠道测试。未对 HTTP、SMTP、自动清理、恢复或完整 AC 作通过判断。
 - **验证节选**：`cargo test -p share-mod-auth` 五组分别为 1、4、8、7、4 项，24 过、0 失败；`cargo clippy --workspace --all-targets -- -D warnings` 通过；`cargo fmt -p share-mod-auth -- --check` 通过。尚未提交，仍须在最后提交前重跑全部命令。
 - **全仓门禁**：基线加全部 14 个变更文件的隔离副本运行 `make check-all`：`MAKE_CHECK_ALL_EXIT=0 RUST_PASSED=45 RUST_FAILED=0 LIVE_DB_SKIP_MESSAGES=0`；104 份 Markdown、430 个本地链接，无坏链。60 个业务验收场景保持 `not_executed`。
+
+## 7 2026-12-07 / 检查点 4（阶段 1：`3.2–3.13` 全部仓储与事务）
+
+- **授权与协作模式**：组员选择“阶段 1 连跑 `3.2–3.13` 后暂停汇报”（选项 B），由主控智能体按每 2 项一轮（R1–R6）拆解并指挥本地 Codex CLI（`gpt-6.2-astra` / `xhigh`）定向编码，每轮结束后由主控在 WSL2 离线环境独立执行白名单审计、`cargo fmt`、`cargo test -p share-mod-auth --offline` 与 `cargo clippy --workspace --all-targets --offline -- -D warnings`。尚未提交或推送，所有 7 个业务验收场景（`AC01, AC02, AC03, AC04, AC36, AC47, AC59`）仍保持 `not_executed`。
+
+| 轮次 / 子项 | 规范与实现 | 本轮验证及边界 |
+| --- | --- | --- |
+| R1 / `3.2`–`3.3` | DI02 / DI03 / `00-foundation.md` §3.3；[限流](../../../../backend/crates/share-mod-auth/src/rate_limit.rs)、[邮件与事务编排](../../../../backend/crates/share-mod-auth/src/mail.rs) | [mail_rate.rs](../../../../backend/crates/share-mod-auth/tests/mail_rate.rs)（5 项）与 [account_mail.rs](../../../../backend/crates/share-mod-auth/tests/account_mail.rs)（5 项）：IP 20/h、邮箱 5/h、60s 重发间隔、跨连接池重启保持、并发序列化、冻结控制台链接、本地 TCP Mock SMTP 成功/拒收/断线回滚与零明文审计。 |
+| R2 / `3.4`–`3.5` | DI02；[激活与重发](../../../../backend/crates/share-mod-auth/src/activation.rs)、[登录核验与锁定](../../../../backend/crates/share-mod-auth/src/login.rs)、[密码共用](../../../../backend/crates/share-mod-auth/src/password.rs) | [activation_and_login.rs](../../../../backend/crates/share-mod-auth/tests/activation_and_login.rs)（7 项）：激活一次消费与并发防双消费、重发统一应答与 SMTP 失败保旧令牌、未知用户/错密同 401、5 次失败 15 分钟锁定、每 IP 每分钟 20 次限流与弱 PHC 登录升级。 |
+| R3 / `3.6`–`3.7` | DI02 / DI04；[会话管理](../../../../backend/crates/share-mod-auth/src/sessions.rs) | [sessions.rs](../../../../backend/crates/share-mod-auth/tests/sessions.rs)（8 项）：双时限（30m/12h）、6 次与 8 并发登录淘汰最早会话、复用 `lookup_active_session` 滑窗与 `derive_csrf_token` 确定性派生、实时读取 `ownership_bindings`、退出仅撤当前会话。 |
+| R4 / `3.8`–`3.9` | DI02 / DI03 / DI17；[密码重置与改密](../../../../backend/crates/share-mod-auth/src/password_ops.rs) | [password_ops.rs](../../../../backend/crates/share-mod-auth/tests/password_ops.rs)（8 项）：重置统一应答、15 分钟一次性与并发单胜者、禁用账号不恢复、撤销全部旧会话；`change_password` DI17 幂等重放/冲突/失败释放，零明文凭据持久化。 |
+| R5 / `3.10`–`3.11` | DI01 / DI03 / DI04 / DI17；[后台账号查询与状态](../../../../backend/crates/share-mod-auth/src/admin.rs) | [admin_accounts.rs](../../../../backend/crates/share-mod-auth/tests/admin_accounts.rs)（9 项）+ `admin::status::tests`（2 项）：实时核权、通配符转义搜索、同时间戳 keyset 分页、非本人邮箱脱敏、自禁/末位管理员/双管理员并发互禁防护、禁用撤会话且保留绑定、DI17 幂等。 |
+| R6 / `3.12`–`3.13` | DI01 / DI02 / AC04 / AC47；[维护与到期清理](../../../../backend/crates/share-mod-auth/src/maintenance.rs) | [maintenance.rs](../../../../backend/crates/share-mod-auth/tests/maintenance.rs)（13 项）：`set_admin_role` 与 `set_account_status` 共用全局管理员护栏锁、操作者 DI17 幂等、不开放 HTTP；`expire_pending_accounts` 逐条清理满 24h 无关联 pending 并释放唯一性，异常有效会话或外键关联跳过告警并留最小审计。 |
+
+- **本轮真实修正与架构纠偏案例**：
+  1. **R1-fix（离线构建依赖修正）**：R1 初版引入了 `lettre` 与 `mailparse`，主控在 WSL2 独立验收时发现构建环境无外网访问导致依赖拉取失败。主控指令 Codex 定向返工，移除这两个外部 crate，改为仅复用 `backend/Cargo.lock` 已缓存的 `tokio`、`rustls`、`rustls-pki-types`、`webpki-roots` 实现标准 RFC 5321 SMTP 客户端（支持明文 Mailpit、STARTTLS 与 `AUTH PLAIN`）及纯 Rust 测试解析器；返工后离线编译与 34/34 测试一次通过。
+  2. **R6 边界冲突纠偏（无降级闭环）**：主控初版 R6 提示词要求 `operator_id` 1..=128 字符且 `actor_key` 拼为 `operator:{operator_id}`，Codex 编码前对照 `0001_initial_schema.sql` 发现 `idempotency_records.actor_key` 为 `varchar(128)`（`9 + 128 = 137 > 128`），按规程主动停止并上报。主控核对后将 `actor_key` 调整为固定 80 字符的 `operator:sha256:{sha256_hex(operator_id)}`，既零修改冻结迁移，又完整保留 1..=128 字符维护者 ID 上限，重跑 R6 一次性通过全部 13 项测试。
+- **阶段 1 真实验证输出摘要**：
+  - `cargo test -p share-mod-auth --offline`：**81 passed; 0 failed; 0 ignored**（12 个测试目标：`lib` 3、`account_mail` 5、`activation_and_login` 7、`admin_accounts` 9、`admin_inputs` 4、`auth_inputs` 8、`mail_rate` 5、`maintenance` 13、`password_ops` 8、`register_input` 7、`register_store` 4、`sessions` 8）。
+  - `cargo clippy --workspace --all-targets --offline -- -D warnings`：通过（0 告警）。
+  - `cargo fmt -p share-mod-auth -- --check`：通过。
+  - **未验证边界**：阶段 2（`4.1–4.7` HTTP 路由挂载、契约响应头/Cookie 属性测试及 `set-admin-role` / `expire-pending-accounts` CLI `[[bin]]` 入口）与阶段 3（`5.1–5.5` AC 场景联调、`make check-all` 全仓门禁与最终证据完善）尚未执行。
+
+## 8 2026-12-08 / 检查点 5（阶段 2–3 完工：`4.1–4.7`、`5.1–5.5`、`6.1`）
+
+- **授权与协作模式**：组员授权连续直达完工（R7–R11）；由主控按轮次编排并指挥本地 Codex CLI（`gpt-6.2-astra` / `xhigh`）编码，每轮由主控在 WSL2 独立运行 `cargo fmt`、`cargo test -p share-mod-auth --offline` 与 `cargo clippy --workspace --all-targets --offline -- -D warnings`，最后运行全仓 `make check-all` 并核验白名单。全部 7 个业务验收场景（`AC01, AC02, AC03, AC04, AC36, AC47, AC59`）在系统文档中仍保持 `not_executed`，跨模块端到端段留待 M1 合入后在 `backend/apps/share-api/tests/` 联调验证。
+
+### 8.1 规范—代码—测试映射（阶段 2–3）
+
+| 轮次 / 子项 | 规范与实现 | 自动化测试与真实边界 |
+| --- | --- | --- |
+| R7 / `4.1`–`4.2` | `proposal.md` 操作表 / DI02 / DI04；[HTTP 路由与 StrictJson](../../../../backend/crates/share-mod-auth/src/http.rs)、[模块路由导出](../../../../backend/crates/share-mod-auth/src/lib.rs) | [http_auth_session.rs](../../../../backend/crates/share-mod-auth/tests/http_auth_session.rs)（5 项）：挂载 `register`（201）、`activate_account`、`resend_activation`、`login`、`get_session`、`logout`（均无强制幂等头）；覆盖损坏 JSON 400、字段错 422（不回显）、超 64 KiB 413、Cookie（`HttpOnly`/`SameSite=Lax`/`Path=/`/`Max-Age=43200`/按环境 `Secure`）、CSRF 头体一致与退出 CSRF 校验及清 Cookie。 |
+| R8 / `4.3`–`4.4` | `proposal.md` 操作表 / DI01 / DI03 / DI17；[http.rs](../../../../backend/crates/share-mod-auth/src/http.rs)、[lib.rs](../../../../backend/crates/share-mod-auth/src/lib.rs) | [http_password_and_admin.rs](../../../../backend/crates/share-mod-auth/tests/http_password_and_admin.rs)（4 项）：挂载 `request_password_reset`、`confirm_password_reset`、`change_password`（强制 CSRF + `Idempotency-Key`）、`list_accounts`、`set_account_status`（`{account_id}`，强制 CSRF + `Idempotency-Key`）；静态核对全部 12 个 HTTP 路由与 `proposal.md` / `openapi.json` 一一对应。 |
+| R9 / `4.5`–`4.7` | DI01 / DI02 / DI24 / AC59；[set-admin-role CLI](../../../../backend/crates/share-mod-auth/src/bin/set_admin_role.rs)、[expire-pending-accounts CLI](../../../../backend/crates/share-mod-auth/src/bin/expire_pending_accounts.rs)、[CLI 参数解析](../../../../backend/crates/share-mod-auth/src/maintenance/cli.rs) | [capabilities_and_cli.rs](../../../../backend/crates/share-mod-auth/tests/capabilities_and_cli.rs)（6 项）：核验预注册唯一 `/capabilities` 5 布尔字段与 8 种配置组合（零配置泄露）；子进程实测两个 `[[bin]]` 入口的合法执行、参数/业务拒绝非零退出、幂等重放与清理报告；明确 `expire-pending-accounts` 仅单次执行、不冒充已部署调度器。 |
+| R10 / `5.1`–`5.4` | `delta.md`（AC01–AC04, AC36, AC47, AC59） | [acceptance_auth.rs](../../../../backend/crates/share-mod-auth/tests/acceptance_auth.rs)（7 项）：按 `00-foundation.md` §4 使用模块 Router + SQLx 隔离库 + 本地 TCP Mock SMTP + 真实 CLI 子进程覆盖本模块全部 7 个 AC 的模块内职责，并在测试注释显式标明 M1 跨模块联调边界（AC59 `start_orcid`、AC02 `edit_portal`/公开读、AC36 隔离恢复/独立撤销审计重放/冻结编辑）。 |
+
+### 8.2 五类 AI 应用总结（全模块 R1–R10）
+
+| 类型 | 实际产出与工具角色 | 人工/主控验证与边界 |
+| --- | --- | --- |
+| 模块/代码生成 | Codex 按主控拆分的 10 轮提示词生成限流、离线 SMTP、激活、登录、会话、密码重置/改密、管理查询/状态、维护清理、12 个 HTTP 路由与 2 个 CLI。 | 主控逐轮执行白名单 Diff 审计与 WSL2 真机测试；不轻信模型自述。 |
+| 续写与补全 | 在既有 `registration`、`auth_inputs`、`admin_inputs` 与预注册 `/capabilities` 基础上增量扩展。 | 保持既有 `stage_in_tx` 等测试与共享冻结底座零破坏。 |
+| 解释与梳理 | 核对 14 个操作（12 HTTP + 2 CLI）、仅 2 个 HTTP 幂等写操作、外键 `RESTRICT/CASCADE` 清理边界及跨模块 M1 边界。 | 明确标记 60 个系统 AC 保持 `not_executed`，不将单模块测试冒充全系统签核。 |
+| 测试生成 | 从基线 24 项扩展至 **103 项**自动化测试（含真实 PostgreSQL `#[sqlx::test]`、本地 TCP Mock SMTP、并发 `pg_locks` 竞态及真实 CLI 子进程测试）。 | 全部 103 项均由主控在 WSL2 真实执行通过；未测行覆盖率。 |
+| 调试与修复 | 完整记录 3 例真实跨轮修正（R1-fix 离线 SMTP 去外网依赖、R6 `actor_key` 128 字符冲突零降级闭环、R10 `hash_password` 并发槽位 503 修复）。 | 全部经复测回归 103/103 全绿与 Clippy 0 告警确认；待人工最终评审与签核。 |
+
+### 8.3 提示词资产索引（阶段 1–3）
+
+- **P-01-03 / v1.0 / 2026-12-07 / 人工指令**：`选B`（授权阶段 1 连跑 `3.2–3.13` 后暂停汇报）及后续 `继续`、`我希望我挂一晚上直接完工`（授权连续完成 `4.1–6.1`）。
+- **P-01-R1..R10 / v1.0 / 2026-12-07–08 / 主控编排指令（下发给 Codex `gpt-6.2-astra`）**：每轮均以结构化提示词限定 2–4 个原子子项、必读规范清单、严格白名单、零明文凭据禁令与离线依赖约束，依次驱动 R1（`3.2+3.3`）、R1-fix（离线 SMTP）、R2（`3.4+3.5`）、R3（`3.6+3.7`）、R4（`3.8+3.9`）、R5（`3.10+3.11`）、R6（`3.12+3.13` 含 `actor_key` 修订）、R7（`4.1+4.2`）、R8（`4.3+4.4`）、R9（`4.5–4.7`）、R10（`5.1–5.4`）。提示词均不含真实密码、Cookie、令牌或 `.env` 内容。
+
+### 8.4 R10 真实调试与修复案例
+
+- **现象**：R10 新增的 7 项并行 AC 测试首跑 `6 passed; 1 failed`，`ac47_expire_pending_releases_uniqueness_and_invalidates_old_token` 收到 `503` 而非 `201`。
+- **根因定位**：主控核查 [password.rs](../../../../backend/crates/share-mod-auth/src/password.rs) 发现 `verify_password` 使用 `HASH_SLOTS.acquire().await` 排队等待，而 `hash_password` 使用了 `HASH_SLOTS.try_acquire()` 零等待；当 7 个并行测试同时占满 4 个 Argon2id 槽位时，`hash_password` 立即返回 `503 HASH_CAPACITY`（在生产高并发登录+注册场景下同样会误杀请求）。
+- **修复与复测**：主控将 `hash_password` 改为 `tokio::time::timeout(Duration::from_secs(5), HASH_SLOTS.acquire()).await`，既保留 4 槽位背压保护与超载时的 `503 HASH_CAPACITY`（`retryable: true`），又消除瞬时并发误杀；复测 `acceptance_auth.rs` 7/7 通过、全模块 **103/103 通过**。
+
+### 8.5 提交前最终门禁记录（`5.5`）
+
+- `cargo test -p share-mod-auth --offline`：**103 passed; 0 failed; 0 ignored**（`lib` 3、`acceptance_auth` 7、`account_mail` 5、`activation_and_login` 7、`admin_accounts` 9、`admin_inputs` 4、`auth_inputs` 8、`capabilities_and_cli` 6、`http_auth_session` 5、`http_password_and_admin` 4、`mail_rate` 5、`maintenance` 13、`password_ops` 8、`register_input` 7、`register_store` 4、`sessions` 8）。
+- `cargo clippy --workspace --all-targets --offline -- -D warnings`：**0 告警通过**。
+- `cargo fmt -p share-mod-auth -- --check`：**通过**。
+- `make check-all`（WSL2 离线模式 `UV_OFFLINE=1 CARGO_NET_OFFLINE=true make check-all`，退出码 `0`）：
+  - `check-docs`：104 份 Markdown、458 个本地链接（0 坏链）、182 个文件扫描（0 敏感信息泄露）、97 个操作双射一致、60 个验收场景保持 `not_executed`。
+  - `check-contracts`：`status: passed`（97 操作、116 字段、32 规则、40 Schema、31 示例）。
+  - `check-rust`：`cargo test --workspace` 全工作区通过（含 `share-api` `foundation_freeze` 7 项、`share-mod-auth` 103 项及全部其余 crate，0 失败）。

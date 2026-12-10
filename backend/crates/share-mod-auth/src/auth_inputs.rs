@@ -110,6 +110,10 @@ struct ChangePasswordFields {
     new_password: String,
 }
 impl ChangePasswordRequest {
+    pub(crate) fn new_password_for_fingerprint(&self) -> &str {
+        &self.0.new_password
+    }
+
     pub fn old_password_for_verification(&self) -> &str {
         &self.0.old_password
     }
