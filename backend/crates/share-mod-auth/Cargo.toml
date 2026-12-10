@@ -4,6 +4,40 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+async-trait.workspace = true
+hmac = "0.12"
+sha2.workspace = true
+url = "2"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = "1"
+webpki-roots = "1"
+argon2 = { version = "0.5.3", features = ["zeroize"] }
 axum.workspace = true
+base64 = "0.22"
+chrono.workspace = true
+hex.workspace = true
+rand_core = { version = "0.6", features = ["getrandom"] }
+share-domain = { path = "../share-domain" }
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+zeroize = "1"
+email_address = { version = "0.2", default-features = false }
+idna = "1"
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 share-core = { path = "../share-core" }
 share-storage = { path = "../share-storage" }
+
+[dev-dependencies]
+sqlx = { workspace = true, features = ["migrate"] }
+tower = { workspace = true }
+
+[[bin]]
+name = "set-admin-role"
+path = "src/bin/set_admin_role.rs"
+
+[[bin]]
+name = "expire-pending-accounts"
+path = "src/bin/expire_pending_accounts.rs"
