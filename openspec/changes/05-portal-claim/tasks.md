@@ -11,7 +11,7 @@
     - [x] 登记人工控制证明，验证非申请人管理员、双版本、核实时间、单次状态变更与审计（AC42）。
     - [ ] 达到一个工作日审核服务目标后仅提醒管理员。
     - [x] 交付证明到期与到期前 24 小时提醒的后台单轮函数，供集成负责人挂载。
-  - [ ] 3.6 审批与争用，覆盖事务内通知、尝试审计、重放及重复实体回避（AC16–18、AC34、AC57）。
+  - [x] 3.6 审批与争用，覆盖事务内通知、尝试审计、重放及重复实体回避（AC16–18、AC34、AC57）。
   - [ ] 3.7 门户编辑、主动解绑和隐私隐藏写入器，核对即时编辑权限及公开状态（AC02、AC56）。
     - [x] 实现并验证供 06 使用的隐私隐藏同事务绑定撤销接口（DI32）。
   - [ ] 3.8 争议创建、读取、撤回及决定，核对涉事方回避、绑定版本和撤销通知（AC25）。
@@ -19,7 +19,8 @@
   - [x] 4.1 `create_claim`、`get_claim`、`list_claims`、`supplement_claim`、`withdraw_claim`。
   - [ ] 4.2 `request_email_challenge`、`verify_email_challenge`、`start_orcid`、`complete_orcid`。
   - [ ] 4.3 `record_manual_proof`、`decide_claim`、`edit_portal`、`release_binding`。
-    - `record_manual_proof` 已随 3.5 接入，余下三项待实现。
+    - [x] 接入 `record_manual_proof` 和 `decide_claim` 并验证当前管理员权限先于幂等重放。
+    - [ ] 接入 `edit_portal` 和 `release_binding`。
   - [ ] 4.4 `create_ownership_dispute`、`list_disputes`、`get_dispute`、`withdraw_ownership_dispute`、`decide_ownership_dispute`。
 - [ ] 5. 编写单元测试与 `specs/delta.md` 对应集成测试（单模块测试按 `00-foundation.md` 范例注入 mock `TxServices`），运行 `cd backend && cargo test -p share-mod-claim` 与 `make check-all` 全部通过。
 - [ ] 6. 在本模块专属证据文件 `docs/dev/agentic/modules/05-portal-claim.md` 登记规范-代码映射、五类 AI 应用、提示词正文与 AI→人工修正案例（主控统一汇编总表）。

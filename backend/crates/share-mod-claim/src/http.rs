@@ -24,7 +24,10 @@ use uuid::Uuid;
 
 use crate::{
     claims::{self, ClaimWriter, PagePosition, WriteResult},
-    input::{self, CreateClaim, ListClaims, ManualProof, SupplementClaim, Validate, Withdraw},
+    input::{
+        self, CreateClaim, DecideClaim, ListClaims, ManualProof, SupplementClaim, Validate,
+        Withdraw,
+    },
 };
 
 pub(super) fn router() -> Router<AppState> {
@@ -33,6 +36,7 @@ pub(super) fn router() -> Router<AppState> {
         .route("/claims/{claim_id}", get(detail))
         .route("/claims/{claim_id}/evidence", post(supplement))
         .route("/claims/{claim_id}/withdraw", post(withdraw))
+        .route("/claims/{claim_id}/decision", post(decide))
         .route(
             "/claims/{claim_id}/manual-control-evidence",
             post(manual_proof),
@@ -188,6 +192,7 @@ async fn payload<T: DeserializeOwned + Validate>(
 }
 
 enum Command {
+    Decide(ClaimId, DecideClaim),
     Manual(ClaimId, ManualProof),
     Create(CreateClaim),
     Supplement(ClaimId, SupplementClaim),
@@ -201,7 +206,40 @@ async fn manual_proof(
     Path(path): Path<String>,
     request: Request,
 ) -> Reply {
-    let admin = context.require_admin()?;
+    let id = reviewable(&state, &context, path, "record_manual_proof").await?;
+    let key = extract_idempotency_key(request.headers());
+    let input = input::parse_json(Json::<ManualProof>::from_request(request, &state).await)?;
+    input.validate_fields()?;
+    execute(&state, &context, Command::Manual(id, input), key?).await
+}
+
+async fn decide(
+    State(state): State<AppState>,
+    Auth(context): Auth,
+    Path(path): Path<String>,
+    request: Request,
+) -> Reply {
+    let id = reviewable(&state, &context, path, "decide_claim").await?;
+    let key = extract_idempotency_key(request.headers());
+    let input = payload(request, &state).await?;
+    execute(&state, &context, Command::Decide(id, input), key?).await
+}
+
+async fn reviewable(
+    state: &AppState,
+    context: &RequestContext,
+    path: String,
+    operation: &'static str,
+) -> Result<ClaimId, AppError> {
+    let admin = match context.require_admin() {
+        Ok(admin) => admin,
+        Err(error) => {
+            ClaimWriter::new(state, context)?
+                .audit_denied_review(operation, Uuid::parse_str(&path).ok(), "ADMIN_REQUIRED")
+                .await?;
+            return Err(error);
+        }
+    };
     let id = claim_id(path)?;
     let owner: i64 = sqlx::query_scalar(
         "SELECT applicant_account_id FROM claim_applications WHERE public_id=$1",
@@ -212,12 +250,12 @@ async fn manual_proof(
     .map_err(StorageError::from)?
     .ok_or_else(|| AppError::NotFound("认领申请不可见".into()))?;
     if owner == admin.account_db_id {
-        return Err(AppError::Forbidden("申请人须由其他管理员核实".into()));
+        ClaimWriter::new(state, context)?
+            .audit_denied_review(operation, Some(id.0), "SELF_REVIEW")
+            .await?;
+        return Err(AppError::Forbidden("申请须由其他管理员处理".into()));
     }
-    let key = extract_idempotency_key(request.headers());
-    let input = input::parse_json(Json::<ManualProof>::from_request(request, &state).await)?;
-    input.validate_fields()?;
-    execute(&state, &context, Command::Manual(id, input), key?).await
+    Ok(id)
 }
 
 async fn create(State(state): State<AppState>, Auth(context): Auth, request: Request) -> Reply {
@@ -275,6 +313,7 @@ async fn execute(
     key: String,
 ) -> Reply {
     let (operation, target, body) = match &command {
+        Command::Decide(id, input) => ("decide_claim", Some(id), json!(input)),
         Command::Manual(id, input) => ("record_manual_proof", Some(id), json!(input)),
         Command::Create(input) => ("create_claim", None, json!(input)),
         Command::Supplement(id, input) => ("supplement_claim", Some(id), json!(input)),
@@ -313,6 +352,9 @@ async fn execute(
         let mut tx = state.pool.begin().await.map_err(StorageError::from)?;
         let writer = ClaimWriter::new(state, context)?;
         let (success, result) = match command {
+            Command::Decide(id, input) => {
+                (StatusCode::OK, writer.decide(&mut tx, id, &input).await?)
+            }
             Command::Manual(id, input) => (
                 StatusCode::OK,
                 writer.record_manual_proof(&mut tx, id, &input).await?,

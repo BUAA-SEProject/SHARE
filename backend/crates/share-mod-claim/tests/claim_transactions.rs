@@ -85,6 +85,64 @@ fn material() -> Value {
     json!({"kind":"institution_page","url":"https://example.edu/people","explanation":"公开署名"})
 }
 
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL 17 DATABASE_URL with CREATE DATABASE permission"]
+async fn three_rounds_of_100_concurrent_decisions_and_replay(pool: PgPool) {
+    let state = setup(pool).await;
+    let reviewer = Browser::login(&state.pool, "reviewer", true).await;
+    let app = http_app(state.clone());
+    for round in 1..=3i64 {
+        let portal = scholar(&state.pool, "published").await;
+        let mut tx = state.pool.begin().await.unwrap();
+        let claims:Vec<Uuid>=sqlx::query_scalar("WITH actors AS (INSERT INTO accounts(username,username_lower,display_name,email,email_normalized,password_hash,status) SELECT name,name,name,name||'@example.edu',name||'@example.edu','fixture','active' FROM (SELECT 'applicant'||$1::text||'_'||num AS name FROM generate_series(1,100) num) names RETURNING id) INSERT INTO claim_applications(scholar_id,applicant_account_id,claim_status,control_channel,control_status,materials) SELECT s.id,actors.id,'pending_review','email','verified',$3 FROM actors,scholars s WHERE s.public_id=$2 RETURNING public_id").bind(round.to_string()).bind(portal).bind(json!([material()])).fetch_all(&mut *tx).await.unwrap();
+        sqlx::query("INSERT INTO control_proofs(claim_id,account_id,evidence_version,channel,summary,verified_at,expires_at) SELECT id,applicant_account_id,evidence_version,'email','{}',now(),now()+interval '7 days' FROM claim_applications WHERE public_id=ANY($1)").bind(&claims).execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let requests: Vec<_> = claims
+            .iter()
+            .map(|claim| {
+                (
+                    format!("/api/v1/claims/{claim}/decision"),
+                    Uuid::new_v4().to_string(),
+                )
+            })
+            .collect();
+        let mut first = std::collections::BTreeMap::new();
+        for replay in [false, true] {
+            let mut jobs = tokio::task::JoinSet::new();
+            let ready = Arc::new(tokio::sync::Barrier::new(100));
+            for (path, key) in requests.iter().cloned() {
+                let (app, reviewer, ready) = (app.clone(), reviewer.clone(), ready.clone());
+                jobs.spawn(async move {ready.wait().await; let (status,mut body)=reviewer.send(&app,&path,Some((&key,json!({"decision":"approve","reason":"证明审核通过","expected_version":1})))).await;
+                    if status==409 {assert_eq!(body["code"],"PORTAL_ALREADY_CLAIMED");body.as_object_mut().unwrap().remove("request_id");}else {assert_eq!(status,200,"{body}");}
+                    (key,(status,body))});
+            }
+            let mut results = std::collections::BTreeMap::new();
+            while let Some(job) = jobs.join_next().await {
+                let (key, result) = job.unwrap();
+                results.insert(key, result);
+            }
+            assert_eq!(results.len(), 100);
+            assert_eq!(
+                results
+                    .values()
+                    .filter(|(status, _)| *status == 200)
+                    .count(),
+                1
+            );
+            if replay {
+                assert_eq!(first, results);
+            } else {
+                first = results;
+            }
+            let counts:(i64,i64,i64,i64,i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM ownership_bindings WHERE status='active'),(SELECT count(*) FROM claim_applications WHERE claim_status='approved'),(SELECT count(*) FROM claim_applications WHERE claim_status='pending_review' AND ownership_conflict),(SELECT count(*) FROM audit_logs WHERE operation_id='decide_claim'),(SELECT count(*) FROM notifications WHERE template_code='claim_approved'),(SELECT count(*) FROM outbox_events WHERE event_type='SCHOLAR_UPSERTED')").fetch_one(&state.pool).await.unwrap();
+            assert_eq!(
+                counts,
+                (round, round, 99 * round, 100 * round, round, round)
+            );
+        }
+    }
+}
+
 fn request(id: Uuid) -> CreateClaim {
     serde_json::from_value(
         json!({"scholar_id":id,"control_channel":"manual","materials":[material()]}),
@@ -99,6 +157,7 @@ fn applied(result: WriteResult) -> ClaimView {
     }
 }
 
+#[derive(Clone)]
 struct Browser {
     cookie: String,
     csrf: String,
@@ -120,6 +179,12 @@ impl Browser {
         post: Option<(&str, Value)>,
         expected: u16,
     ) -> Value {
+        let (status, result) = self.send(app, path, post).await;
+        assert_eq!(status, expected, "{result}");
+        result
+    }
+
+    async fn send(&self, app: &Router, path: &str, post: Option<(&str, Value)>) -> (u16, Value) {
         let mut request = Request::builder()
             .uri(path)
             .header("cookie", format!("share_session={}", self.cookie));
@@ -146,11 +211,10 @@ impl Browser {
         let result: Value =
             serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap())
                 .unwrap();
-        assert_eq!(status, expected, "{result}");
         if status >= 400 {
             assert_eq!(result["request_id"], request_id);
         }
-        result
+        (status, result)
     }
 }
 
@@ -161,6 +225,94 @@ fn http_app(state: AppState) -> Router {
             share_core::request_id_and_no_store_middleware,
         ))
         .with_state(state)
+}
+
+async fn pending_claim(state: &AppState, app: &Router, owner: &Browser) -> String {
+    let mut input = json!(request(scholar(&state.pool, "published").await));
+    input["multi_portal_reason"] = json!("申请另一个公开身份");
+    let created = owner
+        .call(
+            app,
+            "/api/v1/claims",
+            Some((&Uuid::new_v4().to_string(), input)),
+            201,
+        )
+        .await;
+    let id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    let mut tx = state.pool.begin().await.unwrap();
+    seed_evidence(&mut tx, ClaimId(id)).await;
+    sqlx::query("UPDATE claim_applications SET claim_status='pending_review',control_status='verified',version=2 WHERE public_id=$1").bind(id).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    format!("/api/v1/claims/{id}")
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL 17 DATABASE_URL with CREATE DATABASE permission"]
+async fn decisions_check_proof_at_write_and_preserve_review_scope(pool: PgPool) {
+    let state = setup(pool).await;
+    let app = http_app(state.clone());
+    let owner = Browser::login(&state.pool, "owner", true).await;
+    let reviewer = Browser::login(&state.pool, "reviewer", true).await;
+    let approve = json!({"expected_version":2,"decision":"approve","reason":"已核验独立公开身份"});
+    let key = Uuid::new_v4().to_string();
+    let expired = pending_claim(&state, &app, &owner).await;
+    sqlx::query("UPDATE control_proofs SET verified_at=now()-interval '7 days',expires_at=statement_timestamp()").execute(&state.pool).await.unwrap();
+    let result = reviewer
+        .call(
+            &app,
+            &format!("{expired}/decision"),
+            Some((&key, approve.clone())),
+            409,
+        )
+        .await;
+    assert_eq!(result["code"], "CONTROL_NOT_VERIFIED");
+    let view = owner.call(&app, &expired, None, 200).await;
+    assert_eq!(view["claim_status"], "needs_supplement");
+    assert_eq!(view["version"], 3);
+    let first = pending_claim(&state, &app, &owner).await;
+    let path = format!("{first}/decision");
+    owner
+        .call(&app, &path, Some((&key, approve.clone())), 403)
+        .await;
+    reviewer
+        .call(&app, &path, Some((&key, approve.clone())), 200)
+        .await;
+    for (decision, status) in [
+        ("request_supplement", "needs_supplement"),
+        ("reject", "rejected"),
+    ] {
+        let duplicate = pending_claim(&state, &app, &owner).await;
+        let result=reviewer.call(&app,&format!("{duplicate}/decision"),Some((&key,json!({"expected_version":2,"decision":decision,"reason":"经审核系重复学者，转 merge_scholars"}))),200).await;
+        assert_eq!(result["claim_status"], status);
+    }
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM ownership_bindings")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap(),
+        1
+    );
+    let race = pending_claim(&state, &app, &owner).await;
+    let decide_path = format!("{race}/decision");
+    let withdraw_path = format!("{race}/withdraw");
+    let (approved, withdrawn) = tokio::join!(
+        reviewer.send(&app, &decide_path, Some((&key, approve.clone()))),
+        owner.send(
+            &app,
+            &withdraw_path,
+            Some((&key, json!({"expected_version":2})))
+        )
+    );
+    assert!(matches!((approved.0, withdrawn.0), (200, 409) | (409, 200)));
+    let view = owner.call(&app, &race, None, 200).await;
+    let bound:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ownership_bindings b JOIN claim_applications c ON c.id=b.approved_claim_id WHERE c.public_id=$1)").bind(Uuid::parse_str(view["id"].as_str().unwrap()).unwrap()).fetch_one(&state.pool).await.unwrap();
+    assert_eq!(bound, approved.0 == 200);
+    assert_eq!(bound, view["claim_status"] == "approved");
+    sqlx::query("UPDATE accounts SET is_admin=false WHERE username='reviewer'")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    reviewer.call(&app, &path, Some((&key, approve)), 403).await;
 }
 
 #[sqlx::test(migrations = false)]

@@ -12,6 +12,8 @@ use share_storage::{AuditLogInput, PgTx, StorageError, VerifiedSession, record_a
 use sqlx::FromRow;
 use uuid::Uuid;
 
+mod decision;
+
 const VIEW: &str = include_str!("claim_view.sql");
 const OPEN: [&str; 4] = [
     "submitted",
