@@ -59,6 +59,30 @@ fn scholar_view(row: PortalRow, source_refs: Vec<Value>, claim_state: String) ->
     })
 }
 
+async fn source_refs(tx: &mut PgTx<'_>, scholar_id: i64) -> Result<Vec<Value>, AppError> {
+    let refs: Option<Value> = sqlx::query_scalar(
+        "SELECT jsonb_agg(jsonb_build_object(
+                    'public_url', source.source_url,
+                    'source_name', catalog.name,
+                    'captured_at', source.fetched_at
+                ) ORDER BY source.fetched_at DESC, source.id)
+         FROM source_records source
+         JOIN data_sources catalog ON catalog.id=source.source_id
+         JOIN achievements achievement ON achievement.id=source.achievement_id
+         JOIN contributions contribution ON contribution.achievement_id=achievement.id
+         WHERE contribution.scholar_id=$1 AND contribution.status='confirmed'
+           AND source.quality_status='normalized'
+           AND source.source_url IS NOT NULL AND left(source.source_url,8)='https://'",
+    )
+    .bind(scholar_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db)?;
+    Ok(refs
+        .and_then(|value| value.as_array().cloned())
+        .unwrap_or_default())
+}
+
 impl ClaimWriter<'_> {
     pub async fn edit_portal(
         &self,
@@ -142,9 +166,10 @@ impl ClaimWriter<'_> {
             },
         )
         .await?;
+        let sources = source_refs(tx, row.id).await?;
         Ok(WriteResult::Applied(scholar_view(
             row,
-            Vec::new(),
+            sources,
             "claimed".into(),
         )))
     }

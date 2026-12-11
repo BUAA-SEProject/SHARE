@@ -357,6 +357,18 @@ async fn portal_edit_and_release_revoke_immediately(pool: PgPool) {
         .execute(&state.pool)
         .await
         .unwrap();
+    let source: i64 = sqlx::query_scalar("INSERT INTO data_sources(source_code,name,acquisition_method,allowed_types,use_basis,mapping_version) VALUES('fixture-portal','Fixture source','manual_public',ARRAY['paper'],'public source','fixture-v1') RETURNING id")
+        .fetch_one(&state.pool).await.unwrap();
+    let achievement: i64 = sqlx::query_scalar("INSERT INTO achievements(type,title,normalized_title,data_scope,publication_status) VALUES('paper','Fixture paper','fixture paper','simulated','published') RETURNING id")
+        .fetch_one(&state.pool).await.unwrap();
+    sqlx::query("INSERT INTO source_records(source_id,source_record_key,payload_hash,raw_object_key,source_url,use_basis,data_scope,rule_version,quality_status,achievement_id,fetched_at) VALUES($1,'fixture-record',repeat('a',64),'fixture/raw','https://example.edu/source','public','simulated','fixture-v1','normalized',$2,now())")
+        .bind(source).bind(achievement).execute(&state.pool).await.unwrap();
+    sqlx::query("INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,status) SELECT $1,id,'Fixture author','author','confirmed' FROM scholars WHERE public_id=$2")
+        .bind(achievement).bind(target)
+        .bind(target)
+        .execute(&state.pool)
+        .await
+        .unwrap();
     let portal = format!("/api/v1/scholars/{target}/portal");
     let edited = owner
         .call(
@@ -371,6 +383,11 @@ async fn portal_edit_and_release_revoke_immediately(pool: PgPool) {
         .await;
     assert_eq!(edited["biography"], "更新后的公开简介");
     assert_eq!(edited["portal_version"], 2);
+    assert_eq!(
+        edited["source_refs"][0]["public_url"],
+        "https://example.edu/source"
+    );
+    assert_eq!(edited["source_refs"][0]["source_name"], "Fixture source");
     let release = format!("/api/v1/scholars/{target}/binding/release");
     let released = owner
         .call(
@@ -1061,6 +1078,118 @@ async fn maintenance_retries_deduplicates_and_expires(pool: PgPool) {
         .unwrap(),
         1
     );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL 17 DATABASE_URL with CREATE DATABASE permission"]
+async fn review_reminder_counts_business_hours_and_holidays(pool: PgPool) {
+    let state = setup(pool).await;
+    let owner = account(&state.pool, "review_clock_owner", false).await;
+    let reviewer = account(&state.pool, "review_clock_reviewer", true).await;
+    let portal = scholar(&state.pool, "published").await;
+    let claim: Uuid = sqlx::query_scalar(
+        "INSERT INTO claim_applications(scholar_id,applicant_account_id,claim_status,control_channel,control_status,materials)
+         SELECT s.id,$2,'pending_review','email','verified','[{\"kind\":\"institution_page\",\"url\":\"https://example.edu/people\",\"explanation\":\"公开署名\"}]'::jsonb
+         FROM scholars s WHERE s.public_id=$1 RETURNING public_id",
+    )
+    .bind(portal)
+    .bind(owner.require_session().unwrap().account_db_id)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO control_proofs(claim_id,account_id,evidence_version,channel,summary,verified_at,expires_at,created_at)
+         SELECT id,applicant_account_id,evidence_version,'email','{}',timestamptz '2026-12-07 09:00:00+08',timestamptz '2026-12-14 09:00:00+08',timestamptz '2026-12-07 09:00:00+08'
+         FROM claim_applications WHERE public_id=$1",
+    )
+    .bind(claim)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+    let mut tx = state.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('share.claim_review_holidays','',true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let monday_close: Vec<(Uuid, Uuid, Uuid)> =
+        sqlx::query_as(include_str!("../src/review_reminders.sql"))
+            .bind(
+                chrono::DateTime::parse_from_rfc3339("2026-12-07T18:00:00+08:00")
+                    .unwrap()
+                    .with_timezone(&Utc),
+            )
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(
+        monday_close,
+        vec![(
+            reviewer.require_session().unwrap().account_public_id.0,
+            claim,
+            monday_close[0].2
+        )]
+    );
+    sqlx::query("SELECT set_config('share.claim_review_holidays','2026-12-07',true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let holiday_close: Vec<(Uuid, Uuid, Uuid)> =
+        sqlx::query_as(include_str!("../src/review_reminders.sql"))
+            .bind(
+                chrono::DateTime::parse_from_rfc3339("2026-12-07T18:00:00+08:00")
+                    .unwrap()
+                    .with_timezone(&Utc),
+            )
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+    assert!(holiday_close.is_empty());
+    let weekend_later: Vec<(Uuid, Uuid, Uuid)> =
+        sqlx::query_as(include_str!("../src/review_reminders.sql"))
+            .bind(
+                chrono::DateTime::parse_from_rfc3339("2026-12-08T18:00:00+08:00")
+                    .unwrap()
+                    .with_timezone(&Utc),
+            )
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(weekend_later.len(), 1);
+    tx.rollback().await.unwrap();
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL 17 DATABASE_URL with CREATE DATABASE permission"]
+async fn maintenance_notifies_only_active_reviewers_after_business_target(pool: PgPool) {
+    let state = setup(pool).await;
+    let owner = account(&state.pool, "overdue_owner", false).await;
+    let reviewer = account(&state.pool, "overdue_reviewer", true).await;
+    let portal = scholar(&state.pool, "published").await;
+    let claim: Uuid = sqlx::query_scalar(
+        "INSERT INTO claim_applications(scholar_id,applicant_account_id,claim_status,control_channel,control_status,materials)
+         SELECT s.id,$2,'pending_review','email','verified','[{\"kind\":\"institution_page\",\"url\":\"https://example.edu/people\",\"explanation\":\"公开署名\"}]'::jsonb
+         FROM scholars s WHERE s.public_id=$1 RETURNING public_id",
+    )
+    .bind(portal)
+    .bind(owner.require_session().unwrap().account_db_id)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO control_proofs(claim_id,account_id,evidence_version,channel,summary,verified_at,expires_at,created_at)
+         SELECT id,applicant_account_id,evidence_version,'email','{}',now()-interval '2 days',now()+interval '5 days',now()-interval '2 days'
+         FROM claim_applications WHERE public_id=$1",
+    )
+    .bind(claim)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+    assert!(run_claim_maintenance_tick(&state).await.unwrap() > 0);
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM notifications n JOIN control_proofs p ON p.public_id IS NOT NULL WHERE n.template_code='claim_review_overdue' AND n.recipient_account_id=$1 AND n.event_id=md5('claim_review_overdue:' || p.public_id::text)::uuid AND p.claim_id=(SELECT id FROM claim_applications WHERE public_id=$2)")
+        .bind(reviewer.require_session().unwrap().account_db_id).bind(claim).fetch_one(&state.pool).await.unwrap(), 1);
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM notifications WHERE template_code='claim_review_overdue' AND recipient_account_id=$1")
+        .bind(owner.require_session().unwrap().account_db_id).fetch_one(&state.pool).await.unwrap(), 0);
+    assert_eq!(run_claim_maintenance_tick(&state).await.unwrap(), 0);
 }
 
 #[sqlx::test(migrations = false)]

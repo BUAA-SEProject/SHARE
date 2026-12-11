@@ -78,5 +78,36 @@ pub async fn run_claim_maintenance_tick(state: &AppState) -> Result<usize, AppEr
         }
     }
     tx.commit().await.map_err(StorageError::from)?;
+    let mut tx = state.pool.begin().await.map_err(StorageError::from)?;
+    let checked_at: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT statement_timestamp()")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(StorageError::from)?;
+    let overdue: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(include_str!("review_reminders.sql"))
+        .bind(checked_at)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(StorageError::from)?;
+    for (reviewer, claim, event_id) in overdue {
+        state
+            .tx_services
+            .notification
+            .enqueue_in_app_and_email(
+                &mut tx,
+                NotificationEnqueueInput {
+                    recipient_account_id: AccountId(reviewer),
+                    event_id,
+                    template_code: "claim_review_overdue".into(),
+                    target_kind: Some(object_kind::CLAIM.into()),
+                    target_public_id: Some(claim),
+                    summary: "认领申请已待审一个工作日，请审核".into(),
+                    enqueue_email: true,
+                },
+            )
+            .await?;
+        sent += 1;
+    }
+    tx.commit().await.map_err(StorageError::from)?;
     Ok(expired + sent)
 }

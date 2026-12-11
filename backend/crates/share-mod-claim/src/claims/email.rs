@@ -134,7 +134,7 @@ impl ClaimWriter<'_> {
         }
         let delay:i64=sqlx::query_scalar("WITH account_times AS (SELECT created_at FROM claim_email_challenges WHERE account_id=$1 ORDER BY created_at DESC LIMIT 5),
             ip_times AS (SELECT created_at FROM audit_logs WHERE operation_id='reserve_email_code' AND details->>'ip_tag'=$2 AND created_at>clock_timestamp()-interval '1 hour' ORDER BY created_at DESC LIMIT 20)
-            SELECT ceil(extract(epoch FROM greatest((SELECT max(created_at)+interval '60 seconds' FROM claim_email_challenges WHERE claim_id=$3),
+            SELECT ceil(extract(epoch FROM greatest((SELECT max(created_at)+interval '60 seconds' FROM account_times),
             (SELECT min(created_at)+interval '1 hour' FROM account_times HAVING count(*)=5),
             (SELECT min(created_at)+interval '1 hour' FROM ip_times HAVING count(*)=20),clock_timestamp())-clock_timestamp()))::bigint")
             .bind(self.actor.account_db_id).bind(tag).bind(claim).fetch_one(&mut **tx).await.map_err(db)?;
