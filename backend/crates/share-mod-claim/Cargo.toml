@@ -4,5 +4,27 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 axum.workspace = true
+chrono.workspace = true
+email_address = { version = "0.2", default-features = false }
+idna = "1"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"] }
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+hmac = "0.12"
+hex.workspace = true
+sha2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 share-core = { path = "../share-core" }
+share-domain = { path = "../share-domain" }
+share-storage = { path = "../share-storage" }
+sqlx.workspace = true
+url = "2"
+uuid.workspace = true
+
+[dev-dependencies]
+tower.workspace = true
+sqlx = { workspace = true, features = ["migrate"] }
+tokio.workspace = true
