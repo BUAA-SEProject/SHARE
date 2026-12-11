@@ -2,7 +2,7 @@
 
 - **对应任务包**：[`openspec/changes/05-portal-claim/`](../../../../openspec/changes/05-portal-claim/proposal.md)
 - **负责人**：邢宇杰
-- **提交链**：`56b55b3`、`12f0608`、`52089dc`，当前分支尚未创建 PR
+- **提交链**：`56b55b3`、`12f0608`、`52089dc`、`dfe249a`，当前分支尚未创建 PR
 
 ## 1 规范-代码-测试映射与覆盖率（第三章① / ⑤）
 
