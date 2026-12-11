@@ -24,6 +24,9 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[path = "cases/email.rs"]
+mod email;
+
 struct TestNotifications;
 
 #[async_trait]
@@ -187,6 +190,10 @@ impl Browser {
     async fn send(&self, app: &Router, path: &str, post: Option<(&str, Value)>) -> (u16, Value) {
         let mut request = Request::builder()
             .uri(path)
+            .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                12345,
+            ))))
             .header("cookie", format!("share_session={}", self.cookie));
         let body = if let Some((key, data)) = post {
             request = request

@@ -32,6 +32,8 @@ use crate::{
 
 pub(super) fn router() -> Router<AppState> {
     Router::new()
+        .route("/claims/{claim_id}/email-challenges", post(send_code))
+        .route("/claims/{claim_id}/email-verifications", post(verify_code))
         .route("/scholars/{scholar_id}/portal", patch(edit_portal))
         .route(
             "/scholars/{scholar_id}/binding/release",
@@ -197,6 +199,8 @@ async fn payload<T: DeserializeOwned + Validate>(
 }
 
 enum Command {
+    SendCode(ClaimId, input::EmailChallenge, std::net::IpAddr),
+    VerifyCode(ClaimId, input::VerifyEmail),
     Edit(ScholarId, EditPortal),
     Release(ScholarId, ReleaseBinding),
     Decide(ClaimId, DecideClaim),
@@ -356,6 +360,41 @@ async fn withdraw(
     execute(&state, &context, Command::Withdraw(id, input), key?).await
 }
 
+async fn send_code(
+    State(state): State<AppState>,
+    Auth(context): Auth,
+    Path(path): Path<String>,
+    request: Request,
+) -> Reply {
+    let id = owned(&state, &context, path).await?;
+    let key = extract_idempotency_key(request.headers())?;
+    let peer = request
+        .extensions()
+        .get::<share_core::ClientIp>()
+        .and_then(|source| source.0);
+    let source =
+        share_core::resolve_client_ip(request.headers(), peer, state.config.trust_proxy_headers)
+            .ok_or_else(|| AppError::Unavailable {
+                code: "SOURCE_IP_UNAVAILABLE",
+                message: "无法核验发送频率".into(),
+                retryable: true,
+            })?;
+    let input = payload(request, &state).await?;
+    execute(&state, &context, Command::SendCode(id, input, source), key).await
+}
+
+async fn verify_code(
+    State(state): State<AppState>,
+    Auth(context): Auth,
+    Path(path): Path<String>,
+    request: Request,
+) -> Reply {
+    let id = owned(&state, &context, path).await?;
+    let key = extract_idempotency_key(request.headers())?;
+    let input = payload(request, &state).await?;
+    execute(&state, &context, Command::VerifyCode(id, input), key).await
+}
+
 async fn execute(
     state: &AppState,
     context: &RequestContext,
@@ -363,6 +402,8 @@ async fn execute(
     key: String,
 ) -> Reply {
     let (operation, target, body) = match &command {
+        Command::SendCode(id, input, _) => ("request_email_challenge", Some(id.0), json!(input)),
+        Command::VerifyCode(id, input) => ("verify_email_challenge", Some(id.0), json!(input)),
         Command::Edit(id, input) => ("edit_portal", Some(id.0), json!(input)),
         Command::Release(id, input) => ("release_binding", Some(id.0), json!(input)),
         Command::Decide(id, input) => ("decide_claim", Some(id.0), json!(input)),
@@ -401,9 +442,15 @@ async fn execute(
         }
     };
     let outcome = async {
-        let mut tx = state.pool.begin().await.map_err(StorageError::from)?;
         let writer = ClaimWriter::new(state, context)?;
+        if let Command::SendCode(id, input, source) = &command {
+            let body = writer.send_code(*id, input, *source, record_id).await?;
+            return Ok((StatusCode::OK, Json(body)));
+        }
+        let mut tx = state.pool.begin().await.map_err(StorageError::from)?;
         let (success, result) = match command {
+            Command::SendCode(..) => unreachable!(),
+            Command::VerifyCode(id, input) => writer.verify_code(&mut tx, id, &input).await?,
             Command::Edit(id, input) => (
                 StatusCode::OK,
                 writer.edit_portal(&mut tx, id, &input).await?,

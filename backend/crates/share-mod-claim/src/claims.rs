@@ -13,6 +13,7 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 mod decision;
+mod email;
 mod portal;
 pub(crate) use portal::publish_unclaimed;
 
@@ -435,9 +436,19 @@ impl<'a> ClaimWriter<'a> {
         let Some(tag) = self.email_tag(id, channel, email) else {
             return Ok(true);
         };
+        self.matches_email_tag(tx, id, row, &tag).await
+    }
+
+    async fn matches_email_tag(
+        &self,
+        tx: &mut PgTx<'_>,
+        id: ClaimId,
+        row: &LockedClaim,
+        tag: &str,
+    ) -> Result<bool, AppError> {
         let stored: Option<String> = sqlx::query_scalar("SELECT details->>'email_tag' FROM audit_logs WHERE target_kind='claim' AND target_public_id=$1 AND operation_id IN ('create_claim','supplement_claim') AND result='succeeded' AND details->>'evidence_version'=$2 AND details ? 'email_tag' ORDER BY id DESC LIMIT 1")
             .bind(id.0).bind(row.evidence_version.to_string()).fetch_optional(&mut **tx).await.map_err(db)?;
-        Ok(stored.as_ref() == Some(&tag))
+        Ok(stored.as_deref() == Some(tag))
     }
 
     pub async fn record_manual_proof(
