@@ -35,9 +35,9 @@ Schema v2 在邮箱验证码记录（`claim_email_challenges`）中保存收件�
 
 18 个操作的 `operationId`、方法与路径已对齐 OpenAPI。DI18 要求同一份待审核证明在读取时和后台周期检查时都按 `now >= expires_at` 转为待补充，且版本只增加一次。DI19 还要求在到期前 24 小时提醒申请人及管理员一次。
 
-当前 `share-collector` 轮询采集与 ETL，`share-projector` 轮询检索、统计与通知。两个入口都装配了 `binding_tx_writer()`，该接口只处理隐私隐藏时的绑定撤销。05 的到期扫描尚无后台调用入口。根据模块白名单，后台入口接线需由集成负责人协调。
+当前 `share-collector` 轮询采集与 ETL，`share-projector` 轮询检索、统计与通知。两个入口都装配了 `binding_tx_writer()`，该接口只处理隐私隐藏时的绑定撤销。05 已提供到期和审核目标提醒的 `run_claim_maintenance_tick` 单轮函数，正式进程接线仍由集成负责人协调。
 
-待集成验证场景：准备带有效证明的待审核申请，在无人访问门户时由后台完成一次提醒；证明到期后运行正式后台进程一轮，核对状态、版本和通知。再次运行后台并读取申请，验证状态一致且版本与通知数保持稳定。此场景及 AC16 均为 `not_executed`。
+待集成验证场景：在正式 `share-projector` 进程中调用单轮函数，准备带有效证明的待审核申请，在无人访问门户时核对审核目标提醒；证明到期后再运行一轮，核对状态、版本和通知。再次运行后台并读取申请，验证状态一致且版本与通知数保持稳定。该正式进程场景及课程 AC16 仍为 `not_executed`。
 
 ### 2026-12-11 隐私隐藏与到期提醒对接（输入提交 `f9025bb`）
 
@@ -47,7 +47,7 @@ Schema v2 在邮箱验证码记录（`claim_email_challenges`）中保存收件�
 | 集成负责人，DI18、DI19 | 在 `backend/apps/share-projector/src/main.rs` 的共用单轮函数中调用 `share_mod_claim::run_claim_maintenance_tick(state).await`，把结果计入处理总数与错误汇总，覆盖常驻及 `--once` 两种入口 | 无人访问时也能提醒及处理到期。返回值为本轮转为待补充的申请数加新入队的收件人数。到期处理先提交，通知入队失败可在下轮重试 |
 | 08 通知，DI19 | 05 通过 `NotificationTxWriter::enqueue_in_app_and_email` 传递 `claim_proof_expiring`、申请公开 ID 与收件账号。事件 ID 使用当前证明的公开 ID，各收件人共享同一事件。08 在传入事务内创建站内通知和适用的邮件待办 | 一个证明对每名收件人只提醒一次。禁用申请人仅保留站内提醒。真实邮件投递由 08 联调验证 |
 
-模块测试以 PostgreSQL 17.12 和 Schema v2 验证上述交接。`privacy_revoke_joins_governance_transaction` 覆盖重复调用、撤销原因、版本与治理事务回滚。`maintenance_retries_deduplicates_and_expires` 使用通知替身，覆盖提醒时间窗、收件范围、并发轮询、失败重试、到期后单次递增版本及审计。`cargo test --locked -p share-mod-claim -- --include-ignored` 共 14 项通过，其中 6 项为数据库用例。治理 HTTP 操作、正式后台进程和邮件投递仍待联调，相关 AC 为 `not_executed`。3.5 的人工证明和审核服务目标提醒、3.7 的门户编辑与主动解绑仍由 05 负责。
+模块测试以 PostgreSQL 17.12 和 Schema v2 验证上述交接。`privacy_revoke_joins_governance_transaction` 覆盖重复调用、撤销原因、版本与治理事务回滚。`maintenance_retries_deduplicates_and_expires`、工作日边界和审核目标测试使用通知替身，覆盖提醒时间窗、收件范围、并发轮询、失败重试、到期后单次递增版本及审计。完整 `cargo test --locked -p share-mod-claim -- --include-ignored` 共 30 项通过，其中 19 项为数据库用例。正式后台进程和邮件投递仍待联调，相关课程 AC 为 `not_executed`。
 
 ## 2 智能体五类任务应用实录与能力边界（第三章③）
 
