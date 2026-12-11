@@ -48,7 +48,7 @@ pub(super) fn router() -> Router<AppState> {
         )
 }
 
-struct Auth(RequestContext);
+pub(super) struct Auth(pub(super) RequestContext);
 
 impl FromRequestParts<AppState> for Auth {
     type Rejection = AppError;

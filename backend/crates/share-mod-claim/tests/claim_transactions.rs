@@ -414,6 +414,102 @@ async fn portal_edit_and_release_revoke_immediately(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL 17 DATABASE_URL with CREATE DATABASE permission"]
+async fn ownership_dispute_visibility_withdraw_and_revoke(pool: PgPool) {
+    let state = setup(pool).await;
+    let app = http_app(state.clone());
+    let owner = Browser::login(&state.pool, "owner", false).await;
+    let claimant = Browser::login(&state.pool, "claimant", false).await;
+    let reviewer = Browser::login(&state.pool, "reviewer", true).await;
+    let target = scholar(&state.pool, "published").await;
+    let created = owner
+        .call(
+            &app,
+            "/api/v1/claims",
+            Some((
+                &Uuid::new_v4().to_string(),
+                serde_json::to_value(request(target)).unwrap(),
+            )),
+            201,
+        )
+        .await;
+    let claim = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    sqlx::query("UPDATE claim_applications SET claim_status='approved',control_status='verified',reviewer_account_id=(SELECT id FROM accounts WHERE username='reviewer'),reviewed_at=now() WHERE public_id=$1")
+        .bind(claim).execute(&state.pool).await.unwrap();
+    sqlx::query("INSERT INTO ownership_bindings(scholar_id,account_id,approved_claim_id) SELECT s.id,a.id,c.id FROM scholars s,accounts a,claim_applications c WHERE s.public_id=$1 AND a.username='owner' AND c.public_id=$2")
+        .bind(target).bind(claim).execute(&state.pool).await.unwrap();
+    let body = json!({"scholar_id":target,"expected_binding_version":1,"materials":[material()],"reason":"发现公开身份与绑定不一致"});
+    let dispute = claimant
+        .call(
+            &app,
+            "/api/v1/ownership-disputes",
+            Some((&Uuid::new_v4().to_string(), body.clone())),
+            201,
+        )
+        .await;
+    assert_eq!(dispute["status"], "open");
+    let dispute_path = format!(
+        "/api/v1/ownership-disputes/{}",
+        dispute["id"].as_str().unwrap()
+    );
+    assert_eq!(
+        claimant.call(&app, &dispute_path, None, 200).await["id"],
+        dispute["id"]
+    );
+    assert_eq!(
+        owner
+            .call(&app, "/api/v1/ownership-disputes", None, 200)
+            .await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let withdrawn = claimant
+        .call(
+            &app,
+            &format!("{dispute_path}/withdraw"),
+            Some((&Uuid::new_v4().to_string(), json!({"expected_version":1}))),
+            200,
+        )
+        .await;
+    assert_eq!(withdrawn["status"], "withdrawn");
+    let dispute = claimant
+        .call(
+            &app,
+            "/api/v1/ownership-disputes",
+            Some((&Uuid::new_v4().to_string(), body)),
+            201,
+        )
+        .await;
+    let decide = reviewer
+        .call(
+            &app,
+            &format!(
+                "/api/v1/admin/ownership-disputes/{}/decision",
+                dispute["id"].as_str().unwrap()
+            ),
+            Some((
+                &Uuid::new_v4().to_string(),
+                json!({"expected_binding_version":1,"decision":"revoke","reason":"确认绑定错误"}),
+            )),
+            200,
+        )
+        .await;
+    assert_eq!(decide["status"], "revoked");
+    assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM ownership_bindings WHERE status='revoked' AND revoke_reason='dispute'").fetch_one(&state.pool).await.unwrap(),1);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM notifications WHERE template_code='ownership_dispute_decided'"
+        )
+        .fetch_one(&state.pool)
+        .await
+        .unwrap(),
+        2
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL 17 DATABASE_URL with CREATE DATABASE permission"]
 async fn http_claim_lifecycle_and_replay(pool: PgPool) {
     let state = setup(pool).await;
     let app = http_app(state.clone());
