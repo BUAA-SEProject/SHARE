@@ -6,7 +6,7 @@
   - [x] 3.1 创建及回读申请，核对材料、门户可见性、未决唯一性和多门户理由（AC14、AC57）。
   - [x] 3.2 补正与撤回，按内容变化更新版本，并使旧邮箱验证码、ORCID 授权状态及控制证明失效（AC15、AC18）。
   - [ ] 3.3 发送并校验机构邮箱验证码，覆盖机构域名匹配、发送频率限制、重发后旧码作废、到期、输错次数上限及成功后一次性使用。
-  - [ ] 3.4 ORCID 发起与回调，分事务抢占和回写，覆盖换码失败、旧版本与渠道关闭（AC15、AC59）。
+  - [x] 3.4 ORCID 发起与回调，分事务抢占和回写，覆盖换码失败、旧版本与渠道关闭（AC15、AC59）。
   - [ ] 3.5 人工证明、到期与提醒，覆盖单次版本递增、读取与周期任务的到期一致性（AC16、AC42）。
     - [x] 登记人工控制证明，验证非申请人管理员、双版本、核实时间、单次状态变更与审计（AC42）。
     - [ ] 达到一个工作日审核服务目标后仅提醒管理员。
@@ -18,6 +18,8 @@
 - [ ] 4. 挂载不含 `/api/v1` 前缀的 Axum 0.8 `{param}` 子路由（或后台 `run_*_tick` / `[[bin]]` CLI），严格对照 `docs/dev/contracts/openapi.json` 校验路径、状态码与响应结构。
   - [x] 4.1 `create_claim`、`get_claim`、`list_claims`、`supplement_claim`、`withdraw_claim`。
   - [ ] 4.2 `request_email_challenge`、`verify_email_challenge`、`start_orcid`、`complete_orcid`。
+    - [x] 挂载两个 ORCID 路由，验证 302 跳转及会话、版本、到期和重放守卫。
+    - [ ] 挂载两个机构邮箱验证码路由，验证发送、消费及频率限制。
   - [x] 4.3 `record_manual_proof`、`decide_claim`、`edit_portal`、`release_binding`。
     - [x] 接入 `record_manual_proof` 和 `decide_claim` 并验证当前管理员权限先于幂等重放。
     - [x] 接入 `edit_portal` 和 `release_binding`。
