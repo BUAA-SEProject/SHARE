@@ -378,6 +378,14 @@ async fn portal_edit_and_release_revoke_immediately(pool: PgPool) {
         .await;
     assert_eq!(released["status"], "revoked");
     assert_eq!(released["revoke_reason"], "released");
+    let (created_at, revoked_at): (chrono::DateTime<Utc>, chrono::DateTime<Utc>) =
+        sqlx::query_as("SELECT created_at,revoked_at FROM ownership_bindings WHERE public_id=$1")
+            .bind(Uuid::parse_str(released["id"].as_str().unwrap()).unwrap())
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!(released["created_at"], json!(created_at));
+    assert_eq!(released["revoked_at"], json!(revoked_at));
     owner
         .call(
             &app,
@@ -455,6 +463,7 @@ async fn ownership_dispute_visibility_withdraw_and_revoke(pool: PgPool) {
         claimant.call(&app, &dispute_path, None, 200).await["id"],
         dispute["id"]
     );
+    owner.call(&app, &dispute_path, None, 404).await;
     assert_eq!(
         owner
             .call(&app, "/api/v1/ownership-disputes", None, 200)
@@ -462,7 +471,7 @@ async fn ownership_dispute_visibility_withdraw_and_revoke(pool: PgPool) {
             .as_array()
             .unwrap()
             .len(),
-        1
+        0
     );
     let withdrawn = claimant
         .call(
@@ -481,6 +490,7 @@ async fn ownership_dispute_visibility_withdraw_and_revoke(pool: PgPool) {
             201,
         )
         .await;
+    let decision_key = Uuid::new_v4().to_string();
     let decide = reviewer
         .call(
             &app,
@@ -489,13 +499,28 @@ async fn ownership_dispute_visibility_withdraw_and_revoke(pool: PgPool) {
                 dispute["id"].as_str().unwrap()
             ),
             Some((
-                &Uuid::new_v4().to_string(),
+                &decision_key,
                 json!({"expected_binding_version":1,"decision":"revoke","reason":"确认绑定错误"}),
             )),
             200,
         )
         .await;
     assert_eq!(decide["status"], "revoked");
+    let repeat = reviewer
+        .call(
+            &app,
+            &format!(
+                "/api/v1/admin/ownership-disputes/{}/decision",
+                dispute["id"].as_str().unwrap()
+            ),
+            Some((
+                &decision_key,
+                json!({"expected_binding_version":1,"decision":"revoke","reason":"确认绑定错误"}),
+            )),
+            200,
+        )
+        .await;
+    assert_eq!(repeat, decide);
     assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM ownership_bindings WHERE status='revoked' AND revoke_reason='dispute'").fetch_one(&state.pool).await.unwrap(),1);
     assert_eq!(
         sqlx::query_scalar::<_, i64>(

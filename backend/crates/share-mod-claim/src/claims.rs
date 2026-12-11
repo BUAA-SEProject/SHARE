@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 mod decision;
 mod portal;
+pub(crate) use portal::publish_unclaimed;
 
 const VIEW: &str = include_str!("claim_view.sql");
 const OPEN: [&str; 4] = [

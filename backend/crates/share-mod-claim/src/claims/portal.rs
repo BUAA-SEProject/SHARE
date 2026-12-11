@@ -18,6 +18,7 @@ struct PortalRow {
     aliases: Vec<String>,
     publication_status: String,
     data_scope: String,
+    updated_at: DateTime<Utc>,
 }
 
 #[derive(Serialize)]
@@ -37,16 +38,11 @@ struct ScholarView {
 }
 
 async fn portal(tx: &mut PgTx<'_>, id: ScholarId, account: i64) -> Result<PortalRow, AppError> {
-    sqlx::query_as("SELECT s.id,s.public_id,s.version,s.biography,s.display_topic_ids,s.ordered_achievement_ids,s.name,s.aliases,s.publication_status,s.data_scope FROM scholars s JOIN ownership_bindings b ON b.scholar_id=s.id AND b.account_id=$2 AND b.status='active' WHERE s.public_id=$1 FOR UPDATE")
+    sqlx::query_as("SELECT s.id,s.public_id,s.version,s.biography,s.display_topic_ids,s.ordered_achievement_ids,s.name,s.aliases,s.publication_status,s.data_scope,s.updated_at FROM scholars s JOIN ownership_bindings b ON b.scholar_id=s.id AND b.account_id=$2 AND b.status='active' WHERE s.public_id=$1 FOR UPDATE")
         .bind(id.0).bind(account).fetch_optional(&mut **tx).await.map_err(db)?.ok_or_else(||AppError::Forbidden("需要当前门户的有效绑定".into()))
 }
 
-fn scholar_view(
-    row: PortalRow,
-    source_refs: Vec<Value>,
-    claim_state: String,
-    updated: DateTime<Utc>,
-) -> Value {
+fn scholar_view(row: PortalRow, source_refs: Vec<Value>, claim_state: String) -> Value {
     json!(ScholarView {
         id: row.public_id,
         name: row.name,
@@ -57,7 +53,7 @@ fn scholar_view(
         version: row.version,
         source_refs,
         claim_state,
-        public_updated_at: updated,
+        public_updated_at: row.updated_at,
         ordered_achievement_ids: row.ordered_achievement_ids,
         portal_version: row.version
     })
@@ -93,7 +89,7 @@ impl ClaimWriter<'_> {
                 message: "展示领域必须来自现行主题".into(),
             });
         }
-        let achievements:Vec<(i64,Uuid)>=sqlx::query_as("SELECT a.id,a.public_id FROM achievements a JOIN contributions c ON c.achievement_id=a.id AND c.scholar_id=$1 AND c.status='confirmed' WHERE a.public_id=ANY($2) AND a.publication_status='published'").bind(row.id).bind(achievement_ids.clone()).fetch_all(&mut **tx).await.map_err(db)?;
+        let achievements:Vec<Uuid>=sqlx::query_scalar("SELECT a.public_id FROM achievements a WHERE a.public_id=ANY($2) AND a.publication_status='published' AND EXISTS (SELECT 1 FROM contributions c WHERE c.achievement_id=a.id AND c.scholar_id=$1 AND c.status='confirmed')").bind(row.id).bind(&achievement_ids).fetch_all(&mut **tx).await.map_err(db)?;
         if achievements.len() != input.ordered_achievement_ids.len() {
             return Err(AppError::Unprocessable {
                 code: "INVALID_INPUT",
@@ -150,7 +146,6 @@ impl ClaimWriter<'_> {
             row,
             Vec::new(),
             "claimed".into(),
-            Utc::now(),
         )))
     }
     pub async fn release_binding(
@@ -168,13 +163,11 @@ impl ClaimWriter<'_> {
                 details: json!({"current_version":binding.1}),
             });
         }
-        let revoked=(sqlx::query("UPDATE ownership_bindings SET status='revoked',revoke_reason='released',revoked_at=statement_timestamp(),version=version+1 WHERE public_id=$1 AND status='active'").bind(binding.0).execute(&mut **tx).await.map_err(db)?).rows_affected();
-        if revoked != 1 {
-            return Err(AppError::Conflict {
+        let (created,revoked):(DateTime<Utc>,DateTime<Utc>)=sqlx::query_as("UPDATE ownership_bindings SET status='revoked',revoke_reason='released',revoked_at=statement_timestamp(),version=version+1 WHERE public_id=$1 AND status='active' RETURNING created_at,revoked_at").bind(binding.0).fetch_optional(&mut **tx).await.map_err(db)?.ok_or_else(||AppError::Conflict {
                 code: "STATE_CONFLICT",
                 message: "绑定已变化".into(),
-            });
-        }
+            })?;
+        publish_unclaimed(tx, id).await?;
         self.audit(
             tx,
             Change {
@@ -205,7 +198,28 @@ impl ClaimWriter<'_> {
             )
             .await?;
         Ok(WriteResult::Applied(
-            json!({"id":binding.0,"scholar_id":id.0,"account_id":self.actor.account_public_id.0,"status":"revoked","revoke_reason":"released","version":binding.1+1,"created_at":Utc::now(),"revoked_at":Utc::now()}),
+            json!({"id":binding.0,"scholar_id":id.0,"account_id":self.actor.account_public_id.0,"status":"revoked","revoke_reason":"released","version":binding.1+1,"created_at":created,"revoked_at":revoked}),
         ))
     }
+}
+
+pub(crate) async fn publish_unclaimed(tx: &mut PgTx<'_>, id: ScholarId) -> Result<(), AppError> {
+    let (version, scope):(i64,String)=sqlx::query_as("UPDATE scholars SET version=version+1,updated_at=statement_timestamp() WHERE public_id=$1 RETURNING version,data_scope").bind(id.0).fetch_one(&mut **tx).await.map_err(db)?;
+    publish_outbox_in_tx(
+        tx,
+        OutboxEventInput {
+            object_kind: object_kind::SCHOLAR,
+            object_public_id: id.0,
+            object_version: version,
+            event_type: event_type::SCHOLAR_UPSERTED,
+            priority: PRIORITY_NORMAL,
+            payload: json!({"data_scope":scope,"claim_state":"unclaimed"}),
+            consumers: &[
+                share_domain::OutboxConsumer::SearchProjector,
+                share_domain::OutboxConsumer::StatsProjector,
+            ],
+        },
+    )
+    .await?;
+    Ok(())
 }

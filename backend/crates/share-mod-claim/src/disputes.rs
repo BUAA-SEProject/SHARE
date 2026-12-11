@@ -145,7 +145,7 @@ async fn visible(
     admin: bool,
 ) -> Result<DisputeView, AppError> {
     let view = row(tx, id).await?;
-    let allowed:bool=sqlx::query_scalar("SELECT $2 OR d.initiator_account_id=$1 OR b.account_id=$1 FROM ownership_disputes d JOIN ownership_bindings b ON b.id=d.target_binding_id WHERE d.public_id=$3").bind(actor).bind(admin).bind(id).fetch_one(&mut **tx).await.map_err(StorageError::from)?;
+    let allowed:bool=sqlx::query_scalar("SELECT d.initiator_account_id=$1 OR ($2 AND b.account_id<>$1) FROM ownership_disputes d JOIN ownership_bindings b ON b.id=d.target_binding_id WHERE d.public_id=$3").bind(actor).bind(admin).bind(id).fetch_one(&mut **tx).await.map_err(StorageError::from)?;
     if allowed {
         Ok(view)
     } else {
@@ -211,10 +211,10 @@ async fn create(
         } else if binding.3 == actor.account_db_id {
             return Err(AppError::Forbidden("当前绑定所有者不能发起自己的归属争议".into()));
         }
-        sqlx::query(
+        let dispute_id:Uuid=sqlx::query_scalar(
             "INSERT INTO ownership_disputes
              (scholar_id,target_binding_id,target_binding_version,initiator_account_id,evidence,reason)
-             SELECT id,$2,$3,$4,$5,$6 FROM scholars WHERE public_id=$1",
+             SELECT id,$2,$3,$4,$5,$6 FROM scholars WHERE public_id=$1 RETURNING public_id",
         )
         .bind(input.scholar_id.0)
         .bind(binding.0)
@@ -222,14 +222,6 @@ async fn create(
         .bind(actor.account_db_id)
         .bind(json!(input.materials))
         .bind(&input.reason)
-        .execute(&mut *tx)
-        .await
-        .map_err(StorageError::from)?;
-        let dispute_id: Uuid = sqlx::query_scalar(
-            "SELECT public_id FROM ownership_disputes
-             WHERE initiator_account_id=$1 ORDER BY id DESC LIMIT 1",
-        )
-        .bind(actor.account_db_id)
         .fetch_one(&mut *tx)
         .await
         .map_err(StorageError::from)?;
@@ -288,7 +280,7 @@ async fn list(
         .map(|raw| decode_cursor(&state, raw, actor, &query))
         .transpose()?
         .flatten();
-    let rows:Vec<DisputePageRow>=sqlx::query_as("SELECT d.public_id AS id,initiator.public_id AS claimant_id,s.public_id AS scholar_id,b.public_id AS binding_id,d.target_binding_version AS expected_binding_version,d.evidence AS materials,d.status,CASE WHEN d.status='dismissed' THEN 'dismiss' WHEN d.status='revoked' THEN 'revoke' END AS decision,COALESCE(d.review_comment,d.reason) AS reason,d.version,d.created_at,count(*) over() AS total FROM ownership_disputes d JOIN accounts initiator ON initiator.id=d.initiator_account_id JOIN scholars s ON s.id=d.scholar_id JOIN ownership_bindings b ON b.id=d.target_binding_id WHERE ($1 OR d.initiator_account_id=$2 OR b.account_id=$2) AND ($3::text IS NULL OR d.status=$3) AND ($4::timestamptz IS NULL OR d.created_at<$4 OR (d.created_at=$4 AND d.public_id<$5)) ORDER BY d.created_at DESC,d.public_id DESC LIMIT $6").bind(actor.is_admin).bind(actor.account_db_id).bind(status.clone()).bind(after.as_ref().map(|v|v.0)).bind(after.map(|v|v.1)).bind(i64::from(query.page_size)+1).fetch_all(&state.pool).await.map_err(StorageError::from)?;
+    let rows:Vec<DisputePageRow>=sqlx::query_as("SELECT d.public_id AS id,initiator.public_id AS claimant_id,s.public_id AS scholar_id,b.public_id AS binding_id,d.target_binding_version AS expected_binding_version,d.evidence AS materials,d.status,CASE WHEN d.status='dismissed' THEN 'dismiss' WHEN d.status='revoked' THEN 'revoke' END AS decision,COALESCE(d.review_comment,d.reason) AS reason,d.version,d.created_at,count(*) over() AS total FROM ownership_disputes d JOIN accounts initiator ON initiator.id=d.initiator_account_id JOIN scholars s ON s.id=d.scholar_id JOIN ownership_bindings b ON b.id=d.target_binding_id WHERE ((NOT $1 AND d.initiator_account_id=$2) OR ($1 AND d.initiator_account_id<>$2 AND b.account_id<>$2)) AND ($3::text IS NULL OR d.status=$3) AND ($4::timestamptz IS NULL OR d.created_at<$4 OR (d.created_at=$4 AND d.public_id>$5)) ORDER BY d.created_at DESC,d.public_id ASC LIMIT $6").bind(actor.is_admin).bind(actor.account_db_id).bind(status.clone()).bind(after.as_ref().map(|v|v.0)).bind(after.map(|v|v.1)).bind(i64::from(query.page_size)+1).fetch_all(&state.pool).await.map_err(StorageError::from)?;
     let total = rows.first().map(|v| v.total).unwrap_or(0);
     let mut items: Vec<_> = rows.into_iter().map(|v| v.view).collect();
     let next = if items.len() > usize::from(query.page_size) {
@@ -378,9 +370,38 @@ async fn decide(
         message: "争议编号无效".into(),
     })?;
     let actor = context.0.require_admin()?;
+    let eligible:bool=sqlx::query_scalar("SELECT d.initiator_account_id<>$2 AND b.account_id<>$2 FROM ownership_disputes d JOIN ownership_bindings b ON b.id=d.target_binding_id WHERE d.public_id=$1")
+        .bind(id).bind(actor.account_db_id).fetch_optional(&state.pool).await.map_err(StorageError::from)?.ok_or_else(||AppError::NotFound("争议不可见".into()))?;
+    if !eligible {
+        return Err(AppError::Forbidden("争议相关人员不得审核".into()));
+    }
+    let key = extract_idempotency_key(request.headers());
     let input =
         input::parse_json(axum::Json::<DecideDispute>::from_request(request, &state).await)?;
     input.validate()?;
+    let key = key?;
+    let record = match acquire_idempotency(
+        &state.pool,
+        IdempotencyScope {
+            actor_key: &actor.account_public_id.0.to_string(),
+            operation_id: "decide_ownership_dispute",
+            target_id: &id.to_string(),
+            idempotency_key: &key,
+            request_hash: &share_storage::sha256_hex(json!(&input).to_string().as_bytes()),
+        },
+    )
+    .await?
+    {
+        IdempotencyAcquire::Acquired(record) => record,
+        IdempotencyAcquire::Replayed { status, body } => {
+            return Ok((
+                StatusCode::from_u16(status)
+                    .map_err(|_| AppError::Internal("幂等状态码无效".into()))?,
+                Json(body),
+            ));
+        }
+    };
+    let result=async {
     let mut tx = state.pool.begin().await.map_err(StorageError::from)?;
     let (initiator,owner,version,binding_version,scholar):(i64,i64,i64,i64,Uuid)=sqlx::query_as("SELECT d.initiator_account_id,b.account_id,d.version,b.version,s.public_id FROM ownership_disputes d JOIN ownership_bindings b ON b.id=d.target_binding_id JOIN scholars s ON s.id=d.scholar_id WHERE d.public_id=$1 AND d.status='open' FOR UPDATE OF d,b").bind(id).fetch_optional(&mut *tx).await.map_err(StorageError::from)?.ok_or_else(||AppError::NotFound("争议不可见".into()))?;
     if actor.account_db_id == initiator || actor.account_db_id == owner {
@@ -395,7 +416,9 @@ async fn decide(
     let status = match input.decision {
         DisputeDecision::Dismiss => "dismissed",
         DisputeDecision::Revoke => {
-            sqlx::query("UPDATE ownership_bindings SET status='revoked',revoke_reason='dispute',revoked_at=statement_timestamp(),version=version+1 WHERE id=(SELECT target_binding_id FROM ownership_disputes WHERE public_id=$1) AND status='active'").bind(id).execute(&mut *tx).await.map_err(StorageError::from)?;
+            let updated=sqlx::query("UPDATE ownership_bindings SET status='revoked',revoke_reason='dispute',revoked_at=statement_timestamp(),version=version+1 WHERE id=(SELECT target_binding_id FROM ownership_disputes WHERE public_id=$1 AND target_binding_version=$2) AND version=$2 AND status='active'").bind(id).bind(binding_version).execute(&mut *tx).await.map_err(StorageError::from)?;
+            if updated.rows_affected()!=1 {return Err(AppError::Conflict{code:"VERSION_CONFLICT",message:"目标绑定已变化".into()});}
+            crate::claims::publish_unclaimed(&mut tx,share_domain::ScholarId(scholar)).await?;
             "revoked"
         }
     };
@@ -443,6 +466,12 @@ async fn decide(
         },
     )
     .await?;
+    complete_idempotency_in_tx(&mut tx,record,200,&value).await?;
     tx.commit().await.map_err(StorageError::from)?;
     Ok((StatusCode::OK, Json(value)))
+    }.await;
+    if result.is_err() {
+        release_idempotency(&state.pool, record).await?;
+    }
+    result
 }
