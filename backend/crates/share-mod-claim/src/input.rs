@@ -22,6 +22,12 @@ pub trait Validate {
 }
 
 pub fn body<T: Validate>(result: Result<Json<T>, JsonRejection>) -> Result<T, AppError> {
+    let value = parse_json(result)?;
+    value.validate()?;
+    Ok(value)
+}
+
+pub(crate) fn parse_json<T>(result: Result<Json<T>, JsonRejection>) -> Result<T, AppError> {
     let Json(value) = result.map_err(|error| match error {
         JsonRejection::JsonSyntaxError(_) => AppError::BadRequest {
             code: "INVALID_JSON",
@@ -32,7 +38,6 @@ pub fn body<T: Validate>(result: Result<Json<T>, JsonRejection>) -> Result<T, Ap
         }
         _ => invalid("请求体格式错误"),
     })?;
-    value.validate()?;
     Ok(value)
 }
 
@@ -85,7 +90,7 @@ pub struct Material {
     pub explanation: String,
 }
 
-fn materials(items: &[Material]) -> Result<(), AppError> {
+pub(crate) fn materials(items: &[Material]) -> Result<(), AppError> {
     check(
         (1..=5).contains(&items.len()),
         "请提交 1 至 5 条公开关联材料",
@@ -284,11 +289,15 @@ pub struct ManualProof {
 }
 
 impl ManualProof {
-    pub fn validate_at(&self, now: DateTime<Utc>) -> Result<(), AppError> {
+    pub(crate) fn validate_fields(&self) -> Result<(), AppError> {
         positive(self.expected_version)?;
         positive(self.evidence_version)?;
         public_url(&self.public_source_url)?;
-        text(&self.note, 1000, "核实说明须为 1 至 1000 字")?;
+        text(&self.note, 1000, "核实说明须为 1 至 1000 字")
+    }
+
+    pub fn validate_at(&self, now: DateTime<Utc>) -> Result<(), AppError> {
+        self.validate_fields()?;
         check(
             (now - Duration::hours(24)..=now).contains(&self.checked_at),
             "核实时刻须在最近 24 小时内",

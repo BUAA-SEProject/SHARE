@@ -22,5 +22,6 @@ url = "2"
 uuid.workspace = true
 
 [dev-dependencies]
+tower.workspace = true
 sqlx = { workspace = true, features = ["migrate"] }
 tokio.workspace = true

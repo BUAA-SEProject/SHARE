@@ -1,4 +1,6 @@
-use crate::input::{CreateClaim, Email, Material, SupplementClaim, Validate, Withdraw};
+use crate::input::{
+    CreateClaim, Email, ManualProof, Material, SupplementClaim, Validate, Withdraw,
+};
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
 use serde::Serialize;
@@ -123,6 +125,8 @@ pub async fn get(
     .ok_or_else(missing)
 }
 
+#[derive(serde::Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct PagePosition {
     pub created_at: DateTime<Utc>,
     pub id: Uuid,
@@ -189,6 +193,7 @@ pub async fn list(
 #[derive(FromRow)]
 struct LockedClaim {
     id: i64,
+    applicant_account_id: i64,
     version: i64,
     evidence_version: i64,
     claim_status: String,
@@ -363,7 +368,7 @@ impl<'a> ClaimWriter<'a> {
     }
 
     async fn lock_owned(&self, tx: &mut PgTx<'_>, id: ClaimId) -> Result<LockedClaim, AppError> {
-        sqlx::query_as("SELECT id,version,evidence_version,claim_status,control_channel,materials FROM claim_applications WHERE public_id=$1 AND applicant_account_id=$2 FOR UPDATE")
+        sqlx::query_as("SELECT id,applicant_account_id,version,evidence_version,claim_status,control_channel,materials FROM claim_applications WHERE public_id=$1 AND applicant_account_id=$2 FOR UPDATE")
             .bind(id.0).bind(self.actor.account_db_id).fetch_optional(&mut **tx).await.map_err(db)?.ok_or_else(missing)
     }
 
@@ -420,6 +425,85 @@ impl<'a> ClaimWriter<'a> {
         let stored: Option<String> = sqlx::query_scalar("SELECT details->>'email_tag' FROM audit_logs WHERE target_kind='claim' AND target_public_id=$1 AND operation_id IN ('create_claim','supplement_claim') AND result='succeeded' AND details->>'evidence_version'=$2 AND details ? 'email_tag' ORDER BY id DESC LIMIT 1")
             .bind(id.0).bind(row.evidence_version.to_string()).fetch_optional(&mut **tx).await.map_err(db)?;
         Ok(stored.as_ref() == Some(&tag))
+    }
+
+    pub async fn record_manual_proof(
+        &self,
+        tx: &mut PgTx<'_>,
+        id: ClaimId,
+        input: &ManualProof,
+    ) -> Result<WriteResult, AppError> {
+        if !self.actor.is_admin {
+            return Err(AppError::Forbidden("需要管理员权限".into()));
+        }
+        let row: LockedClaim = sqlx::query_as("SELECT id,applicant_account_id,version,evidence_version,claim_status,control_channel,materials FROM claim_applications WHERE public_id=$1 FOR UPDATE")
+            .bind(id.0).fetch_optional(&mut **tx).await.map_err(db)?.ok_or_else(missing)?;
+        if row.applicant_account_id == self.actor.account_db_id {
+            return Err(AppError::Forbidden("申请人须由其他管理员核实".into()));
+        }
+        let verified_at: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(db)?;
+        input.validate_at(verified_at)?;
+        if let Some(conflict) = self
+            .guard(
+                tx,
+                id,
+                &row,
+                input.expected_version,
+                "record_manual_proof",
+                &["submitted", "verifying", "needs_supplement"],
+            )
+            .await?
+        {
+            return Ok(conflict);
+        }
+        if row.evidence_version != input.evidence_version {
+            let details = json!({"current_evidence_version":row.evidence_version});
+            self.audit(
+                tx,
+                Change {
+                    operation: "record_manual_proof",
+                    target_kind: object_kind::CLAIM,
+                    target: id.0,
+                    before: Some(row.version),
+                    after: Some(row.version),
+                    failure: Some("VERSION_CONFLICT"),
+                    details: details.clone(),
+                },
+            )
+            .await?;
+            return Ok(WriteResult::Conflict {
+                code: "VERSION_CONFLICT",
+                details,
+            });
+        }
+        let materials: Vec<Material> =
+            serde_json::from_value(row.materials).map_err(|_| AppError::Unprocessable {
+                code: "INVALID_INPUT",
+                message: "申请材料不完整".into(),
+            })?;
+        crate::input::materials(&materials)?;
+        let summary = json!({"contact_method":input.contact_method,"public_source_url":input.public_source_url,"checked_at":input.checked_at,"note":input.note});
+        sqlx::query("INSERT INTO control_proofs(claim_id,account_id,evidence_version,channel,summary,verifier_account_id,verified_at,expires_at) VALUES($1,$2,$3,'manual',$4,$5,$6,$6::timestamptz+interval '168 hours')")
+            .bind(row.id).bind(row.applicant_account_id).bind(row.evidence_version).bind(summary).bind(self.actor.account_db_id).bind(verified_at).execute(&mut **tx).await.map_err(db)?;
+        sqlx::query("UPDATE claim_applications SET claim_status='pending_review',control_status='manual_verified',manual_requested_at=$2,manual_requested_by=$3,reason=NULL,updated_at=$2,version=version+1 WHERE id=$1")
+            .bind(row.id).bind(verified_at).bind(self.actor.account_db_id).execute(&mut **tx).await.map_err(db)?;
+        self.audit(
+            tx,
+            Change {
+                operation: "record_manual_proof",
+                target_kind: object_kind::CLAIM,
+                target: id.0,
+                before: Some(row.version),
+                after: Some(row.version + 1),
+                failure: None,
+                details: json!({"evidence_version":row.evidence_version}),
+            },
+        )
+        .await?;
+        get(tx, self.actor, id).await.map(WriteResult::from)
     }
 
     pub async fn supplement(

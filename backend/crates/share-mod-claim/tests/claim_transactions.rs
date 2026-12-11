@@ -1,6 +1,12 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::Request,
+    middleware,
+};
 use chrono::{Duration, Utc};
 use serde_json::{Value, json};
 use share_core::{
@@ -15,6 +21,7 @@ use share_mod_claim::{
 };
 use share_storage::{AppConfig, PgTx, VerifiedSession, ensure_initial_schema};
 use sqlx::PgPool;
+use tower::ServiceExt;
 use uuid::Uuid;
 
 struct TestNotifications;
@@ -90,6 +97,253 @@ fn applied(result: WriteResult) -> ClaimView {
         WriteResult::Applied(view) => *view,
         WriteResult::Conflict { code, .. } => panic!("unexpected {code}"),
     }
+}
+
+struct Browser {
+    cookie: String,
+    csrf: String,
+}
+
+impl Browser {
+    async fn login(pool: &PgPool, name: &str, admin: bool) -> Self {
+        let actor = account(pool, name, admin).await;
+        let cookie = Uuid::new_v4().to_string();
+        let csrf = Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO sessions(account_id,secret_hash,csrf_token_hash,idle_expires_at,absolute_expires_at) VALUES($1,$2,$3,now()+interval '1 hour',now()+interval '2 hours')")
+            .bind(actor.require_session().unwrap().account_db_id).bind(share_storage::sha256_hex(cookie.as_bytes())).bind(share_storage::sha256_hex(csrf.as_bytes())).execute(pool).await.unwrap();
+        Self { cookie, csrf }
+    }
+    async fn call(
+        &self,
+        app: &Router,
+        path: &str,
+        post: Option<(&str, Value)>,
+        expected: u16,
+    ) -> Value {
+        let mut request = Request::builder()
+            .uri(path)
+            .header("cookie", format!("share_session={}", self.cookie));
+        let body = if let Some((key, data)) = post {
+            request = request
+                .method("POST")
+                .header("Idempotency-Key", key)
+                .header("content-type", "application/json")
+                .header("X-CSRF-Token", &self.csrf);
+            Body::from(data.to_string())
+        } else {
+            Body::empty()
+        };
+        let response = app
+            .clone()
+            .oneshot(request.body(body).unwrap())
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        let request_id = response.headers()["x-request-id"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let result: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap())
+                .unwrap();
+        assert_eq!(status, expected, "{result}");
+        if status >= 400 {
+            assert_eq!(result["request_id"], request_id);
+        }
+        result
+    }
+}
+
+fn http_app(state: AppState) -> Router {
+    Router::new()
+        .nest("/api/v1", share_mod_claim::router())
+        .layer(middleware::from_fn(
+            share_core::request_id_and_no_store_middleware,
+        ))
+        .with_state(state)
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL 17 DATABASE_URL with CREATE DATABASE permission"]
+async fn http_claim_lifecycle_and_replay(pool: PgPool) {
+    let state = setup(pool).await;
+    let app = http_app(state.clone());
+    let owner = Browser::login(&state.pool, "owner", false).await;
+    let stranger = Browser::login(&state.pool, "stranger", false).await;
+    let path = "/api/v1/claims";
+    let data = json!(request(scholar(&state.pool, "published").await));
+    let key = Uuid::new_v4().to_string();
+    let mut invalid_csrf = Browser {
+        cookie: owner.cookie.clone(),
+        csrf: String::new(),
+    };
+    invalid_csrf
+        .call(&app, path, Some((&key, data.clone())), 403)
+        .await;
+    invalid_csrf.cookie.clear();
+    invalid_csrf.call(&app, path, None, 401).await;
+    owner.call(&app, path, Some((&key, json!({}))), 422).await;
+    let created = owner
+        .call(&app, path, Some((&key, data.clone())), 201)
+        .await;
+    assert_eq!(
+        owner
+            .call(&app, path, Some((&key, data.clone())), 201)
+            .await,
+        created
+    );
+    let other = json!(request(scholar(&state.pool, "published").await));
+    assert_eq!(
+        owner
+            .call(&app, path, Some((&key, other.clone())), 409)
+            .await["code"],
+        "IDEMPOTENCY_KEY_REUSED"
+    );
+    let duplicate = Uuid::new_v4().to_string();
+    for _ in 0..2 {
+        let conflict = owner
+            .call(&app, path, Some((&duplicate, data.clone())), 409)
+            .await;
+        assert_eq!(conflict["details"]["claim_id"], created["id"]);
+    }
+    owner
+        .call(&app, path, Some((&Uuid::new_v4().to_string(), other)), 201)
+        .await;
+    let page = owner
+        .call(&app, "/api/v1/claims?page_size=1", None, 200)
+        .await;
+    assert_eq!(page["total"], 2);
+    let cursor = page["next_cursor"].as_str().unwrap();
+    let next = format!("{path}?page_size=1&cursor={cursor}");
+    let page2 = owner.call(&app, &next, None, 200).await;
+    assert_eq!(page2["next_cursor"], Value::Null);
+    assert_ne!(page2["items"][0]["id"], page["items"][0]["id"]);
+    stranger.call(&app, &next, None, 409).await;
+    owner
+        .call(&app, "/api/v1/claims?cursor=broken", None, 400)
+        .await;
+    let detail = format!("{path}/{}", created["id"].as_str().unwrap());
+    assert_eq!(owner.call(&app, &detail, None, 200).await, created);
+    stranger.call(&app, &detail, None, 404).await;
+    stranger
+        .call(
+            &app,
+            &format!("{detail}/withdraw"),
+            Some((&key, json!({}))),
+            404,
+        )
+        .await;
+    let reviewer = Browser::login(&state.pool, "reviewer", true).await;
+    let proof = json!({"contact_method":"public_institution_confirmation","public_source_url":"https://example.edu/people","note":"公开机构核实","checked_at":Utc::now()-Duration::minutes(5),"expected_version":1,"evidence_version":1});
+    reviewer
+        .call(
+            &app,
+            &format!("{detail}/manual-control-evidence"),
+            Some((&key, proof)),
+            200,
+        )
+        .await;
+    let mut change =
+        json!({"expected_version":2,"control_channel":"manual","materials":[material()]});
+    change["materials"][0]["explanation"] = json!("公开作者资料");
+    assert_eq!(
+        owner
+            .call(
+                &app,
+                &format!("{detail}/evidence"),
+                Some((&key, change)),
+                200
+            )
+            .await["version"],
+        3
+    );
+    let withdrawal = json!({"expected_version":3});
+    for _ in 0..2 {
+        assert_eq!(
+            owner
+                .call(
+                    &app,
+                    &format!("{detail}/withdraw"),
+                    Some((&key, withdrawal.clone())),
+                    200
+                )
+                .await["claim_status"],
+            "withdrawn"
+        );
+    }
+    let counts:(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM audit_logs WHERE result='failed'),(SELECT count(*) FROM audit_logs WHERE operation_id='withdraw_claim' AND result='succeeded')").fetch_one(&state.pool).await.unwrap();
+    assert_eq!(counts, (1, 1));
+    sqlx::query("UPDATE accounts SET status='disabled' WHERE username='owner'")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    owner.call(&app, path, Some((&key, data)), 401).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL 17 DATABASE_URL with CREATE DATABASE permission"]
+async fn manual_proof_http_guards_and_atomic_replay(pool: PgPool) {
+    let state = setup(pool).await;
+    let app = http_app(state.clone());
+    let applicant = Browser::login(&state.pool, "applicant", true).await;
+    let reviewer = Browser::login(&state.pool, "reviewer", true).await;
+    let stranger = Browser::login(&state.pool, "other", false).await;
+    let key = Uuid::new_v4().to_string();
+    let created = applicant
+        .call(
+            &app,
+            "/api/v1/claims",
+            Some((
+                &key,
+                json!(request(scholar(&state.pool, "published").await)),
+            )),
+            201,
+        )
+        .await;
+    let path = format!(
+        "/api/v1/claims/{}/manual-control-evidence",
+        created["id"].as_str().unwrap()
+    );
+    let input = json!({"contact_method":"institution_public_phone","public_source_url":"https://example.edu/people","note":"机构公开联系人确认","checked_at":Utc::now()-Duration::hours(1),"expected_version":1,"evidence_version":1});
+    applicant
+        .call(&app, &path, Some((&key, input.clone())), 403)
+        .await;
+    stranger
+        .call(&app, &path, Some((&key, input.clone())), 403)
+        .await;
+    let mut stale = input.clone();
+    stale["checked_at"] = json!(Utc::now() - Duration::hours(25));
+    reviewer.call(&app, &path, Some((&key, stale)), 422).await;
+    let mut mismatch = input.clone();
+    mismatch["evidence_version"] = json!(2);
+    reviewer
+        .call(
+            &app,
+            &path,
+            Some((&Uuid::new_v4().to_string(), mismatch)),
+            409,
+        )
+        .await;
+    let result = reviewer
+        .call(&app, &path, Some((&key, input.clone())), 200)
+        .await;
+    assert_eq!(result["claim_status"], "pending_review");
+    assert_eq!(result["control_status"], "manual_verified");
+    assert_eq!(result["version"], 2);
+    assert_eq!(result["evidence_version"], 1);
+    assert_eq!(
+        reviewer
+            .call(&app, &path, Some((&key, input.clone())), 200)
+            .await,
+        result
+    );
+    let counts:(i64,i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM control_proofs proof JOIN accounts actor ON actor.id=proof.verifier_account_id WHERE actor.username='reviewer' AND proof.expires_at-proof.verified_at=interval '168 hours'),(SELECT count(*) FROM audit_logs WHERE operation_id='record_manual_proof' AND result='succeeded'),(SELECT count(*) FROM ownership_bindings)").fetch_one(&state.pool).await.unwrap();
+    assert_eq!(counts, (1, 1, 0));
+    sqlx::query("UPDATE accounts SET is_admin=false WHERE username='reviewer'")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    reviewer.call(&app, &path, Some((&key, input)), 403).await;
 }
 
 #[sqlx::test(migrations = false)]

@@ -1420,6 +1420,7 @@ dependencies = [
  "share-storage",
  "sqlx",
  "tokio",
+ "tower",
  "url",
  "uuid",
 ]
