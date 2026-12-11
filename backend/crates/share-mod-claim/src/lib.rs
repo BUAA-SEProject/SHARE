@@ -9,6 +9,9 @@ use share_core::{
 };
 use std::sync::Arc;
 
+pub mod claims;
+pub mod input;
+
 pub const MODULE_ID: &str = "05-portal-claim";
 
 /// 挂载至 `/api/v1` 下的模块子路由（由 `00-foundation` 预装配，开发者只需在此添加本模块路由）。
