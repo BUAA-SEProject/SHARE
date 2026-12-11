@@ -280,6 +280,35 @@ async fn decisions_check_proof_at_write_and_preserve_review_scope(pool: PgPool) 
     let view = owner.call(&app, &expired, None, 200).await;
     assert_eq!(view["claim_status"], "needs_supplement");
     assert_eq!(view["version"], 3);
+    let before_expiry = pending_claim(&state, &app, &owner).await;
+    sqlx::query("UPDATE control_proofs SET expires_at=clock_timestamp()+interval '1 hour' WHERE claim_id=(SELECT id FROM claim_applications WHERE public_id=$1)")
+        .bind(Uuid::parse_str(before_expiry.trim_start_matches("/api/v1/claims/")).unwrap())
+        .execute(&state.pool).await.unwrap();
+    reviewer
+        .call(
+            &app,
+            &format!("{before_expiry}/decision"),
+            Some((&Uuid::new_v4().to_string(), approve.clone())),
+            200,
+        )
+        .await;
+    let at_expiry = pending_claim(&state, &app, &owner).await;
+    sqlx::query("UPDATE control_proofs SET expires_at=clock_timestamp() WHERE claim_id=(SELECT id FROM claim_applications WHERE public_id=$1)")
+        .bind(Uuid::parse_str(at_expiry.trim_start_matches("/api/v1/claims/")).unwrap())
+        .execute(&state.pool).await.unwrap();
+    let expired_result = reviewer
+        .call(
+            &app,
+            &format!("{at_expiry}/decision"),
+            Some((&Uuid::new_v4().to_string(), approve.clone())),
+            409,
+        )
+        .await;
+    assert_eq!(expired_result["code"], "CONTROL_NOT_VERIFIED");
+    assert_eq!(
+        owner.call(&app, &at_expiry, None, 200).await["claim_status"],
+        "needs_supplement"
+    );
     let first = pending_claim(&state, &app, &owner).await;
     let path = format!("{first}/decision");
     owner
@@ -301,7 +330,7 @@ async fn decisions_check_proof_at_write_and_preserve_review_scope(pool: PgPool) 
             .fetch_one(&state.pool)
             .await
             .unwrap(),
-        1
+        2
     );
     let race = pending_claim(&state, &app, &owner).await;
     let decide_path = format!("{race}/decision");
@@ -370,6 +399,25 @@ async fn portal_edit_and_release_revoke_immediately(pool: PgPool) {
         .await
         .unwrap();
     let portal = format!("/api/v1/scholars/{target}/portal");
+    sqlx::query("UPDATE accounts SET status='disabled' WHERE username='owner'")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    owner.call(&app, &portal, Some((&Uuid::new_v4().to_string(), json!({"expected_version":1,"biography":"禁用账号不得修改","display_topic_ids":[],"ordered_achievement_ids":[]}))), 401).await;
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(
+            "SELECT publication_status FROM scholars WHERE public_id=$1"
+        )
+        .bind(target)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap(),
+        "published"
+    );
+    sqlx::query("UPDATE accounts SET status='active' WHERE username='owner'")
+        .execute(&state.pool)
+        .await
+        .unwrap();
     let edited = owner
         .call(
             &app,
