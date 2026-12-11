@@ -7,10 +7,11 @@ use share_core::{
     AppError, AppState, RequestContext,
     tx_handoffs::{NotificationEnqueueInput, NotificationTxWriter, TxServices},
 };
-use share_domain::{AccountId, ClaimId};
+use share_domain::{AccountId, ClaimId, ScholarId};
 use share_mod_claim::{
     claims::{ClaimView, ClaimWriter, WriteResult, get, list},
     input::{CreateClaim, SupplementClaim, Withdraw},
+    run_claim_maintenance_tick,
 };
 use share_storage::{AppConfig, PgTx, VerifiedSession, ensure_initial_schema};
 use sqlx::PgPool;
@@ -25,22 +26,28 @@ impl NotificationTxWriter for TestNotifications {
         tx: &mut PgTx<'_>,
         input: NotificationEnqueueInput,
     ) -> Result<Uuid, AppError> {
-        sqlx::query("INSERT INTO fixture_notifications VALUES ($1,$2,$3)")
+        let notice = sqlx::query_scalar("INSERT INTO notifications(recipient_account_id,event_id,template_code,target_kind,target_public_id,summary) SELECT id,$2,$3,$4,$5,$6 FROM accounts WHERE public_id=$1 RETURNING public_id")
+            .bind(input.recipient_account_id.0).bind(input.event_id).bind(&input.template_code)
+            .bind(input.target_kind).bind(input.target_public_id).bind(input.summary)
+            .fetch_one(&mut **tx).await.unwrap();
+        sqlx::query("INSERT INTO fixture_notifications VALUES ($1,$2,$3,$4)")
             .bind(input.event_id)
             .bind(input.recipient_account_id.0)
             .bind(input.template_code)
+            .bind(input.enqueue_email)
             .execute(&mut **tx)
             .await
             .expect("fixture notification insert");
-        Ok(input.event_id)
+        Ok(notice)
     }
 }
 
 async fn setup(pool: PgPool) -> AppState {
     ensure_initial_schema(&pool).await.unwrap();
-    sqlx::query("CREATE TABLE fixture_notifications(event_id uuid PRIMARY KEY, recipient uuid, template text)")
+    sqlx::query("CREATE TABLE fixture_notifications(event_id uuid, recipient uuid, template text, email_requested boolean, PRIMARY KEY(recipient,event_id))")
         .execute(&pool).await.unwrap();
     let mut services = TxServices::unimplemented();
+    services.binding = share_mod_claim::binding_tx_writer();
     services.notification = Arc::new(TestNotifications);
     AppState::with_tx_services(pool, AppConfig::from_env().unwrap(), services)
 }
@@ -265,6 +272,164 @@ async fn seed_evidence(tx: &mut PgTx<'_>, claim: ClaimId) {
             .await
             .unwrap();
     }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL 17 DATABASE_URL with CREATE DATABASE permission"]
+async fn privacy_revoke_joins_governance_transaction(pool: PgPool) {
+    let state = setup(pool).await;
+    let owner = account(&state.pool, "owner", false).await;
+    let reviewer = account(&state.pool, "reviewer", true).await;
+    let target = ScholarId(scholar(&state.pool, "published").await);
+    let mut tx = state.pool.begin().await.unwrap();
+    let binding = &state.tx_services.binding;
+    assert_eq!(
+        binding
+            .revoke_for_privacy_hide(&mut tx, target)
+            .await
+            .unwrap(),
+        None
+    );
+    let claim = applied(
+        ClaimWriter::new(&state, &owner)
+            .unwrap()
+            .create(&mut tx, &request(target.0))
+            .await
+            .unwrap(),
+    )
+    .id;
+    sqlx::query("UPDATE claim_applications SET claim_status='approved',reviewed_at=now(),reviewer_account_id=$2 WHERE public_id=$1").bind(claim).bind(reviewer.require_session().unwrap().account_db_id).execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO ownership_bindings(scholar_id,account_id,approved_claim_id) SELECT scholar_id,applicant_account_id,id FROM claim_applications WHERE public_id=$1").bind(claim).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    for commit in [false, true] {
+        let mut tx = state.pool.begin().await.unwrap();
+        assert_eq!(
+            binding
+                .revoke_for_privacy_hide(&mut tx, target)
+                .await
+                .unwrap(),
+            Some(owner.require_session().unwrap().account_public_id)
+        );
+        assert_eq!(
+            binding
+                .revoke_for_privacy_hide(&mut tx, target)
+                .await
+                .unwrap(),
+            None
+        );
+        sqlx::query("UPDATE scholars SET publication_status='hidden' WHERE public_id=$1")
+            .bind(target.0)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        if commit {
+            tx.commit().await.unwrap();
+        } else {
+            tx.rollback().await.unwrap();
+        }
+        let result:(String,String,i64,Option<String>,bool,String)=sqlx::query_as("SELECT scholar.publication_status,binding.status,binding.version,binding.revoke_reason,binding.revoked_at IS NOT NULL,claim.claim_status FROM ownership_bindings binding JOIN scholars scholar ON scholar.id=binding.scholar_id JOIN claim_applications claim ON claim.id=binding.approved_claim_id").fetch_one(&state.pool).await.unwrap();
+        let expected = if commit {
+            ("hidden", "revoked", 2, Some("privacy_hidden"), true)
+        } else {
+            ("published", "active", 1, None, false)
+        };
+        assert_eq!(
+            (
+                result.0.as_str(),
+                result.1.as_str(),
+                result.2,
+                result.3.as_deref(),
+                result.4
+            ),
+            expected
+        );
+        assert_eq!(result.5, "approved");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL 17 DATABASE_URL with CREATE DATABASE permission"]
+async fn maintenance_retries_deduplicates_and_expires(pool: PgPool) {
+    let state = setup(pool).await;
+    let owner = account(&state.pool, "owner", false).await;
+    let admin = account(&state.pool, "reviewer", true).await;
+    account(&state.pool, "retired", true).await;
+    account(&state.pool, "outsider", false).await;
+    let target = scholar(&state.pool, "published").await;
+    let mut tx = state.pool.begin().await.unwrap();
+    let claim = ClaimId(
+        applied(
+            ClaimWriter::new(&state, &owner)
+                .unwrap()
+                .create(&mut tx, &request(target))
+                .await
+                .unwrap(),
+        )
+        .id,
+    );
+    seed_evidence(&mut tx, claim).await;
+    sqlx::query(
+        "UPDATE claim_applications SET claim_status='pending_review',control_status='verified'",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE accounts SET status='disabled' WHERE username IN ('owner','retired')")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(run_claim_maintenance_tick(&state).await.unwrap(), 0);
+    let proof: Uuid = sqlx::query_scalar(
+        "UPDATE control_proofs SET expires_at=now()+interval '23 hours' RETURNING public_id",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    let mut unavailable = state.clone();
+    unavailable.tx_services.notification = TxServices::unimplemented().notification;
+    assert!(run_claim_maintenance_tick(&unavailable).await.is_err());
+    let (first, second) = tokio::join!(
+        run_claim_maintenance_tick(&state),
+        run_claim_maintenance_tick(&state)
+    );
+    assert_eq!(first.unwrap() + second.unwrap(), 2);
+    assert_eq!(run_claim_maintenance_tick(&state).await.unwrap(), 0);
+    let rows:Vec<(Uuid,bool)> = sqlx::query_as("SELECT f.recipient,f.email_requested FROM fixture_notifications f JOIN notifications n ON n.event_id=f.event_id JOIN accounts a ON a.id=n.recipient_account_id AND a.public_id=f.recipient WHERE n.event_id=$1 AND n.template_code='claim_proof_expiring' AND n.target_kind='claim' AND n.target_public_id=$2 ORDER BY f.email_requested").bind(proof).bind(claim.0).fetch_all(&state.pool).await.unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            (owner.require_session().unwrap().account_public_id.0, false),
+            (admin.require_session().unwrap().account_public_id.0, true)
+        ]
+    );
+    sqlx::query("UPDATE control_proofs SET verified_at=now()-interval '7 days', expires_at=now()")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(run_claim_maintenance_tick(&unavailable).await.unwrap(), 1);
+    assert_eq!(run_claim_maintenance_tick(&state).await.unwrap(), 0);
+    let mut tx = state.pool.begin().await.unwrap();
+    let view = get(&mut tx, admin.require_session().unwrap(), claim)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            view.claim_status.as_str(),
+            view.control_status.as_str(),
+            view.version
+        ),
+        ("needs_supplement", "expired", 2)
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM audit_logs WHERE operation_id='expire_claim_proof'"
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap(),
+        1
+    );
 }
 
 #[sqlx::test(migrations = false)]

@@ -65,21 +65,22 @@ fn channel_name(channel: ControlChannel) -> &'static str {
     }
 }
 
-async fn expire_visible(
+pub(crate) async fn expire_proofs(
     tx: &mut PgTx<'_>,
-    actor: &VerifiedSession,
+    actor: Option<&VerifiedSession>,
     id: Option<ClaimId>,
-) -> Result<(), AppError> {
+) -> Result<usize, AppError> {
     let expired: Vec<(Uuid,i64)> = sqlx::query_as(
         "UPDATE claim_applications AS claim
          SET claim_status='needs_supplement', control_status='expired', reason='控制证明已过期，请重新验证', version=version+1, updated_at=statement_timestamp()
          WHERE claim_status='pending_review' AND ($1::uuid IS NULL OR public_id=$1)
-           AND (CASE WHEN $2 AND $1::uuid IS NULL THEN applicant_account_id<>$3 ELSE $2 OR applicant_account_id=$3 END)
+           AND ($3::bigint IS NULL OR CASE WHEN $2 AND $1::uuid IS NULL THEN applicant_account_id<>$3 ELSE $2 OR applicant_account_id=$3 END)
            AND NOT EXISTS (SELECT 1 FROM control_proofs proof WHERE proof.claim_id=claim.id
                AND proof.account_id=claim.applicant_account_id AND proof.evidence_version=claim.evidence_version
                AND proof.invalidated_at IS NULL AND proof.expires_at>statement_timestamp())
          RETURNING public_id, version"
-    ).bind(id.map(|claim| claim.0)).bind(actor.is_admin).bind(actor.account_db_id).fetch_all(&mut **tx).await.map_err(db)?;
+    ).bind(id.map(|claim| claim.0)).bind(actor.is_some_and(|session| session.is_admin)).bind(actor.map(|session| session.account_db_id)).fetch_all(&mut **tx).await.map_err(db)?;
+    let count = expired.len();
     let request_id = Uuid::new_v4().to_string();
     for (target, version) in expired {
         record_audit_in_tx(
@@ -101,7 +102,7 @@ async fn expire_visible(
         )
         .await?;
     }
-    Ok(())
+    Ok(count)
 }
 
 pub async fn get(
@@ -109,7 +110,7 @@ pub async fn get(
     actor: &VerifiedSession,
     id: ClaimId,
 ) -> Result<ClaimView, AppError> {
-    expire_visible(tx, actor, Some(id)).await?;
+    expire_proofs(tx, Some(actor), Some(id)).await?;
     sqlx::query_as(&format!(
         "{VIEW} WHERE claim.public_id=$1 AND (claim.applicant_account_id=$2 OR $3)"
     ))
@@ -155,7 +156,7 @@ pub async fn list(
         });
     }
     let status = status.map(|status| json!(status));
-    expire_visible(tx, actor, None).await?;
+    expire_proofs(tx, Some(actor), None).await?;
     let filter = " WHERE ((NOT $2 AND visible.account_id=$1) OR ($2 AND visible.account_id<>$1)) AND ($3::text IS NULL OR visible.claim_status=$3)";
     let status = status.as_ref().and_then(Value::as_str);
     let first_page_total = after.as_ref().map(|pos| pos.first_page_total);

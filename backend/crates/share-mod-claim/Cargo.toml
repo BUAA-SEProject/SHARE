@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 axum.workspace = true
 chrono.workspace = true
 email_address = { version = "0.2", default-features = false }
@@ -21,6 +22,5 @@ url = "2"
 uuid.workspace = true
 
 [dev-dependencies]
-async-trait.workspace = true
 sqlx = { workspace = true, features = ["migrate"] }
 tokio.workspace = true
