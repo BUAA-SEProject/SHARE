@@ -13,6 +13,7 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 mod decision;
+mod portal;
 
 const VIEW: &str = include_str!("claim_view.sql");
 const OPEN: [&str; 4] = [
@@ -44,9 +45,18 @@ pub struct ClaimView {
 }
 
 #[derive(Debug)]
-pub enum WriteResult {
-    Applied(Box<ClaimView>),
+pub enum WriteResult<T = Box<ClaimView>> {
+    Applied(T),
     Conflict { code: &'static str, details: Value },
+}
+
+impl<T: Serialize> WriteResult<T> {
+    pub(crate) fn into_json(self) -> WriteResult<Value> {
+        match self {
+            Self::Applied(item) => WriteResult::Applied(json!(item)),
+            Self::Conflict { code, details } => WriteResult::Conflict { code, details },
+        }
+    }
 }
 
 impl From<ClaimView> for WriteResult {

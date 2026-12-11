@@ -190,7 +190,11 @@ impl Browser {
             .header("cookie", format!("share_session={}", self.cookie));
         let body = if let Some((key, data)) = post {
             request = request
-                .method("POST")
+                .method(if path.contains("/portal") {
+                    "PATCH"
+                } else {
+                    "POST"
+                })
                 .header("Idempotency-Key", key)
                 .header("content-type", "application/json")
                 .header("X-CSRF-Token", &self.csrf);
@@ -313,6 +317,99 @@ async fn decisions_check_proof_at_write_and_preserve_review_scope(pool: PgPool) 
         .await
         .unwrap();
     reviewer.call(&app, &path, Some((&key, approve)), 403).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL 17 DATABASE_URL with CREATE DATABASE permission"]
+async fn portal_edit_and_release_revoke_immediately(pool: PgPool) {
+    let state = setup(pool).await;
+    let app = http_app(state.clone());
+    let owner = Browser::login(&state.pool, "owner", false).await;
+    let _reviewer = Browser::login(&state.pool, "reviewer", true).await;
+    let target = scholar(&state.pool, "published").await;
+    let created = owner
+        .call(
+            &app,
+            "/api/v1/claims",
+            Some((
+                &Uuid::new_v4().to_string(),
+                serde_json::to_value(request(target)).unwrap(),
+            )),
+            201,
+        )
+        .await;
+    let claim = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    sqlx::query("UPDATE claim_applications SET claim_status='approved',control_status='verified',reviewer_account_id=(SELECT id FROM accounts WHERE username='reviewer'),reviewed_at=now() WHERE public_id=$1")
+        .bind(claim)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO ownership_bindings(scholar_id,account_id,approved_claim_id) SELECT s.id,a.id,c.id FROM scholars s,accounts a,claim_applications c WHERE s.public_id=$1 AND a.username='owner' AND c.public_id=$2")
+        .bind(target)
+        .bind(claim)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    let portal = format!("/api/v1/scholars/{target}/portal");
+    let edited = owner
+        .call(
+            &app,
+            &portal,
+            Some((
+                &Uuid::new_v4().to_string(),
+                json!({"expected_version":1,"biography":"更新后的公开简介","display_topic_ids":[],"ordered_achievement_ids":[]}),
+            )),
+            200,
+        )
+        .await;
+    assert_eq!(edited["biography"], "更新后的公开简介");
+    assert_eq!(edited["portal_version"], 2);
+    let release = format!("/api/v1/scholars/{target}/binding/release");
+    let released = owner
+        .call(
+            &app,
+            &release,
+            Some((
+                &Uuid::new_v4().to_string(),
+                json!({"expected_binding_version":1,"reason":"本人主动解除"}),
+            )),
+            200,
+        )
+        .await;
+    assert_eq!(released["status"], "revoked");
+    assert_eq!(released["revoke_reason"], "released");
+    owner
+        .call(
+            &app,
+            &portal,
+            Some((
+                &Uuid::new_v4().to_string(),
+                json!({"expected_version":2,"biography":"不应写入","display_topic_ids":[],"ordered_achievement_ids":[]}),
+            )),
+            403,
+        )
+        .await;
+    let next = owner
+        .call(
+            &app,
+            "/api/v1/claims",
+            Some((
+                &Uuid::new_v4().to_string(),
+                serde_json::to_value(request(target)).unwrap(),
+            )),
+            201,
+        )
+        .await;
+    assert_ne!(next["id"], created["id"]);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM ownership_bindings WHERE status='active'"
+        )
+        .fetch_one(&state.pool)
+        .await
+        .unwrap(),
+        0
+    );
 }
 
 #[sqlx::test(migrations = false)]

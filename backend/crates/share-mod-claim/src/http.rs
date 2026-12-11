@@ -4,7 +4,7 @@ use axum::{
         FromRequest, FromRequestParts, Path, Query, Request, State, rejection::QueryRejection,
     },
     http::{Method, StatusCode, request::Parts},
-    routing::{get, post},
+    routing::{get, patch, post},
 };
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
@@ -15,7 +15,7 @@ use share_core::{
     AppError, AppState, RequestContext, RequestId, authenticate_request, extract_idempotency_key,
     verify_csrf_header,
 };
-use share_domain::{ClaimId, ClaimStatus};
+use share_domain::{ClaimId, ClaimStatus, ScholarId};
 use share_storage::{
     IdempotencyAcquire, IdempotencyScope, StorageError, VerifiedSession, acquire_idempotency,
     complete_idempotency_in_tx, release_idempotency,
@@ -25,13 +25,18 @@ use uuid::Uuid;
 use crate::{
     claims::{self, ClaimWriter, PagePosition, WriteResult},
     input::{
-        self, CreateClaim, DecideClaim, ListClaims, ManualProof, SupplementClaim, Validate,
-        Withdraw,
+        self, CreateClaim, DecideClaim, EditPortal, ListClaims, ManualProof, ReleaseBinding,
+        SupplementClaim, Validate, Withdraw,
     },
 };
 
 pub(super) fn router() -> Router<AppState> {
     Router::new()
+        .route("/scholars/{scholar_id}/portal", patch(edit_portal))
+        .route(
+            "/scholars/{scholar_id}/binding/release",
+            post(release_binding),
+        )
         .route("/claims", get(list).post(create))
         .route("/claims/{claim_id}", get(detail))
         .route("/claims/{claim_id}/evidence", post(supplement))
@@ -192,6 +197,8 @@ async fn payload<T: DeserializeOwned + Validate>(
 }
 
 enum Command {
+    Edit(ScholarId, EditPortal),
+    Release(ScholarId, ReleaseBinding),
     Decide(ClaimId, DecideClaim),
     Manual(ClaimId, ManualProof),
     Create(CreateClaim),
@@ -199,6 +206,49 @@ enum Command {
     Withdraw(ClaimId, Withdraw),
 }
 type Reply = Result<(StatusCode, Json<Value>), AppError>;
+
+async fn owned_portal(
+    state: &AppState,
+    context: &RequestContext,
+    path: String,
+) -> Result<ScholarId, AppError> {
+    let id = Uuid::parse_str(&path)
+        .map(ScholarId)
+        .map_err(|_| AppError::Unprocessable {
+            code: "INVALID_INPUT",
+            message: "门户编号须为 UUID".into(),
+        })?;
+    let owned:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM scholars s JOIN ownership_bindings b ON b.scholar_id=s.id WHERE s.public_id=$1 AND b.account_id=$2 AND b.status='active')")
+        .bind(id.0).bind(context.require_session()?.account_db_id).fetch_one(&state.pool).await.map_err(StorageError::from)?;
+    if !owned {
+        return Err(AppError::Forbidden("需要当前门户的有效绑定".into()));
+    }
+    Ok(id)
+}
+
+async fn edit_portal(
+    State(state): State<AppState>,
+    Auth(context): Auth,
+    Path(path): Path<String>,
+    request: Request,
+) -> Reply {
+    let id = owned_portal(&state, &context, path).await?;
+    let key = extract_idempotency_key(request.headers());
+    let input = payload(request, &state).await?;
+    execute(&state, &context, Command::Edit(id, input), key?).await
+}
+
+async fn release_binding(
+    State(state): State<AppState>,
+    Auth(context): Auth,
+    Path(path): Path<String>,
+    request: Request,
+) -> Reply {
+    let id = owned_portal(&state, &context, path).await?;
+    let key = extract_idempotency_key(request.headers());
+    let input = payload(request, &state).await?;
+    execute(&state, &context, Command::Release(id, input), key?).await
+}
 
 async fn manual_proof(
     State(state): State<AppState>,
@@ -313,14 +363,16 @@ async fn execute(
     key: String,
 ) -> Reply {
     let (operation, target, body) = match &command {
-        Command::Decide(id, input) => ("decide_claim", Some(id), json!(input)),
-        Command::Manual(id, input) => ("record_manual_proof", Some(id), json!(input)),
+        Command::Edit(id, input) => ("edit_portal", Some(id.0), json!(input)),
+        Command::Release(id, input) => ("release_binding", Some(id.0), json!(input)),
+        Command::Decide(id, input) => ("decide_claim", Some(id.0), json!(input)),
+        Command::Manual(id, input) => ("record_manual_proof", Some(id.0), json!(input)),
         Command::Create(input) => ("create_claim", None, json!(input)),
-        Command::Supplement(id, input) => ("supplement_claim", Some(id), json!(input)),
-        Command::Withdraw(id, input) => ("withdraw_claim", Some(id), json!(input)),
+        Command::Supplement(id, input) => ("supplement_claim", Some(id.0), json!(input)),
+        Command::Withdraw(id, input) => ("withdraw_claim", Some(id.0), json!(input)),
     };
     let actor = context.require_session()?.account_public_id.0.to_string();
-    let target = target.map(|id| id.0.to_string()).unwrap_or_default();
+    let target = target.map(|id| id.to_string()).unwrap_or_default();
     let hash = hex::encode(
         keyed_hash(state, b"claim-write-v1\0", body.to_string().as_bytes())
             .finalize()
@@ -352,24 +404,40 @@ async fn execute(
         let mut tx = state.pool.begin().await.map_err(StorageError::from)?;
         let writer = ClaimWriter::new(state, context)?;
         let (success, result) = match command {
-            Command::Decide(id, input) => {
-                (StatusCode::OK, writer.decide(&mut tx, id, &input).await?)
-            }
+            Command::Edit(id, input) => (
+                StatusCode::OK,
+                writer.edit_portal(&mut tx, id, &input).await?,
+            ),
+            Command::Release(id, input) => (
+                StatusCode::OK,
+                writer.release_binding(&mut tx, id, &input).await?,
+            ),
+            Command::Decide(id, input) => (
+                StatusCode::OK,
+                writer.decide(&mut tx, id, &input).await?.into_json(),
+            ),
             Command::Manual(id, input) => (
                 StatusCode::OK,
-                writer.record_manual_proof(&mut tx, id, &input).await?,
+                writer
+                    .record_manual_proof(&mut tx, id, &input)
+                    .await?
+                    .into_json(),
             ),
-            Command::Create(input) => (StatusCode::CREATED, writer.create(&mut tx, &input).await?),
+            Command::Create(input) => (
+                StatusCode::CREATED,
+                writer.create(&mut tx, &input).await?.into_json(),
+            ),
             Command::Supplement(id, input) => (
                 StatusCode::OK,
-                writer.supplement(&mut tx, id, &input).await?,
+                writer.supplement(&mut tx, id, &input).await?.into_json(),
             ),
-            Command::Withdraw(id, input) => {
-                (StatusCode::OK, writer.withdraw(&mut tx, id, &input).await?)
-            }
+            Command::Withdraw(id, input) => (
+                StatusCode::OK,
+                writer.withdraw(&mut tx, id, &input).await?.into_json(),
+            ),
         };
         let (status, response) = match result {
-            WriteResult::Applied(view) => (success, json!(view)),
+            WriteResult::Applied(view) => (success, view),
             WriteResult::Conflict { code, details } => {
                 let message = match code {
                     "VERSION_CONFLICT" => "申请版本已变化",
