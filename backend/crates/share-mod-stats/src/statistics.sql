@@ -1,0 +1,200 @@
+WITH RECURSIVE organization_path(original_id, current_id, next_id, seen) AS (
+    SELECT id, id, merged_into_id, ARRAY[id] FROM organizations
+    UNION ALL
+    SELECT path.original_id, o.id, o.merged_into_id, path.seen || o.id
+    FROM organization_path path JOIN organizations o ON o.id = path.next_id
+    WHERE NOT o.id = ANY(path.seen)
+), organization_resolution AS MATERIALIZED (
+    SELECT original_id, current_id FROM organization_path WHERE next_id IS NULL
+), selected_organizations AS (
+    SELECT DISTINCT r.current_id
+    FROM organizations o JOIN organization_resolution r ON r.original_id = o.id
+    WHERE o.public_id = ANY($6::uuid[])
+), topic_path(child_id, ancestor_id, parent_id, system, system_version, seen) AS (
+    SELECT id, id, parent_id, system, system_version, ARRAY[id] FROM topics WHERE active
+    UNION ALL
+    SELECT path.child_id, t.id, t.parent_id, path.system, path.system_version, path.seen || t.id
+    FROM topic_path path JOIN topics t ON t.id = path.parent_id
+    WHERE t.active AND t.system = path.system AND t.system_version = path.system_version
+      AND NOT t.id = ANY(path.seen)
+), selected_topic_descendants AS (
+    SELECT DISTINCT path.child_id
+    FROM topic_path path JOIN topics t ON t.id = path.ancestor_id
+    WHERE t.public_id = ANY($5::uuid[])
+), metadata AS (
+    SELECT data_version, generated_at, cutoff_at, status FROM stat_summary_meta
+    WHERE summary_key = 'stats:' || $1
+), pending_events AS MATERIALIZED (
+    SELECT e.object_kind, e.object_public_id, e.priority, e.payload
+    FROM outbox_consumer_deliveries d JOIN outbox_events e ON e.id = d.outbox_event_id
+    WHERE d.consumer_name = $13 AND d.status <> 'succeeded'
+      AND NOT EXISTS (
+          SELECT 1 FROM stat_summary_meta receipt WHERE receipt.summary_key = 'stats:event:' || e.id
+      )
+), candidates AS MATERIALIZED (
+    SELECT a.id, a.public_id, a.data_scope, a.publication_status, a.statistical_year, a.keywords
+    FROM achievements a
+    WHERE a.type = $2 AND ($1 = 'mixed' OR a.data_scope = $1)
+      AND (a.statistical_year IS NULL OR a.statistical_year <= EXTRACT(YEAR FROM CURRENT_DATE))
+      AND ($3::smallint IS NULL OR a.statistical_year >= $3)
+      AND ($4::smallint IS NULL OR a.statistical_year <= $4)
+      AND (a.type <> 'patent' OR a.type_details->>'granted_on' IS NOT NULL OR EXISTS (
+          SELECT 1 FROM patent_publication_versions pv
+          WHERE pv.achievement_id = a.id AND pv.is_grant AND pv.published_on IS NOT NULL
+      ))
+      AND (cardinality($5::uuid[]) = 0 OR EXISTS (
+          SELECT 1 FROM achievement_classifications ac JOIN selected_topic_descendants t ON t.child_id = ac.topic_id
+          WHERE ac.achievement_id = a.id
+      ))
+      AND (cardinality($6::uuid[]) = 0 OR EXISTS (
+          SELECT 1 FROM achievement_organizations ao
+          JOIN organization_resolution r ON r.original_id = ao.organization_id
+          JOIN selected_organizations selected ON selected.current_id = r.current_id
+          WHERE ao.achievement_id = a.id AND ao.confirmed AND ao.role_code = $7
+      ))
+), published AS MATERIALIZED (
+    SELECT * FROM candidates WHERE publication_status = 'published'
+), projection_ready AS (
+    SELECT cardinality($5::uuid[]) = 0 AND cardinality($6::uuid[]) = 0
+       AND EXISTS (
+           SELECT 1 FROM metadata m
+           WHERE m.status = 'ready' AND EXTRACT(YEAR FROM m.cutoff_at) = EXTRACT(YEAR FROM CURRENT_DATE)
+             AND NOT EXISTS (
+                 SELECT 1 FROM published p JOIN achievements a ON a.id = p.id WHERE a.updated_at > m.cutoff_at
+             )
+       )
+       AND NOT EXISTS (
+           SELECT 1 FROM pending_events e
+           WHERE $1 = 'mixed' OR (e.payload->>'data_scope') IS NULL
+              OR (e.payload->>'data_scope') NOT IN ('real','simulated') OR (e.payload->>'data_scope') = $1
+       ) AS ready
+), projection_modes AS (
+    SELECT ready AND NOT EXISTS (
+               SELECT 1 FROM stat_org_yearly y JOIN organizations o ON o.id = y.organization_id
+               WHERE o.status = 'merged' AND ($1 = 'mixed' OR y.data_scope = $1)
+           ) AS institutions,
+           ready AND $10 = 'topic' AND $11 = 'topic-v1' AND NOT EXISTS (
+               SELECT 1 FROM topics WHERE system <> $10 AND system_version = $11
+           ) AS topics,
+           ready AS keywords
+    FROM projection_ready
+), organization_memberships AS MATERIALIZED (
+    SELECT DISTINCT p.id AS achievement_id, r.current_id AS organization_id
+    FROM published p JOIN achievement_organizations ao ON ao.achievement_id = p.id
+    JOIN organization_resolution r ON r.original_id = ao.organization_id
+    WHERE ao.confirmed AND ao.role_code = $7
+), institution_counts AS (
+    SELECT o.public_id, o.canonical_name, count(*) AS n
+    FROM organization_memberships m JOIN organizations o ON o.id = m.organization_id
+    WHERE $8 = 'institution_ranking' AND NOT (SELECT institutions FROM projection_modes) AND
+          (cardinality($6::uuid[]) = 0 OR o.id IN (SELECT current_id FROM selected_organizations))
+    GROUP BY o.public_id, o.canonical_name
+    UNION ALL
+    SELECT o.public_id, o.canonical_name, sum(y.achievement_count)::bigint
+    FROM stat_org_yearly y JOIN organizations o ON o.id = y.organization_id
+    WHERE $8 = 'institution_ranking' AND (SELECT institutions FROM projection_modes)
+      AND ($1 = 'mixed' OR y.data_scope = $1) AND y.achievement_type = $2 AND y.organization_role = $7
+      AND ($3 IS NULL OR y.stat_year >= $3) AND ($4 IS NULL OR y.stat_year BETWEEN 1000 AND $4)
+    GROUP BY o.public_id, o.canonical_name
+), institutions AS (
+    SELECT *, rank() OVER (ORDER BY n DESC) AS standing,
+           row_number() OVER (ORDER BY n DESC, public_id) AS position
+    FROM institution_counts
+), topic_memberships AS MATERIALIZED (
+    SELECT DISTINCT p.id AS achievement_id, path.ancestor_id AS topic_id
+    FROM published p JOIN achievement_classifications ac ON ac.achievement_id = p.id
+    JOIN topic_path path ON path.child_id = ac.topic_id
+    WHERE $8 = 'topic_distribution' AND NOT (SELECT topics FROM projection_modes)
+      AND path.system = $10 AND path.system_version = $11
+), topic_counts AS (
+    SELECT t.public_id, t.name, count(*) AS n
+    FROM topic_memberships m JOIN topics t ON t.id = m.topic_id
+    GROUP BY t.public_id, t.name
+    UNION ALL
+    SELECT NULL::uuid, '未分类', count(*)
+    FROM published p
+    WHERE $8 = 'topic_distribution' AND NOT (SELECT topics FROM projection_modes) AND NOT EXISTS (
+        SELECT 1 FROM topic_memberships m WHERE m.achievement_id = p.id
+    )
+    HAVING count(*) > 0
+    UNION ALL
+    SELECT t.public_id, COALESCE(t.name, '未分类'), sum(y.achievement_count)::bigint
+    FROM stat_topic_yearly y LEFT JOIN topics t ON t.id = y.topic_id
+    WHERE $8 = 'topic_distribution' AND (SELECT topics FROM projection_modes)
+      AND ($1 = 'mixed' OR y.data_scope = $1) AND y.achievement_type = $2 AND y.system_version = $11
+      AND ($3 IS NULL OR y.stat_year >= $3) AND ($4 IS NULL OR y.stat_year BETWEEN 1000 AND $4)
+      AND (y.topic_id = 0 OR t.system = $10)
+    GROUP BY t.public_id, t.name
+), keyword_input AS MATERIALIZED (
+    SELECT DISTINCT p.id, p.statistical_year AS year, btrim(word) AS keyword
+    FROM published p CROSS JOIN LATERAL unnest(p.keywords) words(word)
+    WHERE btrim(word) <> ''
+), yearly_totals AS (
+    SELECT p.statistical_year AS year, count(*) AS year_total,
+           count(*) FILTER (WHERE EXISTS (SELECT 1 FROM keyword_input k WHERE k.id = p.id)) AS covered
+    FROM published p WHERE $8 = 'keyword_trend' AND p.statistical_year IS NOT NULL
+    GROUP BY p.statistical_year
+), keyword_counts AS (
+    SELECT year, keyword, count(*) AS n FROM keyword_input
+    WHERE $8 = 'keyword_trend' AND NOT (SELECT keywords FROM projection_modes) AND year IS NOT NULL
+    GROUP BY year, keyword
+    UNION ALL
+    SELECT stat_year, normalized_keyword, sum(achievement_count)::bigint
+    FROM stat_keyword_yearly y
+    WHERE $8 = 'keyword_trend' AND (SELECT keywords FROM projection_modes)
+      AND ($1 = 'mixed' OR y.data_scope = $1) AND y.achievement_type = $2 AND y.stat_year > 0
+      AND ($3 IS NULL OR y.stat_year >= $3) AND ($4 IS NULL OR y.stat_year <= $4)
+    GROUP BY stat_year, normalized_keyword
+), keywords AS (
+    SELECT k.*, y.year_total, y.covered,
+           rank() OVER (PARTITION BY k.year ORDER BY k.n DESC) AS standing,
+           row_number() OVER (PARTITION BY k.year ORDER BY k.n DESC, k.keyword COLLATE "C") AS position
+    FROM keyword_counts k JOIN yearly_totals y USING (year)
+)
+SELECT
+    (SELECT count(*) FROM topics WHERE public_id = ANY($5)) = cardinality($5)
+    AND (SELECT count(*) FROM organizations WHERE public_id = ANY($6)) = cardinality($6) AS references_valid,
+    EXISTS (
+        SELECT 1 FROM pending_events e JOIN candidates a ON a.public_id = e.object_public_id
+        WHERE e.object_kind = $14 AND e.priority = $12
+    ) AS rebuilding,
+    jsonb_build_object(
+        'statistic', $8::text,
+        'rows', COALESCE(CASE $8
+            WHEN 'institution_ranking' THEN (
+                SELECT jsonb_agg(jsonb_build_object('kind', $8, 'organization_id', public_id,
+                    'name', canonical_name, 'role', $7::text, 'count', n, 'rank', standing) ORDER BY position)
+                FROM institutions WHERE position <= $9
+            )
+            WHEN 'topic_distribution' THEN (
+                SELECT jsonb_agg(jsonb_build_object('kind', $8, 'topic_id', public_id,
+                    'name', name, 'system', $10::text, 'system_version', $11::text, 'count', n)
+                    ORDER BY public_id IS NULL, name COLLATE "C", public_id)
+                FROM topic_counts
+            )
+            WHEN 'keyword_trend' THEN (
+                SELECT jsonb_agg(jsonb_build_object('kind', $8, 'keyword', keyword, 'year', year,
+                    'count', n, 'rank', standing, 'year_total', year_total,
+                    'keyword_coverage', covered::double precision / year_total)
+                    ORDER BY year, position)
+                FROM keywords WHERE position <= $9
+            )
+        END, '[]'::jsonb),
+        'total_achievements', count(*),
+        'real_count', count(*) FILTER (WHERE data_scope = 'real'),
+        'simulated_count', count(*) FILTER (WHERE data_scope = 'simulated'),
+        'unknown_year_count', count(*) FILTER (WHERE statistical_year IS NULL),
+        'unknown_organization_count', count(*) FILTER (WHERE NOT EXISTS (
+            SELECT 1 FROM organization_memberships m WHERE m.achievement_id = published.id
+        )),
+        'keyword_coverage', (SELECT count(DISTINCT id) FROM keyword_input)::double precision /
+                            NULLIF(count(*), 0),
+        'has_more', EXISTS (SELECT 1 FROM institutions WHERE position > $9)
+                 OR EXISTS (SELECT 1 FROM keywords WHERE position > $9),
+        'data_scope', $1::text,
+        'data_version', COALESCE((SELECT data_version FROM metadata), 1),
+        'generated_at', COALESCE((SELECT generated_at FROM metadata), CURRENT_TIMESTAMP),
+        'cutoff_at', COALESCE((SELECT cutoff_at FROM metadata), CURRENT_TIMESTAMP),
+        'affected_partitions_rebuilt_at', (SELECT generated_at FROM metadata WHERE status = 'ready')
+    ) AS response
+FROM published
