@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { checkAdmin } from './admin.mjs'
+import { checkAdmin, checkProofExpiry } from './admin.mjs'
 import { checkBusiness } from './business.mjs'
 import { checkClaims } from './claims.mjs'
 
@@ -87,6 +87,54 @@ async function checkAuth(page) {
   await expectText(page.getByRole('heading', { level: 1 }), '演示科研人员的工作台')
 }
 
+async function checkSessionExpiry(page) {
+  await page.goto('/console/admin/claims')
+  const view = page.getByRole('button', { name: '查看', exact: true }).first()
+  await view.waitFor()
+  const observer = await page.evaluateHandle(async () => {
+    const { apiClient, getCsrfToken } = await import('/src/api/client.ts')
+    const get = apiClient.GET
+    const post = apiClient.POST
+    const state = {
+      reads: 0, cleared: () => getCsrfToken() === null,
+      restore() {
+        apiClient.GET = get
+        apiClient.POST = post
+      },
+    }
+    apiClient.POST = async (path, params) => {
+      if (path !== '/auth/login') return post(path, params)
+      const error = { code: 'INVALID_LOGIN', message: '账号或密码错误。', request_id: 'login-failed', retryable: false }
+      return { error, response: Response.json(error, { status: 401 }) }
+    }
+    apiClient.GET = async (path, params) => {
+      if (path === '/auth/session') state.reads++
+      return get(path, params)
+    }
+    return state
+  })
+  try {
+    await page.context().clearCookies({ name: 'share_console_mock_role' })
+    await page.getByRole('button', { name: '查询申请' }).click()
+    await page.getByRole('link', { name: '重新登录' }).waitFor()
+    assert.equal(await view.count(), 0)
+    assert.equal(await page.getByRole('navigation', { name: '管理后台' }).count(), 0)
+    assert.equal(await observer.evaluate(state => state.cleared()), true)
+    await page.getByRole('link', { name: '重新登录' }).click()
+    await page.waitForURL(/\/console\/login\?next=/)
+    await login(page, 'fixture_invalid')
+    await expectText(page.getByRole('alert'), '账号或密码错误')
+    await page.getByRole('link', { name: '隐私异议', exact: true }).click()
+    await page.getByRole('heading', { name: '提交个人信息异议' }).waitFor()
+    assert.equal(await page.getByRole('button', { name: '查询本人异议' }).count(), 0)
+    assert.equal(await observer.evaluate(state => state.reads), 1)
+  } finally {
+    await observer.evaluate(state => state.restore())
+    await observer.dispose()
+  }
+  console.log('PASS FE-CON-01 401 recheck clears protected data, login and public privacy stay available')
+}
+
 let browser
 try {
   await waitForServer()
@@ -110,6 +158,8 @@ try {
   await expectText(page.getByRole('heading', { level: 1 }), '演示管理员的工作台')
   await checkAdmin(page, expectText)
   console.log('PASS FE-CON-03 Mock admin workflows')
+  await checkSessionExpiry(page)
+  await checkProofExpiry(browser, origin, login, expectText)
   assert.deepEqual(runtimeErrors, [])
   await context.close()
 } finally {

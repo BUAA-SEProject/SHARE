@@ -25,7 +25,10 @@ const email = ref('')
 const reason = ref('')
 const materials = ref([emptyMaterial()])
 const formError = ref('')
-const conflict = ref<{ bound: boolean; scholarId: string; materials: Material[] } | null>(null)
+type ClaimConflict =
+  | { kind: 'bound'; scholarId: string; materials: Material[] }
+  | { kind: 'pending'; claimId?: string }
+const conflict = ref<ClaimConflict | null>(null)
 const disputeOpen = ref(false)
 
 watch(channels, (options) => {
@@ -37,6 +40,7 @@ watch(channels, (options) => {
 watch(scholarId, () => {
   conflict.value = null
   disputeOpen.value = false
+  error.value = ''
 })
 
 async function search() {
@@ -55,7 +59,7 @@ async function submit() {
   disputeOpen.value = false
   const channel = controlChannel.value
   const links = cleanedMaterials(materials.value)
-  const scholar = scholarId.value.trim()
+  const scholar = scholarId.value.trim().toLowerCase()
   if (!validUuid(scholar) || !channel || !channels.value.some(({ value }) => value === channel)) {
     formError.value = '请选择公开学者门户和可用的验证方式。'
     return
@@ -83,11 +87,12 @@ async function submit() {
         ...(reason.value.trim() ? { multi_portal_reason: reason.value.trim() } : {}),
       },
     })
-    if (result.response.status === 409 && scholarId.value.trim() === scholar) {
-      conflict.value = {
-        bound: result.error?.code === 'PORTAL_ALREADY_CLAIMED',
-        scholarId: scholar,
-        materials: links,
+    if (result.response.status === 409 && scholarId.value.trim().toLowerCase() === scholar) {
+      if (result.error?.code === 'PORTAL_ALREADY_CLAIMED') {
+        conflict.value = { kind: 'bound', scholarId: scholar, materials: links }
+      } else if (result.error?.code === 'EXISTING_PENDING_CLAIM') {
+        const id: unknown = result.error.details?.claim_id
+        conflict.value = { kind: 'pending', claimId: typeof id === 'string' && validUuid(id) ? id.toLowerCase() : undefined }
       }
     }
     return expectData(result)
@@ -146,18 +151,20 @@ async function submit() {
       <p v-if="error || formError" class="console-error" role="alert">{{ formError || error }}</p>
       <div v-if="conflict" class="console-actions">
         <button
-          v-if="conflict.bound"
+          v-if="conflict.kind === 'bound'"
           type="button"
           class="console-secondary"
           :disabled="disputeOpen"
           @click="disputeOpen = true"
         >发起绑定争议</button>
-        <RouterLink v-else to="/console/claims">查看已有申请</RouterLink>
+        <RouterLink v-else :to="conflict.claimId ? { name: 'console-claim', params: { claim_id: conflict.claimId } } : { name: 'console-claims' }">
+          查看已有申请
+        </RouterLink>
       </div>
       <div class="console-actions"><button type="submit" :disabled="pending">{{ pending ? '正在提交…' : '提交认领申请' }}</button></div>
     </form>
     <OwnershipDisputeForm
-      v-if="conflict?.bound && disputeOpen"
+      v-if="conflict?.kind === 'bound' && disputeOpen"
       :scholar-id="conflict.scholarId"
       :initial-materials="conflict.materials"
       @close="disputeOpen = false"

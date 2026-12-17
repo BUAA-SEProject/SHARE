@@ -1,32 +1,9 @@
 import { ref, shallowRef } from 'vue'
-import { apiClient, generateIdempotencyKey } from '../../api/client'
+import { generateIdempotencyKey } from '../../api/client'
+import { ConsoleApiError } from './console-http'
+import { useConsoleSession } from './session'
 
-type ApiResult<T> = {
-  data?: T
-  error?: { code?: string; message?: string; request_id?: string }
-  response?: Response
-  status?: number
-}
-
-export class ConsoleApiError extends Error {
-  constructor(
-    message: string,
-    readonly status?: number,
-    readonly requestId?: string,
-  ) {
-    super(message)
-    this.name = 'ConsoleApiError'
-  }
-}
-
-export function expectData<T>(result: ApiResult<T>): T {
-  if (result.data !== undefined) return result.data
-  const status = result.response?.status ?? result.status
-  const message = result.error?.message || (status ? `请求失败（HTTP ${status}）` : '服务器未返回数据。')
-  throw new ConsoleApiError(
-    message, status, result.error?.request_id ?? result.response?.headers.get('X-Request-Id') ?? undefined,
-  )
-}
+export { ConsoleApiError, expectData, mockEnabled } from './console-http'
 
 function errorMessage(error: unknown): string {
   if (error instanceof ConsoleApiError && error.requestId) {
@@ -36,18 +13,23 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '请求未完成，请稍后重试。'
 }
 
-export function useRequest() {
+export function useRequest({ recheckOn401 = true } = {}) {
+  const state = useConsoleSession()
   const pending = shallowRef(false)
   const error = ref('')
 
   async function run<T>(action: () => Promise<T>): Promise<T | undefined> {
     if (pending.value) return undefined
+    const sessionId = state.session?.session_id
     pending.value = true
     error.value = ''
     try {
       return await action()
     } catch (cause) {
       error.value = errorMessage(cause)
+      if (recheckOn401 && sessionId && cause instanceof ConsoleApiError && cause.status === 401) {
+        await state.recheckSession(sessionId)
+      }
       return undefined
     } finally {
       pending.value = false
@@ -63,12 +45,4 @@ export function useMutation() {
     return request.run(() => action(generateIdempotencyKey()))
   }
   return { ...request, runWrite }
-}
-
-export const mockEnabled = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK === 'true'
-let startingMock: Promise<void> | undefined
-
-export function prepareConsoleApi(): Promise<void> {
-  if (!mockEnabled) return Promise.resolve()
-  return startingMock ??= import('./mock/index').then(({ installConsoleMock }) => installConsoleMock(apiClient))
 }

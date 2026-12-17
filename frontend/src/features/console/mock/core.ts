@@ -31,9 +31,9 @@ export function reply(body: unknown, status = 200, headers?: HeadersInit) {
   return Response.json(body, { status, headers: responseHeaders })
 }
 
-export function failure(status: number, code: string, message: string) {
+export function failure(status: number, code: string, message: string, details?: Record<string, unknown>) {
   const requestId = crypto.randomUUID()
-  return reply({ code, message, request_id: requestId, retryable: false }, status, { 'X-Request-Id': requestId })
+  return reply({ code, message, request_id: requestId, retryable: false, details }, status, { 'X-Request-Id': requestId })
 }
 
 export function page<T>(rows: T[], url: URL) {

@@ -2,7 +2,7 @@ import { computed, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
 import { apiClient, setCsrfToken } from '../../api/client'
 import type { components } from '../../api/generated/schema'
-import { ConsoleApiError, expectData, prepareConsoleApi } from './console-api'
+import { ConsoleApiError, expectData, prepareConsoleApi } from './console-http'
 
 type Session = components['schemas']['Resp_SessionView']
 type Capabilities = components['schemas']['Resp_Capabilities']
@@ -14,6 +14,7 @@ export const useConsoleSession = defineStore('console-session', () => {
   const capabilitiesError = shallowRef('')
   const isAdmin = computed(() => session.value?.account.role === 'admin')
   let initialization: Promise<void> | undefined
+  let recheck: { sessionId: string; promise: Promise<void> } | undefined
   let sessionRevision = 0
 
   function setSession(value: Session | null) {
@@ -23,7 +24,7 @@ export const useConsoleSession = defineStore('console-session', () => {
     setCsrfToken(value?.csrf_token ?? null)
   }
 
-  async function refreshSession() {
+  async function refreshSession(afterUnauthorized = false) {
     const revision = sessionRevision
     try {
       const current = expectData(await apiClient.GET('/auth/session'))
@@ -33,8 +34,22 @@ export const useConsoleSession = defineStore('console-session', () => {
       if (cause instanceof ConsoleApiError && cause.status === 401) {
         setSession(null)
       } else {
+        if (afterUnauthorized) setSession(null)
         sessionError.value = '暂时无法恢复会话。'
       }
+    }
+  }
+
+  async function recheckSession(sessionId: string) {
+    // A late 401 must not affect a subsequent login. Share one check across concurrent failures.
+    if (session.value?.session_id !== sessionId) return
+    if (recheck?.sessionId === sessionId) return recheck.promise
+    const promise = refreshSession(true)
+    recheck = { sessionId, promise }
+    try {
+      await promise
+    } finally {
+      if (recheck?.promise === promise) recheck = undefined
     }
   }
 
@@ -68,6 +83,6 @@ export const useConsoleSession = defineStore('console-session', () => {
 
   return {
     session, capabilities, isAdmin, sessionError, capabilitiesError,
-    initialize, refreshSession, refreshCapabilities, setSession, signIn, signOut,
+    initialize, refreshSession, recheckSession, refreshCapabilities, setSession, signIn, signOut,
   }
 })

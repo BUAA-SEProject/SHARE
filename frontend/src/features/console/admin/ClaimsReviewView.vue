@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation, useRequest } from '../console-api'
@@ -33,15 +33,19 @@ const notice = ref('')
 
 const self = computed(() => claim.value?.account_id === session.session?.account.id)
 const canReview = computed(() => claim.value && !self.value && ['pending_review', '待审核'].includes(claim.value.claim_status))
-const canApprove = computed(() => {
+const proofExpired = ref(false)
+const proofDeadline = computed(() => {
   const current = claim.value
-  return current && !current.ownership_conflict
-    && ['verified', 'manual_verified'].includes(current.control_status)
-    && Boolean(current.proof_expires_at && Date.parse(current.proof_expires_at) > Date.now())
+  if (!canReview.value || !current?.proof_expires_at || !['verified', 'manual_verified'].includes(current.control_status)) {
+    return NaN
+  }
+  return Date.parse(current.proof_expires_at)
 })
+const canApprove = computed(() => Number.isFinite(proofDeadline.value) && !proofExpired.value && !claim.value?.ownership_conflict)
 const canRecordManual = computed(() => {
   const current = claim.value
-  return current && !self.value && current.control_channel === 'manual' && Boolean(current.manual_verification_requested_at)
+  return current && session.isAdmin && !self.value && current.control_channel === 'manual'
+    && current.materials.length > 0 && current.materials.length <= 5
     && ['submitted', 'verifying', 'needs_supplement', '已提交', '验证中', '待补充'].includes(current.claim_status)
 })
 const page = useAdminPage<Claim, string>(async (cursor, status) => expectData(await apiClient.GET('/claims', {
@@ -53,14 +57,45 @@ const { pending: writing, error: writeError, runWrite } = useMutation()
 const { pending: verifying, error: verifyError, runWrite: runManual } = useMutation()
 onMounted(() => page.reload(claimStatus.value))
 
-async function openClaim(id: string) {
+function expireProof() {
+  if (!claim.value || proofExpired.value) return
+  proofExpired.value = true
+  if (!opening.value && !writing.value) void openClaim(claim.value.id, true)
+}
+
+// A repeated response with the same expired proof must not trigger a refresh loop.
+watch([() => claim.value?.id, proofDeadline], ([id, deadline], _, onCleanup) => {
+  proofExpired.value = false
+  if (!id || !Number.isFinite(deadline)) return
+  let timer: number
+  function checkDeadline() {
+    window.clearTimeout(timer)
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) expireProof()
+    else timer = window.setTimeout(checkDeadline, Math.min(remaining, 2_147_483_647))
+  }
+  checkDeadline()
+  document.addEventListener('visibilitychange', checkDeadline)
+  onCleanup(() => {
+    window.clearTimeout(timer)
+    document.removeEventListener('visibilitychange', checkDeadline)
+  })
+})
+
+async function openClaim(id: string, afterExpiry = false) {
   if (claim.value?.id !== id) claim.value = null
   notice.value = ''
   const result = await run(async () => expectData(await apiClient.GET('/claims/{claim_id}', {
     params: { path: { claim_id: id } },
   })))
-  if (result) {
+  if (result?.id === id) {
     claim.value = result
+    if (afterExpiry) {
+      // Keep the reviewer’s draft. An expired approval must never turn into another decision.
+      notice.value = '原控制证明已过期，请核对最新申请状态。'
+      await page.reload(claimStatus.value)
+      return
+    }
     decision.value = 'request_supplement'
     decisionReason.value = ''
     sourceUrl.value = ''
@@ -71,7 +106,11 @@ async function openClaim(id: string) {
 
 async function decide() {
   const current = claim.value
-  if (!current || !canReview.value || (decision.value === 'approve' && !canApprove.value)) return
+  if (!current || !canReview.value || opening.value || writing.value) return
+  if (decision.value === 'approve') {
+    if (proofDeadline.value <= Date.now()) expireProof()
+    if (!canApprove.value) return
+  }
   notice.value = ''
   const result = await runWrite(async (key) => expectData(await apiClient.POST('/claims/{claim_id}/decision', {
     params: { path: { claim_id: current.id }, header: { 'Idempotency-Key': key } },
@@ -145,6 +184,7 @@ async function verifyManually() {
       <p>申请人 {{ claim.account_id }} · 门户 <RouterLink :to="'/scholars/' + claim.scholar_id">{{ claim.scholar_id }}</RouterLink></p>
       <p>{{ states[claim.claim_status] ?? claim.claim_status }} · {{ channels[claim.control_channel] ?? claim.control_channel }} · {{ proofLabels[claim.control_status] ?? claim.control_status }}</p>
       <p v-if="claim.proof_expires_at">证明到期 {{ showDate(claim.proof_expires_at) }}</p>
+      <p v-if="proofExpired && !notice" class="console-notice" role="status">控制证明已过期，无法通过审核。</p>
       <p v-if="claim.reason">已有审核理由 · {{ claim.reason }}</p>
       <p v-if="claim.multi_portal_reason" class="console-notice">多门户说明 · {{ claim.multi_portal_reason }}。如确认是同一公开身份的重复实体，应要求补充材料并走学者合并流程。</p>
       <p v-if="claim.ownership_conflict" class="console-error" role="status">存在门户归属冲突，请先核对相关归属再处理批准。</p>
@@ -172,7 +212,7 @@ async function verifyManually() {
           </select>
         </label>
         <label>理由<textarea v-model.trim="decisionReason" required maxlength="1000"></textarea></label>
-        <div class="console-actions"><button :disabled="writing || opening">提交审核决定</button></div>
+        <div class="console-actions"><button :disabled="writing || opening || (decision === 'approve' && !canApprove)">提交审核决定</button></div>
       </form>
     </section>
   </section>

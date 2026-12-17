@@ -224,6 +224,9 @@ export async function checkAdmin(page, expectText) {
   await expectText(page.getByText(/原任务/), taskId)
   assert.notEqual(await page.getByLabel('任务 ID', { exact: true }).inputValue(), taskId)
 
+  await checkTaskSelection(page, expectText)
+  await checkTaskRetries(page, expectText)
+
   await adminLink(page, '认领审核').click()
   await page.getByRole('heading', { name: '门户认领审核', exact: true }).waitFor()
   await button(page.getByRole('row').filter({ hasText: claimId }), '查看').click()
@@ -234,6 +237,7 @@ export async function checkAdmin(page, expectText) {
   await button(page, '提交审核决定').click()
   await expectText(page.getByRole('status'), '审核决定已保存')
   await expectText(page.getByRole('row').filter({ hasText: claimId }), '待补充')
+  await checkManualReview(page, expectText)
 
   await adminLink(page, '复核队列').click()
   await page.getByRole('heading', { name: '复核队列', exact: true }).waitFor()
@@ -261,4 +265,150 @@ export async function checkAdmin(page, expectText) {
   await page.getByLabel('重发理由').fill('邮件服务已恢复')
   await button(page, '确认重发').click()
   await expectText(page.getByRole('status'), /已创建新投递尝试 [0-9a-f-]{36}/)
+}
+
+async function checkTaskSelection(page, expectText) {
+  const input = page.getByLabel('任务 ID', { exact: true })
+  const previous = await input.inputValue()
+  await page.getByText('创建 API 或网页采集任务', { exact: true }).click()
+  await page.getByLabel('已启用来源').selectOption({ label: '演示公开数据源 · v1' })
+  await page.getByLabel('停止理由').fill('只适用于上一条任务')
+
+  // Hold a real Mock response until the next task has been created.
+  const read = await page.evaluateHandle(async (id) => {
+    const { apiClient } = await import('/src/api/client.ts')
+    const get = apiClient.GET
+    let release
+    const paused = new Promise((resolve) => { release = resolve })
+    const control = { started: false, release, restore() { apiClient.GET = get } }
+    apiClient.GET = async (path, options) => {
+      const result = await get(path, options)
+      if (options?.params?.path?.task_id === id) {
+        control.started = true
+        await paused
+      }
+      return result
+    }
+    return control
+  }, previous)
+  try {
+    await button(page, '读取最新详情').click()
+    await page.waitForFunction((control) => control.started, read)
+    await button(page, '创建采集任务').click()
+    await expectText(page.getByRole('status'), '已创建采集任务')
+  } finally {
+    await read.evaluate((control) => {
+      control.restore()
+      control.release()
+    })
+    await read.dispose()
+  }
+  const created = await input.inputValue()
+  assert.notEqual(created, previous)
+  await expectText(page.locator('p').filter({ hasText: '版本' }), created)
+  assert.equal(await page.getByLabel('停止理由').inputValue(), '')
+  await page.getByLabel('停止理由').fill('仅停止本次创建的任务')
+  await button(page, '停止任务').click()
+  await expectText(page.getByRole('status'), '已请求停止任务')
+  const states = await page.evaluate(async (ids) => {
+    const { apiClient } = await import('/src/api/client.ts')
+    return Promise.all(ids.map(async (task_id) => {
+      const { data } = await apiClient.GET('/admin/collection-tasks/{task_id}', { params: { path: { task_id } } })
+      return [data.status, data.version]
+    }))
+  }, [previous, created])
+  assert.deepEqual(states, [['queued', 1], ['stopped', 2]])
+  await button(page, '恢复任务').waitFor()
+  await input.fill(previous)
+  assert.equal(await button(page, '恢复任务').count(), 0)
+  assert.equal(await button(page, '停止任务').count(), 0)
+  console.log('PASS FE-CON-03 late task detail cannot replace or stop the wrong task')
+}
+
+async function checkTaskRetries(page, expectText) {
+  const create = button(page, '创建采集任务')
+  const attempts = await page.evaluateHandle(async () => {
+    const { apiClient } = await import('/src/api/client.ts')
+    const post = apiClient.POST
+    const keys = []
+    apiClient.POST = async (path, params) => {
+      if (path !== '/admin/collection-tasks') return post(path, params)
+      keys.push(params.params.header['Idempotency-Key'])
+      if (keys.length === 1) throw new TypeError('offline')
+      if ([2, 4].includes(keys.length)) {
+        const error = { code: 'OPERATION_IN_PROGRESS', message: '任务创建中', request_id: 'retry-' + keys.length, retryable: true }
+        return { error, response: Response.json(error, { status: 409 }) }
+      }
+      return post(path, params)
+    }
+    return { keys, restore() { apiClient.POST = post } }
+  })
+  try {
+    await create.click()
+    await expectText(page.getByRole('alert'), '检查网络连接')
+    await create.click()
+    await expectText(page.getByRole('alert'), 'retry-2')
+    await page.getByLabel('来源专用采集范围').fill('{ }')
+    await create.click()
+    await expectText(page.getByRole('status'), '已创建采集任务')
+    await create.click()
+    await expectText(page.getByRole('alert'), 'retry-4')
+    await page.getByLabel('批次大小').fill('50')
+    await create.click()
+    await page.getByRole('alert').waitFor({ state: 'detached' })
+    await create.waitFor()
+    const result = await attempts.evaluate(({ keys }) => ({
+      count: keys.length, valid: keys.every(key => /^[!-~]{16,128}$/.test(key)),
+      sameRetry: keys[0] === keys[1] && keys[1] === keys[2],
+      distinct: new Set(keys).size,
+    }))
+    assert.deepEqual(result, { count: 5, valid: true, sameRetry: true, distinct: 3 })
+  } finally {
+    await attempts.evaluate((state) => state.restore())
+    await attempts.dispose()
+  }
+  console.log('PASS FE-CON-03 same key on network and 409 retries, new key after success or edits')
+}
+
+export async function checkProofExpiry(browser, origin, login, expectText) {
+  // A Playwright clock affects the whole browser context, including the audit date filters.
+  const review = await browser.newPage({ baseURL: origin })
+  try {
+    review.setDefaultTimeout(8_000)
+    await review.clock.install()
+    await review.goto('/console/admin/claims')
+    await login(review, 'admin')
+    await button(review.getByRole('row').filter({ hasText: claimId }), '查看').click()
+    const decision = review.getByRole('combobox', { name: '决定' })
+    await decision.selectOption('approve')
+    await review.getByLabel('理由', { exact: true }).fill('已复核该申请。')
+    assert.equal(await button(review, '提交审核决定').isEnabled(), true)
+    await review.clock.fastForward(8 * 24 * 60 * 60 * 1000)
+    await expectText(review.locator('p'), /待补充 .* 已过期/)
+    await expectText(review.getByRole('row').filter({ hasText: claimId }), '待补充')
+    assert.equal(await button(review, '提交审核决定').count(), 0)
+  } finally {
+    await review.close()
+  }
+  console.log('PASS FE-CON-03 expiry refreshes the selected claim and list, removes approval')
+}
+
+async function checkManualReview(page, expectText) {
+  const row = page.getByRole('row').filter({ hasText: secondaryScholarId }).filter({ hasText: '已提交' })
+  await button(row, '查看').click()
+  await page.getByRole('heading', { name: '登记人工核验' }).waitFor()
+  await page.getByLabel('公开来源 HTTPS 链接').fill('https://example.edu/scholars/manual')
+  await page.getByLabel('核验说明').fill('通过机构公开渠道确认申请人与署名一致。')
+  await button(page, '保存核验记录').click()
+  await expectText(page.getByRole('status'), '核验记录已保存')
+  await expectText(page.getByText(/申请版本 .* 材料版本/), '申请版本 2 · 材料版本 1')
+  await expectText(page.locator('p'), '待审核 · 人工核验 · 人工验证通过')
+  assert.equal(await button(page, '保存核验记录').count(), 0)
+  await page.getByRole('combobox', { name: '决定' }).selectOption('request_supplement')
+  await page.getByLabel('理由', { exact: true }).fill('请补充申请人与署名的关联说明。')
+  await button(page, '提交审核决定').click()
+  await expectText(page.getByRole('status'), '审核决定已保存')
+  await expectText(page.locator('p'), '待补充 · 人工核验')
+  await button(page, '保存核验记录').waitFor()
+  console.log('PASS FE-CON-03 initial manual verification, separate review and supplement')
 }

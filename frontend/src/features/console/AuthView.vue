@@ -10,7 +10,7 @@ const props = defineProps<{ mode: Mode }>()
 const route = useRoute()
 const router = useRouter()
 const session = useConsoleSession()
-const { pending, error, run } = useRequest()
+const { pending, error, run } = useRequest({ recheckOn401: props.mode === 'change' })
 
 const username = ref('')
 const displayName = ref('')

@@ -159,4 +159,32 @@ export async function checkClaims(page, expectText) {
   assert.equal(await label('学术信息服务').isChecked(), true)
   assert.deepEqual(await page.locator('.ordered-works li > span').allTextContents(), orderedTitles)
   await checkOwnershipDispute(page, expectText)
+  // Leave a first-time manual application for the admin flow in the same tab.
+  const manual = await page.evaluate(async (scholar_id) => {
+    const { apiClient, generateIdempotencyKey } = await import('/src/api/client.ts')
+    const { data } = await apiClient.POST('/claims', {
+      params: { header: { 'Idempotency-Key': generateIdempotencyKey() } },
+      body: {
+        scholar_id, control_channel: 'manual', multi_portal_reason: '本人在不同机构的历史署名。',
+        materials: [{ kind: 'institution_page', url: 'https://example.edu/scholars/manual', explanation: '机构公开名录。' }],
+      },
+    })
+    return [data.id, data.claim_status, data.manual_verification_requested_at, data.manual_verification_requested_by]
+  }, newClaimScholar)
+  const [id, ...initial] = manual
+  assert.deepEqual(initial, ['submitted', null, null])
+  await navigation.getByRole('link', { name: '门户认领', exact: true }).click()
+  await page.getByRole('link', { name: '发起新认领', exact: true }).click()
+  await label('学者门户 ID').fill(newClaimScholar)
+  await label('身份验证方式').selectOption('manual')
+  await label('公开链接').fill('https://example.edu/scholars/manual')
+  await label('关系说明').fill('机构公开名录。')
+  await label('多门户认领原因').fill('本人在不同机构的历史署名。')
+  await button('提交认领申请').click()
+  await expectText(page.getByRole('alert'), /未决申请.*请求编号/)
+  assert.equal(await button('发起绑定争议').count(), 0)
+  await page.getByRole('link', { name: '查看已有申请' }).click()
+  await page.waitForURL('/console/claims/' + id)
+  await expectText(page.locator('.claim-info'), newClaimScholar)
+  console.log('PASS FE-CON-02 duplicate claim opens the existing application by public ID')
 }

@@ -151,16 +151,16 @@ function createClaim(ctx: MockContext): Response {
   if (!target) return failure(404, 'SCHOLAR_NOT_FOUND', '该学者门户不存在。')
   if (activeBindingFor(target.id)) return failure(409, 'PORTAL_ALREADY_CLAIMED', '该门户已有有效绑定。')
   for (const claim of claims) expireProof(claim)
-  if (claims.some((item) => item.account_id === ctx.accountId && item.scholar_id === target.id && openStatuses.has(item.claim_status))) {
-    return failure(409, 'EXISTING_PENDING_CLAIM', '你已提交该门户的未决申请。')
+  const existing = claims.find((item) => item.account_id === ctx.accountId && item.scholar_id === target.id && openStatuses.has(item.claim_status))
+  if (existing) {
+    return failure(409, 'EXISTING_PENDING_CLAIM', '你已提交该门户的未决申请。', { claim_id: existing.id })
   }
   if (ctx.accountId === memberId && memberBindings.length > 0 && !reason) return failure(422, 'MISSING_MULTI_PORTAL_REASON', '请填写多门户认领原因。')
   const claim: Claim = {
     id: crypto.randomUUID(), account_id: ctx.accountId, scholar_id: target.id, claim_status: 'submitted', control_status: 'unverified',
     version: 1, evidence_version: 1, control_channel: payload.channel, materials: payload.links,
     proof_expires_at: null, reason: null, multi_portal_reason: reason || null, ownership_conflict: false,
-    created_at: iso(), updated_at: iso(), manual_verification_requested_at: payload.channel === 'manual' ? iso() : null,
-    manual_verification_requested_by: payload.channel === 'manual' ? ctx.accountId : null,
+    created_at: iso(), updated_at: iso(), manual_verification_requested_at: null, manual_verification_requested_by: null,
   }
   if (payload.email) emailByClaim.set(claim.id, payload.email)
   claims.unshift(claim)
@@ -201,6 +201,13 @@ function reviewClaim(ctx: MockContext, claim: Claim, action: string): Response {
     if (claim.control_channel !== 'manual' || !verifyStatuses.has(claim.claim_status) || body.evidence_version !== claim.evidence_version) {
       return failure(409, 'STATE_CONFLICT', '材料版本或验证渠道已变化。')
     }
+    const checkedAt = Date.parse(String(body.checked_at))
+    const now = Date.now()
+    if (!Number.isFinite(checkedAt) || checkedAt > now || now - checkedAt > 24 * 60 * 60 * 1000) {
+      return failure(422, 'INVALID_INPUT', '核实时刻须在最近 24 小时内。')
+    }
+    claim.manual_verification_requested_at = iso()
+    claim.manual_verification_requested_by = ctx.accountId
     return verify(claim, 'manual_verified')
   }
   if (claim.claim_status !== 'pending_review') return failure(409, 'STATE_CONFLICT', '申请当前不在待审核状态。')
@@ -240,8 +247,8 @@ function supplementClaim(ctx: MockContext, claim: Claim): Response {
   claim.claim_status = 'verifying'
   claim.control_status = 'unverified'
   claim.proof_expires_at = null
-  claim.manual_verification_requested_at = payload.channel === 'manual' ? iso() : null
-  claim.manual_verification_requested_by = payload.channel === 'manual' ? ctx.accountId : null
+  claim.manual_verification_requested_at = null
+  claim.manual_verification_requested_by = null
   challenges.delete(claim.id)
   if (payload.email) emailByClaim.set(claim.id, payload.email)
   else emailByClaim.delete(claim.id)

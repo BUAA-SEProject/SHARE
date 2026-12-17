@@ -70,7 +70,7 @@ onUnmounted(() => window.removeEventListener('focus', refreshOnFocus))
       <RouterLink :to="{ name: 'console-login', query: { next: route.fullPath } }">重新登录</RouterLink>
     </div>
     <RouterView v-else v-slot="{ Component, route: page }">
-      <component :is="Component" :key="page.name" />
+      <component :is="Component" :key="String(page.name) + ':' + (state.session?.account.id ?? '')" />
     </RouterView>
   </div>
 </template>
