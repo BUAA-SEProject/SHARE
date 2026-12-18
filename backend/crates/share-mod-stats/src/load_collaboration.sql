@@ -1,4 +1,18 @@
-WITH papers AS MATERIALIZED (
+WITH RECURSIVE selected_topics(id, system, system_version) AS (
+    -- A topic filter covers the descendants of the same system and version.
+    SELECT id, system, system_version FROM topics WHERE public_id = ANY($4::uuid[]) AND active
+    UNION
+    SELECT t.id, t.system, t.system_version
+    FROM selected_topics parent JOIN topics t ON t.parent_id = parent.id
+    WHERE t.active AND t.system = parent.system AND t.system_version = parent.system_version
+), selected_organizations(id, merged_into_id) AS (
+    -- Every organization merged with a selected one, in either direction.
+    SELECT id, merged_into_id FROM organizations WHERE public_id = ANY($5::uuid[])
+    UNION
+    SELECT o.id, o.merged_into_id
+    FROM selected_organizations known
+    JOIN organizations o ON o.id = known.merged_into_id OR o.merged_into_id = known.id
+), papers AS MATERIALIZED (
     SELECT a.id, a.public_id, a.data_scope
     FROM achievements a
     WHERE a.type = 'paper' AND a.publication_status = 'published'
@@ -7,8 +21,8 @@ WITH papers AS MATERIALIZED (
       AND ($3::smallint IS NULL OR a.statistical_year <= $3)
       AND (cardinality($4::uuid[]) = 0 OR EXISTS (
           SELECT 1 FROM achievement_classifications ac
-          JOIN topics t ON t.id = ac.topic_id
-          WHERE ac.achievement_id = a.id AND t.public_id = ANY($4)
+          JOIN selected_topics t ON t.id = ac.topic_id
+          WHERE ac.achievement_id = a.id
       ))
 ), authors AS MATERIALIZED (
     SELECT DISTINCT c.achievement_id, c.scholar_id, c.affiliation_org_id
@@ -22,8 +36,7 @@ WITH papers AS MATERIALIZED (
       AND EXISTS (
         SELECT 1 FROM authors a WHERE a.scholar_id = s.id
            AND (cardinality($5::uuid[]) = 0 OR EXISTS (
-               SELECT 1 FROM organizations o
-               WHERE o.id = a.affiliation_org_id AND o.public_id = ANY($5)
+               SELECT 1 FROM selected_organizations o WHERE o.id = a.affiliation_org_id
            ))
       )
     LIMIT $6

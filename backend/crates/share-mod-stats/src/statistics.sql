@@ -131,7 +131,7 @@ WITH RECURSIVE organization_path(original_id, current_id, next_id, seen) AS (
     WHERE btrim(word) <> ''
 ), yearly_totals AS (
     SELECT p.statistical_year AS year, count(*) AS year_total,
-           count(*) FILTER (WHERE EXISTS (SELECT 1 FROM keyword_input k WHERE k.id = p.id)) AS covered
+           count(*) FILTER (WHERE EXISTS (SELECT 1 FROM unnest(p.keywords) words(word) WHERE btrim(word) <> '')) AS covered
     FROM published p WHERE $8 = 'keyword_trend' AND p.statistical_year IS NOT NULL
     GROUP BY p.statistical_year
 ), keyword_counts AS (
@@ -184,9 +184,8 @@ SELECT
         'real_count', count(*) FILTER (WHERE data_scope = 'real'),
         'simulated_count', count(*) FILTER (WHERE data_scope = 'simulated'),
         'unknown_year_count', count(*) FILTER (WHERE statistical_year IS NULL),
-        'unknown_organization_count', count(*) FILTER (WHERE NOT EXISTS (
-            SELECT 1 FROM organization_memberships m WHERE m.achievement_id = published.id
-        )),
+        -- Counted as a set: a per-row lookup into the materialized CTE is quadratic.
+        'unknown_organization_count', count(*) - (SELECT count(DISTINCT achievement_id) FROM organization_memberships),
         'keyword_coverage', (SELECT count(DISTINCT id) FROM keyword_input)::double precision /
                             NULLIF(count(*), 0),
         'has_more', EXISTS (SELECT 1 FROM institutions WHERE position > $9)
