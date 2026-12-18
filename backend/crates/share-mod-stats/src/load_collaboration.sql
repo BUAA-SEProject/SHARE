@@ -50,16 +50,76 @@ WITH RECURSIVE selected_topics(id, system, system_version) AS (
     JOIN nodes na ON na.internal_id = e.scholar_a_id
     JOIN nodes nb ON nb.internal_id = e.scholar_b_id
     WHERE (SELECT count(*) FROM nodes) < $6
-      AND EXISTS (SELECT 1 FROM authors a WHERE a.achievement_id = p.id AND a.scholar_id = e.scholar_a_id)
-      AND EXISTS (SELECT 1 FROM authors a WHERE a.achievement_id = p.id AND a.scholar_id = e.scholar_b_id)
+      -- Probe the indexed table: scanning the authors CTE per edge takes seconds for papers
+      -- with hundreds of authors.
+      AND EXISTS (SELECT 1 FROM contributions c WHERE c.scholar_id = e.scholar_a_id
+                  AND c.achievement_id = e.achievement_id AND c.role_code = 'author' AND c.status = 'confirmed')
+      AND EXISTS (SELECT 1 FROM contributions c WHERE c.scholar_id = e.scholar_b_id
+                  AND c.achievement_id = e.achievement_id AND c.role_code = 'author' AND c.status = 'confirmed')
     GROUP BY na.id, nb.id
     LIMIT $7
+), changed AS MATERIALIZED (
+    -- Visibility changes the projector has not applied, with both sides of merges and splits.
+    SELECT DISTINCT e.object_kind AS kind, ids.id::uuid AS public_id
+    FROM outbox_consumer_deliveries d JOIN outbox_events e ON e.id = d.outbox_event_id
+    CROSS JOIN LATERAL (
+        SELECT e.object_public_id::text AS id
+        UNION ALL
+        SELECT value #>> '{}'
+        FROM unnest(ARRAY['$.survivor_id[*]', '$.absorbed_ids[*]',
+                          '$.original_id[*]', '$.replacement_ids[*]']::jsonpath[]) keys(path),
+             jsonb_path_query(e.payload, keys.path) value
+    ) ids
+    WHERE d.consumer_name = $9 AND d.status <> 'succeeded' AND e.priority = $8
+      AND e.object_kind IN ('achievement', 'scholar')
+      AND NOT EXISTS (
+          SELECT 1 FROM stat_summary_meta receipt WHERE receipt.summary_key = 'stats:event:' || e.id
+      )
+      AND ids.id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+), changed_papers AS MATERIALIZED (
+    -- The same filters as papers, whatever the publication status is now.
+    SELECT a.id
+    FROM changed JOIN achievements a ON a.public_id = changed.public_id
+    WHERE changed.kind = 'achievement' AND a.type = 'paper'
+      AND ($1 = 'mixed' OR a.data_scope = $1)
+      AND ($2::smallint IS NULL OR a.statistical_year >= $2)
+      AND ($3::smallint IS NULL OR a.statistical_year <= $3)
+      AND (cardinality($4::uuid[]) = 0 OR EXISTS (
+          SELECT 1 FROM achievement_classifications ac
+          JOIN selected_topics t ON t.id = ac.topic_id
+          WHERE ac.achievement_id = a.id
+      ))
 )
 SELECT
     COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'name', name) ORDER BY id) FROM nodes), '[]') AS nodes,
     COALESCE((SELECT jsonb_agg(to_jsonb(edges)) FROM edges), '[]') AS edges,
     count(*) FILTER (WHERE p.data_scope = 'real') AS real_count,
     count(*) FILTER (WHERE p.data_scope = 'simulated') AS simulated_count,
+    EXISTS (
+        -- A changed paper affects the graph through pairs of its authors.
+        SELECT 1
+        FROM changed_papers paper
+        JOIN contributions c ON c.achievement_id = paper.id AND c.role_code = 'author' AND c.status = 'confirmed'
+        JOIN scholars s ON s.id = c.scholar_id AND s.publication_status = 'published'
+        WHERE ($1 = 'mixed' OR s.data_scope = $1)
+          AND (cardinality($5::uuid[]) = 0
+               OR c.affiliation_org_id IN (SELECT id FROM selected_organizations)
+               OR s.id IN (SELECT internal_id FROM nodes))
+        GROUP BY paper.id HAVING count(DISTINCT s.id) > 1
+    ) OR EXISTS (
+        -- A changed scholar affects it through papers shared with a visible node.
+        SELECT 1
+        FROM changed
+        JOIN scholars s ON s.public_id = changed.public_id AND ($1 = 'mixed' OR s.data_scope = $1)
+        JOIN authors own ON own.scholar_id = s.id
+        JOIN authors other ON other.achievement_id = own.achievement_id AND other.scholar_id <> s.id
+        JOIN nodes n ON n.internal_id = other.scholar_id
+        WHERE changed.kind = 'scholar'
+          AND (cardinality($5::uuid[]) = 0 OR EXISTS (
+              SELECT 1 FROM authors a JOIN selected_organizations o ON o.id = a.affiliation_org_id
+              WHERE a.scholar_id = s.id
+          ))
+    ) AS rebuilding,
     (SELECT COALESCE(max(id), 0) FROM outbox_events
      WHERE priority = $8 AND object_kind IN ('achievement', 'scholar')) AS visibility_version,
     CURRENT_TIMESTAMP AS cutoff_at

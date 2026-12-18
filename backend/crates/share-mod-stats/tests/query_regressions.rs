@@ -1,12 +1,15 @@
-//! Database-backed regressions for the graph filters and the statistics query.
+//! Database-backed regressions for graph filters, rebuild windows, alerts and scale limits.
 //! Each test owns a throwaway database on the server named by `SHARE_STATS_TEST_DATABASE_URL`.
 
 use std::future::Future;
+use std::io::Write;
+use std::sync::{Arc, Mutex};
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
 use serde_json::{Value, json};
 use share_core::AppState;
+use share_domain::{OutboxConsumer, outbox_events};
 use share_storage::AppConfig;
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -49,7 +52,7 @@ fn app(state: AppState) -> axum::Router {
 
 async fn with_scratch_database<F>(check: impl FnOnce(PgPool) -> F)
 where
-    F: Future<Output = ()> + Send + 'static,
+    F: Future<Output = ()> + 'static,
 {
     let url = std::env::var("SHARE_STATS_TEST_DATABASE_URL").expect("scratch database is required");
     let (server, database) = url.rsplit_once('/').unwrap();
@@ -66,7 +69,9 @@ where
     share_storage::ensure_initial_schema(&pool).await.unwrap();
 
     // Run the check as a task so that the database is dropped even if it panics.
-    let outcome = tokio::spawn(check(pool.clone())).await;
+    let local = tokio::task::LocalSet::new();
+    let task = local.spawn_local(check(pool.clone()));
+    let outcome = local.run_until(task).await;
     pool.close().await;
     sqlx::query(&format!("DROP DATABASE {scratch} WITH (FORCE)"))
         .execute(&admin)
@@ -90,6 +95,15 @@ async fn statistics_stay_within_the_timeout_for_ten_thousand_papers() {
     with_scratch_database(check_statistics_at_scale).await;
 }
 
+async fn with_statement_timeout(pool: &PgPool, timeout: &str) -> PgPool {
+    let options = pool
+        .connect_options()
+        .as_ref()
+        .clone()
+        .options([("statement_timeout", timeout)]);
+    PgPool::connect_with(options).await.unwrap()
+}
+
 async fn check_statistics_at_scale(pool: PgPool) {
     // Every tenth paper has no organization and every fifth has no keywords.
     // ANALYZE keeps the planner independent of autovacuum timing.
@@ -110,12 +124,7 @@ async fn check_statistics_at_scale(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
-    let options = pool
-        .connect_options()
-        .as_ref()
-        .clone()
-        .options([("statement_timeout", "3s")]);
-    let limited = PgPool::connect_with(options).await.unwrap();
+    let limited = with_statement_timeout(&pool, "3s").await;
     let app = app(AppState::new(
         limited.clone(),
         AppConfig::from_env().unwrap(),
@@ -229,4 +238,387 @@ async fn check_filters(pool: PgPool) {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
         assert_eq!(error["code"], "ENDPOINT_OUTSIDE_SCOPE");
     }
+}
+
+/// AC33 / DI21: only graphs containing a changed edge wait for the projector.
+#[tokio::test]
+#[ignore = "requires a role that may create databases via SHARE_STATS_TEST_DATABASE_URL, and DATABASE_URL for AppConfig"]
+async fn graphs_with_changed_edges_answer_503_until_rebuilt() {
+    with_scratch_database(check_rebuild_window).await;
+}
+
+async fn publish(
+    pool: &PgPool,
+    change: &str,
+    kind: &str,
+    event: &str,
+    object: Uuid,
+    payload: Value,
+) {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::raw_sql(change).execute(&mut *tx).await.unwrap();
+    share_storage::publish_outbox_in_tx(
+        &mut tx,
+        share_storage::OutboxEventInput {
+            object_kind: kind,
+            object_public_id: object,
+            object_version: 2,
+            event_type: event,
+            priority: outbox_events::PRIORITY_VISIBILITY_TIGHTEN,
+            payload,
+            consumers: &[OutboxConsumer::StatsProjector],
+        },
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn check_rebuild_window(pool: PgPool) {
+    use outbox_events::{event_type, object_kind};
+    // 1-2-3 is the only path in 2020. 1 and 3 also share a paper from 2010,
+    // and 5 is a lone author in 2020.
+    sqlx::raw_sql(
+        "INSERT INTO scholars (public_id, name, normalized_name, publication_status)
+         SELECT ('00000000-0000-0000-0000-' || lpad(to_hex(i), 12, '0'))::uuid, 's' || i, 's' || i, 'published'
+         FROM generate_series(1, 5) i;
+         INSERT INTO achievements (public_id, type, title, normalized_title, statistical_year, publication_status)
+         SELECT ('00000000-0000-0000-0000-000000000' || code)::uuid, 'paper', title, title, year::int, 'published'
+         FROM (VALUES ('101', 'p12', '2020'), ('102', 'p23', '2020'), ('103', 'p13', '2010'),
+                      ('104', 'lone', '2020'), ('105', 'p23-copy', '2020')) paper(code, title, year);
+         INSERT INTO contributions (achievement_id, scholar_id, raw_name, role_code, status)
+         SELECT a.id, s.id, s.name, 'author', 'confirmed'
+         FROM (VALUES ('p12', 's1'), ('p12', 's2'), ('p23', 's2'), ('p23', 's3'), ('p13', 's1'), ('p13', 's3'),
+                      ('lone', 's5'), ('p23-copy', 's3')) signed(paper, scholar)
+         JOIN achievements a ON a.title = signed.paper JOIN scholars s ON s.name = signed.scholar",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let state = AppState::new(pool.clone(), AppConfig::from_env().unwrap());
+    let tick = || async { share_mod_stats::run_projector_tick(&state).await.unwrap() };
+    tick().await;
+    let app = app(state.clone());
+    let only_2020 = json!({"year_from": 2020, "year_to": 2020});
+    let only_2010 = json!({"year_from": 2010, "year_to": 2010});
+    let via_2 = json!([id(1), id(2), id(3)]);
+    let (status, path) = shortest_path(&app, only_2020.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{path}");
+    assert_eq!(path["ordered_scholar_ids"], via_2);
+    let snapshot = path["snapshot_id"].clone();
+
+    // Taking down a paper without collaborators changes no edge.
+    publish(
+        &pool,
+        "UPDATE achievements SET publication_status = 'hidden' WHERE title = 'lone'",
+        object_kind::ACHIEVEMENT,
+        event_type::ACHIEVEMENT_HIDDEN,
+        id(0x104),
+        json!({"data_scope": "real"}),
+    )
+    .await;
+    let (status, path) = shortest_path(&app, only_2020.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{path}");
+    tick().await;
+
+    // Merging p23 into its copy moves the 2-3 evidence, which the projection
+    // does not hold yet. Reporting "no path" here would be wrong.
+    publish(
+        &pool,
+        "INSERT INTO contributions (achievement_id, scholar_id, raw_name, role_code, status)
+         SELECT a.id, s.id, s.name, 'author', 'confirmed' FROM achievements a, scholars s
+         WHERE a.title = 'p23-copy' AND s.name = 's2';
+         UPDATE achievements SET publication_status = 'merged',
+                merged_into_id = (SELECT id FROM achievements WHERE title = 'p23-copy')
+         WHERE title = 'p23'",
+        object_kind::ACHIEVEMENT,
+        event_type::ACHIEVEMENT_MERGED,
+        id(0x102),
+        json!({"survivor_id": id(0x105), "absorbed_ids": [id(0x102)]}),
+    )
+    .await;
+    let (status, error) = shortest_path(&app, only_2020.clone()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{error}");
+    assert_eq!(error["code"], "VIEW_REBUILDING");
+    let (status, path) = shortest_path(&app, only_2010.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{path}");
+    assert_eq!(path["hops"], 1);
+    tick().await;
+    let (status, path) = shortest_path(&app, only_2020.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{path}");
+    assert_eq!(path["ordered_scholar_ids"], via_2);
+
+    // Hiding a scholar affects the graphs that contain their edges.
+    publish(
+        &pool,
+        "UPDATE scholars SET publication_status = 'hidden' WHERE name = 's2'",
+        object_kind::SCHOLAR,
+        event_type::SCHOLAR_HIDDEN,
+        id(2),
+        json!({"data_scope": "real"}),
+    )
+    .await;
+    let graph = json!({"graph_query": only_2020});
+    let (status, error) = post(&app, "/api/v1/collaboration/graph", graph).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{error}");
+    assert_eq!(error["code"], "VIEW_REBUILDING");
+    let (status, path) = shortest_path(&app, only_2010).await;
+    assert_eq!(status, StatusCode::OK, "{path}");
+
+    // An issued snapshot stays readable and drops what is no longer public (DI23).
+    let mut issued = only_2020.clone();
+    issued["data_version"] = snapshot;
+    let (status, path) = shortest_path(&app, issued).await;
+    assert_eq!(status, StatusCode::OK, "{path}");
+    assert_eq!(path["found"], false);
+    tick().await;
+    let (status, path) = shortest_path(&app, only_2020).await;
+    assert_eq!(status, StatusCode::OK, "{path}");
+    assert_eq!(path["found"], false);
+}
+
+/// The M1 walkthrough projects right after an import, before autovacuum has
+/// collected planner statistics.
+#[tokio::test]
+#[ignore = "requires a role that may create databases via SHARE_STATS_TEST_DATABASE_URL, and DATABASE_URL for AppConfig"]
+async fn projection_is_fast_right_after_an_import() {
+    with_scratch_database(check_fresh_import).await;
+}
+
+async fn check_fresh_import(pool: PgPool) {
+    sqlx::raw_sql(
+        "ALTER TABLE achievements SET (autovacuum_enabled = false);
+         ALTER TABLE contributions SET (autovacuum_enabled = false);
+         ALTER TABLE scholars SET (autovacuum_enabled = false);
+         ALTER TABLE organizations SET (autovacuum_enabled = false);
+         ALTER TABLE topics SET (autovacuum_enabled = false);
+         ALTER TABLE achievement_organizations SET (autovacuum_enabled = false);
+         ALTER TABLE achievement_classifications SET (autovacuum_enabled = false);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let state = AppState::new(
+        with_statement_timeout(&pool, "5s").await,
+        AppConfig::from_env().unwrap(),
+    );
+    // The worker usually starts on the empty database first.
+    share_mod_stats::run_projector_tick(&state).await.unwrap();
+
+    sqlx::raw_sql(
+        "INSERT INTO organizations (canonical_name, normalized_name)
+         SELECT 'o' || i, 'o' || i FROM generate_series(1, 100) i;
+         INSERT INTO topics (system, system_version, code, name)
+         SELECT 'topic', 'topic-v1', 't' || i, 't' || i FROM generate_series(1, 20) i;
+         INSERT INTO scholars (name, normalized_name, publication_status)
+         SELECT 's' || i, 's' || i, 'published' FROM generate_series(1, 2000) i;
+         INSERT INTO achievements (type, title, normalized_title, statistical_year, keywords, publication_status)
+         SELECT 'paper', 'p' || i, 'p' || i, 2000 + i % 20, ARRAY['k' || i % 50], 'published'
+         FROM generate_series(1, 4000) i;
+         INSERT INTO achievement_organizations
+             (achievement_id, organization_id, raw_organization_name, role_code, confirmed)
+         SELECT id, 1 + id % 100, 'o', 'affiliation', true FROM achievements;
+         INSERT INTO achievement_classifications (achievement_id, topic_id)
+         SELECT id, 1 + id % 20 FROM achievements;
+         INSERT INTO contributions (achievement_id, scholar_id, raw_name, role_code, status)
+         SELECT a.id, 1 + (a.id * 7 + author * 13) % 2000, 'x', 'author', 'confirmed'
+         FROM achievements a CROSS JOIN generate_series(1, 3) author",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    share_storage::publish_outbox_in_tx(
+        &mut tx,
+        share_storage::OutboxEventInput {
+            object_kind: outbox_events::object_kind::ACHIEVEMENT,
+            object_public_id: id(1),
+            object_version: 1,
+            event_type: outbox_events::event_type::ACHIEVEMENT_UPSERTED,
+            priority: outbox_events::PRIORITY_NORMAL,
+            payload: json!({"data_scope": "real"}),
+            consumers: &[OutboxConsumer::StatsProjector],
+        },
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(
+        share_mod_stats::run_projector_tick(&state).await.unwrap(),
+        1
+    );
+    let graph = json!({"graph_query": {"year_from": 2005, "year_to": 2005}});
+    let (status, graph) = post(&app(state.clone()), "/api/v1/collaboration/graph", graph).await;
+    assert_eq!(status, StatusCode::OK, "{graph}");
+    // 200 papers; papers 2,000 apart share all three authors.
+    assert_eq!(graph["total_edges"], 300);
+    state.pool.close().await;
+}
+
+/// AC29 through the public interface.
+#[tokio::test]
+#[ignore = "requires a role that may create databases via SHARE_STATS_TEST_DATABASE_URL, and DATABASE_URL for AppConfig"]
+async fn oversized_graphs_are_rejected_instead_of_truncated() {
+    with_scratch_database(check_graph_limits).await;
+}
+
+async fn check_graph_limits(pool: PgPool) {
+    // 633 authors on one paper make 200,028 edges. The other year has 5,001 authors.
+    sqlx::raw_sql(
+        "INSERT INTO scholars (public_id, name, normalized_name, publication_status)
+         SELECT ('00000000-0000-0000-0000-' || lpad(to_hex(i), 12, '0'))::uuid, 's' || i, 's' || i, 'published'
+         FROM generate_series(1, 5001) i;
+         INSERT INTO achievements (type, title, normalized_title, statistical_year, publication_status)
+         VALUES ('paper', 'edges', 'edges', 2020, 'published');
+         INSERT INTO achievements (type, title, normalized_title, statistical_year, publication_status)
+         SELECT 'paper', 'node' || i, 'node' || i, 2010, 'published' FROM generate_series(1, 5001) i;
+         INSERT INTO contributions (achievement_id, scholar_id, raw_name, role_code, status)
+         SELECT a.id, s.id, s.name, 'author', 'confirmed'
+         FROM scholars s JOIN achievements a ON a.title = 'node' || s.id
+         UNION ALL
+         SELECT a.id, s.id, s.name, 'author', 'confirmed'
+         FROM scholars s JOIN achievements a ON a.title = 'edges' WHERE s.id <= 633",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let state = AppState::new(pool, AppConfig::from_env().unwrap());
+    share_mod_stats::run_projector_tick(&state).await.unwrap();
+    let app = app(state);
+    for year in [2010, 2020] {
+        let filters = json!({"year_from": year, "year_to": year});
+        for (status, error) in [
+            shortest_path(&app, filters.clone()).await,
+            post(
+                &app,
+                "/api/v1/collaboration/graph",
+                json!({"graph_query": filters}),
+            )
+            .await,
+        ] {
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{year}: {error}");
+            assert_eq!(error["code"], "RANGE_TOO_LARGE");
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Log {
+    fn take_alerts(&self) -> Vec<Value> {
+        let bytes = std::mem::take(&mut *self.0.lock().unwrap());
+        String::from_utf8(bytes)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|entry| entry["fields"]["alert"] == "stats_rebuild_overdue")
+            .collect()
+    }
+}
+
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// AC33: a takedown that is not rebuilt within 60 seconds raises an alert.
+#[tokio::test]
+#[ignore = "requires a role that may create databases via SHARE_STATS_TEST_DATABASE_URL, and DATABASE_URL for AppConfig"]
+async fn overdue_rebuilds_raise_an_alert() {
+    let log = Log::default();
+    let writer = log.clone();
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .json()
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    with_scratch_database(move |pool| check_alerts(pool, log)).await;
+}
+
+async fn check_alerts(pool: PgPool, log: Log) {
+    sqlx::raw_sql(
+        "INSERT INTO achievements (public_id, type, title, normalized_title, statistical_year, publication_status)
+         VALUES ('00000000-0000-0000-0000-000000000101', 'paper', 'p', 'p', 2020, 'published');
+         INSERT INTO scholars (name, normalized_name, publication_status)
+         VALUES ('s1', 's1', 'published'), ('s2', 's2', 'published');
+         INSERT INTO contributions (achievement_id, scholar_id, raw_name, role_code, status)
+         SELECT a.id, s.id, s.name, 'author', 'confirmed' FROM achievements a, scholars s",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let state = AppState::new(pool.clone(), AppConfig::from_env().unwrap());
+    share_mod_stats::run_projector_tick(&state).await.unwrap();
+    let app = app(state.clone());
+    let query = || {
+        let body = json!({"statistics_query": {"statistic": "institution_ranking"}});
+        post(&app, "/api/v1/statistics/query", body)
+    };
+
+    publish(
+        &pool,
+        "UPDATE achievements SET publication_status = 'hidden'",
+        outbox_events::object_kind::ACHIEVEMENT,
+        outbox_events::event_type::ACHIEVEMENT_HIDDEN,
+        id(0x101),
+        json!({"data_scope": "real"}),
+    )
+    .await;
+    assert_eq!(query().await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(log.take_alerts(), Vec::<Value>::new());
+
+    // Readers raise the alert even while the projector is not running.
+    sqlx::query("UPDATE outbox_events SET created_at = created_at - interval '90 seconds'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(query().await.0, StatusCode::SERVICE_UNAVAILABLE);
+    let alerts = log.take_alerts();
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert_eq!(alerts[0]["level"], "ERROR");
+    assert!(alerts[0]["fields"]["waited_seconds"].as_f64().unwrap() >= 90.0);
+
+    // A delivery nobody will retry keeps the view closed, so it must keep alerting.
+    set_delivery_status(&pool, "dead").await;
+    assert_eq!(query().await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(log.take_alerts().len(), 1);
+    set_delivery_status(&pool, "pending").await;
+
+    // The projector reports the late recovery once, then stays quiet.
+    assert_eq!(
+        share_mod_stats::run_projector_tick(&state).await.unwrap(),
+        1
+    );
+    assert_eq!(log.take_alerts().len(), 1);
+    assert_eq!(query().await.0, StatusCode::OK);
+
+    // Events projected before acknowledgements existed only left a receipt.
+    set_delivery_status(&pool, "pending").await;
+    sqlx::query(
+        "INSERT INTO stat_summary_meta (summary_key, data_scope, data_version)
+         SELECT 'stats:event:' || id, 'mixed', 1 FROM outbox_events",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let graph = json!({"graph_query": {}});
+    let (status, graph) = post(&app, "/api/v1/collaboration/graph", graph).await;
+    assert_eq!(status, StatusCode::OK, "{graph}");
+    share_mod_stats::run_projector_tick(&state).await.unwrap();
+    assert_eq!(log.take_alerts(), Vec::<Value>::new());
+}
+
+async fn set_delivery_status(pool: &PgPool, status: &str) {
+    sqlx::query("UPDATE outbox_consumer_deliveries SET status = $1")
+        .bind(status)
+        .execute(pool)
+        .await
+        .unwrap();
 }

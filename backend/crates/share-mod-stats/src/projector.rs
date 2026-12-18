@@ -1,15 +1,98 @@
+use std::time::{Duration, Instant};
+
 use share_core::AppError;
-use share_domain::OutboxConsumer;
+use share_domain::{OutboxConsumer, outbox_events::PRIORITY_VISIBILITY_TIGHTEN};
 use share_storage::{PgTx, StorageError, acknowledge_outbox_deliveries_in_tx};
 use sqlx::PgPool;
 
-// Commit refreshed projections and shared delivery acknowledgements together.
+/// DI21 and AC33 give a takedown 60 seconds to reach a rebuilt view.
+const REBUILD_TARGET: Duration = Duration::from_secs(60);
+
 pub(crate) async fn run(pool: &PgPool) -> Result<usize, AppError> {
-    refresh(pool)
+    let started = Instant::now();
+    let backlog = Backlog::load(pool).await.map_err(internal)?;
+    if backlog.rebuild_due {
+        // A fresh import has no planner statistics until autovacuum gets to it,
+        // and the rebuild then takes minutes instead of seconds. Running outside
+        // the rebuild transaction keeps the table locks short.
+        sqlx::query(
+            "ANALYZE achievements, contributions, scholars, organizations, topics,
+                     achievement_organizations, achievement_classifications",
+        )
+        .execute(pool)
         .await
-        .map_err(|error| AppError::Internal(error.to_string()))
+        .map_err(internal)?;
+    }
+    let result = refresh(pool).await.map_err(internal);
+    // Report late recoveries as well as takedowns that are still waiting.
+    backlog.alert_if_overdue(started.elapsed());
+    result
 }
 
+/// The answer for a view whose projection still lags behind a takedown. Readers
+/// also raise the alert, because the projector cannot report its own absence.
+pub(crate) async fn view_rebuilding(pool: &PgPool) -> AppError {
+    match Backlog::load(pool).await {
+        Ok(backlog) => backlog.alert_if_overdue(Duration::ZERO),
+        Err(error) => return internal(error),
+    }
+    AppError::Unavailable {
+        code: "VIEW_REBUILDING",
+        message: "the requested view is being rebuilt".into(),
+        retryable: true,
+    }
+}
+
+fn internal(error: impl std::fmt::Display) -> AppError {
+    AppError::Internal(error.to_string())
+}
+
+#[derive(sqlx::FromRow)]
+struct Backlog {
+    rebuild_due: bool,
+    takedowns: i64,
+    oldest_takedown_seconds: Option<f64>,
+}
+
+impl Backlog {
+    async fn load(pool: &PgPool) -> Result<Self, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE d.status = 'pending' AND d.available_at <= CURRENT_TIMESTAMP) > 0
+                    OR NOT EXISTS (
+                        SELECT 1 FROM stat_summary_meta WHERE summary_key = 'stats:mixed'
+                    ) AS rebuild_due,
+                    count(*) FILTER (WHERE e.priority = $2) AS takedowns,
+                    EXTRACT(EPOCH FROM clock_timestamp() - min(e.created_at) FILTER (WHERE e.priority = $2))::float8
+                        AS oldest_takedown_seconds
+             FROM outbox_consumer_deliveries d JOIN outbox_events e ON e.id = d.outbox_event_id
+             WHERE d.consumer_name = $1 AND d.status <> 'succeeded'
+               AND NOT EXISTS (
+                   SELECT 1 FROM stat_summary_meta receipt WHERE receipt.summary_key = 'stats:event:' || e.id
+               )",
+        )
+        .bind(OutboxConsumer::StatsProjector.as_str())
+        .bind(PRIORITY_VISIBILITY_TIGHTEN)
+        .fetch_one(pool)
+        .await
+    }
+
+    fn alert_if_overdue(&self, since_loaded: Duration) {
+        let Some(age) = self.oldest_takedown_seconds else {
+            return;
+        };
+        let waited_seconds = age + since_loaded.as_secs_f64();
+        if waited_seconds > REBUILD_TARGET.as_secs_f64() {
+            tracing::error!(
+                alert = "stats_rebuild_overdue",
+                waited_seconds,
+                takedowns = self.takedowns,
+                "a takedown exceeded the 60 second rebuild target"
+            );
+        }
+    }
+}
+
+// Commit refreshed projections and shared delivery acknowledgements together.
 async fn refresh(pool: &PgPool) -> Result<usize, StorageError> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")

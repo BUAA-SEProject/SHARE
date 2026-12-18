@@ -214,7 +214,8 @@ async fn path_and_edge_evidence_follow_published_papers() {
          SELECT min(c.scholar_id), max(c.scholar_id), a.id, 'simulated'
          FROM achievements a JOIN contributions c ON c.achievement_id = a.id
          WHERE a.data_scope = 'simulated'
-         GROUP BY a.id",
+         GROUP BY a.id;
+         ANALYZE",
     )
     .execute(&pool)
     .await
@@ -272,6 +273,12 @@ async fn path_and_edge_evidence_follow_published_papers() {
     let rows = result["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|row| row["rank"] == 1 && row["count"] == 2));
+    // AC27: equal ranks are ordered by ID, and the next one is third.
+    assert!(rows[0]["organization_id"].as_str() < rows[1]["organization_id"].as_str());
+    let third = json!({"statistics_query":{"statistic":"institution_ranking","top_n":3}});
+    let (_, result) = call(&app, Method::POST, stats_uri, third).await;
+    assert_eq!(result["rows"][2]["rank"], 3, "{result}");
+    assert_eq!(result["has_more"], false);
 
     let (status, result) = call(
         &app,
@@ -307,6 +314,13 @@ async fn path_and_edge_evidence_follow_published_papers() {
         rows.iter()
             .all(|row| row["year_total"] == 3 && row["rank"] == 1 && row["count"] == 2)
     );
+    // AC51: the fixed limit hides the third keyword, whose rank is 3.
+    assert_eq!(rows.len(), 2);
+    assert_eq!(result["has_more"], true);
+    let third = json!({"statistics_query":{"statistic":"keyword_trend","top_n":3}});
+    let (_, result) = call(&app, Method::POST, stats_uri, third).await;
+    assert_eq!(result["rows"][2]["keyword"], "web", "{result}");
+    assert_eq!(result["rows"][2]["rank"], 3);
 
     let absorbed_org: Uuid = sqlx::query_scalar(
         "UPDATE organizations SET status = 'merged', merged_into_id = $1

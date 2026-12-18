@@ -10,7 +10,10 @@ use share_domain::{AchievementType, DataScope, OutboxConsumer, outbox_events};
 use sqlx::types::Json as PgJson;
 use uuid::Uuid;
 
-use crate::collaboration_store::{invalid, present, real_scope, scope_name};
+use crate::{
+    collaboration_store::{invalid, present, real_scope, scope_name},
+    projector::view_rebuilding,
+};
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -195,11 +198,7 @@ pub(crate) async fn query(
         return Err(invalid("unknown topic or organization"));
     }
     if rebuilding {
-        return Err(AppError::Unavailable {
-            code: "VIEW_REBUILDING",
-            message: "the requested statistics are being rebuilt".into(),
-            retryable: true,
-        });
+        return Err(view_rebuilding(&state.pool).await);
     }
     response["filters"] =
         serde_json::to_value(filters).map_err(|error| AppError::Internal(error.to_string()))?;

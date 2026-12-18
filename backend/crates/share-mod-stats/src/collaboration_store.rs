@@ -4,11 +4,16 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use share_core::AppError;
-use share_domain::{DataScope, ScholarId, outbox_events::PRIORITY_VISIBILITY_TIGHTEN};
+use share_domain::{
+    DataScope, OutboxConsumer, ScholarId, outbox_events::PRIORITY_VISIBILITY_TIGHTEN,
+};
 use sqlx::{PgPool, types::Json};
 use uuid::Uuid;
 
-use crate::collaboration::{MAX_GRAPH_EDGES, MAX_GRAPH_NODES, range_too_large};
+use crate::{
+    collaboration::{MAX_GRAPH_EDGES, MAX_GRAPH_NODES, range_too_large},
+    projector::view_rebuilding,
+};
 
 pub(crate) type EdgeKey = (ScholarId, ScholarId);
 
@@ -102,6 +107,8 @@ pub(crate) struct GraphData {
     pub edges: Json<Vec<GraphEdge>>,
     pub real_count: i64,
     pub simulated_count: i64,
+    /// An edge of this graph changed visibility and is not projected yet.
+    pub rebuilding: bool,
     pub visibility_version: i64,
     pub cutoff_at: DateTime<Utc>,
 }
@@ -138,12 +145,16 @@ pub(crate) async fn load_graph(
         .bind((MAX_GRAPH_NODES + 1) as i64)
         .bind((MAX_GRAPH_EDGES + 1) as i64)
         .bind(PRIORITY_VISIBILITY_TIGHTEN)
+        .bind(OutboxConsumer::StatsProjector.as_str())
         .fetch_one(&mut *tx)
         .await
         .map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
     if graph.nodes.len() > MAX_GRAPH_NODES || graph.edges.len() > MAX_GRAPH_EDGES {
         return Err(range_too_large());
+    }
+    if graph.rebuilding {
+        return Err(view_rebuilding(pool).await);
     }
     graph.edges.sort_unstable_by_key(GraphEdge::key);
     Ok(graph)
