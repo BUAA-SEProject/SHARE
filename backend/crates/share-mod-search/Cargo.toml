@@ -4,5 +4,24 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 axum.workspace = true
+base64 = "0.22"
+chrono.workspace = true
+hex.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 share-core = { path = "../share-core" }
+share-domain = { path = "../share-domain" }
+share-storage = { path = "../share-storage" }
+sqlx.workspace = true
+tokio.workspace = true
+tower.workspace = true
+unicode-normalization = "0.1"
+uuid.workspace = true
+
+[dev-dependencies]
+http.workspace = true
+wiremock = "0.6"
