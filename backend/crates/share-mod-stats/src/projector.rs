@@ -1,16 +1,16 @@
 use share_core::AppError;
 use share_domain::OutboxConsumer;
+use share_storage::{PgTx, StorageError, acknowledge_outbox_deliveries_in_tx};
 use sqlx::PgPool;
 
-// One transaction covers input discovery, replacement of owned projections and
-// the module's receipts. A failed or interrupted refresh has no visible writes.
+// Commit refreshed projections and shared delivery acknowledgements together.
 pub(crate) async fn run(pool: &PgPool) -> Result<usize, AppError> {
     refresh(pool)
         .await
         .map_err(|error| AppError::Internal(error.to_string()))
 }
 
-async fn refresh(pool: &PgPool) -> Result<usize, sqlx::Error> {
+async fn refresh(pool: &PgPool) -> Result<usize, StorageError> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         .execute(&mut *tx)
@@ -28,46 +28,61 @@ async fn refresh(pool: &PgPool) -> Result<usize, sqlx::Error> {
     .fetch_optional(&mut *tx)
     .await?;
 
-    // The frozen storage layer has no acknowledgement helper. The sidecar
-    // receipts live in the module's own metadata table and are committed with
-    // the refreshed data. Shared deliveries retain their original status.
-    let pending = include_str!("projector_pending.sql");
-    let scopes_sql = format!(
-        "SELECT DISTINCT CASE WHEN pending.scope IN ('real','simulated')
-                 THEN pending.scope ELSE 'mixed' END FROM ({pending}) pending"
-    );
-    let consumer = OutboxConsumer::StatsProjector.as_str();
-    let dirty: Vec<String> = sqlx::query_scalar(&scopes_sql)
-        .bind(consumer)
+    let consumer = OutboxConsumer::StatsProjector;
+    // A delivery with a legacy receipt only needs its shared status updated.
+    let pending: Vec<(i64, Option<String>)> = sqlx::query_as(include_str!("projector_pending.sql"))
+        .bind(consumer.as_str())
         .fetch_all(&mut *tx)
         .await?;
-    if dirty.is_empty() && current_version.is_some() {
-        tx.commit().await?;
-        return Ok(0);
-    }
-    let both = current_version.is_none() || dirty.iter().any(|scope| scope == "mixed");
-    let scopes: Vec<&str> = if both {
-        vec!["real", "simulated"]
-    } else {
-        dirty.iter().map(String::as_str).collect()
+    let dirty = |scope: &str| {
+        pending
+            .iter()
+            .any(|(_, rebuild_scope)| rebuild_scope.as_deref() == Some(scope))
     };
-    let version = current_version.unwrap_or(0).saturating_add(1);
+    let both = current_version.is_none() || dirty("mixed");
+    let scopes: Vec<_> = ["real", "simulated"]
+        .into_iter()
+        .filter(|scope| both || dirty(scope))
+        .collect();
+    if !scopes.is_empty() {
+        let version = current_version.unwrap_or(0).saturating_add(1);
+        rebuild(&mut tx, scopes, version).await?;
+    }
+
+    let delivery_ids: Vec<_> = pending.into_iter().map(|(id, _)| id).collect();
+    if !delivery_ids.is_empty() {
+        let acknowledged =
+            acknowledge_outbox_deliveries_in_tx(&mut tx, consumer, &delivery_ids).await?;
+        if acknowledged != delivery_ids.len() as u64 {
+            return Err(
+                sqlx::Error::Protocol("outbox acknowledgement count mismatch".into()).into(),
+            );
+        }
+    }
+    tx.commit().await?;
+    Ok(delivery_ids.len())
+}
+
+async fn rebuild(
+    tx: &mut PgTx<'_>,
+    mut scopes: Vec<&str>,
+    version: i64,
+) -> Result<(), sqlx::Error> {
     for delete in [
         "DELETE FROM stat_org_yearly WHERE data_scope = ANY($1)",
         "DELETE FROM stat_topic_yearly WHERE data_scope = ANY($1)",
         "DELETE FROM stat_keyword_yearly WHERE data_scope = ANY($1)",
         "DELETE FROM coauthor_edge_evidences WHERE data_scope = ANY($1)",
     ] {
-        sqlx::query(delete).bind(&scopes).execute(&mut *tx).await?;
+        sqlx::query(delete).bind(&scopes).execute(&mut **tx).await?;
     }
     sqlx::query(include_str!("rebuild_projection.sql"))
         .bind(&scopes)
         .bind(version)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
 
-    let mut refreshed = scopes;
-    refreshed.push("mixed");
+    scopes.push("mixed");
     sqlx::query(
         "INSERT INTO stat_summary_meta (summary_key, data_scope, data_version, status, cutoff_at, generated_at)
          SELECT 'stats:' || scope, scope, $2, 'ready', CURRENT_TIMESTAMP, clock_timestamp()
@@ -75,18 +90,6 @@ async fn refresh(pool: &PgPool) -> Result<usize, sqlx::Error> {
          ON CONFLICT (summary_key) DO UPDATE
          SET data_version = EXCLUDED.data_version, status = 'ready',
              cutoff_at = EXCLUDED.cutoff_at, generated_at = EXCLUDED.generated_at",
-    ).bind(&refreshed).bind(version).execute(&mut *tx).await?;
-
-    let receipts_sql = format!(
-        "INSERT INTO stat_summary_meta (summary_key, data_scope, data_version)
-         SELECT 'stats:event:' || pending.event_id, 'mixed', $2 FROM ({pending}) pending
-         ON CONFLICT (summary_key) DO NOTHING"
-    );
-    let receipts = sqlx::query(&receipts_sql)
-        .bind(consumer)
-        .bind(version)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok(receipts.rows_affected() as usize)
+    ).bind(&scopes).bind(version).execute(&mut **tx).await?;
+    Ok(())
 }

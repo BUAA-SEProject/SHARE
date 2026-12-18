@@ -335,7 +335,7 @@ async fn path_and_edge_evidence_follow_published_papers() {
     .execute(&mut *tx)
     .await
     .unwrap();
-    share_storage::publish_outbox_in_tx(
+    let event = share_storage::publish_outbox_in_tx(
         &mut tx,
         share_storage::OutboxEventInput {
             object_kind: outbox_events::object_kind::ACHIEVEMENT,
@@ -345,7 +345,10 @@ async fn path_and_edge_evidence_follow_published_papers() {
             priority: outbox_events::PRIORITY_VISIBILITY_TIGHTEN,
             payload: json!({"data_scope":"real","affected_years":[2024],
                         "affected_org_ids":[id(201)],"affected_topic_ids":[]}),
-            consumers: &[OutboxConsumer::StatsProjector],
+            consumers: &[
+                OutboxConsumer::StatsProjector,
+                OutboxConsumer::SearchProjector,
+            ],
         },
     )
     .await
@@ -361,14 +364,66 @@ async fn path_and_edge_evidence_follow_published_papers() {
     assert_eq!(status, StatusCode::OK, "{result}");
     assert_eq!(result["total_achievements"], 0);
 
-    assert_eq!(
-        share_mod_stats::run_projector_tick(&AppState::new(
-            pool.clone(),
-            AppConfig::from_env().unwrap()
-        ))
+    let projection_sql = "SELECT data_version, (SELECT count(*) FROM coauthor_edge_evidences)
+                          FROM stat_summary_meta WHERE summary_key = 'stats:real'";
+    let committed_projection: (i64, i64) = sqlx::query_as(projection_sql)
+        .fetch_one(&pool)
         .await
-        .unwrap(),
+        .unwrap();
+    let deliveries_sql = "SELECT consumer_name, status, processed_at IS NOT NULL
+                          FROM outbox_consumer_deliveries d JOIN outbox_events e ON e.id = d.outbox_event_id
+                          WHERE e.public_id = $1 ORDER BY consumer_name";
+    sqlx::query(
+        "ALTER TABLE outbox_consumer_deliveries ADD CONSTRAINT fixture_reject_ack
+         CHECK (status <> 'succeeded') NOT VALID",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let error = share_mod_stats::run_projector_tick(&state)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("fixture_reject_ack"), "{error}");
+    assert_eq!(
+        sqlx::query_as::<_, (i64, i64)>(projection_sql)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        committed_projection
+    );
+    let deliver = |consumer: &str, status: &str, processed| {
+        (consumer.to_owned(), status.to_owned(), processed)
+    };
+    let search_pending = deliver("search_projector", "pending", false);
+    assert_eq!(
+        sqlx::query_as::<_, (String, String, bool)>(deliveries_sql)
+            .bind(event)
+            .fetch_all(&pool)
+            .await
+            .unwrap(),
+        [
+            search_pending.clone(),
+            deliver("stats_projector", "pending", false)
+        ]
+    );
+    sqlx::query("ALTER TABLE outbox_consumer_deliveries DROP CONSTRAINT fixture_reject_ack")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        share_mod_stats::run_projector_tick(&state).await.unwrap(),
         1
+    );
+    assert_eq!(
+        sqlx::query_as::<_, (String, String, bool)>(deliveries_sql)
+            .bind(event)
+            .fetch_all(&pool)
+            .await
+            .unwrap(),
+        [
+            search_pending,
+            deliver("stats_projector", "succeeded", true)
+        ]
     );
     let (status, result) = call(&app, Method::POST, stats_uri, ranking_for(absorbed_org)).await;
     assert_eq!(status, StatusCode::OK, "{result}");
@@ -392,12 +447,57 @@ async fn path_and_edge_evidence_follow_published_papers() {
     .unwrap();
     assert_eq!(projected_edges, 1);
     assert_eq!(
-        share_mod_stats::run_projector_tick(&AppState::new(
-            pool.clone(),
-            AppConfig::from_env().unwrap()
-        ))
-        .await
-        .unwrap(),
+        share_mod_stats::run_projector_tick(&state).await.unwrap(),
         0
+    );
+
+    let refreshed_projection: (i64, i64) = sqlx::query_as(projection_sql)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    let legacy_event = share_storage::publish_outbox_in_tx(
+        &mut tx,
+        share_storage::OutboxEventInput {
+            object_kind: outbox_events::object_kind::ACHIEVEMENT,
+            object_public_id: id(101),
+            object_version: 3,
+            event_type: outbox_events::event_type::ACHIEVEMENT_HIDDEN,
+            priority: outbox_events::PRIORITY_VISIBILITY_TIGHTEN,
+            payload: json!({"data_scope":"real"}),
+            consumers: &[OutboxConsumer::StatsProjector],
+        },
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO stat_summary_meta (summary_key, data_scope, data_version)
+         SELECT 'stats:event:' || id, 'mixed', $2 FROM outbox_events WHERE public_id = $1",
+    )
+    .bind(legacy_event)
+    .bind(refreshed_projection.0)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(
+        share_mod_stats::run_projector_tick(&state).await.unwrap(),
+        1
+    );
+    assert_eq!(
+        sqlx::query_as::<_, (String, String, bool)>(deliveries_sql)
+            .bind(legacy_event)
+            .fetch_all(&pool)
+            .await
+            .unwrap(),
+        [deliver("stats_projector", "succeeded", true)]
+    );
+    assert_eq!(
+        sqlx::query_as::<_, (i64, i64)>(projection_sql)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        refreshed_projection
     );
 }
