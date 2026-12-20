@@ -3,6 +3,7 @@ WITH RECURSIVE eligible AS MATERIALIZED (
     FROM achievements a
     WHERE a.publication_status = 'published' AND a.data_scope = ANY($1::text[])
       AND (a.statistical_year IS NULL OR a.statistical_year <= EXTRACT(YEAR FROM CURRENT_DATE))
+      AND (a.type <> 'award' OR a.type_details->>'release_status' = 'official')
       AND (a.type <> 'patent' OR a.type_details->>'granted_on' IS NOT NULL OR EXISTS (
           SELECT 1 FROM patent_publication_versions pv
           WHERE pv.achievement_id = a.id AND pv.is_grant AND pv.published_on IS NOT NULL
@@ -71,7 +72,8 @@ WITH RECURSIVE eligible AS MATERIALIZED (
 ), distinct_keywords AS (
     SELECT DISTINCT a.id, a.data_scope, COALESCE(a.statistical_year, 0) AS year, a.type, btrim(word) AS keyword
     FROM eligible a CROSS JOIN LATERAL unnest(a.keywords) words(word)
-    WHERE btrim(word) <> ''
+    -- The projection column holds 100 characters, so one longer keyword would fail the rebuild.
+    WHERE char_length(btrim(word)) BETWEEN 1 AND 100
 ), keyword_refresh AS (
     INSERT INTO stat_keyword_yearly
         (data_scope, stat_year, achievement_type, normalized_keyword, achievement_count, year_total, data_version)

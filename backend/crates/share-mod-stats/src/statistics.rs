@@ -2,7 +2,6 @@ use axum::{
     Json,
     extract::{State, rejection::JsonRejection},
 };
-use chrono::{Datelike, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use share_core::{AppError, AppState};
@@ -11,7 +10,7 @@ use sqlx::types::Json as PgJson;
 use uuid::Uuid;
 
 use crate::{
-    collaboration_store::{invalid, present, real_scope, scope_name},
+    collaboration_store::{invalid, present, real_scope, scope_name, valid_years},
     projector::view_rebuilding,
 };
 
@@ -116,15 +115,10 @@ fn default_top() -> i64 {
 
 impl Filters {
     fn normalize(&mut self) -> Result<(&'static str, &'static str), AppError> {
-        let current_year = Utc::now().year() as i16;
         if !(1..=50).contains(&self.top_n)
             || self.topic_ids.len() > 20
             || self.organization_ids.len() > 20
-            || [self.year_from, self.year_to]
-                .into_iter()
-                .flatten()
-                .any(|year| !(1000..=current_year + 1).contains(&year))
-            || matches!((self.year_from, self.year_to), (Some(from), Some(to)) if from > to)
+            || !valid_years(self.year_from, self.year_to)
         {
             return Err(invalid("invalid statistics filters"));
         }

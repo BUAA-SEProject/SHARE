@@ -2,8 +2,7 @@ use std::time::{Duration, Instant};
 
 use share_core::AppError;
 use share_domain::{OutboxConsumer, outbox_events::PRIORITY_VISIBILITY_TIGHTEN};
-use share_storage::{PgTx, StorageError, acknowledge_outbox_deliveries_in_tx};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 /// DI21 and AC33 give a takedown 60 seconds to reach a rebuilt view.
 const REBUILD_TARGET: Duration = Duration::from_secs(60);
@@ -15,13 +14,16 @@ pub(crate) async fn run(pool: &PgPool) -> Result<usize, AppError> {
         // A fresh import has no planner statistics until autovacuum gets to it,
         // and the rebuild then takes minutes instead of seconds. Running outside
         // the rebuild transaction keeps the table locks short.
-        sqlx::query(
+        let analyzed = sqlx::query(
             "ANALYZE achievements, contributions, scholars, organizations, topics,
                      achievement_organizations, achievement_classifications",
         )
         .execute(pool)
-        .await
-        .map_err(internal)?;
+        .await;
+        if let Err(error) = analyzed {
+            // A slow rebuild still reopens the view, so carry on without them.
+            tracing::warn!(%error, "planner statistics were not refreshed before the rebuild");
+        }
     }
     let result = refresh(pool).await.map_err(internal);
     // Report late recoveries as well as takedowns that are still waiting.
@@ -93,7 +95,7 @@ impl Backlog {
 }
 
 // Commit refreshed projections and shared delivery acknowledgements together.
-async fn refresh(pool: &PgPool) -> Result<usize, StorageError> {
+async fn refresh(pool: &PgPool) -> Result<usize, sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         .execute(&mut *tx)
@@ -134,12 +136,23 @@ async fn refresh(pool: &PgPool) -> Result<usize, StorageError> {
 
     let delivery_ids: Vec<_> = pending.into_iter().map(|(id, _)| id).collect();
     if !delivery_ids.is_empty() {
-        let acknowledged =
-            acknowledge_outbox_deliveries_in_tx(&mut tx, consumer, &delivery_ids).await?;
+        // The frozen share-storage crate has no acknowledgement helper, so this
+        // module updates its own delivery rows, as its proposal allows.
+        let acknowledged = sqlx::query(
+            "UPDATE outbox_consumer_deliveries
+             SET status = 'succeeded', processed_at = clock_timestamp(),
+                 last_error_code = NULL, last_error_message = NULL
+             WHERE consumer_name = $1 AND status = 'pending' AND id = ANY($2)",
+        )
+        .bind(consumer.as_str())
+        .bind(&delivery_ids)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
         if acknowledged != delivery_ids.len() as u64 {
-            return Err(
-                sqlx::Error::Protocol("outbox acknowledgement count mismatch".into()).into(),
-            );
+            return Err(sqlx::Error::Protocol(
+                "outbox acknowledgement count mismatch".into(),
+            ));
         }
     }
     tx.commit().await?;
@@ -147,7 +160,7 @@ async fn refresh(pool: &PgPool) -> Result<usize, StorageError> {
 }
 
 async fn rebuild(
-    tx: &mut PgTx<'_>,
+    tx: &mut PgConnection,
     mut scopes: Vec<&str>,
     version: i64,
 ) -> Result<(), sqlx::Error> {
@@ -157,12 +170,12 @@ async fn rebuild(
         "DELETE FROM stat_keyword_yearly WHERE data_scope = ANY($1)",
         "DELETE FROM coauthor_edge_evidences WHERE data_scope = ANY($1)",
     ] {
-        sqlx::query(delete).bind(&scopes).execute(&mut **tx).await?;
+        sqlx::query(delete).bind(&scopes).execute(&mut *tx).await?;
     }
     sqlx::query(include_str!("rebuild_projection.sql"))
         .bind(&scopes)
         .bind(version)
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await?;
 
     scopes.push("mixed");
@@ -173,6 +186,6 @@ async fn rebuild(
          ON CONFLICT (summary_key) DO UPDATE
          SET data_version = EXCLUDED.data_version, status = 'ready',
              cutoff_at = EXCLUDED.cutoff_at, generated_at = EXCLUDED.generated_at",
-    ).bind(&scopes).bind(version).execute(&mut **tx).await?;
+    ).bind(&scopes).bind(version).execute(&mut *tx).await?;
     Ok(())
 }

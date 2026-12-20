@@ -1,6 +1,6 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, mem::size_of, sync::Arc};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use share_core::AppError;
@@ -48,17 +48,23 @@ pub(crate) fn real_scope() -> DataScope {
     DataScope::Real
 }
 
+/// Year filters run from 1000 to next year (08-结构化数据与操作载荷.md).
+pub(crate) fn valid_years(from: Option<i16>, to: Option<i16>) -> bool {
+    let next_year = Utc::now().year() as i16 + 1;
+    [from, to]
+        .into_iter()
+        .flatten()
+        .all(|year| (1000..=next_year).contains(&year))
+        && !matches!((from, to), (Some(from), Some(to)) if from > to)
+}
+
 impl GraphFilters {
     pub fn scope(&self) -> &'static str {
         scope_name(self.data_scope)
     }
 
     pub fn normalize(&mut self) -> Result<(), AppError> {
-        if [self.year_from, self.year_to]
-            .into_iter()
-            .flatten()
-            .any(|year| !(1000..=9999).contains(&year))
-            || matches!((self.year_from, self.year_to), (Some(from), Some(to)) if from > to)
+        if !valid_years(self.year_from, self.year_to)
             || self.topic_ids.len() > 20
             || self.organization_ids.len() > 20
         {
@@ -80,13 +86,13 @@ pub(crate) fn scope_name(scope: DataScope) -> &'static str {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, PartialEq)]
 pub(crate) struct GraphNode {
     pub id: ScholarId,
     pub name: String,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, PartialEq)]
 pub(crate) struct GraphEdge {
     pub source_id: ScholarId,
     pub target_id: ScholarId,
@@ -101,16 +107,47 @@ impl GraphEdge {
     }
 }
 
-#[derive(Clone, sqlx::FromRow)]
+#[derive(Clone, PartialEq)]
+pub(crate) struct Network {
+    pub nodes: Vec<GraphNode>,
+    pub edges: Vec<GraphEdge>,
+}
+
+impl Network {
+    /// Roughly what this network occupies in memory.
+    pub fn bytes(&self) -> usize {
+        let names: usize = self.nodes.iter().map(|node| node.name.capacity()).sum();
+        let papers: usize = self
+            .edges
+            .iter()
+            .map(|edge| edge.paper_ids.capacity())
+            .sum();
+        self.nodes.capacity() * size_of::<GraphNode>()
+            + self.edges.capacity() * size_of::<GraphEdge>()
+            + names
+            + papers * size_of::<i64>()
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct GraphData {
-    pub nodes: Json<Vec<GraphNode>>,
-    pub edges: Json<Vec<GraphEdge>>,
+    pub network: Arc<Network>,
     pub real_count: i64,
     pub simulated_count: i64,
-    /// An edge of this graph changed visibility and is not projected yet.
-    pub rebuilding: bool,
     pub visibility_version: i64,
     pub cutoff_at: DateTime<Utc>,
+}
+
+#[derive(sqlx::FromRow)]
+struct GraphRow {
+    nodes: Json<Vec<GraphNode>>,
+    edges: Json<Vec<GraphEdge>>,
+    real_count: i64,
+    simulated_count: i64,
+    /// An edge of this graph changed visibility and is not projected yet.
+    rebuilding: bool,
+    visibility_version: i64,
+    cutoff_at: DateTime<Utc>,
 }
 
 pub(crate) async fn load_graph(
@@ -136,7 +173,7 @@ pub(crate) async fn load_graph(
     {
         return Err(invalid("unknown topic or organization"));
     }
-    let mut graph: GraphData = sqlx::query_as(include_str!("load_collaboration.sql"))
+    let row: GraphRow = sqlx::query_as(include_str!("load_collaboration.sql"))
         .bind(filters.scope())
         .bind(filters.year_from)
         .bind(filters.year_to)
@@ -150,14 +187,21 @@ pub(crate) async fn load_graph(
         .await
         .map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
-    if graph.nodes.len() > MAX_GRAPH_NODES || graph.edges.len() > MAX_GRAPH_EDGES {
+    let (Json(nodes), Json(mut edges)) = (row.nodes, row.edges);
+    if nodes.len() > MAX_GRAPH_NODES || edges.len() > MAX_GRAPH_EDGES {
         return Err(range_too_large());
     }
-    if graph.rebuilding {
+    if row.rebuilding {
         return Err(view_rebuilding(pool).await);
     }
-    graph.edges.sort_unstable_by_key(GraphEdge::key);
-    Ok(graph)
+    edges.sort_unstable_by_key(GraphEdge::key);
+    Ok(GraphData {
+        network: Arc::new(Network { nodes, edges }),
+        real_count: row.real_count,
+        simulated_count: row.simulated_count,
+        visibility_version: row.visibility_version,
+        cutoff_at: row.cutoff_at,
+    })
 }
 
 pub(crate) async fn recheck_graph(pool: &PgPool, graph: &GraphData) -> Result<GraphData, AppError> {
@@ -166,7 +210,7 @@ pub(crate) async fn recheck_graph(pool: &PgPool, graph: &GraphData) -> Result<Gr
         .execute(&mut *tx)
         .await
         .map_err(db_error)?;
-    let ids: Vec<_> = graph.nodes.iter().map(|node| node.id.0).collect();
+    let ids: Vec<_> = graph.network.nodes.iter().map(|node| node.id.0).collect();
     let live_nodes: HashSet<Uuid> = sqlx::query_scalar(
         "SELECT public_id FROM scholars WHERE public_id = ANY($1) AND publication_status = 'published'",
     )
@@ -177,7 +221,7 @@ pub(crate) async fn recheck_graph(pool: &PgPool, graph: &GraphData) -> Result<Gr
     .into_iter()
     .collect();
     let (mut sources, mut targets, mut papers) = (Vec::new(), Vec::new(), Vec::new());
-    for edge in graph.edges.iter() {
+    for edge in &graph.network.edges {
         for &paper in &edge.paper_ids {
             sources.push(edge.source_id.0);
             targets.push(edge.target_id.0);
@@ -207,15 +251,18 @@ pub(crate) async fn recheck_graph(pool: &PgPool, graph: &GraphData) -> Result<Gr
     .map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
 
-    let mut result = graph.clone();
-    result.nodes.retain(|node| live_nodes.contains(&node.id.0));
-    for edge in result.edges.iter_mut() {
+    let mut network = Network::clone(&graph.network);
+    network.nodes.retain(|node| live_nodes.contains(&node.id.0));
+    for edge in &mut network.edges {
         edge.paper_ids
             .retain(|paper| live_edges.contains(&(edge.source_id.0, edge.target_id.0, *paper)));
     }
-    result.edges.retain(|edge| !edge.paper_ids.is_empty());
-    result.visibility_version = visibility_version;
-    Ok(result)
+    network.edges.retain(|edge| !edge.paper_ids.is_empty());
+    Ok(GraphData {
+        network: Arc::new(network),
+        visibility_version,
+        ..graph.clone()
+    })
 }
 
 pub(crate) async fn public_evidence(
@@ -242,4 +289,25 @@ pub(crate) fn invalid(message: &str) -> AppError {
 
 fn db_error(error: sqlx::Error) -> AppError {
     AppError::Internal(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn graph_years_end_with_next_year() {
+        let next_year = Utc::now().year() + 1;
+        for (from, to, accepted) in [
+            (1000, next_year, true),
+            (999, next_year, false),
+            (1000, next_year + 1, false),
+            (2025, 2024, false),
+        ] {
+            let mut filters: GraphFilters =
+                serde_json::from_value(json!({"year_from": from, "year_to": to})).unwrap();
+            assert_eq!(filters.normalize().is_ok(), accepted, "{from}-{to}");
+        }
+    }
 }

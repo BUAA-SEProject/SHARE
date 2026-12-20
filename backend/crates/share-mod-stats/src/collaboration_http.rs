@@ -1,6 +1,7 @@
 use std::{
-    collections::{HashMap, HashSet, hash_map::Entry},
-    sync::{Arc, Mutex},
+    collections::{HashMap, HashSet, VecDeque},
+    mem::size_of,
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 use axum::{
@@ -30,6 +31,8 @@ use crate::{
 
 const MAX_DISPLAY_NODES: usize = 200;
 const SNAPSHOT_LIFETIME: TimeDelta = TimeDelta::minutes(10);
+/// Memory for issued snapshots. Beyond it the oldest ones expire early.
+const SNAPSHOT_CAPACITY: usize = 256 * 1024 * 1024;
 const MAX_BROWSER_INTEGER: u128 = (1 << 53) - 1;
 const CURSOR_CONTEXT: &[u8] = b"share:stats:edge-evidence:v1:";
 
@@ -44,8 +47,20 @@ pub(crate) fn routes() -> Router<AppState> {
         .layer(Extension(Snapshots::default()))
 }
 
-#[derive(Clone, Default)]
-struct Snapshots(Arc<Mutex<HashMap<i64, Arc<Snapshot>>>>);
+/// Equal answers to the same query share one network, so repeating a query does
+/// not store the graph again.
+#[derive(Clone)]
+struct Snapshots(Arc<Mutex<SnapshotStore>>);
+
+struct SnapshotStore {
+    by_version: HashMap<i64, Arc<Snapshot>>,
+    /// Oldest first, which is also the order in which they expire.
+    issued: VecDeque<Arc<Snapshot>>,
+    /// The number of snapshots using each network, by its address.
+    users: HashMap<usize, usize>,
+    bytes: usize,
+    capacity: usize,
+}
 
 struct Snapshot {
     version: i64,
@@ -55,27 +70,116 @@ struct Snapshot {
     expires_at: DateTime<Utc>,
 }
 
+impl Snapshot {
+    fn network_address(&self) -> usize {
+        Arc::as_ptr(&self.graph.network) as usize
+    }
+
+    /// Memory this snapshot takes besides its network.
+    fn own_bytes(&self) -> usize {
+        size_of::<Self>()
+            + (self.filters.topic_ids.len() + self.filters.organization_ids.len())
+                * size_of::<Uuid>()
+    }
+}
+
+impl SnapshotStore {
+    fn push(&mut self, snapshot: Arc<Snapshot>) {
+        self.bytes += snapshot.own_bytes();
+        let users = self.users.entry(snapshot.network_address()).or_default();
+        *users += 1;
+        if *users == 1 {
+            self.bytes += snapshot.graph.network.bytes();
+        }
+        self.by_version.insert(snapshot.version, snapshot.clone());
+        self.issued.push_back(snapshot);
+        while self.bytes > self.capacity && self.issued.len() > 1 {
+            self.pop();
+        }
+    }
+
+    fn pop(&mut self) {
+        let Some(snapshot) = self.issued.pop_front() else {
+            return;
+        };
+        self.by_version.remove(&snapshot.version);
+        self.bytes -= snapshot.own_bytes();
+        let address = snapshot.network_address();
+        if let Some(users) = self.users.get_mut(&address) {
+            *users -= 1;
+            if *users == 0 {
+                self.users.remove(&address);
+                self.bytes -= snapshot.graph.network.bytes();
+            }
+        }
+    }
+
+    fn expire(&mut self, now: DateTime<Utc>) {
+        while self
+            .issued
+            .front()
+            .is_some_and(|snapshot| snapshot.expires_at <= now)
+        {
+            self.pop();
+        }
+    }
+}
+
+impl Default for Snapshots {
+    fn default() -> Self {
+        Self::with_capacity(SNAPSHOT_CAPACITY)
+    }
+}
+
 impl Snapshots {
-    fn insert(&self, filters: GraphFilters, graph: GraphData) -> Result<Arc<Snapshot>, AppError> {
+    fn with_capacity(capacity: usize) -> Self {
+        Self(Arc::new(Mutex::new(SnapshotStore {
+            by_version: HashMap::new(),
+            issued: VecDeque::new(),
+            users: HashMap::new(),
+            bytes: 0,
+            capacity,
+        })))
+    }
+
+    fn store(&self) -> Result<MutexGuard<'_, SnapshotStore>, AppError> {
+        self.0.lock().map_err(|_| snapshot_error())
+    }
+
+    fn insert(
+        &self,
+        filters: GraphFilters,
+        mut graph: GraphData,
+    ) -> Result<Arc<Snapshot>, AppError> {
+        let previous = self
+            .store()?
+            .issued
+            .iter()
+            .rev()
+            .find(|snapshot| snapshot.filters == filters)
+            .map(|snapshot| snapshot.graph.network.clone());
+        // Large networks take a while to compare, so this happens outside the lock.
+        if let Some(previous) = previous.filter(|previous| *previous == graph.network) {
+            graph.network = previous;
+        }
+
+        let mut store = self.store()?;
         let now = Utc::now();
-        let mut snapshots = self.0.lock().map_err(|_| snapshot_error())?;
-        snapshots.retain(|_, snapshot| snapshot.expires_at > now);
-        let entry = loop {
+        store.expire(now);
+        let version = loop {
             let version = (Uuid::new_v4().as_u128() & MAX_BROWSER_INTEGER) as i64;
-            if version != 0
-                && let Entry::Vacant(entry) = snapshots.entry(version)
-            {
-                break entry;
+            if version != 0 && !store.by_version.contains_key(&version) {
+                break version;
             }
         };
         let snapshot = Arc::new(Snapshot {
-            version: *entry.key(),
+            version,
             filters,
             graph,
             generated_at: now,
             expires_at: now + SNAPSHOT_LIFETIME,
         });
-        entry.insert(snapshot.clone());
+        store.push(snapshot.clone());
         Ok(snapshot)
     }
 
@@ -85,10 +189,10 @@ impl Snapshots {
             .ok()
             .filter(|version| *version > 0 && token == version.to_string())
             .ok_or_else(|| invalid("invalid data_version"))?;
-        let now = Utc::now();
-        let mut snapshots = self.0.lock().map_err(|_| snapshot_error())?;
-        snapshots.retain(|_, snapshot| snapshot.expires_at > now);
-        snapshots
+        let mut store = self.store()?;
+        store.expire(Utc::now());
+        store
+            .by_version
             .get(&version)
             .cloned()
             .ok_or_else(|| AppError::Gone {
@@ -195,23 +299,22 @@ fn solve(
     target: ScholarId,
 ) -> Result<Option<Vec<ScholarId>>, AppError> {
     CollaborationGraph::new(
-        graph.nodes.iter().map(|node| node.id),
-        graph.edges.iter().map(GraphEdge::key),
+        graph.network.nodes.iter().map(|node| node.id),
+        graph.network.edges.iter().map(GraphEdge::key),
     )?
     .shortest_path(source, target)
 }
 
 fn find_edge(graph: &GraphData, key: EdgeKey) -> Option<&GraphEdge> {
-    let index = graph
-        .edges
-        .binary_search_by_key(&key, GraphEdge::key)
-        .ok()?;
-    graph.edges.get(index)
+    let edges = &graph.network.edges;
+    let index = edges.binary_search_by_key(&key, GraphEdge::key).ok()?;
+    edges.get(index)
 }
 
 fn display_graph(snapshot: &Snapshot, graph: &GraphData, path: &[ScholarId]) -> Value {
+    let network = &graph.network;
     let mut degree = HashMap::<ScholarId, usize>::new();
-    for edge in graph.edges.iter() {
+    for edge in &network.edges {
         *degree.entry(edge.source_id).or_default() += 1;
         *degree.entry(edge.target_id).or_default() += 1;
     }
@@ -222,7 +325,7 @@ fn display_graph(snapshot: &Snapshot, graph: &GraphData, path: &[ScholarId]) -> 
         .map(|(i, id)| (id, i))
         .collect();
     let node_degree = |id| degree.get(&id).copied().unwrap_or_default();
-    let mut candidates: Vec<_> = graph.nodes.iter().collect();
+    let mut candidates: Vec<_> = network.nodes.iter().collect();
     candidates.sort_unstable_by_key(|node| {
         (
             path_order.get(&node.id).copied().unwrap_or(usize::MAX),
@@ -236,7 +339,7 @@ fn display_graph(snapshot: &Snapshot, graph: &GraphData, path: &[ScholarId]) -> 
         .into_iter()
         .map(|node| json!({"id": node.id, "name": node.name, "degree": node_degree(node.id)}))
         .collect();
-    let edges: Vec<_> = graph
+    let edges: Vec<_> = network
         .edges
         .iter()
         .filter(|edge| selected.contains(&edge.source_id) && selected.contains(&edge.target_id))
@@ -246,8 +349,8 @@ fn display_graph(snapshot: &Snapshot, graph: &GraphData, path: &[ScholarId]) -> 
         })
         .collect();
     json!({
-        "nodes": nodes, "edges": edges, "total_nodes": graph.nodes.len(),
-        "total_edges": graph.edges.len(), "display_truncated": graph.nodes.len() > MAX_DISPLAY_NODES,
+        "nodes": nodes, "edges": edges, "total_nodes": network.nodes.len(),
+        "total_edges": network.edges.len(), "display_truncated": network.nodes.len() > MAX_DISPLAY_NODES,
         "data_version": snapshot.version, "filters": snapshot.filters,
         "data_scope": snapshot.filters.scope(), "real_count": graph.real_count,
         "simulated_count": graph.simulated_count, "snapshot_id": snapshot.version.to_string(),
@@ -359,5 +462,92 @@ fn query_changed() -> AppError {
     AppError::Conflict {
         code: "QUERY_CHANGED",
         message: "request parameters have changed since this snapshot was issued".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collaboration_store::{GraphNode, Network};
+
+    fn filters(year: i16) -> GraphFilters {
+        serde_json::from_value(json!({"year_from": year})).unwrap()
+    }
+
+    fn graph(name: &str) -> GraphData {
+        let id = serde_json::from_value(json!(Uuid::nil())).unwrap();
+        let nodes = vec![GraphNode {
+            id,
+            name: name.to_owned(),
+        }];
+        GraphData {
+            network: Arc::new(Network {
+                nodes,
+                edges: Vec::new(),
+            }),
+            real_count: 1,
+            simulated_count: 0,
+            visibility_version: 0,
+            cutoff_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn repeated_queries_share_one_network() {
+        let snapshots = Snapshots::default();
+        let first = snapshots.insert(filters(2020), graph("a")).unwrap();
+        let again = snapshots.insert(filters(2020), graph("a")).unwrap();
+        assert_ne!(first.version, again.version);
+        assert!(Arc::ptr_eq(&first.graph.network, &again.graph.network));
+
+        let changed = snapshots.insert(filters(2020), graph("b")).unwrap();
+        let other = snapshots.insert(filters(2021), graph("b")).unwrap();
+        assert!(!Arc::ptr_eq(&again.graph.network, &changed.graph.network));
+        assert!(!Arc::ptr_eq(&changed.graph.network, &other.graph.network));
+        let store = snapshots.store().unwrap();
+        let networks = [&first, &changed, &other].map(|s| s.graph.network.bytes());
+        let own = [&first, &again, &changed, &other].map(|s| s.own_bytes());
+        assert_eq!(
+            store.bytes,
+            networks.iter().sum::<usize>() + own.iter().sum::<usize>()
+        );
+    }
+
+    #[test]
+    fn the_oldest_snapshots_make_room_for_new_ones() {
+        let large = || graph(&"x".repeat(1_000));
+        let snapshots = Snapshots::with_capacity(3_000);
+        let issued: Vec<_> = (2001..=2005)
+            .map(|year| snapshots.insert(filters(year), large()).unwrap())
+            .collect();
+        let readable = |snapshot: &Arc<Snapshot>| snapshots.get(&snapshot.version.to_string());
+        let expired = readable(&issued[0]).err().unwrap();
+        assert!(matches!(
+            expired,
+            AppError::Gone {
+                code: "CURSOR_EXPIRED",
+                ..
+            }
+        ));
+        assert!(readable(&issued[4]).is_ok());
+        assert!(snapshots.store().unwrap().bytes <= 3_000);
+
+        // The answer being returned is kept even when it alone exceeds the limit.
+        let huge = graph(&"x".repeat(5_000));
+        let huge = snapshots.insert(filters(2006), huge).unwrap();
+        assert!(readable(&huge).is_ok());
+        assert_eq!(snapshots.store().unwrap().issued.len(), 1);
+    }
+
+    #[test]
+    fn expired_snapshots_release_their_memory() {
+        let snapshots = Snapshots::default();
+        let snapshot = snapshots.insert(filters(2020), graph("a")).unwrap();
+        let mut store = snapshots.store().unwrap();
+        store.expire(snapshot.expires_at - TimeDelta::seconds(1));
+        assert_eq!(store.by_version.len(), 1);
+        store.expire(snapshot.expires_at);
+        assert!(store.by_version.is_empty() && store.users.is_empty());
+        assert_eq!(store.bytes, 0);
     }
 }

@@ -363,25 +363,6 @@ pub async fn publish_outbox_in_tx(
     Ok(event_public_id)
 }
 
-/// 确认指定消费者的待处理投递，与消费产生的写入使用同一事务。
-pub async fn acknowledge_outbox_deliveries_in_tx(
-    tx: &mut PgTx<'_>,
-    consumer: OutboxConsumer,
-    delivery_ids: &[i64],
-) -> Result<u64, StorageError> {
-    let result = sqlx::query(
-        "UPDATE outbox_consumer_deliveries
-         SET status = 'succeeded', processed_at = clock_timestamp(),
-             last_error_code = NULL, last_error_message = NULL
-         WHERE consumer_name = $1 AND status = 'pending' AND id = ANY($2)",
-    )
-    .bind(consumer.as_str())
-    .bind(delivery_ids)
-    .execute(&mut **tx)
-    .await?;
-    Ok(result.rows_affected())
-}
-
 /// 写入追加式审计日志（FR15 / DI27）。
 pub struct AuditLogInput<'a> {
     pub actor_kind: &'a str,

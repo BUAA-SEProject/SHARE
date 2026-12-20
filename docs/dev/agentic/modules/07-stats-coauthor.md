@@ -3,15 +3,16 @@
 - **对应任务包**：[`openspec/changes/07-stats-coauthor/`](../../../../openspec/changes/07-stats-coauthor/proposal.md)
 - **负责人**：`xuyue-git`
 - **开发分支**：`feat/07-stats-coauthor`
+- **PR / Commit 链接**：[PR #4](https://github.com/BUAA-SEProject/SHARE/pull/4)
 
 ## 1 规范-代码-测试映射与覆盖率（第三章① / ⑤）
 
 | Operation / AC 编号 | 实现文件与函数 | 自动化测试文件 | 行覆盖率（`cargo llvm-cov` / 前端构建） | 状态 |
 | --- | --- | --- | --- | --- |
 | `get_shortest_path` 的计算层，DI23 / AC28 / AC29 | `share-mod-stats/src/collaboration.rs`，`CollaborationGraph::new` 和 `shortest_path` | `share-mod-stats/tests/collaboration_path.rs` | `collaboration.rs` 96.25% | 6 项图计算测试通过，含 UUID 决胜、范围过滤、零跳、长路径及规模边界。 |
-| `get_shortest_path` 和 `get_edge_evidence`，DI21 / DI23 | `collaboration_http.rs`、`collaboration_store.rs`、`load_collaboration.sql`、`edge_evidence.sql` | `share-mod-stats/tests/collaboration_http.rs`、`query_regressions.rs` | `collaboration_http.rs` 90.31%，`collaboration_store.rs` 96.45% | PostgreSQL 17.12 的测试库中，确认两跳路径、逐边分页、游标签名和参数绑定、机构诱导子图、下架后原版本逐篇核对，以及 250 节点完整路径与展示图省略。 |
+| `get_shortest_path` 和 `get_edge_evidence`，DI21 / DI23 | `collaboration_http.rs`、`collaboration_store.rs`、`load_collaboration.sql`、`edge_evidence.sql` | `share-mod-stats/tests/collaboration_http.rs`、`query_regressions.rs` | `collaboration_http.rs` 93.72%，`collaboration_store.rs` 97.61% | PostgreSQL 17.12 的测试库中，确认两跳路径、逐边分页、游标签名和参数绑定、机构诱导子图、下架后原版本逐篇核对，250 节点完整路径与展示图省略，以及 AC28 的同长路径按 ID 选择、过滤后无路径和零跳。 |
 | `get_collaboration_graph`，DI21 / DI23 / AC29 / AC58 | `collaboration_http.rs`、`load_collaboration.sql` | `share-mod-stats/tests/collaboration_http.rs`、`query_regressions.rs` | 同上 | 验证了子图计数、展示排序及从子图版本继续查询路径；父领域与合并前后机构的过滤；超过 5,000 节点或 200,000 边时返回 `RANGE_TOO_LARGE`；受影响范围返回 503。 |
-| `get_statistics` 和统计投影，DI21 / DI22 / AC26 / AC27 / AC33 / AC51 / AC58 | `statistics.rs`、`statistics.sql`、`projector.rs`、`rebuild_projection.sql` | `share-mod-stats/tests/collaboration_http.rs`、`query_regressions.rs` | `statistics.rs` 93.33%，`projector.rs` 96.45% | PostgreSQL 17.12 合成数据验证了排名并列和截断、父领域去重、热词覆盖率、旧机构 ID 合并计数，下架后按范围返回 503 和投影更新后恢复，以及超过 60 秒未重建时的告警。 |
+| `get_statistics` 和统计投影，DI21 / DI22 / AC26 / AC27 / AC33 / AC51 / AC58 | `statistics.rs`、`statistics.sql`、`projector.rs`、`rebuild_projection.sql` | `share-mod-stats/tests/collaboration_http.rs`、`query_regressions.rs` | `statistics.rs` 93.02%，`projector.rs` 96.71% | PostgreSQL 17.12 合成数据验证了排名并列和截断、父领域去重、热词覆盖率、旧机构 ID 合并计数，下架后按范围返回 503 和投影更新后恢复，只计正式授奖的获奖和已核实授权的专利，以及超过 60 秒未重建时的告警。刷新数据库统计信息失败时，重建和告警照常进行。 |
 
 第一批运行了 `cargo test --locked --offline -p share-mod-stats`，共 7 项通过，其中 1 项为原有模块测试。
 
@@ -45,9 +46,36 @@
 
 接近 200,000 条边上限的单图查询需 4.6–5.5 秒。耗时大致随数据量线性增长，据此推测百万成果时无法满足统计 3 秒和重建 60 秒的目标，需按 ADR05 在 M3 压测后升级为按分片增量重建。
 
-本次共 16 项模块测试通过，模块 Rust 行覆盖率为 **93.82%**（774 / 825 行）。全仓 Clippy 和工作区测试通过，`foundation_freeze` 的 7 项在已建表的 PostgreSQL 17.12 上运行。`make check-all` 的文档、契约和后端测试三项分别运行并通过，未以单条命令重跑，因为稀疏检出缺少部分归档文件。另用 `share-api` 和 `share-projector --once` 在 1 万条模拟数据上验证了下架、503、告警和恢复。
+另用 `share-api` 和 `share-projector --once` 在 1 万条模拟数据上验证了下架、503、告警和恢复。
 
-课程正式数据联调、端到端验收和百万成果压测仍未执行，相关 AC 保持 `not_executed`。`acknowledge_outbox_deliveries_in_tx` 改动了冻结的 `share-storage`，待集成负责人评审。
+2026-12-19 按 [`DISPATCH.md`](../../../../openspec/DISPATCH.md) 逐条核对。用正式的 `share-api` 程序请求四个接口，12 个成功和错误响应的状态码与字段均符合 `openapi.json`，包括未知字段返回 422、版本过期返回 410。
+
+同日重读代码时又发现一项缺陷：重建前的 `ANALYZE` 失败会中止整个重建，投影进程也不再发出 60 秒告警。先用锁等待超时的用例复现，再改为记录警告后继续重建（`rebuilds_continue_without_fresh_planner_statistics`）。`ANALYZE` 一直等待表锁而不报错时，重建仍会随之等待，此时由遇到 503 的查询发出告警。
+
+已知限制：论文合并后，用合并前签发的版本查询路径，会移除被合并论文的证据，但不会换成保留论文的证据，因此在该版本失效前（最长 10 分钟）可能返回 `found=false`。新查询不受影响。DI23 只要求移除失效边，没有说明合并时的处理，待负责人确认。
+
+随后 AI 通读全部模块代码，再修复以下三项：
+
+| 缺陷 | 影响 | 修复 |
+| --- | --- | --- |
+| 成果表不限制单个关键词的长度，投影表限制为 100 字符 | 出现一个 101 字符的关键词后，重建每次都失败；下架后三种统计和合作图一直返回 503 | 按数据字典「关键词每项 1—100」，实时统计和投影都只计入 1—100 字符的关键词（`oversized_keywords_do_not_stop_the_rebuild`） |
+| 每次合作图或路径查询都单独保存整张图，且没有总量上限 | 1 万条模拟成果上，同一查询重复 100 次，`share-api` 内存从 12 MB 升至 409 MB | 内容相同的查询共用一份图，重复 100 次后为 14 MB；总量上限 256 MB，超出时最早的版本提前失效，150 个不同查询后稳定在约 306 MB |
+| 合作图接受超过「当前年加 1」的年份 | 与 `08-结构化数据与操作载荷.md` 不符，统计接口原本正确 | 两处共用同一年份检查 |
+
+前两项用 `share-api` 和 `share-projector --once` 在 1 万条模拟成果上复现，并在修复后重测。内存达到上限时，较早的版本可能不足 10 分钟就返回 `410 CURSOR_EXPIRED`，客户端重新查询即可。修复后重新请求四个接口，12 个响应仍全部符合 `openapi.json`。
+
+提交前再按 DI21—DI23、SRS BR06 和 SP05 逐条核对，又发现一项缺陷：统计没有检查获奖的发布状态，公示、提名等未正式授奖的记录也被计入，与 DI22 和 BR06「奖项只有正式授奖计入获奖」不符。失败用例中，6 条获奖只有 1 条正式授奖，修复前却计为 6。现在实时统计和投影都只计入 `type_details.release_status` 为 `official` 的获奖；原先没有测试的专利授权条件也一并覆盖（`only_official_awards_and_granted_patents_are_counted`）。
+
+对 `03-etl-pipeline` 的依赖，联调时需确认：
+
+- 获奖入库时要写入 `release_status`。缺少该字段或值为 `unknown` 时不计入统计。487 条归档种子中有 287 条获奖，其中 277 条标明「正式授奖」，其余 10 条没有状态字段，需由 `03` 判定。
+- `achievements.keywords` 应已按 `kw-v1` 规范化（SP01 C10）。本模块只去掉首尾空白，不再统一大小写和全半角。
+
+本次共 24 项模块测试通过，模块 Rust 行覆盖率为 **95.15%**（962 / 1011 行，含源文件内的单元测试），全仓 Clippy 通过。`make check-all` 以单条命令运行并通过，其中 `foundation_freeze` 的 7 项在已建表的 PostgreSQL 17.12 上执行。运行目录由稀疏检出与本地课程资料拼成，缺少的归档文件不在检查范围内。
+
+课程正式数据联调、端到端验收和百万成果压测仍未执行，相关 AC 保持 `not_executed`。
+
+**投递确认的位置**：12 月 17 日的实现在冻结的 `share-storage` 中新增了确认函数，超出白名单。12 月 19 日经负责人决定移回本模块，由 `projector.rs` 在投影事务内更新 `stats_projector` 自己的投递行，`share-storage` 恢复为团队 `main` 的版本。`proposal.md` 允许本模块写这些行，同时要求通过 `share-storage` 辅助函数写入，而底座尚无对应函数。底座以后提供时，替换这一处 SQL 即可。
 
 ## 2 智能体五类任务应用实录与能力边界（第三章③）
 
@@ -68,6 +96,11 @@
 | P-07-03 | 实现第 7 项剩余接口和投影 | v1.0 | Codex | 完成子图、统计及已发布数据的投影，并验证下架与机构合并用例。 |
 | P-07-04 | 接入统计投递确认并在本地测试 | v1.0 | Codex | 通过数据库约束模拟确认失败，验证事务回滚、重试及旧回执补确认。 |
 | P-07-05 | 复查并完成第 7 项的本地部分 | v1.0 | Claude Code（Opus 5.5） | 要求先检查前提并独立判断，因此先对照契约复查了已标记完成的实现，发现并修复五项缺陷。 |
+| P-07-06 | 按派发单逐条核对第 7 项 | v1.0 | Claude Code（Opus 5.5） | 补上 AC28 的接口级测试和响应契约校验，并指出投递确认改动超出白名单。 |
+| P-07-07 | 将投递确认移回本模块 | v1.0 | Claude Code（Opus 5.5） | 恢复 `share-storage`，原有的确认失败、回滚和重试用例无需修改即通过。 |
+| P-07-08 | 讲解待人工审查的代码，并修复讲解时发现的缺陷 | v1.0 | Claude Code（Opus 5.5） | 重读代码时发现提速步骤失败会中止重建，先写出失败用例再修复。 |
+| P-07-09 | 由 AI 通读模块代码并提出处理建议，再按决定修复 | v1.0 | Claude Code（Opus 5.5） | 用真实程序实测，发现此前的测试和复查都遗漏的两项缺陷。AI 起初把年份规则说反，动手前核对设计输入后纠正。 |
+| P-07-10 | 提交前确认是否满足全部要求 | v1.0 | Claude Code（Opus 5.5） | 改为从规格原文逐条反查代码，发现此前几轮复查都漏掉的获奖状态条件。 |
 
 ### 提示词正文摘录（脱敏）
 
@@ -89,12 +122,49 @@
 ```
 
 ```text
-你在执行任务的过程中，前提是先检查问题有没有错误前提、逻辑跳跃和信息缺失;不要迎合我，要独立判断; 区分事实、推测和主观观点……
+在开始任务前，我要你确定自己的角色，你在执行任务的过程中，前提是先检查问题有没有错误前提、逻辑跳跃和信息缺失;不要迎合我，要独立判断; 区分事实、推测和主观观点; 涉及数字、人物和结论时尽量核实来源; 不同意就直接指出，并给出依据、风险和替代解释;还要主动提醒我忽略的变量、成本和偏差。 读取<项目目录> 文件夹下的handoff 和错题本，了解项目上下文，项目代码结构，项目进度，之后再继续推进项目
+```
+
+```text
 就把我负责的部分做完就行，其他的不需要
+```
+
+```text
+https://github.com/BUAA-SEProject/SHARE/blob/main/openspec/DISPATCH.md 你看这个，这个是要求，我负责第7个
+```
+
+```text
+改回模块内
+```
+
+```text
+逐处讲解
+修掉它
+```
+
+```text
+你就看吧，看完你觉得要怎样
+都修
+```
+
+```text
+先确定所有的东西都做完了吗，代码哪些的要求
 ```
 
 ## 4 AI 审查 vs 人工审查对比与 AI→人工修正案例（第三章③ / ⑤）
 
-- **AI 审查发现项**：DI23 的规模限制以过滤后、去重后的无向图为准。两端同属过滤图但不连通时返回无路径，端点被过滤时返回 `ENDPOINT_OUTSIDE_SCOPE`。两种情况均已纳入本批测试。2026-12-18 的复查另发现上文五项缺陷，其中合作图缺少 503 和 60 秒告警是此前标记完成时的漏检。
-- **人工审查额外发现项（AI 漏检）**：待代码评审后据实记录。
-- **关键 AI→人工修正案例**：待模块评审后记录人工修正及复测结果。
+- **AI 审查发现项**：DI23 的规模限制以过滤后、去重后的无向图为准。两端同属过滤图但不连通时返回无路径，端点被过滤时返回 `ENDPOINT_OUTSIDE_SCOPE`。两种情况均已纳入本批测试。2026-12-18 的复查另发现上文五项缺陷，其中合作图缺少 503 和 60 秒告警是此前标记完成时的漏检。2026-12-19 重读代码时又发现 `ANALYZE` 失败会中止重建，以及合并前签发的版本可能误报无路径；前者已修复，后者列为已知限制。同日通读全部模块代码，又发现超长关键词会使重建一直失败、合作图版本占用内存没有上限，以及合作图未限制未来年份，三项均已修复。提交前逐条核对规格时，又发现获奖统计没有排除未正式授奖的记录，已修复。
+- **人工审查额外发现项（AI 漏检）**：无。负责人未独立通读代码。审查方式为 AI 讲解疑点、负责人裁定，决定见下。
+- **AI 提出、负责人裁定**（AI 逐处讲解代码并提出疑点，负责人作出决定，不计入上一项）：
+  - 60 秒告警的形式（AC33，2026-12-19）：下架超过 60 秒仍未重建时，目前只写 `stats_rebuild_overdue` 错误日志，不会主动通知人；超时期间每次返回 503 都会再写一条。负责人认为现阶段只写日志已经足够，不改代码。
+  - 重建前刷新数据库统计信息（2026-12-19）：只要有待处理事件，每轮重建前都会执行一次 `ANALYZE`，另一种做法是只在大批导入后执行。负责人决定保持现状。百万成果时的开销尚未测量，留到 M3 压测确认。
+  - 合作图返回 503 的粒度（DI21、AC33，2026-12-19）：筛选范围内只要有一条合作边受影响，该范围的合作图和路径查询在重建完成前都返回 503。不加筛选时，与被下架论文无关的路径查询也要等待。负责人决定保持现状。理由是合并论文可能使合作边增加或减少，而最短路径取决于整张图，难以简单断定某条路径不受影响，宁可短暂不可用也不返回错误路径。DI21 要求「未受影响的统计和关系照常返回」，评审时可能认为此粒度偏粗。
+- **关键 AI→人工修正案例**：见下。
+
+### 案例：投递确认越出白名单，移回本模块（2026-12-19）
+
+- **任务类别**：跨模块接口接入与范围控制
+- **问题现象**：2026-12-17 接入投递确认时，AI 在冻结的 `share-storage` 中新增了 `acknowledge_outbox_deliveries_in_tx`（19 行），并让本模块调用它。`DISPATCH.md` 禁止模块开发者修改 `share-storage`，并要求发现底座缺口时停止并上报。AI 当时只标注了「需集成负责人评审」，没有按禁止项处理。
+- **发现方式**：负责人要求以 `DISPATCH.md` 为准核对第 7 项，AI 逐条对照后指出该改动越界，并给出「保留并先上报」和「移回本模块」两个方案，建议前者。
+- **人工决策与修正**：负责人没有采纳 AI 的建议，决定移回本模块。`projector.rs` 改为在投影事务内更新 `stats_projector` 自己的投递行，`share-storage` 恢复为团队 `main` 的版本。
+- **复测结果**：原有的确认失败、回滚和重试用例无需修改即通过；17 项模块测试、全仓 Clippy 和 `make check-all` 通过，本分支相对团队 `main` 的改动全部在白名单内。

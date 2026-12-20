@@ -38,6 +38,7 @@ WITH RECURSIVE organization_path(original_id, current_id, next_id, seen) AS (
       AND (a.statistical_year IS NULL OR a.statistical_year <= EXTRACT(YEAR FROM CURRENT_DATE))
       AND ($3::smallint IS NULL OR a.statistical_year >= $3)
       AND ($4::smallint IS NULL OR a.statistical_year <= $4)
+      AND (a.type <> 'award' OR a.type_details->>'release_status' = 'official')
       AND (a.type <> 'patent' OR a.type_details->>'granted_on' IS NOT NULL OR EXISTS (
           SELECT 1 FROM patent_publication_versions pv
           WHERE pv.achievement_id = a.id AND pv.is_grant AND pv.published_on IS NOT NULL
@@ -128,10 +129,11 @@ WITH RECURSIVE organization_path(original_id, current_id, next_id, seen) AS (
 ), keyword_input AS MATERIALIZED (
     SELECT DISTINCT p.id, p.statistical_year AS year, btrim(word) AS keyword
     FROM published p CROSS JOIN LATERAL unnest(p.keywords) words(word)
-    WHERE btrim(word) <> ''
+    WHERE char_length(btrim(word)) BETWEEN 1 AND 100 -- as in rebuild_projection.sql
 ), yearly_totals AS (
     SELECT p.statistical_year AS year, count(*) AS year_total,
-           count(*) FILTER (WHERE EXISTS (SELECT 1 FROM unnest(p.keywords) words(word) WHERE btrim(word) <> '')) AS covered
+           count(*) FILTER (WHERE EXISTS (SELECT 1 FROM unnest(p.keywords) words(word)
+                                          WHERE char_length(btrim(word)) BETWEEN 1 AND 100)) AS covered
     FROM published p WHERE $8 = 'keyword_trend' AND p.statistical_year IS NOT NULL
     GROUP BY p.statistical_year
 ), keyword_counts AS (
