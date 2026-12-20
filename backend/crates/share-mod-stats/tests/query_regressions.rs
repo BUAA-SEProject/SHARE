@@ -1,7 +1,8 @@
 //! Database-backed regressions for graph filters, rebuild windows, alerts and scale limits.
-//! Each test owns a throwaway database on the server named by `SHARE_STATS_TEST_DATABASE_URL`.
+//! Each test owns a throwaway database on the `DATABASE_URL` server.
 
-use std::future::Future;
+mod support;
+
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
@@ -12,6 +13,7 @@ use share_core::AppState;
 use share_domain::{OutboxConsumer, outbox_events};
 use share_storage::AppConfig;
 use sqlx::PgPool;
+use support::with_scratch_database;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -50,39 +52,8 @@ fn app(state: AppState) -> axum::Router {
         .with_state(state)
 }
 
-async fn with_scratch_database<F>(check: impl FnOnce(PgPool) -> F)
-where
-    F: Future<Output = ()> + 'static,
-{
-    let url = std::env::var("SHARE_STATS_TEST_DATABASE_URL").expect("scratch database is required");
-    let (server, database) = url.rsplit_once('/').unwrap();
-    assert!(database.starts_with("share_stats_test"));
-    let scratch = format!("share_stats_test_{}", Uuid::new_v4().simple());
-    let admin = PgPool::connect(&url).await.unwrap();
-    sqlx::query(&format!("CREATE DATABASE {scratch}"))
-        .execute(&admin)
-        .await
-        .unwrap();
-    let pool = PgPool::connect(&format!("{server}/{scratch}"))
-        .await
-        .unwrap();
-    share_storage::ensure_initial_schema(&pool).await.unwrap();
-
-    // Run the check as a task so that the database is dropped even if it panics.
-    let local = tokio::task::LocalSet::new();
-    let task = local.spawn_local(check(pool.clone()));
-    let outcome = local.run_until(task).await;
-    pool.close().await;
-    sqlx::query(&format!("DROP DATABASE {scratch} WITH (FORCE)"))
-        .execute(&admin)
-        .await
-        .unwrap();
-    outcome.unwrap();
-}
-
 /// SPEC 4.1 / 6.2, DI23 and the merge redirect required by AC58.
 #[tokio::test]
-#[ignore = "requires a role that may create databases via SHARE_STATS_TEST_DATABASE_URL, and DATABASE_URL for AppConfig"]
 async fn graph_filters_follow_topic_descendants_and_merged_organizations() {
     with_scratch_database(check_filters).await;
 }
@@ -90,7 +61,6 @@ async fn graph_filters_follow_topic_descendants_and_merged_organizations() {
 /// The summary counters once probed a materialized CTE per row, which took
 /// seconds at this size and grew quadratically.
 #[tokio::test]
-#[ignore = "requires a role that may create databases via SHARE_STATS_TEST_DATABASE_URL, and DATABASE_URL for AppConfig"]
 async fn statistics_stay_within_the_timeout_for_ten_thousand_papers() {
     with_scratch_database(check_statistics_at_scale).await;
 }
@@ -242,7 +212,6 @@ async fn check_filters(pool: PgPool) {
 
 /// AC33 / DI21: only graphs containing a changed edge wait for the projector.
 #[tokio::test]
-#[ignore = "requires a role that may create databases via SHARE_STATS_TEST_DATABASE_URL, and DATABASE_URL for AppConfig"]
 async fn graphs_with_changed_edges_answer_503_until_rebuilt() {
     with_scratch_database(check_rebuild_window).await;
 }
@@ -380,7 +349,6 @@ async fn check_rebuild_window(pool: PgPool) {
 /// The M1 walkthrough projects right after an import, before autovacuum has
 /// collected planner statistics.
 #[tokio::test]
-#[ignore = "requires a role that may create databases via SHARE_STATS_TEST_DATABASE_URL, and DATABASE_URL for AppConfig"]
 async fn projection_is_fast_right_after_an_import() {
     with_scratch_database(check_fresh_import).await;
 }
@@ -458,7 +426,6 @@ async fn check_fresh_import(pool: PgPool) {
 
 /// AC28 through the public interface.
 #[tokio::test]
-#[ignore = "requires a role that may create databases via SHARE_STATS_TEST_DATABASE_URL, and DATABASE_URL for AppConfig"]
 async fn equal_paths_resolve_by_id_and_filters_can_disconnect_them() {
     with_scratch_database(check_equal_paths).await;
 }
@@ -525,7 +492,6 @@ async fn check_equal_paths(pool: PgPool) {
 
 /// AC29 through the public interface.
 #[tokio::test]
-#[ignore = "requires a role that may create databases via SHARE_STATS_TEST_DATABASE_URL, and DATABASE_URL for AppConfig"]
 async fn oversized_graphs_are_rejected_instead_of_truncated() {
     with_scratch_database(check_graph_limits).await;
 }
@@ -605,7 +571,6 @@ impl Write for Log {
 
 /// AC33: a takedown that is not rebuilt within 60 seconds raises an alert.
 #[tokio::test]
-#[ignore = "requires a role that may create databases via SHARE_STATS_TEST_DATABASE_URL, and DATABASE_URL for AppConfig"]
 async fn overdue_rebuilds_raise_an_alert() {
     let (log, _guard) = capture_log();
     with_scratch_database(move |pool| check_alerts(pool, log)).await;
@@ -719,7 +684,6 @@ async fn set_delivery_status(pool: &PgPool, status: &str) {
 /// Planner statistics only speed a rebuild up, so failing to collect them must
 /// neither keep a view closed nor silence the overdue alert.
 #[tokio::test]
-#[ignore = "requires a role that may create databases via SHARE_STATS_TEST_DATABASE_URL, and DATABASE_URL for AppConfig"]
 async fn rebuilds_continue_without_fresh_planner_statistics() {
     let (log, _guard) = capture_log();
     with_scratch_database(move |pool| check_failed_analyze(pool, log)).await;
@@ -759,7 +723,6 @@ async fn check_failed_analyze(pool: PgPool, log: Log) {
 
 /// Keywords hold at most 100 characters, but only the projection table enforces it.
 #[tokio::test]
-#[ignore = "requires a role that may create databases via SHARE_STATS_TEST_DATABASE_URL, and DATABASE_URL for AppConfig"]
 async fn oversized_keywords_do_not_stop_the_rebuild() {
     with_scratch_database(check_oversized_keywords).await;
 }
@@ -794,7 +757,6 @@ async fn check_oversized_keywords(pool: PgPool) {
 }
 
 #[tokio::test]
-#[ignore = "requires an empty share_stats_test* database via SHARE_STATS_TEST_DATABASE_URL and DATABASE_URL for AppConfig"]
 async fn only_official_awards_and_granted_patents_are_counted() {
     with_scratch_database(check_official_results).await;
 }

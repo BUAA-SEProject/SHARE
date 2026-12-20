@@ -1,3 +1,5 @@
+mod support;
+
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
 use serde_json::{Value, json};
@@ -6,6 +8,7 @@ use share_domain::{OutboxConsumer, outbox_events};
 use share_mod_stats::router;
 use share_storage::AppConfig;
 use sqlx::PgPool;
+use support::with_scratch_database;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -35,16 +38,11 @@ async fn call(app: &axum::Router, method: Method, uri: &str, body: Value) -> (St
 }
 
 #[tokio::test]
-#[ignore = "requires an empty share_stats_test* database via SHARE_STATS_TEST_DATABASE_URL and DATABASE_URL for AppConfig"]
 async fn path_and_edge_evidence_follow_published_papers() {
-    let url = std::env::var("SHARE_STATS_TEST_DATABASE_URL").expect("scratch database is required");
-    let pool = PgPool::connect(&url).await.unwrap();
-    let database: String = sqlx::query_scalar("SELECT current_database()")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert!(database.starts_with("share_stats_test"));
-    share_storage::ensure_initial_schema(&pool).await.unwrap();
+    with_scratch_database(check_published_papers).await;
+}
+
+async fn check_published_papers(pool: PgPool) {
     let [a, b, c] = [1, 2, 3].map(id);
     let papers = [
         (101, vec![a, b]),
