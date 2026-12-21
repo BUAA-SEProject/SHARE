@@ -1,0 +1,159 @@
+use chrono::{DateTime, Utc};
+use lettre::{
+    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor, message::Mailbox,
+    transport::smtp::authentication::Credentials,
+};
+use share_core::{AppError, AppState};
+use share_domain::{
+    OutboxConsumer,
+    outbox_events::{event_type, object_kind},
+};
+use share_storage::{AppConfig, StorageError};
+use std::time::Duration;
+use uuid::Uuid;
+
+const RETRY_SECONDS: [i64; 5] = [60, 300, 1_800, 7_200, 43_200];
+const SMTP_TIMEOUT: Duration = Duration::from_secs(15);
+
+#[derive(sqlx::FromRow)]
+struct Job {
+    id: i64,
+    public_id: Uuid,
+    lease_until: DateTime<Utc>,
+    sequence: i32,
+    previous_sequence: i32,
+    recipient_id: i64,
+    summary: String,
+}
+
+pub(crate) async fn tick(state: &AppState) -> Result<usize, AppError> {
+    let mut processed = 0;
+    for _ in 0..16 {
+        let Some(job) = claim(state).await? else {
+            break;
+        };
+        let recipient: Option<String> =
+            sqlx::query_scalar("SELECT email FROM accounts WHERE id = $1 AND status <> 'disabled'")
+                .bind(job.recipient_id)
+                .fetch_optional(&state.pool)
+                .await
+                .map_err(StorageError::Db)?;
+        let outcome = match recipient {
+            Some(email) => send(&state.config, &job, &email).await,
+            None => Err("RECIPIENT_DISABLED"),
+        };
+        finish(state, job, outcome).await?;
+        processed += 1;
+    }
+    Ok(processed)
+}
+
+async fn claim(state: &AppState) -> Result<Option<Job>, AppError> {
+    // The attempt owns the lease, so the worker needs only read access to the shared Outbox.
+    Ok(sqlx::query_as(r#"
+        WITH due AS (
+            SELECT a.id, n.summary, COALESCE(prev.attempt_number, 0) AS previous_sequence
+            FROM notification_delivery_attempts a
+            JOIN notifications n ON n.id = a.notification_id
+            LEFT JOIN notification_delivery_attempts prev ON prev.id = a.previous_attempt_id
+            WHERE a.is_latest AND a.status IN ('pending','sending') AND a.next_retry_at <= clock_timestamp()
+              AND EXISTS (
+                  SELECT 1 FROM outbox_events e
+                  JOIN outbox_consumer_deliveries d ON d.outbox_event_id = e.id
+                  WHERE e.object_kind = $1 AND e.object_public_id = n.public_id AND e.event_type = $2
+                    AND d.consumer_name = $3 AND e.payload->>'delivery_attempt_id' = a.public_id::text
+              )
+            ORDER BY a.next_retry_at, a.id LIMIT 1 FOR UPDATE OF a SKIP LOCKED
+        )
+        UPDATE notification_delivery_attempts a
+        SET status = 'sending', next_retry_at = clock_timestamp() + interval '1 minute'
+        FROM due WHERE a.id = due.id
+        RETURNING a.id, a.public_id, a.next_retry_at AS lease_until, a.attempt_number AS sequence,
+                  due.previous_sequence, a.recipient_account_id AS recipient_id, due.summary
+    "#).bind(object_kind::NOTIFICATION).bind(event_type::NOTIFICATION_CREATED)
+       .bind(OutboxConsumer::Notifier.as_str()).fetch_optional(&state.pool).await.map_err(StorageError::Db)?)
+}
+
+async fn finish(
+    state: &AppState,
+    job: Job,
+    outcome: Result<(), &'static str>,
+) -> Result<(), AppError> {
+    let retry = usize::try_from(job.sequence - job.previous_sequence - 1)
+        .ok()
+        .and_then(|index| RETRY_SECONDS.get(index))
+        .copied();
+    let (status, error, delay) = match outcome {
+        Ok(()) => ("sent", None, None),
+        Err(code) if matches!(code, "RECIPIENT_DISABLED" | "SMTP_INVALID_ADDRESS") => {
+            ("dead", Some(code), None)
+        }
+        Err(code) => match retry {
+            Some(delay) => ("pending", Some(code), Some(delay)),
+            None => ("dead", Some(code), None),
+        },
+    };
+    sqlx::query(
+        r#"
+        UPDATE notification_delivery_attempts
+        SET status = $3, last_error_code = $4,
+            next_retry_at = clock_timestamp() + COALESCE($5::bigint, 0) * interval '1 second',
+            attempt_number = attempt_number + CASE WHEN $5::bigint IS NULL THEN 0 ELSE 1 END,
+            sent_at = CASE WHEN $3 = 'sent' THEN clock_timestamp() ELSE NULL END
+        WHERE id = $1 AND next_retry_at = $2 AND status = 'sending' AND is_latest
+    "#,
+    )
+    .bind(job.id)
+    .bind(job.lease_until)
+    .bind(status)
+    .bind(error)
+    .bind(delay)
+    .execute(&state.pool)
+    .await
+    .map_err(StorageError::Db)?;
+    Ok(())
+}
+
+async fn send(config: &AppConfig, job: &Job, email: &str) -> Result<(), &'static str> {
+    if !config.email_channel_ready() {
+        return Err("SMTP_UNAVAILABLE");
+    }
+    let (Some(host), Some(port), Some(from)) =
+        (&config.smtp_host, config.smtp_port, &config.smtp_from)
+    else {
+        return Err("SMTP_UNAVAILABLE");
+    };
+    let sender = from.parse::<Mailbox>().map_err(|_| "SMTP_UNAVAILABLE")?;
+    let recipient = email
+        .parse::<Mailbox>()
+        .map_err(|_| "SMTP_INVALID_ADDRESS")?;
+    let mut builder = if config.smtp_tls_enabled {
+        AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host)
+            .map_err(|_| "SMTP_UNAVAILABLE")?
+    } else {
+        AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(host)
+    };
+    if let Some(password) = &config.smtp_password {
+        if !config.smtp_tls_enabled {
+            return Err("SMTP_UNAVAILABLE");
+        }
+        builder = builder.credentials(Credentials::new(sender.email.to_string(), password.clone()));
+    }
+    let transport = builder.port(port).timeout(Some(SMTP_TIMEOUT)).build();
+    let message = Message::builder()
+        .from(sender)
+        .to(recipient)
+        .message_id(Some(format!(
+            "<{}@share-notifications.local>",
+            job.public_id
+        )))
+        .subject("SHARE 通知")
+        .body(job.summary.clone())
+        .map_err(|_| "SMTP_INVALID_ADDRESS")?;
+    match tokio::time::timeout(SMTP_TIMEOUT, transport.send(message)).await {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(error)) if error.is_permanent() => Err("SMTP_REJECTED"),
+        Ok(Err(_)) => Err("SMTP_UNAVAILABLE"),
+        Err(_) => Err("SMTP_TIMEOUT"),
+    }
+}

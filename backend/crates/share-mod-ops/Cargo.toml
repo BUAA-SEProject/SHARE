@@ -3,6 +3,25 @@ name = "share-mod-ops"
 version.workspace = true
 edition.workspace = true
 
+[[bin]]
+name = "gen-dataset"
+path = "src/bin/gen-dataset.rs"
+
 [dependencies]
+async-trait.workspace = true
 axum.workspace = true
+chrono.workspace = true
+hex.workspace = true
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"] }
+sha2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 share-core = { path = "../share-core" }
+share-domain = { path = "../share-domain" }
+share-storage = { path = "../share-storage" }
+sqlx.workspace = true
+uuid.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tower.workspace = true

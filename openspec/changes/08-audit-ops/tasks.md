@@ -1,8 +1,22 @@
 # Implementation Tasks: `08-audit-ops`
 
-- [ ] 1. 通读根目录 `AGENTS.md`、`openspec/specs/00-foundation.md`、本目录 `proposal.md` 与 `design.md`，确认目录、写表白名单与跨模块 `state.tx_services`；先按本模块接口组将下方第 3–4 项细化为原子子项。
-- [ ] 2. 在独占目录内实现领域类型、严格输入校验（`#[serde(deny_unknown_fields)]`）与显式错误映射。
-- [ ] 3. 实现仓储层与跨模块同事务交接（调用 `state.tx_services` 与 `share-storage` 幂等/审计/Outbox 辅助函数，统一使用 `share_domain::outbox_events` 常量）。
-- [ ] 4. 挂载不含 `/api/v1` 前缀的 Axum 0.8 `{param}` 子路由（或后台 `run_*_tick` / `[[bin]]` CLI），严格对照 `docs/dev/contracts/openapi.json` 校验路径、状态码与响应结构。
-- [ ] 5. 编写单元测试与 `specs/delta.md` 对应集成测试（单模块测试按 `00-foundation.md` 范例注入 mock `TxServices`），运行 `cd backend && cargo test -p share-mod-ops` 与 `make check-all` 全部通过。
-- [ ] 6. 在本模块专属证据文件 `docs/dev/agentic/modules/08-audit-ops.md` 登记规范-代码映射、五类 AI 应用、提示词正文与 AI→人工修正案例（主控统一汇编总表）。
+- [x] 1. 阅读仓库约定、冻结底座、任务包与模块 OpenAPI 契约，确认写表白名单、跨模块 `TxServices` 和测试范围。
+- [x] 2. 实现各 HTTP 操作的输入与输出类型、严格输入校验和错误映射。
+- [x] 3. 实现仓储层与跨模块同事务交接。
+  - [x] 3.1 实现 `notification_tx_writer()`，验证通知与首个邮件待办同事务、按接收账号与事件去重、Outbox 扇出及事务回滚。
+  - [x] 3.2 实现通知本人列表和已读写入，落实分页、所有权、CSRF 和幂等。
+  - [x] 3.3 实现管理员审计筛选、游标和响应脱敏，覆盖历史日志中的缺省值。
+  - [x] 3.4 实现最新死信查询、精确重发、审计和幂等，防止对旧尝试或其他收件人重发。
+- [x] 4. 实现 API、后台入口和数据集 CLI。
+  - [x] 4.1 挂载通知列表与标读路由。
+  - [x] 4.2 挂载管理员审计查询路由。
+  - [x] 4.3 挂载管理员死信列表和重发路由。
+    - [x] 4.3.1 管理员死信列表及分页、权限测试。
+    - [x] 4.3.2 人工重发路由及并发、幂等测试。
+  - [x] 4.4 实现 `run_notifier_tick`，验证 SMTP 投递、退出恢复、分段退避与死信处理。
+  - [x] 4.5 增加 `gen-dataset --validate-seed`，校验 487 条历史归档的记录种类、唯一性和必填字段缺口，单独统计待关联专利。
+  - [x] 4.6 按与 `03` 确认的交换契约产出 487 条真实种子及清单。
+  - [x] 4.7 生成 1 万条课程演示数据及清单。
+  - [x] 4.8 生成 100 万条 CR02 压测数据及清单。
+- [x] 5. 完成 `AC30/31/39` 自动化测试，运行模块测试、工作区 Clippy 和 `make check-all`。
+- [x] 6. 在 `docs/dev/agentic/modules/08-audit-ops.md` 据实记录规范映射、五类 AI 应用、提示词与人工修正。
