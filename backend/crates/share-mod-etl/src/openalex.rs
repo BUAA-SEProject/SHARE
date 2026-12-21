@@ -1,21 +1,17 @@
 //! One registered OpenAlex source per worker. Scheduling and committing a
 //! cursor belong to the task transaction, never to this HTTP adapter.
 use crate::envelope::SourceRecord;
+pub use crate::transport::FetchError;
+use crate::transport::{self, MAX_PAGE_BYTES, Pacer};
 use chrono::NaiveDate;
-use reqwest::{Client, Url, header, redirect};
+use reqwest::Url;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use share_core::AppState;
 use share_domain::{AchievementType, DataScope};
-use std::{
-    net::IpAddr,
-    time::{Duration, SystemTime},
-};
-use tokio::time::{Instant, sleep_until};
 
 const HOST: &str = "api.openalex.org";
 const ENDPOINT: &str = "https://api.openalex.org/works";
-const MAX_PAGE_BYTES: usize = 32 * 1024 * 1024;
 const PAGE_SIZE: usize = 100;
 
 /// DI07: a source without updated-date access is scheduled by year instead.
@@ -24,20 +20,6 @@ const PAGE_SIZE: usize = 100;
 pub enum Window {
     UpdatedSince(NaiveDate),
     PublicationYear(u16),
-}
-
-/// Exclude URLs, cursors, upstream text and transport errors from diagnostics.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FetchError {
-    Unconfigured,
-    Unregistered,
-    InvalidWindow,
-    Authorization,
-    Transient,
-    RateLimited(Duration),
-    Rejected(u16),
-    InvalidResponse,
-    PagingUnverified,
 }
 
 pub struct Page {
@@ -142,44 +124,6 @@ pub fn parse_page(bytes: &[u8], current_cursor: &str) -> Result<Page, FetchError
     })
 }
 
-fn retry_after(value: &str) -> Option<Duration> {
-    if let Ok(seconds) = value.parse::<u64>() {
-        return Some(Duration::from_secs(seconds));
-    }
-    httpdate::parse_http_date(value)
-        .ok()
-        .map(|at| at.duration_since(SystemTime::now()).unwrap_or_default())
-}
-
-fn response_status(
-    status: u16,
-    content_type: Option<&str>,
-    delay: Option<&str>,
-) -> Result<(), FetchError> {
-    let json = content_type.is_some_and(|s| {
-        s.split(';')
-            .next()
-            .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json"))
-    });
-    match status {
-        200 if json => Ok(()),
-        200 | 202 => Err(FetchError::InvalidResponse),
-        401 | 403 => Err(FetchError::Authorization),
-        429 => Err(FetchError::RateLimited(
-            delay.and_then(retry_after).unwrap_or_default(),
-        )),
-        500..=599 => Err(delay
-            .and_then(retry_after)
-            .map_or(FetchError::Transient, FetchError::RateLimited)),
-        n => Err(FetchError::Rejected(n)),
-    }
-}
-
-#[derive(Default)]
-struct Pacer {
-    next_request: Option<Instant>,
-}
-
 impl Pacer {
     async fn read(
         &mut self,
@@ -187,29 +131,8 @@ impl Pacer {
         cursor: Option<&str>,
         send: &mut impl AsyncFnMut(Url) -> Result<Vec<u8>, FetchError>,
     ) -> Result<Page, FetchError> {
-        let url = page_url(window, cursor)?;
-        for attempt in 0..=3 {
-            if let Some(at) = self.next_request {
-                sleep_until(at).await;
-            }
-            self.next_request = Some(Instant::now() + Duration::from_secs(1));
-            let error = match send(url.clone()).await {
-                Ok(bytes) => return parse_page(&bytes, cursor.unwrap_or("*")),
-                Err(e) => e,
-            };
-            let minimum = match error {
-                FetchError::Transient => Duration::ZERO,
-                FetchError::RateLimited(d) if d <= Duration::from_secs(900) => d,
-                _ => return Err(error),
-            };
-            if attempt == 3 {
-                return Err(error);
-            }
-            let jitter = Duration::from_millis(u64::from(uuid::Uuid::new_v4().as_bytes()[0]) % 100);
-            let delay = Duration::from_secs(2 << attempt) + jitter;
-            self.next_request = Some(Instant::now() + delay.max(minimum));
-        }
-        unreachable!("the final attempt always returns")
+        let bytes = self.request(page_url(window, cursor)?, send).await?;
+        parse_page(&bytes, cursor.unwrap_or("*"))
     }
 }
 
@@ -234,32 +157,6 @@ async fn check_two_pages(
 
 fn registered(hosts: &[String], entrypoints: &[String]) -> bool {
     hosts.iter().any(|h| h.eq_ignore_ascii_case(HOST)) && entrypoints.iter().any(|e| e == ENDPOINT)
-}
-
-fn public_ip(addr: IpAddr) -> bool {
-    match addr {
-        IpAddr::V4(v) => {
-            let [a, b, c, _] = v.octets();
-            !v.is_private()
-                && !v.is_loopback()
-                && !v.is_link_local()
-                && !v.is_documentation()
-                && a != 0
-                && a < 224
-                && !(a == 100 && (64..128).contains(&b))
-                && !(a == 192 && b == 0 && c == 0)
-                && !(a == 198 && (b == 18 || b == 19))
-        }
-        IpAddr::V6(v) => {
-            let [a, b, ..] = v.segments();
-            // Only ordinary global unicast. Reject mapped, local, transition
-            // and documentation ranges before pinning the DNS result.
-            (0x2000..0x4000).contains(&a)
-                && a != 0x2002
-                && !(a == 0x2001 && (b < 0x200 || b == 0xdb8))
-                && !(a == 0x3fff && b < 0x1000)
-        }
-    }
 }
 
 /// Credentials are borrowed from AppState only by the live transport. The
@@ -313,56 +210,8 @@ impl<'a> OpenAlex<'a> {
 }
 
 async fn fetch(mut url: Url, key: &str) -> Result<Vec<u8>, FetchError> {
-    let addresses: Vec<_> = tokio::time::timeout(
-        Duration::from_secs(10),
-        tokio::net::lookup_host((HOST, 443)),
-    )
-    .await
-    .map_err(|_| FetchError::Transient)?
-    .map_err(|_| FetchError::Transient)?
-    .collect();
-    if addresses.is_empty() {
-        return Err(FetchError::Transient);
-    }
-    if addresses.iter().any(|a| !public_ip(a.ip())) {
-        return Err(FetchError::Unregistered);
-    }
-    // Bind the HTTPS connection to the addresses just checked. Never send
-    // credentials to a redirect target or a machine-configured proxy.
-    let client = Client::builder()
-        .https_only(true)
-        .no_proxy()
-        .redirect(redirect::Policy::none())
-        .retry(reqwest::retry::never())
-        .resolve_to_addrs(HOST, &addresses)
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|_| FetchError::Unconfigured)?;
     url.query_pairs_mut().append_pair("api_key", key);
-    let mut response = client
-        .get(url)
-        .header(header::ACCEPT, "application/json")
-        .send()
-        .await
-        .map_err(|_| FetchError::Transient)?;
-    let headers = response.headers();
-    response_status(
-        response.status().as_u16(),
-        headers
-            .get(header::CONTENT_TYPE)
-            .and_then(|s| s.to_str().ok()),
-        headers
-            .get(header::RETRY_AFTER)
-            .and_then(|s| s.to_str().ok()),
-    )?;
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| FetchError::Transient)? {
-        if chunk.len() > MAX_PAGE_BYTES - body.len() {
-            return Err(FetchError::InvalidResponse);
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
+    transport::fetch(HOST, url).await
 }
 
 #[cfg(test)]

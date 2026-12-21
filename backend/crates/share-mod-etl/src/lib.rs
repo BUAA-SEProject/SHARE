@@ -10,11 +10,17 @@ use share_core::{
 use std::sync::Arc;
 
 pub mod envelope;
+pub mod evidence;
+mod normalize;
+pub mod nsf;
 pub mod openalex;
 pub mod paper;
+pub mod patent;
+pub mod project;
 mod scholar_http;
 pub mod scholar_input;
 mod scholar_store;
+mod transport;
 
 pub const MODULE_ID: &str = "03-etl-pipeline";
 

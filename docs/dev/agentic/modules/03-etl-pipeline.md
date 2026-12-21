@@ -2,7 +2,7 @@
 
 - **对应任务包**：[`openspec/changes/03-etl-pipeline/`](../../../../openspec/changes/03-etl-pipeline/proposal.md)
 - **负责人**：模块负责人尚未署名
-- **PR / Commit 链接**：H1–H6 见 `534aa60`。H7、H8 见 `0c0a682`。B1、B2 见 `feat(etl): validate JSONL sources and normalize paginated OpenAlex works (B1-B2)`。
+- **PR / Commit 链接**：H1–H6 见 `534aa60`。H7、H8 见 `0c0a682`。B1、B2 见 `bc89ec0`。B3、B4 见 `feat(etl): normalize project funding and patent publication evidence (B3-B4)`。
 
 ## 1 规范-代码-测试映射与覆盖率（第三章① / ⑤）
 
@@ -12,6 +12,8 @@
 | DI10、DI30 / AC09 建人 | `scholar_store.rs::insert_scholar`、`current_source`、`display_topics` | `scholar_tests.rs` 版本、映射、发布、隔离 | 未测 | 模块测试通过，AC09 未执行 |
 | DI07–DI09 / `process_batch` 输入 | `envelope.rs` 中的 `archive`、`generated`、`upload` | `envelope_tests.rs` 全量归档、字段与坏行、混合数据集、上传边界 | 未测 | 读取测试通过 |
 | SP01、DI07–DI09 / AC08 论文 | `openalex.rs::OpenAlex`、`parse_page`、`paper.rs::clean_paper` | `openalex_tests.rs`、`paper_tests.rs`、`envelope_tests.rs` | 未测 | 离线清洗与模拟分页通过，未执行真实分页和入库 |
+| DI05–DI09、DI30、SP01/02 / 项目 | `nsf.rs::Nsf`、`project.rs::clean_project`、`evidence.rs::save_fundings` | `nsf_tests.rs`、`project_tests.rs`、`evidence_tests.rs` | 未测 | 归档分页、身份、年度事件与临时表重放通过 |
+| DI07、DI08、DI30 / AC08 专利 | `patent.rs::clean_patent`、`evidence.rs` 中的 `save_publication`、`mark_pending_patent` | `patent_tests.rs`、`evidence_tests.rs` | 未测 | 125 条归档清洗和临时表验证通过，AC08 未执行 |
 | DI08、DI09、DI13 / AC06、AC08 | `lib.rs::run_batch_worker_tick` 仍为占位实现 | 尚无批处理验收测试 | 未测 | `not_executed` |
 | DI10 / `create_scholar` 输入 | `share-mod-etl/src/scholar_input.rs` 的请求、规格和证据类型 | 同文件 `tests` | 未实测行覆盖率 | 字段与路由输入测试通过 |
 | DI10 / `create_scholar` 校验与路由 | `scholar_input.rs::CreateScholarInput::validate`、`scholar_http.rs::create_scholar` | `scholar_input.rs` 字段及证据边界单元测试 | 未实测行覆盖率 | 鉴权、CSRF 和请求错误测试通过 |
@@ -49,10 +51,25 @@
 - **采集边界。** 只接受已登记的 OpenAlex Works 固定 HTTPS 入口，校验并固定解析地址，禁用跳转和代理。每页 100 条，间隔至少一秒。支持更新时间和发表年两种窗口，由任务选择。临时错误最多重试三次，服从较长的来源等待要求，超过 15 分钟返回限流结果。出于内存控制，响应体上限取 32 MiB。归档首批 5 篇、8 人次及可控双页测试通过。未用真实凭据访问外部服务，未更改来源状态。
 - **回归与范围。** 重复顶层字段、空文件或整份坏行、503 等待和混合数据集四项用例先失败后通过。`cargo test -p share-mod-etl -- --include-ignored` 实测 44 项通过。08 的生成器尚未提供，10,001 行合成样本只验证读取上限。当前环境缺少 `cargo-llvm-cov`，未测行覆盖率。未执行真实连续分页、批次入库或规模验收，AC06、AC08、AC09 仍为 `not_executed`。
 
+### 2026-12-21　B3、B4 阶段记录
+
+基线 `bc89ec0`，按 DI05–DI09、DI11、DI13、DI30、SP01/02、OpenAPI 2.2.0 与 Schema v2 检查历史归档、两页 NSF 响应和规范文件。年度申请和公布版本都可能使同一成果被多计，本阶段在清洗时区分身份，并为调用方提供同一事务内的附属记录写入函数。
+
+- **项目。** 40 条来源对应 39 个资助机构与批准号组合。NSF 10 个项目仅有 7 个不同题名。10 条的立项年是 2027，按 2026 年基准均待复核。10 笔 2026 财年拨款合计 4,110,759.00 美元，未用项目总额倒推年度事件。NIH 的 10 个申请对应 9 个核心项目，同一项目的两笔 2025 财年申请分开保存，未知金额和币种同时留空。20 条高校项目按 NSFC 和批准号识别，其中 2 条仅保留立项年份。缺失状态为 `unknown`。
+- **采集。** NSF 仅接受已登记的固定 HTTPS 入口，按关键词和从 1 起算的偏移读取，核对每页条数、偏移及总数。与 OpenAlex 共用请求间隔、重试、响应体上限和地址核验，NSF 不读取 OpenAlex 凭据。两页各 5 条的归档响应与 JSONL 清洗结果一致。没有启用外部来源，也未进行线上分页验证。
+- **专利。** 59 条大连化物所记录包含 9 个 X 校验位和 210 人次。2 条缺种类代码、1 条申请年份夹空格，均保留原文待复核，另 56 条满足清洗层授权条件。只有该已登记名单可默认以名单网址作授权依据，普通文件需独立授权依据。2 条 Google 记录只供已知公告补充，不从公布日推定授权日或有效法律状态。每条输入按一个公告版本处理，多值公告数组交复核，避免挑选首项。南京水科院 64 条缺申请号线索有 62 个不同公告号，全部按来源行保留。
+- **事务与测试。** PostgreSQL 临时表验证同年多笔资助、重放、缺值补充、冲突不部分写入、过期来源拒绝、隐藏状态保护及调用方回滚。同申请的 A、B 两个版本共用一项成果。64 条线索用测试夹具预置来源行后逐条执行待关联和重放，结果为 64 条 `pending_link`、0 个关联成果、0 个公布版本。年度资助表没有唯一约束，在事务内锁定父成果再核对财年和外部拨款号。冲突交调用方复核。
+- **边界。** `cargo test -p share-mod-etl -- --include-ignored` 实测 78 项通过，含 18 项数据库测试。临时表未复制外键，未验证跨连接并发。未安装 `cargo-llvm-cov`，行覆盖率未测。来源内容版本、规范成果写入与治理保护、回执及调度仍待 B6–B11 接入。AC06、AC08、AC09 保持 `not_executed`。
+
 ## 2 智能体五类任务应用实录与能力边界（第三章③）
 
 | 任务类型 | 实际使用场景（贴出具体文件/提交） | AI 产出有效部分 | AI 局限/边界与人工接管点 |
 | --- | --- | --- | --- |
+| 模块/代码生成 | `nsf.rs`、`project.rs`、`patent.rs` | 区分项目、年度拨款、申请与公告 | 争议金额、残缺授权证据仍需人工决定 |
+| 代码续写与补全 | `transport.rs`、`normalize.rs` | 复用已验证的传输限制和日期精度，保留论文接口 | 外部来源启用和预算由调度方核验 |
+| 代码解释与依赖梳理 | `evidence.rs` 与 Schema v2 | 识别年度拨款缺少唯一索引，按父成果加锁核对事件 | 未验证多连接竞争 |
+| 单元测试与集成测试生成 | `evidence_tests.rs`、`patent_tests.rs` | 验证同年两笔申请、同号多版本和 64 条待关联线索 | 临时表预置了上游来源，不能代替批处理验收 |
+| 调试与缺陷修复 | `project_tests.rs`、`project.rs` | 归档发现空计划名，补测两页响应、身份冲突和非法财年 | 线上字段变化仍需复核 |
 | 模块/代码生成 | `envelope.rs`、`paper.rs`、`openalex.rs` | 实现严格读取、论文清洗及分页 | 归档例外由人工确认，实际连续分页待验证 |
 | 模块/代码生成 | `scholar_input.rs` | 定义严格请求类型及来源作者键截断 | 人工决定按 240 个字符截断存储值 |
 | 代码续写与补全 | `scholar_input.rs`、`scholar_http.rs` | 补齐字段边界并接入共享管理员会话、CSRF 和幂等键校验 | 门户初始版本与时间采用学者写入值，后续更新需与门户模块联调 |
@@ -73,6 +90,7 @@
 | P-03-07 | 提交已完成变更，继续至下一个检查点 | v1.0 | Codex | 完成 H7、H8 的事务提交、路由验证和故障回滚测试 |
 | P-03-08 | 开始 B1、B2 | v1.0 | Codex | 逐行核对归档，发现与 §3.2 的差异后暂停上报 |
 | P-03-09 | 确定 487 条历史归档的兼容范围 | v1.0 | 人工决定，Codex 实施 | 限定历史入口，其他入口继续严格校验 |
+| P-03-10 | 继续 B3、B4 | v1.0 | Codex | 完成项目与专利适配，验证来源数量、年度拨款及公告版本重放 |
 
 ### 提示词正文（脱敏）
 
@@ -137,7 +155,15 @@ P-03-09 完整正文（回应仅兼容指定历史归档的建议）
 采用
 ```
 
+P-03-10 完整正文
+
+```text
+下一阶段
+```
+
 ## 4 AI 审查 vs 人工审查对比与 AI→人工修正案例（第三章③ / ⑤）
+
+- **B3、B4 自查与修正。** 首版项目清洗将一条含空 `program` 的 NSF 记录判为无效。对照该来源的 `fundProgramName` 后调整读取顺序，归档 40 条及两页对比均通过。另用反例发现财年可接受前导正号、日期别名冲突未复核，已收紧校验。本阶段未收到新的人工审查结论，未宣称人工签核。
 
 - **归档兼容决定**。AI 检查发现严格套用统一信封会拒绝全部 487 条历史记录。人工批准保留稳定来源键、缺失网址及原始属性。已在固定归档入口执行，单独测试缺字段的新输入仍被拒绝。该确认不代表整模块人工签核。
 

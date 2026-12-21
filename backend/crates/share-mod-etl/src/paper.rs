@@ -5,14 +5,8 @@ use serde_json::{Map, Value};
 use share_domain::AchievementType;
 use unicode_normalization::UnicodeNormalization;
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum PublicationDate {
-    Unknown,
-    Year(i32),
-    Month(i32, u32),
-    Day(NaiveDate),
-    NeedsReview,
-}
+pub use crate::normalize::SourceDate as PublicationDate;
+use crate::normalize::normalize;
 
 #[derive(Debug)]
 pub struct Institution {
@@ -56,14 +50,6 @@ pub enum PaperError {
     InvalidKeyword,
     InvalidVenue,
     InvalidTopic,
-}
-
-fn normalize(text: &str) -> String {
-    text.nfkc()
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 fn folded(text: &str) -> String {
