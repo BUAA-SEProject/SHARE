@@ -2,29 +2,33 @@
 
 - **对应任务包**：[`openspec/changes/03-etl-pipeline/`](../../../../openspec/changes/03-etl-pipeline/proposal.md)
 - **负责人**：模块负责人尚未署名
-- **PR / Commit 链接**：H1–H6 见 `534aa60`。H7、H8 见 `0c0a682`。B1、B2 见 `bc89ec0`。B3、B4 见 `fe1b63b`。B5、B6 见 `9bbdf0a`。B7、B8 见 `72b1cf4`。B9、B10 见 `6a07d95`。B11、B12 见 `feat(etl): process dispatched source pages and verify batch recovery at scale (B11-B12)`。
+- **PR / Commit 链接**：H1–H6 见 `534aa60`。H7、H8 见 `0c0a682`。B1、B2 见 `bc89ec0`。B3、B4 见 `fe1b63b`。B5、B6 见 `9bbdf0a`。B7、B8 见 `72b1cf4`。B9、B10 见 `6a07d95`。B11、B12 见 `e37ebd3`。T1、T2 见 `feat(etl): implement transactional reclassification and achievement lineage (T1-T2)`。
 
 ## 1 规范-代码-测试映射与覆盖率（第三章① / ⑤）
 
+下表按 T1、T2 阶段完整测试的 LLVM 行报告更新。每行统计实现列所列文件的全部可执行行，多个文件按覆盖行数与总行数合并计算。同一文件可对应多个操作，各行不可累加。各阶段记录保留当时的实测情况。
+
 | Operation / AC 编号 | 实现文件与函数 | 自动化测试文件 | 行覆盖率（`cargo llvm-cov` / 前端构建） | 状态 |
 | --- | --- | --- | --- | --- |
-| DI17 / `create_scholar` 幂等 | `scholar_http.rs::create_idempotently` | `scholar_tests.rs` 重放、冲突、回滚释放 | 未测 | 事务及路由重放测试通过 |
-| DI10、DI30 / AC09 建人 | `scholar_store.rs::insert_scholar`、`current_source`、`display_topics` | `scholar_tests.rs` 版本、映射、发布、隔离 | 未测 | 模块测试通过，AC09 未执行 |
-| DI07–DI09 / `process_batch` 输入 | `envelope.rs` 中的 `archive`、`generated`、`upload` | `envelope_tests.rs` 全量归档、字段与坏行、混合数据集、上传边界 | 未测 | 读取测试通过 |
-| SP01、DI07–DI09 / AC08 论文 | `openalex.rs::OpenAlex`、`parse_page`、`paper.rs::clean_paper` | `openalex_tests.rs`、`paper_tests.rs`、`envelope_tests.rs` | 未测 | 离线清洗、模拟分页和临时表入库通过，未执行真实分页 |
-| DI05–DI09、DI30、SP01/02 / 项目 | `nsf.rs::Nsf`、`project.rs::clean_project`、`evidence.rs::save_fundings` | `nsf_tests.rs`、`project_tests.rs`、`evidence_tests.rs` | 未测 | 归档分页、身份、年度事件与临时表重放通过 |
-| DI07、DI08、DI30 / AC08 专利 | `patent.rs::clean_patent`、`evidence.rs` 中的 `save_publication`、`mark_pending_patent` | `patent_tests.rs`、`evidence_tests.rs` | 未测 | 125 条归档清洗和临时表验证通过，AC08 未执行 |
-| DI07、DI08、DI22、DI30 / AC08 奖项 | `award.rs::clean_award`、`Award::requires_version_review`、`cie.rs::archive` | `award_tests.rs`、`cie_tests.rs` | 未测 | 287 条归档及 187 条预提取表格记录核对通过 |
-| SP01、DI06、DI08、DI09、DI13 / 来源版本 | `source.rs::PreparedSource`、`source_store.rs::save` | `source_tests.rs`、`source_store_tests.rs` | 未测 | 私有信封往返、隔离、重放及 PostgreSQL 临时表回滚通过 |
-| SP02、DI11、DI13、DI22、DI30 / 成果入库 | `details.rs::project`、`matching.rs::merge`、`ingest.rs::ingest` | `details_tests.rs`、`ingest_tests.rs`、`ingest_evidence_tests.rs` | 未测 | 四类详情、跨源冲突、换版、字段保护及保存点回滚通过 |
-| SP02、DI08、DI10、DI15、DI30 / AC08、AC09 关系 | `contributor.rs::save`、`affiliations.rs::save` | `contributor_tests.rs`、`affiliations_tests.rs` | 未测 | 强映射、拒绝保护、同名消歧、机构与分类回归通过，端到端验收未执行 |
-| ADR02/03、DI08/13/15 / `process_batch` 写入与回执 | `batch.rs::process_batch`、`batch_receipt.rs`、`batch_events.rs::publish` | `batch_tests.rs`、`batch_events_tests.rs` | 未测 | 归档计数、重放、复核交接与双路事件通过临时表测试 |
-| DI09/19 / `process_batch` 进度与失败 | `batch.rs` 的 `active`、`check_progress`、`report_failure`、`audit` | `batch_fence_tests.rs`、`batch_tests.rs`、`batch_fixtures.rs` | 未测 | 跨连接锁等待、停止、回滚、失败和审计验证通过，02、06 真实交接待联调 |
-| ADR02、DI07–09、DI31 / 采集轮询 | `lib.rs::run_batch_worker_tick`、`worker.rs`、`worker_api.rs`、`worker_files.rs`、`worker_pdf.rs`、`worker_store.rs` | 对应 `worker*_tests.rs` 及私有桶读写测试 | 未测 | 读取、续跑、互斥、拒绝迟到提交、失败交接通过，实际调度待联调 |
-| DI08、DI09、DI13 / AC06、AC08 | `batch.rs::process_batch`、`process_on`、`ingest.rs` | `batch_scale_tests.rs` | 未测 | PostgreSQL 临时表规模和三类边界通过，正式验收 `not_executed` |
-| DI10 / `create_scholar` 输入 | `share-mod-etl/src/scholar_input.rs` 的请求、规格和证据类型 | 同文件 `tests` | 未实测行覆盖率 | 字段与路由输入测试通过 |
-| DI10 / `create_scholar` 校验与路由 | `scholar_input.rs::CreateScholarInput::validate`、`scholar_http.rs::create_scholar` | `scholar_input.rs` 字段及证据边界单元测试 | 未实测行覆盖率 | 鉴权、CSRF 和请求错误测试通过 |
-| DI10、DI17、DI19、DI30 / `create_scholar` 提交 | `scholar_http.rs::create_in_tx`、`audit`，`scholar_store.rs::CreatedScholar::response` | `scholar_tests.rs` 的 `http_*` 路由测试 | 未测 | 创建、冲突、脱敏审计及双路投递写入测试通过 |
+| DI15 / `reclassify_records` | `reclassify.rs::apply_reclassification` | `reclassify_tests.rs` | 98.04% | 4 项重分类事务测试通过，06 联调待验证 |
+| DI14、DI30 / AC21、AC22 | `lineage.rs` 的 `merge_sources_and_relations`、`split_sources_and_relations`，`lineage_relations.rs`、`lineage_details.rs`、`lineage_detail_history.rs` | `lineage_tests.rs`、`lineage_details_tests.rs` | 97.05% | 19 项合并拆分测试通过，正式验收 `not_executed` |
+| DI17 / `create_scholar` 幂等 | `scholar_http.rs::create_idempotently` | `scholar_tests.rs` 重放、冲突、回滚释放 | 95.06% | 事务及路由重放测试通过 |
+| DI10、DI30 / AC09 建人 | `scholar_store.rs::insert_scholar`、`current_source`、`display_topics` | `scholar_tests.rs` 版本、映射、发布、隔离 | 96.32% | 模块测试通过，AC09 未执行 |
+| DI07–DI09 / `process_batch` 输入 | `envelope.rs` 中的 `archive`、`generated`、`upload` | `envelope_tests.rs` 全量归档、字段与坏行、混合数据集、上传边界 | 96.43% | 读取测试通过 |
+| SP01、DI07–DI09 / AC08 论文 | `openalex.rs::OpenAlex`、`parse_page`、`paper.rs::clean_paper` | `openalex_tests.rs`、`paper_tests.rs`、`envelope_tests.rs` | 86.32% | 离线清洗、模拟分页和临时表入库通过，未执行真实分页 |
+| DI05–DI09、DI30、SP01/02 / 项目 | `nsf.rs::Nsf`、`project.rs::clean_project`、`evidence.rs::save_fundings` | `nsf_tests.rs`、`project_tests.rs`、`evidence_tests.rs` | 94.50% | 归档分页、身份、年度事件与临时表重放通过 |
+| DI07、DI08、DI30 / AC08 专利 | `patent.rs::clean_patent`、`evidence.rs` 中的 `save_publication`、`mark_pending_patent` | `patent_tests.rs`、`evidence_tests.rs` | 91.45% | 125 条归档清洗和临时表验证通过，AC08 未执行 |
+| DI07、DI08、DI22、DI30 / AC08 奖项 | `award.rs::clean_award`、`Award::requires_version_review`、`cie.rs::archive` | `award_tests.rs`、`cie_tests.rs` | 97.10% | 287 条归档及 187 条预提取表格记录核对通过 |
+| SP01、DI06、DI08、DI09、DI13 / 来源版本 | `source.rs::PreparedSource`、`source_store.rs::save` | `source_tests.rs`、`source_store_tests.rs` | 97.29% | 私有信封往返、隔离、重放及 PostgreSQL 临时表回滚通过 |
+| SP02、DI11、DI13、DI22、DI30 / 成果入库 | `details.rs::project`、`matching.rs::merge`、`ingest.rs::ingest` | `details_tests.rs`、`ingest_tests.rs`、`ingest_evidence_tests.rs` | 95.55% | 四类详情、跨源冲突、换版、字段保护及保存点回滚通过 |
+| SP02、DI08、DI10、DI15、DI30 / AC08、AC09 关系 | `contributor.rs::save`、`affiliations.rs::save` | `contributor_tests.rs`、`affiliations_tests.rs` | 97.01% | 强映射、拒绝保护、同名消歧、机构与分类回归通过，端到端验收未执行 |
+| ADR02/03、DI08/13/15 / `process_batch` 写入与回执 | `batch.rs::process_batch`、`batch_receipt.rs`、`batch_events.rs::publish` | `batch_tests.rs`、`batch_events_tests.rs` | 95.82% | 归档计数、重放、复核交接与双路事件通过临时表测试 |
+| DI09/19 / `process_batch` 进度与失败 | `batch.rs` 的 `active`、`check_progress`、`report_failure`、`audit` | `batch_fence_tests.rs`、`batch_tests.rs`、`batch_fixtures.rs` | 94.46% | 跨连接锁等待、停止、回滚、失败和审计验证通过，02、06 真实交接待联调 |
+| ADR02、DI07–09、DI31 / 采集轮询 | `lib.rs::run_batch_worker_tick`、`worker.rs`、`worker_api.rs`、`worker_files.rs`、`worker_pdf.rs`、`worker_store.rs` | 对应 `worker*_tests.rs` 及私有桶读写测试 | 92.29% | 读取、续跑、互斥、拒绝迟到提交、失败交接通过，实际调度待联调 |
+| DI08、DI09、DI13 / AC06、AC08 | `batch.rs::process_batch`、`process_on`、`ingest.rs` | `batch_scale_tests.rs` | 95.64% | PostgreSQL 临时表规模和三类边界通过，正式验收 `not_executed` |
+| DI10 / `create_scholar` 输入 | `share-mod-etl/src/scholar_input.rs` 的请求、规格和证据类型 | 同文件 `tests` | 98.70% | 字段与路由输入测试通过 |
+| DI10 / `create_scholar` 校验与路由 | `scholar_input.rs::CreateScholarInput::validate`、`scholar_http.rs::create_scholar` | `scholar_input.rs` 字段及证据边界单元测试 | 97.19% | 鉴权、CSRF 和请求错误测试通过 |
+| DI10、DI17、DI19、DI30 / `create_scholar` 提交 | `scholar_http.rs::create_in_tx`、`audit`，`scholar_store.rs::CreatedScholar::response` | `scholar_tests.rs` 的 `http_*` 路由测试 | 95.74% | 创建、冲突、脱敏审计及双路投递写入测试通过 |
 
 2026-12-02，基线 `0e27003`。为适配请求上限 300 字符与 Schema v2 存储上限 240 字符，人工决定存储值取前 240 个字符。输入保留原值，供后续计算请求幂等摘要。执行 `cargo test -p share-mod-etl`，共 5 项通过。AC06、AC08、AC09 保持 `not_executed`。
 
@@ -108,10 +112,27 @@
 - **验证结果。** `cargo test -p share-mod-etl` 默认 119 项通过、99 项忽略。加 `-- --include-ignored` 后 218 项通过、0 项失败，用时 142.85 秒。模块格式和工作区 Clippy 均通过。
 - **实测环境。** 宿主默认端口无法访问本地 RustFS，首次合成写入失败。经仅在测试期间启用的本机回环转发，已在现有私有桶完成合成对象写入、读回、长度错配拒绝和清理。未修改共享服务配置。采集单轮在空队列返回 0。未做真实 02、06 联调、在线 API 抓取、08 生成器百万行性能测试或下游投影验收。覆盖率工具缺失，行覆盖率未测，AC06、AC08、AC09 保持 `not_executed`。
 
+### 2026-12-21　T1、T2 阶段记录
+
+基于 `e37ebd3`、Baseline 2.2、Architecture 1.4、OpenAPI 2.2.0 和 Schema v2。按 DI14、DI15、DI30 替换两个预装配的占位写入器，涉及 `reclassify_records`、`merge_achievements`、`split_achievement` 和 AC21、AC22。只使用 06 传入的事务。03 不新增 HTTP 操作。06 负责管理员鉴权、幂等键、目标版本、治理状态、人员关系、复核清单、治理审计、统计版本切换和 Outbox。
+
+- **重分类。** 人工同意由 06 在同一事务校验指定映射 ID 及其版本。03 锁住成果、启用的目标主题及其映射，要求恰好一条有效批准映射。按同一目标体系及来源体系、版本、代码核对旧分类的映射和有效期。缺证、多解或冲突返回 409。人工确认和已结案的相关分类决定返回 `false` 供 06 复核。重放当前分类和映射版本返回 `true`，不重复写入。审计仅保留相应公开 ID 与版本摘要。
+- **合并与拆分。** 锁定全部参与成果及历史来源，核对类型、范围、有效标识和分组。空组、重叠、自指或数量越界返回 422。遗漏、外来来源、目标已占用或证据冲突返回 409。事务保存点覆盖专利、资助、分类、机构、来源迁移及系统审计。调用方回滚可撤销整个操作。合并按机构与角色去重，未知机构按原名及角色区分，确认状态不一致时拒绝。已移除关系不会自动恢复。拆分按来源公开 ID 和内容版本分配机构证据，无法归属的证据留在原成果并标为待复核。合并保留被吸收成果的分类依据，按主题给保留成果去重。分类没有逐条来源外键，拆分时原分类只留作历史。
+- **附属记录。** 专利按局与完整公开号、资助按财年与非空外部号核对。只有事实完全一致时才去重。同事务通过 `record_audit_in_tx` 记录来源迁移和重复明细的公开 ID、来源版本、事实摘要，不写原始正文、金额、日期或私有对象地址。后续拆分核对保留行及历史快照后，按来源恢复原公开 ID 和明细。事实、归属或版本变化返回 409。恢复依赖保留对应审计，无法补回没有历史映射的旧删除记录。
+- **验证范围。** 在 PostgreSQL 17 的连接级临时表中执行 23 项定向测试，覆盖重分类 4 项、合并拆分和机构 10 项、专利及资助 9 项。复用 Schema v2 列、检查约束及索引，未复制外键。未验证 06 的 HTTP 端到端治理、生产并发批准映射或下游统计切换。AC06、AC08、AC09、AC21、AC22 仍为 `not_executed`。
+- **模块验证。** `cargo fmt -p share-mod-etl -- --check`、工作区 Clippy 严格检查均通过。默认 `cargo test -p share-mod-etl` 通过 119 项，忽略 122 项。使用本地 PostgreSQL 和 RustFS 执行 `cargo llvm-cov -p share-mod-etl -- --include-ignored`，241 项全部通过，耗时 142.29 秒。LLVM 汇总、JSON 和 LCOV 的 LF/LH 一致，覆盖 6615/7021 行（94.22%），通过 80% 行覆盖率门槛。T1 覆盖 100/102 行，T2 的四个实现文件合计覆盖 626/645 行。按 LCOV DA 行号排除夹具和内联测试的辅助统计为 6178/6532（94.58%）。以上为模块级实测，未启动真实采集任务。
+- **全仓检查。** `make check-all` 通过。检查 104 份 Markdown、420 个本地链接、14 份 JSON 和 6 份构件文档，未发现敏感信息或断链。契约覆盖 97 个操作、40 个 Schema 和 31 个示例。工作区默认测试通过，60 个正式验收场景均保持 `not_executed`。
+- **前次对照。** 安装 `cargo-llvm-cov` 后在 `e37ebd3` 测得默认 119 项通过、99 项忽略，LLVM 行覆盖率 2911/6274（46.40%）。包含实库等默认忽略用例时，218 项全部通过，覆盖 5889/6274 行（93.86%）。本阶段新增 23 项实库测试，须带 `--include-ignored` 才会运行。
+
 ## 2 智能体五类任务应用实录与能力边界（第三章③）
 
 | 任务类型 | 实际使用场景（贴出具体文件/提交） | AI 产出有效部分 | AI 局限/边界与人工接管点 |
 | --- | --- | --- | --- |
+| 模块/代码生成 | `reclassify.rs`、`lineage.rs` | 实现两项冻结事务接口和系统审计 | 06 仍负责指定映射和版本校验、治理状态及投影事件 |
+| 代码续写与补全 | `lineage_relations.rs`、`lineage_details.rs` | 复用来源证据格式，按归属迁移机构和附属记录 | 无法归属的机构依据留待复核 |
+| 代码解释与依赖梳理 | `ClassificationTxWriter`、`MappingSpec`、Schema v2 | 发现仅有主题和版本不能唯一确定指定映射 | 人工决定只接受唯一有效候选 |
+| 单元测试与集成测试生成 | `reclassify_tests.rs`、`lineage_tests.rs`、`lineage_details_tests.rs` | 先复现占位错误，再验证冲突、回滚、重放及连续合并拆分 | 单连接测试未覆盖真实 06 流程和并发批准 |
+| 调试与缺陷修复 | `lineage_relations.rs`、`lineage_detail_history.rs` | 修复确认状态错误继承和去重后再拆分丢失明细 | 依赖对应审计留存和事实摘要一致 |
 | 模块/代码生成 | `worker.rs`、`worker_store.rs` | 轮询已派发任务、私有归档和批次提交 | 02 管理执行租约，部署环境须能访问私有桶 |
 | 代码续写与补全 | `worker_files.rs`、`worker_api.rs`、`worker_pdf.rs` | 生成集分流、页内恢复、登记 PDF 双摘要核对 | 新版 PDF 需审核对应提取规则 |
 | 代码解释与依赖梳理 | `InputStamp`、`TaskFailureUpdate`、DI09、DI31 | 区分原任务与恢复任务，核对限流时间和失败交接字段 | 来源参数名称待 02 集成确认 |
@@ -165,6 +186,9 @@
 | P-03-15 | 确认刊名和机构名的长度处理 | v1.0 | 人工决定，Codex 实施 | 500 字刊名完整保存，300 字机构名不截断、不自动关联 |
 | P-03-16 | 继续 B9、B10 | v1.0 | Codex | 完成内部批次事务与提交校验，复现并修正迟到提交和审计缺项 |
 | P-03-17 | 继续 B11、B12 | v1.0 | Codex | 接通采集轮询，验证万条批次恢复、重放、去重和三类清洗边界 |
+| P-03-18 | 暂停写入器并验证覆盖率 | v1.0 | Codex | 在 `e37ebd3` 区分默认测试与包含实库用例的覆盖率 |
+| P-03-19 | 恢复 T1、T2 | v1.0 | Codex | 核对 06 交接参数，发现指定映射 ID 无法唯一还原 |
+| P-03-20 | 确认 T1 保守处理 | v1.0 | 人工决定，Codex 实施 | 仅唯一有效批准映射可继续，歧义或来源证据不符拒绝 |
 
 ### 提示词正文（脱敏）
 
@@ -277,7 +301,28 @@ P-03-17 完整正文
 继续
 ```
 
+P-03-18 完整正文
+
+```text
+安装 cargo llvm-cov 测试并验证吧 先暂缓 T1 T2
+```
+
+P-03-19 完整正文
+
+```text
+**T1、T2 继续**
+```
+
+P-03-20 完整正文（回应由 06 核验指定映射与版本、03 核对唯一候选和旧来源的方案）
+
+```text
+采用保守方案，继续 T1、T2
+```
+
 ## 4 AI 审查 vs 人工审查对比与 AI→人工修正案例（第三章③ / ⑤）
+
+- **T1 人工决定。** AI 核对发现冻结接口只有目标主题和版本，无法还原治理请求指定的映射 ID。人工同意仅在 06 先核验、03 只查到一条有效批准映射且旧来源证据匹配时写入。测试验证不同代码映向同一主题时返回 409，数据不变。人工确认仅限实施方案，未作代码签核。
+- **T1、T2 自查与修正。** 旧映射缺批准时间时初版仍然允许重分类，补齐有效期检查后拒绝。机构确认状态混合时，初版会将待复核证据一同确认，改为冲突回滚。两条相同专利或资助来源合并再拆分，初版只剩一条明细。补充脱敏去重映射后能恢复各自的公开 ID、来源和事实，三项连续治理反例均已通过。
 
 - **B11、B12 自查与修正。** API 适配器保留空题名供隔离，内部信封却提前拒绝，导致整页无法入批。先用 OpenAlex 与 NSF 合成记录复现错误，再将内部适配与外部上传分开校验。回归确认空题名可作为无效论文或项目往返私有信封，上传仍拒绝该行。另将固定归档的两次读取合并，直接解析已校验摘要的字节。人工仅确认继续本阶段，尚无新增人工代码审查或签核。
 
