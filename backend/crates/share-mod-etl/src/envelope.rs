@@ -59,7 +59,16 @@ pub fn parse_line(bytes: &[u8]) -> Result<SourceRecord, RowError> {
 // Deserializing directly into a Map would silently let the last data_scope,
 // kind or source identifier override an earlier one.
 fn unique_object(bytes: &[u8]) -> Result<Map<String, Value>, RowError> {
-    use serde::de::{Deserializer, Error, MapAccess, Visitor};
+    let mut decoder = serde_json::Deserializer::from_slice(bytes);
+    let result = unique_fields(&mut decoder).map_err(|_| RowError::Malformed)?;
+    decoder.end().map_err(|_| RowError::Malformed)?;
+    Ok(result)
+}
+
+pub(crate) fn unique_fields<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Map<String, Value>, D::Error> {
+    use serde::de::{Error, MapAccess, Visitor};
     struct UniqueKeys;
 
     impl<'de> Visitor<'de> for UniqueKeys {
@@ -77,19 +86,34 @@ fn unique_object(bytes: &[u8]) -> Result<Map<String, Value>, RowError> {
             Ok(result)
         }
     }
-    let mut decoder = serde_json::Deserializer::from_slice(bytes);
-    let result = (&mut decoder)
-        .deserialize_map(UniqueKeys)
-        .map_err(|_| RowError::Malformed)?;
-    decoder.end().map_err(|_| RowError::Malformed)?;
-    Ok(result)
+    decoder.deserialize_map(UniqueKeys)
 }
 
 fn decode(bytes: &[u8], archived: bool) -> Result<SourceRecord, RowError> {
     if bytes.len() > MAX_LINE {
         return Err(RowError::Oversize);
     }
-    let mut obj = unique_object(bytes)?;
+    decode_fields(unique_object(bytes)?, archived, false)
+}
+
+// Internal SourceEnvelope payloads carry their scope separately. They keep
+// the explicit null URL of historical records, but never infer vendor fields.
+pub(crate) fn internal_payload(
+    mut obj: Map<String, Value>,
+    scope: DataScope,
+) -> Result<SourceRecord, RowError> {
+    if obj.contains_key("data_scope") || !obj.contains_key("source_url") {
+        return Err(RowError::InvalidEnvelope);
+    }
+    obj.insert("data_scope".into(), serde_json::json!(scope));
+    decode_fields(obj, false, true)
+}
+
+fn decode_fields(
+    mut obj: Map<String, Value>,
+    archived: bool,
+    internal: bool,
+) -> Result<SourceRecord, RowError> {
     let mut fields = Map::new();
     for key in [
         "authors",
@@ -145,11 +169,13 @@ fn decode(bytes: &[u8], archived: bool) -> Result<SourceRecord, RowError> {
     let usable =
         |s: &str, max| !s.trim().is_empty() && !s.contains('\0') && s.chars().count() <= max;
     if !usable(&e.source, 64)
-        || !usable(&e.source_record_id, 320)
+        || (!internal && !usable(&e.source_record_id, 320))
+        || (internal
+            && (e.source_record_id.chars().count() > 500 || e.source_record_id.contains('\0')))
         || !usable(&e.title, 500)
         || match &e.source_url {
             Some(url) => crate::scholar_input::public_host(url).is_none(),
-            None => !archived,
+            None => !archived && !internal,
         }
     {
         return Err(RowError::InvalidEnvelope);

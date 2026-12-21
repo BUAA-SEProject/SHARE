@@ -2,7 +2,7 @@
 
 - **对应任务包**：[`openspec/changes/03-etl-pipeline/`](../../../../openspec/changes/03-etl-pipeline/proposal.md)
 - **负责人**：模块负责人尚未署名
-- **PR / Commit 链接**：H1–H6 见 `534aa60`。H7、H8 见 `0c0a682`。B1、B2 见 `bc89ec0`。B3、B4 见 `feat(etl): normalize project funding and patent publication evidence (B3-B4)`。
+- **PR / Commit 链接**：H1–H6 见 `534aa60`。H7、H8 见 `0c0a682`。B1、B2 见 `bc89ec0`。B3、B4 见 `fe1b63b`。B5、B6 见 `feat(etl): normalize award lists and persist versioned source evidence (B5-B6)`。
 
 ## 1 规范-代码-测试映射与覆盖率（第三章① / ⑤）
 
@@ -14,6 +14,8 @@
 | SP01、DI07–DI09 / AC08 论文 | `openalex.rs::OpenAlex`、`parse_page`、`paper.rs::clean_paper` | `openalex_tests.rs`、`paper_tests.rs`、`envelope_tests.rs` | 未测 | 离线清洗与模拟分页通过，未执行真实分页和入库 |
 | DI05–DI09、DI30、SP01/02 / 项目 | `nsf.rs::Nsf`、`project.rs::clean_project`、`evidence.rs::save_fundings` | `nsf_tests.rs`、`project_tests.rs`、`evidence_tests.rs` | 未测 | 归档分页、身份、年度事件与临时表重放通过 |
 | DI07、DI08、DI30 / AC08 专利 | `patent.rs::clean_patent`、`evidence.rs` 中的 `save_publication`、`mark_pending_patent` | `patent_tests.rs`、`evidence_tests.rs` | 未测 | 125 条归档清洗和临时表验证通过，AC08 未执行 |
+| DI07、DI08、DI22、DI30 / AC08 奖项 | `award.rs::clean_award`、`Award::requires_version_review`、`cie.rs::archive` | `award_tests.rs`、`cie_tests.rs` | 未测 | 287 条归档及 187 条预提取表格记录核对通过 |
+| SP01、DI06、DI08、DI09、DI13 / 来源版本 | `source.rs::PreparedSource`、`source_store.rs::save` | `source_tests.rs`、`source_store_tests.rs` | 未测 | 私有信封往返、隔离、重放及 PostgreSQL 临时表回滚通过 |
 | DI08、DI09、DI13 / AC06、AC08 | `lib.rs::run_batch_worker_tick` 仍为占位实现 | 尚无批处理验收测试 | 未测 | `not_executed` |
 | DI10 / `create_scholar` 输入 | `share-mod-etl/src/scholar_input.rs` 的请求、规格和证据类型 | 同文件 `tests` | 未实测行覆盖率 | 字段与路由输入测试通过 |
 | DI10 / `create_scholar` 校验与路由 | `scholar_input.rs::CreateScholarInput::validate`、`scholar_http.rs::create_scholar` | `scholar_input.rs` 字段及证据边界单元测试 | 未实测行覆盖率 | 鉴权、CSRF 和请求错误测试通过 |
@@ -61,10 +63,25 @@
 - **事务与测试。** PostgreSQL 临时表验证同年多笔资助、重放、缺值补充、冲突不部分写入、过期来源拒绝、隐藏状态保护及调用方回滚。同申请的 A、B 两个版本共用一项成果。64 条线索用测试夹具预置来源行后逐条执行待关联和重放，结果为 64 条 `pending_link`、0 个关联成果、0 个公布版本。年度资助表没有唯一约束，在事务内锁定父成果再核对财年和外部拨款号。冲突交调用方复核。
 - **边界。** `cargo test -p share-mod-etl -- --include-ignored` 实测 78 项通过，含 18 项数据库测试。临时表未复制外键，未验证跨连接并发。未安装 `cargo-llvm-cov`，行覆盖率未测。来源内容版本、规范成果写入与治理保护、回执及调度仍待 B6–B11 接入。AC06、AC08、AC09 保持 `not_executed`。
 
+### 2026-12-21　B5、B6 阶段记录
+
+基线 `fe1b63b`。依据 Baseline 2.2、Architecture 1.4、SP01、DI05–09、DI13、DI22、DI30、OpenAPI 2.2.0 与 Schema v2，核对项目奖名单、来源身份和版本保留。测试输入含 2026-10-24 的 JSONL 归档和电子学会 2025 年名单的预提取表。
+
+- **奖项。** 归档 287 条中，科技部 108 条使用官方项目编号，电子学会 169 条使用奖项体系、年度、奖种、等级与局部序号定位，另 10 条 Nobel 个人奖标记为范围外。提名、受理、公示和未知状态均不满足正式授奖条件。题名或编号发生冲突时，`requires_version_review` 返回复核标志。比对旧名单候选和建立复核案留给 B7、B9。
+- **原表。** 固定的 20 页提取表中，169 条项目的来源字段与归档一致。24 条自然科学奖合并列只保留人员原文，不推断人员和完成单位关系。另 18 条个人奖在生成 JSONL 时已经排除，本次从原表独立检查。仅验证固定提取表的结构和清洗，没有解析 PDF 字节或启用未知名单。
+- **身份与版本。** 按人工决定，500 字符以内的内部来源键和外部版本保留在可序列化的私有信封中。库内 320 字符上限不变，超长键及 `~etl:` 前缀键使用包含来源和范围的 SHA-256 映射。多来源文件和模拟数据也使用独立命名空间。JSONL 入口仍限制 320 字符。内容摘要按来源载荷递归排序对象键，保留数组顺序与提供方业务时间，排除外部版本、任务和采集时间等本地属性。库内规则版本取 `sp01-v1`。同键重放任一已有内容摘要都返回原记录，包含 A、B、A 的历史重放。新内容追加一行，等待成果身份核对。
+- **事务与隔离。** 调用方提供私有对象引用和批次事务。按任务公开 ID 只读核对来源登记、使用依据、类型和范围，并按来源取得事务级锁。无稳定身份的记录只按完全相同的载荷去重。坏行通过文件摘要、行号与固定原因定位，文件级失败不生成已处理行。合并读取 487 条归档与 187 条表格记录，169 条重放，临时表保留 505 条来源，其中 413 条通过清洗、64 条缺申请号待关联、28 条范围外。所有行的成果关联均为空。
+- **验证与边界。** `cargo test -p share-mod-etl` 实测 87 项通过、23 项忽略。加 `-- --include-ignored` 后 110 项通过，覆盖历史重放、同源跨范围隔离、来源引用和事务回滚。工作区 Clippy 和 `make check-all` 通过。未安装 `cargo-llvm-cov`，行覆盖率未测。数据库测试使用连接级临时表，未验证外键、跨连接竞争或 RustFS 上传。批次回执、租约重检、调度接线及规模验收待后续阶段完成。AC06、AC08、AC09 仍为 `not_executed`。
+
 ## 2 智能体五类任务应用实录与能力边界（第三章③）
 
 | 任务类型 | 实际使用场景（贴出具体文件/提交） | AI 产出有效部分 | AI 局限/边界与人工接管点 |
 | --- | --- | --- | --- |
+| 模块/代码生成 | `award.rs`、`cie.rs` | 实现官方编号和局部序号区分、合并列保护及名单布局校验 | 新版名单及正式授奖依据须核实 |
+| 代码续写与补全 | `envelope.rs`、`source.rs`、`paper.rs` | 复用严格字段解析和 arXiv 版本提取 | 历史归档的缺失网址例外保持原范围 |
+| 代码解释与依赖梳理 | `SourceEnvelope` 与 `source_records` | 发现键长不同、外部版本与库内整数版本语义不同 | 人工确认私有对象和数据库的保存分工 |
+| 单元测试与集成测试生成 | `source_store_tests.rs` | 验证 169 条重复、64 条待关联和 28 条范围外来源以及回滚 | 临时表与正式采集链路仍需联调 |
+| 调试与缺陷修复 | `source_tests.rs`、`envelope.rs` | 反例发现内部载荷重复来源字段会被后值覆盖，改为拒绝 | 供应商原始属性继续按来源规则核对 |
 | 模块/代码生成 | `nsf.rs`、`project.rs`、`patent.rs` | 区分项目、年度拨款、申请与公告 | 争议金额、残缺授权证据仍需人工决定 |
 | 代码续写与补全 | `transport.rs`、`normalize.rs` | 复用已验证的传输限制和日期精度，保留论文接口 | 外部来源启用和预算由调度方核验 |
 | 代码解释与依赖梳理 | `evidence.rs` 与 Schema v2 | 识别年度拨款缺少唯一索引，按父成果加锁核对事件 | 未验证多连接竞争 |
@@ -91,6 +108,8 @@
 | P-03-08 | 开始 B1、B2 | v1.0 | Codex | 逐行核对归档，发现与 §3.2 的差异后暂停上报 |
 | P-03-09 | 确定 487 条历史归档的兼容范围 | v1.0 | 人工决定，Codex 实施 | 限定历史入口，其他入口继续严格校验 |
 | P-03-10 | 继续 B3、B4 | v1.0 | Codex | 完成项目与专利适配，验证来源数量、年度拨款及公告版本重放 |
+| P-03-11 | 继续 B5、B6 | v1.0 | Codex | 完成奖项名单适配和来源事务保存 |
+| P-03-12 | 确认长键及外部版本的保存方式 | v1.0 | 人工决定，Codex 实施 | 支持长键与保留前缀的确定性映射，未改冻结表结构 |
 
 ### 提示词正文（脱敏）
 
@@ -161,7 +180,22 @@ P-03-10 完整正文
 下一阶段
 ```
 
+P-03-11 完整正文
+
+```text
+确认 请继续
+```
+
+P-03-12 完整正文
+
+```text
+采用。长键和保留前缀键使用带命名空间的 SHA-256 摘要，私有原始对象保留完整键和外部版本，库内内容版本单独递增
+```
+
 ## 4 AI 审查 vs 人工审查对比与 AI→人工修正案例（第三章③ / ⑤）
+
+- **B5、B6 人工决定及修正。** AI 核对发现内部来源键上限 500 字符，库内仅 320 字符，且来源外部版本缺少同名列。人工确认采用带命名空间的摘要映射并保留原始信封。测试验证 500 个汉字的键和外部版本可往返，验证同前缀长键、伪装成映射结果的外部键、真实和模拟来源互不覆盖。此次确认限于映射方案，尚未完成人工代码签核。
+- **重放反例。** 首次内部重放测试接受了两个同名 `source` 字段，导致后值覆盖前值。复用 JSONL 的唯一字段检查后，重复键、身份不符和被篡改的内容摘要均被拒绝。
 
 - **B3、B4 自查与修正。** 首版项目清洗将一条含空 `program` 的 NSF 记录判为无效。对照该来源的 `fundProgramName` 后调整读取顺序，归档 40 条及两页对比均通过。另用反例发现财年可接受前导正号、日期别名冲突未复核，已收紧校验。本阶段未收到新的人工审查结论，未宣称人工签核。
 

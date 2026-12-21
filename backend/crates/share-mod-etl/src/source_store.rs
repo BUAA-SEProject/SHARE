@@ -1,0 +1,206 @@
+//! Save a reference to an already archived private envelope. All SQL runs
+//! in the batch owner's transaction. Task progress is never updated here.
+use super::*;
+use crate::evidence::scope_name;
+use share_domain::TaskId;
+use share_storage::PgTx;
+use uuid::Uuid;
+
+const RULE_VERSION: &str = "sp01-v1";
+
+#[derive(Debug)]
+pub enum SaveError {
+    InvalidObjectKey,
+    TaskMismatch,
+    VersionOverflow,
+    Database(sqlx::Error),
+}
+
+impl From<sqlx::Error> for SaveError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+pub struct Saved {
+    pub public_id: Uuid,
+    pub content_version: i32,
+    /// The prior version to check before linking an update to an achievement.
+    pub previous_id: Option<Uuid>,
+    pub duplicate: bool,
+    /// Only a fresh, normalized row can proceed to identity resolution.
+    pub cleaned: Option<Cleaned>,
+}
+
+impl Quality {
+    fn columns(self) -> (&'static str, Option<&'static str>) {
+        match self {
+            Self::RejectedLine(reason) => (
+                "quarantined",
+                Some(match reason {
+                    LineReason::Malformed => "malformed_json",
+                    LineReason::InvalidEnvelope => "invalid_envelope",
+                    LineReason::Oversize => "oversized_line",
+                    LineReason::ScopeMismatch => "scope_mismatch",
+                }),
+            ),
+            Self::Normalized => ("normalized", None),
+            Self::MissingIdentity => ("pending_link", Some("missing_source_identity")),
+            Self::MissingApplication => ("pending_link", Some("missing_application_number")),
+            Self::OutOfScope => ("out_of_scope", Some("out_of_scope")),
+            Self::InvalidPaper => ("quarantined", Some("invalid_paper")),
+            Self::InvalidProject => ("quarantined", Some("invalid_project")),
+            Self::InvalidPatent => ("quarantined", Some("invalid_patent")),
+            Self::InvalidAward => ("quarantined", Some("invalid_award")),
+        }
+    }
+}
+
+fn valid_object_key(key: &str) -> bool {
+    key.len() <= 1024
+        && key.split('/').all(|part| {
+            !matches!(part, "" | "." | "..")
+                && part
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+        })
+}
+
+impl PreparedSource {
+    fn db_key(&self, registered: &str) -> String {
+        let e = &self.envelope;
+        if matches!(self.quality, Quality::RejectedLine(_)) {
+            return e.source_record_key.clone();
+        }
+        if self.quality == Quality::MissingIdentity {
+            // This namespace cannot be selected even by a literal external
+            // ID equal to the missing-identity envelope's generated key.
+            return format!(
+                "~etl:unlinked:{}:{}",
+                scope_name(e.data_scope),
+                e.content_hash
+            );
+        }
+        storage_key(registered, &self.origin, e.data_scope, &e.source_record_key)
+    }
+}
+
+impl Cleaned {
+    // Downstream evidence writes verify the exact persisted locator. The
+    // full adapter key remains available in the immutable private envelope.
+    fn set_stored_key(&mut self, key: String) {
+        let target = match self {
+            Self::Paper(v) => &mut v.source_record_key,
+            Self::Patent(v) => &mut v.source_record_key,
+            Self::Project(v) => &mut v.source_record_key,
+            Self::Award(v) => &mut v.source_record_key,
+        };
+        *target = key;
+    }
+}
+
+/// The collector supplies the opaque private object key, never a user URL.
+/// Replays of any prior identical payload keep the original provenance and
+/// cannot reopen a superseded version. A changed payload starts unlinked.
+pub async fn save(
+    tx: &mut PgTx<'_>,
+    task: TaskId,
+    mut source: PreparedSource,
+    object_key: &str,
+) -> Result<Saved, SaveError> {
+    if !valid_object_key(object_key) {
+        return Err(SaveError::InvalidObjectKey);
+    }
+    let e = &source.envelope;
+    let scope = scope_name(e.data_scope);
+    let kind = source.kind.map(|kind| match kind {
+        AchievementType::Paper => "paper",
+        AchievementType::Project => "project",
+        AchievementType::Patent => "patent",
+        AchievementType::Award => "award",
+    });
+    // DI09 permits one active worker per source. A transaction-scoped lock
+    // also serializes competing first inserts, where there is no row to lock.
+    // Read the history in a separate statement after acquiring the lock.
+    let (task_id, source_id, registered): (i64, i64, String) = sqlx::query_as(
+        "SELECT t.id,d.id,d.source_code,
+                pg_advisory_xact_lock(hashtextextended('share-mod-etl:source:'||d.id::text,0))
+         FROM collection_tasks t JOIN data_sources d ON d.id=t.source_id
+         WHERE t.public_id=$1 AND t.status='running' AND d.status='enabled'
+           AND t.data_scope=$2 AND d.use_basis=$3
+           AND ($4=ANY(d.allowed_types) OR ($4::text IS NULL AND d.acquisition_method='file'))
+           AND (d.acquisition_method='file' OR d.source_code=$5)",
+    )
+    .bind(task.into_inner())
+    .bind(scope)
+    .bind(&e.use_basis)
+    .bind(kind)
+    .bind(&source.origin)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(SaveError::TaskMismatch)?;
+    let key = source.db_key(&registered);
+    let prior: Option<(Uuid, i32, bool, String)> = sqlx::query_as(
+        "SELECT public_id,content_version,payload_hash=$3 AS same,data_scope
+         FROM source_records WHERE source_id=$1 AND source_record_key=$2
+         ORDER BY same DESC,content_version DESC LIMIT 1 FOR UPDATE",
+    )
+    .bind(source_id)
+    .bind(&key)
+    .bind(&e.content_hash)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let (content_version, previous_id) = match prior {
+        Some((_, _, _, s)) if s != scope => return Err(SaveError::TaskMismatch),
+        Some((public_id, content_version, true, _)) => {
+            return Ok(Saved {
+                public_id,
+                content_version,
+                previous_id: None,
+                duplicate: true,
+                cleaned: None,
+            });
+        }
+        Some((id, version, false, _)) => (
+            version.checked_add(1).ok_or(SaveError::VersionOverflow)?,
+            Some(id),
+        ),
+        None => (1, None),
+    };
+    let (status, reason) = source.quality.columns();
+    let public_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO source_records (source_id,source_record_key,content_version,payload_hash,
+            raw_object_key,source_url,use_basis,data_scope,rule_version,quality_status,
+            quarantine_reason,task_id,fetched_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING public_id",
+    )
+    .bind(source_id)
+    .bind(&key)
+    .bind(content_version)
+    .bind(&e.content_hash)
+    .bind(object_key)
+    .bind(&source.source_url)
+    .bind(&e.use_basis)
+    .bind(scope)
+    .bind(RULE_VERSION)
+    .bind(status)
+    .bind(reason)
+    .bind(task_id)
+    .bind(e.captured_at)
+    .fetch_one(&mut **tx)
+    .await?;
+    if let Some(cleaned) = &mut source.cleaned {
+        cleaned.set_stored_key(key);
+    }
+    Ok(Saved {
+        public_id,
+        content_version,
+        previous_id,
+        duplicate: false,
+        cleaned: source.cleaned,
+    })
+}
+
+#[cfg(test)]
+#[path = "source_store_tests.rs"]
+mod db;

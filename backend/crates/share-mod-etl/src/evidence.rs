@@ -27,7 +27,7 @@ struct StoredFunding {
     currency: Option<String>,
 }
 
-fn scope_name(scope: DataScope) -> &'static str {
+pub(crate) fn scope_name(scope: DataScope) -> &'static str {
     match scope {
         DataScope::Real => "real",
         DataScope::Simulated => "simulated",

@@ -73,7 +73,7 @@ fn doi(raw: &str) -> Option<String> {
     .then(|| key.to_owned())
 }
 
-fn source_identity(row: &SourceRecord) -> (String, Option<String>) {
+pub(crate) fn source_identity(row: &SourceRecord) -> (String, Option<String>) {
     let id = row.source_record_id.as_str();
     if row.source == "arxiv"
         && let Some((key, digits)) = id.rsplit_once('v')
