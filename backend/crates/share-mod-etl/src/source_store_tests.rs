@@ -7,7 +7,7 @@ use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 
-async fn pool() -> PgPool {
+pub(crate) async fn pool() -> PgPool {
     let config = AppConfig::from_env().expect("local test configuration");
     let options = config
         .database_url
@@ -30,7 +30,7 @@ async fn pool() -> PgPool {
     pool
 }
 
-async fn task(pool: &PgPool, code: &str, scope: &str) -> TaskId {
+pub(crate) async fn task(pool: &PgPool, code: &str, scope: &str) -> TaskId {
     TaskId(
         sqlx::query_scalar(
             "INSERT INTO collection_tasks

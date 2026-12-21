@@ -33,7 +33,7 @@ pub struct Saved {
 }
 
 impl Quality {
-    fn columns(self) -> (&'static str, Option<&'static str>) {
+    pub(crate) fn columns(self) -> (&'static str, Option<&'static str>) {
         match self {
             Self::RejectedLine(reason) => (
                 "quarantined",
@@ -203,4 +203,4 @@ pub async fn save(
 
 #[cfg(test)]
 #[path = "source_store_tests.rs"]
-mod db;
+pub(crate) mod db;

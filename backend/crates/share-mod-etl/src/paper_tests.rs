@@ -154,11 +154,36 @@ fn arxiv_keeps_preprint_identity_and_ordered_names_without_source_ids() {
 }
 
 #[test]
+fn full_venue_and_affiliation_survive_before_database_projection() {
+    let row = record(
+        "openalex",
+        json!({"type":"article","venue":"刊".repeat(500),
+        "authors":[{"name":"Li","id":"键".repeat(300),"institutions":["所".repeat(300)]}]}),
+    );
+    let p = clean_paper(&row, 2026).unwrap();
+    assert_eq!(p.venue.as_ref().unwrap().chars().count(), 500);
+    assert_eq!(p.authors[0].institutions[0].name.chars().count(), 300);
+    assert_eq!(
+        p.authors[0]
+            .source_author_key
+            .as_ref()
+            .unwrap()
+            .chars()
+            .count(),
+        300
+    );
+}
+
+#[test]
 fn unsupported_type_and_malformed_or_oversize_fields_are_not_published() {
     use PaperError::*;
     for (fields, error) in [
         (json!({"type":"reference-entry"}), UnsupportedType),
         (json!({"type":"article","authors":123}), InvalidAuthor),
+        (
+            json!({"type":"article","authors":[{"name":"A","id":"键".repeat(301)}]}),
+            InvalidAuthor,
+        ),
         (
             json!({"type":"article","keywords":["x".repeat(101)]}),
             InvalidKeyword,
@@ -168,7 +193,7 @@ fn unsupported_type_and_malformed_or_oversize_fields_are_not_published() {
             InvalidKeyword,
         ),
         (
-            json!({"type":"article","venue":"x".repeat(301)}),
+            json!({"type":"article","venue":"x".repeat(501)}),
             InvalidVenue,
         ),
         (
@@ -176,7 +201,7 @@ fn unsupported_type_and_malformed_or_oversize_fields_are_not_published() {
             InvalidAuthor,
         ),
         (
-            json!({"type":"article","authors":[{"name":"Li","institutions":["x".repeat(241)]}]}),
+            json!({"type":"article","authors":[{"name":"Li","institutions":["x".repeat(301)]}]}),
             InvalidInstitution,
         ),
     ] {

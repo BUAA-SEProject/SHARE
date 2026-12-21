@@ -9,10 +9,14 @@ use share_core::{
 };
 use std::sync::Arc;
 
+mod affiliations;
 pub mod award;
 pub mod cie;
+mod contributor;
+mod details;
 pub mod envelope;
 pub mod evidence;
+pub mod ingest;
 mod normalize;
 pub mod nsf;
 pub mod openalex;

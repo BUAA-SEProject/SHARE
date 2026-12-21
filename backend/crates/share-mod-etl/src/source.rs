@@ -331,15 +331,30 @@ impl PreparedSource {
         serde_json::to_vec(&self.envelope).expect("private source envelope")
     }
 
+    // Keep the raw adapter fields and the verified envelope inseparable.
+    pub(crate) fn raw_record(&self) -> Result<Option<SourceRecord>, InputError> {
+        if self.cleaned.is_none() {
+            return Ok(None);
+        }
+        let payload = self
+            .envelope
+            .payload
+            .as_object()
+            .ok_or(InputError::Envelope)?;
+        internal_payload(payload.clone(), self.envelope.data_scope)
+            .map(Some)
+            .map_err(|_| InputError::Envelope)
+    }
+
     pub fn quality(&self) -> Quality {
         self.quality
     }
 }
 
 #[path = "source_store.rs"]
-mod store;
+pub(crate) mod store;
 pub use store::{SaveError, Saved, save};
 
 #[cfg(test)]
 #[path = "source_tests.rs"]
-mod tests;
+pub(crate) mod tests;

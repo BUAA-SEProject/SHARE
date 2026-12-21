@@ -181,7 +181,7 @@ fn institutions(byline: &Value) -> Result<Vec<Institution>, PaperError> {
         if name.contains('@') {
             continue;
         }
-        if name.chars().count() > 240 || name.contains('\0') {
+        if name.chars().count() > 300 || name.contains('\0') {
             return Err(PaperError::InvalidInstitution);
         }
         result.push(Institution {
@@ -214,7 +214,7 @@ fn author(byline: &Value, order: usize) -> Result<Author, PaperError> {
         || raw_name.chars().count() > 200
         || source_author_key
             .as_deref()
-            .is_some_and(|id| id.chars().count() > 240 || id.contains('\0'))
+            .is_some_and(|id| id.chars().count() > 300 || id.contains('\0'))
     {
         return Err(PaperError::InvalidAuthor);
     }
@@ -311,7 +311,7 @@ pub fn clean_paper(row: &SourceRecord, current_year: i32) -> Result<Paper, Paper
         .map(normalize);
     if venue
         .as_deref()
-        .is_some_and(|s| s.chars().count() > 300 || s.contains('\0'))
+        .is_some_and(|s| s.chars().count() > 500 || s.contains('\0'))
     {
         return Err(PaperError::InvalidVenue);
     }

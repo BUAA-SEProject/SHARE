@@ -17,7 +17,7 @@ pub(super) fn paper(id: &str, title: &str) -> SourceRecord {
     row
 }
 
-pub(super) fn prepare(row: &SourceRecord) -> PreparedSource {
+pub(crate) fn prepare(row: &SourceRecord) -> PreparedSource {
     PreparedSource::from_record(row, "edition-1", "fixture", at()).unwrap()
 }
 
