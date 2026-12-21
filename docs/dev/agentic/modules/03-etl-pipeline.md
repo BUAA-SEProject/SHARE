@@ -1,14 +1,28 @@
 # Agentic Coding 模块证据记录：`03-etl-pipeline`
 
 - **对应任务包**：[`openspec/changes/03-etl-pipeline/`](../../../../openspec/changes/03-etl-pipeline/proposal.md)
-- **负责人**：模块负责人尚未署名
-- **PR / Commit 链接**：H1–H6 见 `534aa60`。H7、H8 见 `0c0a682`。B1、B2 见 `bc89ec0`。B3、B4 见 `fe1b63b`。B5、B6 见 `9bbdf0a`。B7、B8 见 `72b1cf4`。B9、B10 见 `6a07d95`。B11、B12 见 `e37ebd3`。T1、T2 见 `42bd474`。
+- **模块负责人**为范韶博，依据[项目分工表](../../../../openspec/DISPATCH.md)第 3 项。独立人工代码审查及验收签核尚无记录。
+- **实现范围**见[任务清单](../../../../openspec/changes/03-etl-pipeline/tasks.md)、[模块入口](../../../../backend/crates/share-mod-etl/src/lib.rs)和[验收场景](../../../../openspec/changes/03-etl-pipeline/specs/delta.md)。`create_scholar` 是管理员 HTTP 操作，`process_batch` 是按任务与批号重放的内部操作。03 提供重分类、合并和拆分写入器，供 06 在治理事务中调用。
+
+| 任务 | Git 提交 | 变更与验证重点 | 提示词编号 |
+| --- | --- | --- | --- |
+| H1–H6 | `534aa60` | 输入、路由、来源作者键、幂等和建人条件 | P-03-02 至 06 |
+| H7–H8 | `0c0a682` | 建人提交、审计、Outbox 与 HTTP 重放 | P-03-07 |
+| B1–B2 | `bc89ec0` | 历史归档、严格输入与论文 | P-03-08 至 09 |
+| B3–B4 | `fe1b63b` | 项目资助与专利公告 | P-03-10 |
+| B5–B6 | `9bbdf0a` | 奖项、来源键与版本 | P-03-11 至 12 |
+| B7–B8 | `72b1cf4` | 成果去重、字段选值及关系 | P-03-13 至 15 |
+| B9–B10 | `6a07d95` | 回执、租约与原子提交 | P-03-16 |
+| B11–B12 | `e37ebd3` | 采集轮询、万条规模和首次覆盖率测量 | P-03-17 至 18 |
+| T1–T2 | `42bd474` | 事务写入器与可逆的明细去重 | P-03-19 至 20 |
+| V1–V2 | `4569686` | 默认及完整测试、采集单轮和全仓检查 | P-03-21 |
+| V3 | 本文修订 | 核对证据来源与人工决定，复测关键案例 | P-03-22 |
 
 ## 1 规范-代码-测试映射与覆盖率（第三章① / ⑤）
 
 下表按 T1、T2 阶段完整测试的 LLVM 行报告更新。每行统计实现列所列文件的全部可执行行，多个文件按覆盖行数与总行数合并计算。同一文件可对应多个操作，各行不可累加。各阶段记录保留当时的实测情况。
 
-| Operation / AC 编号 | 实现文件与函数 | 自动化测试文件 | 行覆盖率（`cargo llvm-cov` / 前端构建） | 状态 |
+| Operation / AC 编号 | 实现文件与函数 | 自动化测试文件 | LLVM 行覆盖率（含默认忽略用例） | 状态 |
 | --- | --- | --- | --- | --- |
 | DI15 / `reclassify_records` | `reclassify.rs::apply_reclassification` | `reclassify_tests.rs` | 98.04% | 4 项重分类事务测试通过，06 联调待验证 |
 | DI14、DI30 / AC21、AC22 | `lineage.rs` 的 `merge_sources_and_relations`、`split_sources_and_relations`，`lineage_relations.rs`、`lineage_details.rs`、`lineage_detail_history.rs` | `lineage_tests.rs`、`lineage_details_tests.rs` | 97.05% | 19 项合并拆分测试通过，正式验收 `not_executed` |
@@ -24,10 +38,10 @@
 | SP02、DI08、DI10、DI15、DI30 / AC08、AC09 关系 | `contributor.rs::save`、`affiliations.rs::save` | `contributor_tests.rs`、`affiliations_tests.rs` | 97.01% | 强映射、拒绝保护、同名消歧、机构与分类回归通过，端到端验收未执行 |
 | ADR02/03、DI08/13/15 / `process_batch` 写入与回执 | `batch.rs::process_batch`、`batch_receipt.rs`、`batch_events.rs::publish` | `batch_tests.rs`、`batch_events_tests.rs` | 95.82% | 归档计数、重放、复核交接与双路事件通过临时表测试 |
 | DI09/19 / `process_batch` 进度与失败 | `batch.rs` 的 `active`、`check_progress`、`report_failure`、`audit` | `batch_fence_tests.rs`、`batch_tests.rs`、`batch_fixtures.rs` | 94.46% | 跨连接锁等待、停止、回滚、失败和审计验证通过，02、06 真实交接待联调 |
-| ADR02、DI07–09、DI31 / 采集轮询 | `lib.rs::run_batch_worker_tick`、`worker.rs`、`worker_api.rs`、`worker_files.rs`、`worker_pdf.rs`、`worker_store.rs` | 对应 `worker*_tests.rs` 及私有桶读写测试 | 92.29% | 读取、续跑、互斥、拒绝迟到提交、失败交接通过，实际调度待联调 |
+| ADR02、DI07–09、DI31 / 采集轮询 | `lib.rs::run_batch_worker_tick`、`worker.rs`、`worker_api.rs`、`worker_files.rs`、`worker_pdf.rs`、`worker_store.rs` | `worker_tests.rs`、`worker_api_tests.rs`、`worker_files_tests.rs`、`worker_pdf_tests.rs` 和 `worker_store.rs` 内联测试 | 92.29% | 读取、续跑、互斥、拒绝迟到提交、失败交接通过，实际调度待联调 |
 | DI08、DI09、DI13 / AC06、AC08 | `batch.rs::process_batch`、`process_on`、`ingest.rs` | `batch_scale_tests.rs` | 95.64% | PostgreSQL 临时表规模和三类边界通过，正式验收 `not_executed` |
-| DI10 / `create_scholar` 输入 | `share-mod-etl/src/scholar_input.rs` 的请求、规格和证据类型 | 同文件 `tests` | 98.70% | 字段与路由输入测试通过 |
-| DI10 / `create_scholar` 校验与路由 | `scholar_input.rs::CreateScholarInput::validate`、`scholar_http.rs::create_scholar` | `scholar_input.rs` 字段及证据边界单元测试 | 97.19% | 鉴权、CSRF 和请求错误测试通过 |
+| DI10 / `create_scholar` 输入 | `share-mod-etl/src/scholar_input.rs` 的请求、规格和证据类型 | 同文件 `tests` | 98.70% | 字段必填、未知字段及长度边界测试通过 |
+| DI10 / `create_scholar` 校验与路由 | `scholar_input.rs::CreateScholarInput::validate`、`scholar_http.rs::create_scholar` | `scholar_input.rs` 字段与证据单测、`scholar_tests.rs::http_authorization_precedes_replay_and_invalid_input_never_reserves_a_key` | 97.19% | 鉴权、CSRF 和请求错误测试通过 |
 | DI10、DI17、DI19、DI30 / `create_scholar` 提交 | `scholar_http.rs::create_in_tx`、`audit`，`scholar_store.rs::CreatedScholar::response` | `scholar_tests.rs` 的 `http_*` 路由测试 | 95.74% | 创建、冲突、脱敏审计及双路投递写入测试通过 |
 
 2026-12-02，基线 `0e27003`。为适配请求上限 300 字符与 Schema v2 存储上限 240 字符，人工决定存储值取前 240 个字符。输入保留原值，供后续计算请求幂等摘要。执行 `cargo test -p share-mod-etl`，共 5 项通过。AC06、AC08、AC09 保持 `not_executed`。
@@ -182,10 +196,11 @@
 
 ## 3 实际提示词资产（第三章⑥，须保留正文、版本与效果评价，严禁含密钥/令牌）
 
+编号从 P-03-02 到 P-03-22，共 21 条有正文的记录。P-03-01 在初始模板中为示例编号，早期记录没有可核验的原文或版本，未计入实录。P-03-04 是本模块实际收到的接手请求，版本按本表管理。[项目提示词清单](../02-提示词资产清单.md)另行管理通用模板 `PROMPT-01` 的版本。简短的继续指令沿用 P-03-04 的白名单、事务边界和逐两项确认要求，适用阶段见开头的提交表。
+
 | 编号 | 用途 | 版本 | 使用模型/工具 | 效果评价与迭代原因 |
 | --- | --- | --- | --- | --- |
-| P-03-01 | 历史提示 | v1.0 | 未留存 | 无可核对正文，不追填 |
-| P-03-02 | 决定来源作者键的存储边界 | v1.0 | Codex | 对 241–300 字符的合法输入生成 240 字符的存储值 |
+| P-03-02 | 决定来源作者键的存储边界 | v1.0 | 人工决定，Codex 实施 | 对 241–300 字符的合法输入生成 240 字符的存储值 |
 | P-03-03 | 继续执行下一批两个实施子项 | v1.0 | Codex | 完成字段校验与路由接入 |
 | P-03-04 | 接手并核对现状 | v1.0 | Codex | 确认 H1–H4、503 保护和未实现的批处理 |
 | P-03-05 | 继续到下一个两项检查点 | v1.0 | Codex | 实施 H5、H6 |
@@ -205,6 +220,7 @@
 | P-03-19 | 恢复 T1、T2 | v1.0 | Codex | 核对 06 交接参数，发现指定映射 ID 无法唯一还原 |
 | P-03-20 | 确认 T1 保守处理 | v1.0 | 人工决定，Codex 实施 | 仅唯一有效批准映射可继续，歧义或来源证据不符拒绝 |
 | P-03-21 | 最终验证 V1、V2 | v1.0 | Codex | 对同一提交复测两种覆盖率、采集单轮与全仓检查，标明实库和正式验收的边界 |
+| P-03-22 | 完成 V3 证据核对 | v1.0 | Codex | 核对提交、规范与复测记录，修正 H6 决定的归因及路由测试出处 |
 
 ### 提示词正文（脱敏）
 
@@ -341,9 +357,45 @@ P-03-21 完整正文
 确认 进入最终验证
 ```
 
+P-03-22 完整正文
+
+```text
+继续
+```
+
 ## 4 AI 审查 vs 人工审查对比与 AI→人工修正案例（第三章③ / ⑤）
 
-- **T1 人工决定。** AI 核对发现冻结接口只有目标主题和版本，无法还原治理请求指定的映射 ID。人工同意仅在 06 先核验、03 只查到一条有效批准映射且旧来源证据匹配时写入。测试验证不同代码映向同一主题时返回 409，数据不变。人工确认仅限实施方案，未作代码签核。
+### 2026-12-22　V3 证据核对
+
+以 `4569686` 为核对版本，模块源码与 `42bd474` 一致。核对了任务包、分工表、提交、实际提示与测试断言。第 1 节将路由鉴权和 CSRF 的依据补正为 `scholar_tests.rs` 中的 HTTP 测试。H6 的问题是契约缺少独立的身份确认标志，现按 P-03-06 的原答复记录确认条件。
+
+本次再次运行第 1 节的两种覆盖率命令。默认 119 项通过、122 项忽略，行覆盖率 41.46%。完整测试 241 项通过，耗时 140.78 秒，行覆盖率 6615/7021（94.22%）。复核 19 行规范映射和 64 个 Rust 文件，五类 AI 应用均有具体实现或测试依据。严格 Clippy 与 `make check-all` 通过，438 个本地链接均有效。模块测试与项目正式验收分开记录，AC06、AC08、AC09、AC21、AC22 仍为 `not_executed`。
+
+**AI 审查**覆盖契约、列宽、写表权限与异常分支，并用测试复现风险。**人工决定**涉及兼容范围、身份确认方式和治理边界的决策。以下六组由人工选择处理方式，Codex 实施并复测。现有记录未提供独立人工代码审查发现的额外问题，无法统计 AI 漏检率。
+
+| 任务与人工答复 | AI 发现的问题及依据 | 人工决定与落地 | 本次复测 |
+| --- | --- | --- | --- |
+| H2，P-03-02 | `ScholarSpec` 允许 300 字符，库内作者键仅容纳 240 字符 | [输入处理](../../../../backend/crates/share-mod-etl/src/scholar_input.rs)按字符取前 240 个，幂等摘要保留原值 | 2 项。字符边界正确，截断后同键冲突返回 409，已有映射保持不变 |
+| H6、H8，P-03-06 | DI10 要求管理员确认身份，契约只有两层证据，缺少独立确认标志 | [学者写入](../../../../backend/crates/share-mod-etl/src/scholar_store.rs)接受任一层的公开机构页面及理由，两层均校验来源版本 | [3 项](../../../../backend/crates/share-mod-etl/src/scholar_tests.rs)。两层可分别支持发布，过期来源返回 409，撤权后无法重放 |
+| B1，P-03-09 | 固定归档与新输入所需的六字段格式不完全一致 | [信封解析](../../../../backend/crates/share-mod-etl/src/envelope.rs)只对指定归档保留历史兼容逻辑 | [2 项](../../../../backend/crates/share-mod-etl/src/envelope_tests.rs)。487 条均可读取，65 条缺网址，新输入缺字段仍拒绝 |
+| B6，P-03-12 | 来源键允许 500 字符，数据库上限 320，外部版本没有独立列 | [来源处理](../../../../backend/crates/share-mod-etl/src/source.rs)对长键及保留前缀键计算带命名空间的摘要，私有对象保留全键和外部版本，库内按内容递增 | [键与信封 2 项](../../../../backend/crates/share-mod-etl/src/source_tests.rs)、[版本回滚 1 项](../../../../backend/crates/share-mod-etl/src/source_store_tests.rs)。500 字符往返一致，仅外部版本变化不新增内容版本 |
+| B7、B8，P-03-14、15 | DI13 要求逐字段追溯，人工决定由 06 写入。长刊名和长机构名可能超列宽 | [成果入库](../../../../backend/crates/share-mod-etl/src/ingest.rs)以 `source_worker` 审计自动选值，保留人工决定。完整刊名写入类型详情，超长机构名保留原文并送复核 | [3 项](../../../../backend/crates/share-mod-etl/src/ingest_tests.rs)。500 字刊名可读，300 字机构名不推断关联，人工标题受保护，审计不含标题或 DOI 正文 |
+| T1，P-03-20 | 冻结接口没有指定映射 ID，多条批准映射可能指向同一主题 | 06 负责核验指定映射和版本。[03 写入器](../../../../backend/crates/share-mod-etl/src/reclassify.rs)只处理唯一有效且旧来源匹配的候选 | [3 项](../../../../backend/crates/share-mod-etl/src/reclassify_tests.rs)。歧义返回 409 且不改数据，人工决定受保护，重放不重复写入 |
+
+在 `backend/` 运行以下命令。上述 16 项与 [T2 的两项自查回归](../../../../backend/crates/share-mod-etl/src/lineage_details_tests.rs)合计 18 项通过、0 项失败、0 项忽略，另有 223 项未选中。T2 验证去重后拆分能复原明细公开 ID 和来源，保留事实或来源版本变化时拒绝恢复。
+
+```bash
+cargo test -p share-mod-etl -- --include-ignored \
+  author_key_is_truncated author_mapping_requires either_evidence_list \
+  rejects_stale_missing http_authorization_precedes archived_rows_keep \
+  strict_input_requires_all roundtrips_500_character source_keys_are_stable \
+  versions_preserve_metadata audit_is_redacted overlong_affiliation \
+  manual_title_is_frozen refuses_ambiguous_retired manual_decisions_skip \
+  reclassifies_only_matching split_after_merging_duplicate split_rejects_changed_retained
+```
+
+### 实施期间的自查与修正
+
 - **T1、T2 自查与修正。** 旧映射缺批准时间时初版仍然允许重分类，补齐有效期检查后拒绝。机构确认状态混合时，初版会将待复核证据一同确认，改为冲突回滚。两条相同专利或资助来源合并再拆分，初版只剩一条明细。补充脱敏去重映射后能恢复各自的公开 ID、来源和事实，三项连续治理反例均已通过。
 
 - **B11、B12 自查与修正。** API 适配器保留空题名供隔离，内部信封却提前拒绝，导致整页无法入批。先用 OpenAlex 与 NSF 合成记录复现错误，再将内部适配与外部上传分开校验。回归确认空题名可作为无效论文或项目往返私有信封，上传仍拒绝该行。另将固定归档的两次读取合并，直接解析已校验摘要的字节。人工仅确认继续本阶段，尚无新增人工代码审查或签核。
@@ -359,8 +411,5 @@ P-03-21 完整正文
 
 - **归档兼容决定**。AI 检查发现严格套用统一信封会拒绝全部 487 条历史记录。人工批准保留稳定来源键、缺失网址及原始属性。已在固定归档入口执行，单独测试缺字段的新输入仍被拒绝。该确认不代表整模块人工签核。
 
-- **AI 审查发现项**：OpenAPI 接受的来源作者键长度高于数据库列上限。
-- **AI 测试修正**：原有统一输入错误处理将损坏 JSON 返回为 422。按 DI17 的语法错误规则单独处理并验证 400。此项由路由测试发现，尚未人工签核。
-- **人工审查额外发现项（AI 漏检）**：待人工审查。
-- **关键 AI→人工修正案例**：AI 起初报告长度差异并暂停。人工明确采用截断，Codex 实现字符边界截断并验证 `cargo test -p share-mod-etl`，5 项通过。2026-12-21 已在临时表验证同前缀映射冲突返回 409，旧映射保持原值。
-- **DI10 人工修正**：AI 建议两层证据都引用同一机构页面。人工明确任一层提交公开机构页面并附理由即可确认。实现分别验证内层和外层单独提交页面的情形，另一层的过期记录仍会导致 409。该决定仅涉及确认方式，完整人工代码审查与签核尚未进行。
+- **H8 路由回归。** 路由测试发现损坏的 JSON 收到 422。按 DI17 单独处理语法错误，复测返回 400。
+- **H6 来源校验。** 旧版来源仍能按公开 ID 命中，补查同来源同键的更新记录后，任一层引用过期版本均返回 409。管理员对页面归属的核验仍需人工完成。
