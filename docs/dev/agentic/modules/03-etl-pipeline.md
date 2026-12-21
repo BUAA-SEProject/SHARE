@@ -2,7 +2,7 @@
 
 - **对应任务包**：[`openspec/changes/03-etl-pipeline/`](../../../../openspec/changes/03-etl-pipeline/proposal.md)
 - **负责人**：模块负责人尚未署名
-- **PR / Commit 链接**：H1–H6 见 `534aa60`。H7、H8 见 `0c0a682`。B1、B2 见 `bc89ec0`。B3、B4 见 `fe1b63b`。B5、B6 见 `9bbdf0a`。B7、B8 见 `72b1cf4`。B9、B10 见 `feat(etl): commit and replay fenced collection batches (B9-B10)`。
+- **PR / Commit 链接**：H1–H6 见 `534aa60`。H7、H8 见 `0c0a682`。B1、B2 见 `bc89ec0`。B3、B4 见 `fe1b63b`。B5、B6 见 `9bbdf0a`。B7、B8 见 `72b1cf4`。B9、B10 见 `6a07d95`。B11、B12 见 `feat(etl): process dispatched source pages and verify batch recovery at scale (B11-B12)`。
 
 ## 1 规范-代码-测试映射与覆盖率（第三章① / ⑤）
 
@@ -20,7 +20,8 @@
 | SP02、DI08、DI10、DI15、DI30 / AC08、AC09 关系 | `contributor.rs::save`、`affiliations.rs::save` | `contributor_tests.rs`、`affiliations_tests.rs` | 未测 | 强映射、拒绝保护、同名消歧、机构与分类回归通过，端到端验收未执行 |
 | ADR02/03、DI08/13/15 / `process_batch` 写入与回执 | `batch.rs::process_batch`、`batch_receipt.rs`、`batch_events.rs::publish` | `batch_tests.rs`、`batch_events_tests.rs` | 未测 | 归档计数、重放、复核交接与双路事件通过临时表测试 |
 | DI09/19 / `process_batch` 进度与失败 | `batch.rs` 的 `active`、`check_progress`、`report_failure`、`audit` | `batch_fence_tests.rs`、`batch_tests.rs`、`batch_fixtures.rs` | 未测 | 跨连接锁等待、停止、回滚、失败和审计验证通过，02、06 真实交接待联调 |
-| DI08、DI09、DI13 / AC06、AC08 | `lib.rs::run_batch_worker_tick` 仍为占位实现 | 尚无批处理验收测试 | 未测 | `not_executed` |
+| ADR02、DI07–09、DI31 / 采集轮询 | `lib.rs::run_batch_worker_tick`、`worker.rs`、`worker_api.rs`、`worker_files.rs`、`worker_pdf.rs`、`worker_store.rs` | 对应 `worker*_tests.rs` 及私有桶读写测试 | 未测 | 读取、续跑、互斥、拒绝迟到提交、失败交接通过，实际调度待联调 |
+| DI08、DI09、DI13 / AC06、AC08 | `batch.rs::process_batch`、`process_on`、`ingest.rs` | `batch_scale_tests.rs` | 未测 | PostgreSQL 临时表规模和三类边界通过，正式验收 `not_executed` |
 | DI10 / `create_scholar` 输入 | `share-mod-etl/src/scholar_input.rs` 的请求、规格和证据类型 | 同文件 `tests` | 未实测行覆盖率 | 字段与路由输入测试通过 |
 | DI10 / `create_scholar` 校验与路由 | `scholar_input.rs::CreateScholarInput::validate`、`scholar_http.rs::create_scholar` | `scholar_input.rs` 字段及证据边界单元测试 | 未实测行覆盖率 | 鉴权、CSRF 和请求错误测试通过 |
 | DI10、DI17、DI19、DI30 / `create_scholar` 提交 | `scholar_http.rs::create_in_tx`、`audit`，`scholar_store.rs::CreatedScholar::response` | `scholar_tests.rs` 的 `http_*` 路由测试 | 未测 | 创建、冲突、脱敏审计及双路投递写入测试通过 |
@@ -97,10 +98,25 @@
 - **实测。** PostgreSQL 临时表中以一批处理 487 条归档，新增 410、更新 1、重复 0、隔离 76。新建论文 35、专利 59、项目 39、奖项 277，含待审成果。隔离包括缺申请号 64、范围外 10、孤立补充 2。同批重投返回相同回执，各表计数不变。双连接测试通过数据库阻塞关系确认任务锁生效。第二路投递、复核、回执、成功审计、进度更新及末批终结共六处注入故障均触发全批回滚。另验证失败交接与失败审计各自出错时不留下部分状态。
 - **验证范围。** `cargo test -p share-mod-etl` 默认 98 项通过、85 项忽略。加 `-- --include-ignored` 后 183 项通过，含 28 项批次回归。模块格式、工作区 Clippy 和 `make check-all` 通过，核对 104 份 Markdown、420 个本地链接、97 项操作、40 个 Schema 和 31 个示例。环境缺少 `cargo-llvm-cov`，覆盖率未测。02、06 用冻结接口测试替身模拟，另验证占位接口返回 503 且不提交批次。未验证生产外键、真实 02/06 交接、对象上传、投影消费、采集单轮和一万条规模。AC06、AC08、AC09 保持 `not_executed`。
 
+### 2026-12-21　B11、B12 阶段记录
+
+- **依据与边界。** 在 `6a07d95` 上按 ADR02、DI07–09、DI13、DI31 和冻结底座 §3.2 接通 `run_batch_worker_tick`。03 只读轮询已派发、来源启用且租约有效的运行中任务。每轮每来源最多一批。02 负责调度、续租、停止、重试和创建恢复任务。没有新增 HTTP 入口。
+- **批次执行。** 按来源公开 UUID 取得 PostgreSQL 咨询锁，再读取执行版本、来源版本、映射、范围、批量及游标。网络和对象读写期间不持有写事务。先把信封写入私有原始桶，再通过与 `process_batch` 共用的 `process_on` 提交。提交前和失败交接前核对执行归属与输入快照。回执按任务和批号重放。对象和数据库不能联合回滚，写入中断可能留下没有数据库引用的私有对象，清理策略待集成核对。
+- **来源参数。** 02 尚未提供实际派发样本。03 采用以下来源专用参数。OpenAlex 仅接受 `publication_year` 或 `from_updated_date` 之一，NSF 接受 `keyword`。OpenAlex 单页 100 条，小批续读校验整页顺序、摘要和后续游标。NSF 偏移从 1 起。限流超过 15 分钟时，失败说明和脱敏审计记录下次允许时间。未替 02 写调度列。
+- **文件。** 内部数据集参数为 `dataset_name`，固定归档名为 `normalized-records.jsonl`。生成集核对清单、摘要、分项计数和范围。混合集按任务的真实或模拟范围筛选，无法核算类型或范围时拒绝。上传参数为空对象，沿同来源、同范围、同映射的恢复链核对原任务已消费预览、上传者、文件长度与摘要，不以预览样例代替全文。文本 PDF 仅支持 `cie_award` 已核对的 20 页原件及对应提取表，两份摘要均须一致。187 行中个人奖 18 行隔离，24 行合并列不生成结构化人员或机构关系。新版和未知版式须另行核验，未实现通用 PDF 抽取。
+- **AC06 / AC08 模块实测。** PostgreSQL 临时表的 10 批共 10000 条模拟输入得到新增 9970、更新 10、重复 10、隔离 10。第 6 批在部分写入后注入数据库故障，已提交 5 批的计数、游标及关联记录保持不变。替换执行后重试成功，逐批重放全部输入并逐份比对回执，成果和事件没有增加。独立任务再新增 30 项，核对 10000 个不同 DOI。另验证无作者论文、缺申请号专利和合并列奖项。全部使用 02、06 冻结接口替身，临时表不保留业务数据。
+- **验证结果。** `cargo test -p share-mod-etl` 默认 119 项通过、99 项忽略。加 `-- --include-ignored` 后 218 项通过、0 项失败，用时 142.85 秒。模块格式和工作区 Clippy 均通过。
+- **实测环境。** 宿主默认端口无法访问本地 RustFS，首次合成写入失败。经仅在测试期间启用的本机回环转发，已在现有私有桶完成合成对象写入、读回、长度错配拒绝和清理。未修改共享服务配置。采集单轮在空队列返回 0。未做真实 02、06 联调、在线 API 抓取、08 生成器百万行性能测试或下游投影验收。覆盖率工具缺失，行覆盖率未测，AC06、AC08、AC09 保持 `not_executed`。
+
 ## 2 智能体五类任务应用实录与能力边界（第三章③）
 
 | 任务类型 | 实际使用场景（贴出具体文件/提交） | AI 产出有效部分 | AI 局限/边界与人工接管点 |
 | --- | --- | --- | --- |
+| 模块/代码生成 | `worker.rs`、`worker_store.rs` | 轮询已派发任务、私有归档和批次提交 | 02 管理执行租约，部署环境须能访问私有桶 |
+| 代码续写与补全 | `worker_files.rs`、`worker_api.rs`、`worker_pdf.rs` | 生成集分流、页内恢复、登记 PDF 双摘要核对 | 新版 PDF 需审核对应提取规则 |
+| 代码解释与依赖梳理 | `InputStamp`、`TaskFailureUpdate`、DI09、DI31 | 区分原任务与恢复任务，核对限流时间和失败交接字段 | 来源参数名称待 02 集成确认 |
+| 单元测试与集成测试生成 | `batch_scale_tests.rs`、`worker_tests.rs` | 故障后逐批完整重放，核对 10000 项不同 DOI 及游标恢复 | 合成数据和临时表不证明真实生产性能 |
+| 调试与缺陷修复 | `envelope.rs`、`source_tests.rs` | 复现空题名阻断整页和归档重复读取风险，修复后回归 | 新来源仍需单独验证字段和授权范围 |
 | 模块/代码生成 | `batch.rs`、`batch_receipt.rs` | 按批次提交、读取原回执、失败后重查执行归属 | 02 负责实际租约管理和重试调度 |
 | 代码续写与补全 | `batch_events.rs`、`ingest.rs` | 在后续来源改变同一对象前记录本次公开版本 | 04、07 消费效果待联调 |
 | 代码解释与依赖梳理 | `BatchProgressUpdate`、`TaskFailureUpdate`、`Resp_BatchResult` | 区分任务版本、执行版本及批次回执，核对两个写入器归属 | 辅助计数键名和空游标表示由本模块选择，待集成核对 |
@@ -148,6 +164,7 @@
 | P-03-14 | 确认 DI13 自动选值的溯源方式 | v1.0 | 人工决定，Codex 实施 | 只读人工决定，来源和脱敏审计记录自动依据 |
 | P-03-15 | 确认刊名和机构名的长度处理 | v1.0 | 人工决定，Codex 实施 | 500 字刊名完整保存，300 字机构名不截断、不自动关联 |
 | P-03-16 | 继续 B9、B10 | v1.0 | Codex | 完成内部批次事务与提交校验，复现并修正迟到提交和审计缺项 |
+| P-03-17 | 继续 B11、B12 | v1.0 | Codex | 接通采集轮询，验证万条批次恢复、重放、去重和三类清洗边界 |
 
 ### 提示词正文（脱敏）
 
@@ -254,7 +271,15 @@ P-03-16 完整正文
 请继续
 ```
 
+P-03-17 完整正文
+
+```text
+继续
+```
+
 ## 4 AI 审查 vs 人工审查对比与 AI→人工修正案例（第三章③ / ⑤）
+
+- **B11、B12 自查与修正。** API 适配器保留空题名供隔离，内部信封却提前拒绝，导致整页无法入批。先用 OpenAlex 与 NSF 合成记录复现错误，再将内部适配与外部上传分开校验。回归确认空题名可作为无效论文或项目往返私有信封，上传仍拒绝该行。另将固定归档的两次读取合并，直接解析已校验摘要的字节。人工仅确认继续本阶段，尚无新增人工代码审查或签核。
 
 - **B9、B10 自查与修正。** 初版仅按锁定时读到的截止时间判断能否提交。测试在写入进度时让租约立即过期，复现应拒绝的批次仍能提交。增加写入后的任务行复查，验证返回 409 且整批回滚。另以对象版本 41、不同执行版本复现审计遗漏，修正为读取交接前后的实际版本和固定原因。两项反例均已回归通过。本阶段未收到新的人工评审结论，未作人工签核。
 

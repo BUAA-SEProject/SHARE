@@ -29,6 +29,7 @@ pub mod scholar_input;
 mod scholar_store;
 pub mod source;
 mod transport;
+mod worker;
 
 pub const MODULE_ID: &str = "03-etl-pipeline";
 
@@ -52,8 +53,8 @@ pub fn achievement_lineage_tx_writer() -> Arc<dyn AchievementLineageTxWriter> {
 }
 
 /// 由 `apps/share-collector` 循环调用的 ETL 批次处理 tick（返回本轮处理的批次数）。
-pub async fn run_batch_worker_tick(_state: &AppState) -> Result<usize, AppError> {
-    Ok(0)
+pub async fn run_batch_worker_tick(state: &AppState) -> Result<usize, AppError> {
+    worker::tick(state).await
 }
 
 #[cfg(test)]

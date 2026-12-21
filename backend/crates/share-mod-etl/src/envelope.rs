@@ -172,7 +172,11 @@ fn decode_fields(
         || (!internal && !usable(&e.source_record_id, 320))
         || (internal
             && (e.source_record_id.chars().count() > 500 || e.source_record_id.contains('\0')))
-        || !usable(&e.title, 500)
+        // API adapters preserve missing titles for per-record quarantine.
+        // File input must still satisfy the full JSONL envelope.
+        || (!usable(&e.title, 500)
+            && !(internal && matches!(e.source.as_str(), "openalex" | "nsf")
+                && !e.title.contains('\0')))
         || match &e.source_url {
             Some(url) => crate::scholar_input::public_host(url).is_none(),
             None => !archived && !internal,
@@ -220,6 +224,11 @@ pub fn archive() -> io::Result<JsonLines<BufReader<File>>> {
         Input::Archive,
         DataScope::Real,
     ))
+}
+
+/// Only for the worker's already digest-checked historical artifact.
+pub(crate) fn archive_bytes(bytes: &[u8]) -> JsonLines<&[u8]> {
+    JsonLines::new(bytes, Input::Archive, DataScope::Real)
 }
 
 pub fn generated<R: BufRead>(reader: R, scope: DataScope) -> JsonLines<R> {

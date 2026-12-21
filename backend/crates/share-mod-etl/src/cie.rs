@@ -62,7 +62,7 @@ const PROJECT: &[&str] = &[
 ];
 const THIRD: &[&str] = &["序号", "奖种", "项目名称", "完成人", "完成单位", "提名者"];
 
-fn parse_table(bytes: &[u8]) -> Result<Vec<SourceRecord>, TableError> {
+pub(crate) fn parse_table(bytes: &[u8]) -> Result<Vec<SourceRecord>, TableError> {
     if bytes.len() > 1024 * 1024 {
         return Err(TableError::Malformed);
     }

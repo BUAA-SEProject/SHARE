@@ -56,7 +56,7 @@ impl Quality {
     }
 }
 
-fn valid_object_key(key: &str) -> bool {
+pub(crate) fn valid_object_key(key: &str) -> bool {
     key.len() <= 1024
         && key.split('/').all(|part| {
             !matches!(part, "" | "." | "..")

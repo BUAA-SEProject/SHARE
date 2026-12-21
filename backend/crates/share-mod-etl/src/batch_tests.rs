@@ -157,9 +157,16 @@ async fn uncertain_commit_or_late_failure_cannot_fail_a_successor() {
         .unwrap();
     let before = snapshot(&state).await;
     assert!(
-        report_failure(&state, exec, 1, storage_error())
-            .await
-            .unwrap()
+        report_failure(
+            &mut state.pool.acquire().await.unwrap(),
+            &state,
+            None,
+            exec,
+            1,
+            storage_error()
+        )
+        .await
+        .unwrap()
             == first
     );
     sqlx::query(
@@ -170,7 +177,15 @@ async fn uncertain_commit_or_late_failure_cannot_fail_a_successor() {
     .await
     .unwrap();
     assert!(matches!(
-        report_failure(&state, exec, 2, storage_error()).await,
+        report_failure(
+            &mut state.pool.acquire().await.unwrap(),
+            &state,
+            None,
+            exec,
+            2,
+            storage_error()
+        )
+        .await,
         Err(AppError::Conflict {
             code: "STOPPED_OR_STALE_EXECUTION",
             ..

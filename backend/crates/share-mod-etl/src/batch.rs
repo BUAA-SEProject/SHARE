@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::Value;
 use share_core::{AppError, AppState};
 use share_domain::TaskId;
+use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
 /// Captured before fetching. Never borrow a replacement worker's lease.
@@ -53,7 +54,7 @@ use share_core::tx_handoffs::TaskFailureUpdate;
 use share_domain::AuditResult;
 use share_storage::{AuditLogInput, PgTx, record_audit_in_tx};
 
-fn storage_error() -> AppError {
+pub(crate) fn storage_error() -> AppError {
     AppError::Unavailable {
         code: "STORAGE_FAILURE",
         message: "批次存储失败".into(),
@@ -84,10 +85,27 @@ fn ingest_error(err: IngestError) -> AppError {
 
 // The task row stays unlocked during ingestion so a stop can take effect.
 // Lock it only at the commit boundary and re-read the wall clock after any wait.
+// Captured input identity. Lease renewal may change task.version, so compare
+// the actual immutable input and committed position, not the row version.
+#[derive(sqlx::FromRow, PartialEq)]
+pub(crate) struct InputStamp {
+    pub source_id: i64,
+    pub source_version: i64,
+    pub data_scope: String,
+    pub scope_params: Value,
+    pub mapping_version: String,
+    pub source_mapping: String,
+    pub parent_task_id: Option<i64>,
+    pub preview_id: Option<i64>,
+    pub cursor_state: Option<Value>,
+    pub batch_size: i32,
+}
+
 #[derive(sqlx::FromRow)]
 struct ActiveTask {
     id: i64,
-    batch_size: i32,
+    #[sqlx(flatten)]
+    stamp: InputStamp,
     version: i64,
     lease_until: DateTime<Utc>,
 }
@@ -97,9 +115,12 @@ async fn active(
     exec: Execution,
     seq: i32,
     lock: bool,
+    expected: Option<&InputStamp>,
 ) -> Result<ActiveTask, AppError> {
     let mut sql = String::from(
-        "SELECT t.id,t.batch_size,t.version,t.lease_until FROM collection_tasks t
+        "SELECT t.id,t.source_id,d.version AS source_version,t.data_scope,t.scope_params,
+        t.mapping_version,d.mapping_version AS source_mapping,t.parent_task_id,
+        t.preview_id,t.cursor_state,t.batch_size,t.version,t.lease_until FROM collection_tasks t
          JOIN data_sources d ON d.id=t.source_id
          WHERE t.public_id=$1 AND t.execution_version=$2 AND t.lease_token=$3
            AND t.status='running' AND d.status='enabled' AND t.lease_until>clock_timestamp()
@@ -118,6 +139,9 @@ async fn active(
         .await
         .map_err(|_| storage_error())?
         .ok_or_else(stale)?;
+    if expected.is_some_and(|stamp| stamp != &task.stamp) {
+        return Err(stale());
+    }
     if lock {
         task.check_deadline(tx).await?;
     }
@@ -161,7 +185,7 @@ impl ActiveTask {
     }
 
     fn check_size(&self, n: usize) -> Result<(), AppError> {
-        if n > 1000 || n > self.batch_size as usize {
+        if n > 1000 || n > self.stamp.batch_size as usize {
             return Err(AppError::Unprocessable {
                 code: "INVALID_INPUT",
                 message: "超过批次大小".into(),
@@ -214,13 +238,16 @@ async fn apply(
     state: &AppState,
     exec: Execution,
     batch: Batch,
+    expected: Option<&InputStamp>,
 ) -> Result<BatchResult, AppError> {
     let seq = batch.batch_seq;
     if let Some(saved) = receipt::lock_and_replay(tx, exec, seq).await? {
         return Ok(saved);
     }
     let n = batch.source_envelopes.len();
-    active(tx, exec, seq, false).await?.check_size(n)?;
+    active(tx, exec, seq, false, expected)
+        .await?
+        .check_size(n)?;
     let mut counts = receipt::Counts::default();
     for (source, key) in batch.source_envelopes {
         let kind = source.kind_name();
@@ -241,7 +268,7 @@ async fn apply(
         }
     }
     let progress = counts.progress(exec, batch.cursor);
-    let task = active(tx, exec, seq, true).await?;
+    let task = active(tx, exec, seq, true, expected).await?;
     task.check_size(n)?;
     let saved = receipt::save(tx, exec, seq, task.id, &progress).await?;
     let owner = &state.tx_services.collection_task;
@@ -280,7 +307,9 @@ async fn apply(
 /// committed this batch in the meantime, or COMMIT may have lost its reply.
 /// Prefer the saved receipt and never fail a newer execution.
 async fn report_failure(
+    conn: &mut PgConnection,
     state: &AppState,
+    expected: Option<&InputStamp>,
     exec: Execution,
     seq: i32,
     err: AppError,
@@ -294,13 +323,53 @@ async fn report_failure(
         AppError::Conflict { .. } | AppError::Unprocessable { .. } => return Err(err),
         _ => ("STORAGE_FAILURE", true),
     };
-    let mut tx = state.pool.begin().await.map_err(|_| storage_error())?;
+    fail_on(
+        conn,
+        state,
+        exec,
+        seq,
+        expected,
+        BatchFailure {
+            code,
+            retryable,
+            next_allowed_at: None,
+        },
+    )
+    .await
+}
+
+pub(crate) struct BatchFailure {
+    pub code: &'static str,
+    pub retryable: bool,
+    pub next_allowed_at: Option<DateTime<Utc>>,
+}
+
+pub(crate) async fn fail_on(
+    conn: &mut PgConnection,
+    state: &AppState,
+    exec: Execution,
+    seq: i32,
+    expected: Option<&InputStamp>,
+    failure: BatchFailure,
+) -> Result<BatchResult, AppError> {
+    let BatchFailure {
+        code,
+        retryable,
+        next_allowed_at,
+    } = failure;
+    let mut tx = conn.begin().await.map_err(|_| storage_error())?;
     if let Some(saved) = receipt::lock_and_replay(&mut tx, exec, seq).await? {
         tx.commit().await.map_err(|_| storage_error())?;
         return Ok(saved);
     }
-    let task = active(&mut tx, exec, seq, true).await?;
-    let message = "批次未提交";
+    let task = active(&mut tx, exec, seq, true, expected).await?;
+    let mut summary = json!({"error_code":code,"retryable":retryable});
+    let message = if let Some(at) = next_allowed_at {
+        summary["next_allowed_at"] = json!(at);
+        format!("来源限流，下次允许时间 {}", at.to_rfc3339())
+    } else {
+        "批次未提交".to_owned()
+    };
     state
         .tx_services
         .collection_task
@@ -312,7 +381,7 @@ async fn report_failure(
                 lease_token: exec.lease_token,
                 retryable,
                 error_code: code.into(),
-                error_message: message.into(),
+                error_message: message.clone(),
             },
         )
         .await?;
@@ -323,14 +392,14 @@ async fn report_failure(
         &task,
         AuditResult::Failed,
         code,
-        json!({"error_code":code,"retryable":retryable}),
+        summary,
     )
     .await?;
     task.check_deadline(&mut tx).await?;
     tx.commit().await.map_err(|_| storage_error())?;
     Err(AppError::Unavailable {
         code,
-        message: message.into(),
+        message,
         retryable,
     })
 }
@@ -342,9 +411,22 @@ pub async fn process_batch(
     execution: Execution,
     batch: Batch,
 ) -> Result<BatchResult, AppError> {
+    let mut conn = state.pool.acquire().await.map_err(|_| storage_error())?;
+    process_on(&mut conn, state, execution, batch, None).await
+}
+
+// The polling worker holds a source advisory lock on this connection.
+// No transaction is kept open while reading upstream or archiving objects.
+pub(crate) async fn process_on(
+    conn: &mut PgConnection,
+    state: &AppState,
+    execution: Execution,
+    batch: Batch,
+    expected: Option<&InputStamp>,
+) -> Result<BatchResult, AppError> {
     let seq = batch.batch_seq;
-    let mut tx = state.pool.begin().await.map_err(|_| storage_error())?;
-    let error = match apply(&mut tx, state, execution, batch).await {
+    let mut tx = conn.begin().await.map_err(|_| storage_error())?;
+    let error = match apply(&mut tx, state, execution, batch, expected).await {
         Ok(saved) => match tx.commit().await {
             Ok(()) => return Ok(saved),
             Err(_) => storage_error(),
@@ -354,7 +436,7 @@ pub async fn process_batch(
             err
         }
     };
-    report_failure(state, execution, seq, error).await
+    report_failure(conn, state, expected, execution, seq, error).await
 }
 #[path = "batch_events.rs"]
 mod events;
@@ -364,7 +446,10 @@ mod events;
 mod fence_tests;
 #[cfg(test)]
 #[path = "batch_fixtures.rs"]
-mod fixtures;
+pub(crate) mod fixtures;
+#[cfg(test)]
+#[path = "batch_scale_tests.rs"]
+mod scale_tests;
 #[cfg(test)]
 #[path = "batch_tests.rs"]
 mod tests;

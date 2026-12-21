@@ -22,6 +22,25 @@ pub(crate) fn prepare(row: &SourceRecord) -> PreparedSource {
 }
 
 #[test]
+fn untitled_api_rows_round_trip_as_quarantined_without_relaxing_uploads() {
+    for (code, kind, quality) in [
+        ("openalex", AchievementType::Paper, Quality::InvalidPaper),
+        ("nsf", AchievementType::Project, Quality::InvalidProject),
+    ] {
+        let mut row = paper("1", "");
+        row.kind = kind;
+        row.source = code.into();
+        row.source_fields.insert("title".into(), Value::Null);
+        let source = prepare(&row);
+        assert_eq!(source.quality(), quality);
+        let bytes = source.private_bytes();
+        assert_eq!(PreparedSource::parse(&bytes).unwrap().quality(), quality);
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(parse_line(v["payload"].to_string().as_bytes()).is_err());
+    }
+}
+
+#[test]
 fn internal_replay_rejects_duplicate_payload_keys_and_mismatched_identity() {
     let source = prepare(&paper("key", "Study"));
     let encoded = String::from_utf8(source.private_bytes()).unwrap();

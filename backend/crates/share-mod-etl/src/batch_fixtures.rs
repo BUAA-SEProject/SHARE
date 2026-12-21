@@ -15,7 +15,7 @@ use sqlx::postgres::PgQueryResult;
 use std::sync::Arc;
 use uuid::Uuid;
 
-pub(super) async fn setup() -> (AppState, Execution) {
+pub(crate) async fn setup() -> (AppState, Execution) {
     let (pool, task_id) = crate::ingest::tests::setup().await;
     sqlx::raw_sql(
         "CREATE TEMP TABLE collection_batch_receipts (LIKE public.collection_batch_receipts INCLUDING ALL);
