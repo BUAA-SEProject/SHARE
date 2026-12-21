@@ -1416,6 +1416,7 @@ name = "share-mod-etl"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "chrono",
  "serde",
  "serde_json",
  "share-core",
@@ -1423,6 +1424,7 @@ dependencies = [
  "share-storage",
  "sqlx",
  "tokio",
+ "tower",
  "url",
  "uuid",
 ]

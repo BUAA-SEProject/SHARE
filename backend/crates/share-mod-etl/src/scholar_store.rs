@@ -1,11 +1,15 @@
 //! DI10 scholar creation inside the caller's transaction. Creating a scholar
 //! never links a contribution or turns a name match into an identity match.
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use serde_json::{Value, json};
 use share_core::AppError;
 use share_domain::ScholarId;
 use share_storage::{PgTx, StorageError};
+use std::collections::HashSet;
 use uuid::Uuid;
 
-use crate::scholar_input::{CreateScholarInput, Evidence, invalid_input};
+use crate::scholar_input::{CreateScholarInput, Evidence, invalid_input, public_host};
 
 fn conflict(message: &str) -> AppError {
     AppError::Conflict {
@@ -74,7 +78,7 @@ async fn display_topics(tx: &mut PgTx<'_>, values: &[String]) -> Result<Vec<Uuid
 pub(super) async fn insert_scholar(
     tx: &mut PgTx<'_>,
     input: &CreateScholarInput,
-) -> Result<ScholarId, AppError> {
+) -> Result<CreatedScholar, AppError> {
     let spec = &input.scholar_spec;
     let mut source = None;
     let mut scope = None;
@@ -112,11 +116,11 @@ pub(super) async fn insert_scholar(
     };
     let topics = display_topics(tx, &spec.topic_ids).await?;
     let status = if confirmed { "published" } else { "candidate" };
-    let row: Option<(i64, Uuid)> = sqlx::query_as(
+    let row: Option<(i64, Uuid, i64, DateTime<Utc>)> = sqlx::query_as(
         "INSERT INTO scholars (name, normalized_name, aliases, biography, display_topic_ids,
                                orcid, data_scope, publication_status)
          VALUES ($1, lower(regexp_replace(btrim($1), '[[:space:]]+', ' ', 'g')), $2, $3, $4, $5, $6, $7)
-         ON CONFLICT (orcid) DO NOTHING RETURNING id, public_id",
+         ON CONFLICT (orcid) DO NOTHING RETURNING id, public_id, version, updated_at",
     )
     .bind(&spec.name)
     .bind(&spec.aliases)
@@ -128,7 +132,8 @@ pub(super) async fn insert_scholar(
     .fetch_optional(&mut **tx)
     .await
     .map_err(StorageError::from)?;
-    let (scholar_id, public_id) = row.ok_or_else(|| conflict("ORCID is already assigned"))?;
+    let (scholar_id, public_id, version, updated_at) =
+        row.ok_or_else(|| conflict("ORCID is already assigned"))?;
 
     if let Some((source_id, key)) = mapping {
         // This also protects rejected/reassigned keys and equal 240-character
@@ -148,5 +153,94 @@ pub(super) async fn insert_scholar(
             return Err(conflict("source author key already has a mapping decision"));
         }
     }
-    Ok(ScholarId(public_id))
+    Ok(CreatedScholar {
+        id: ScholarId(public_id),
+        version,
+        updated_at,
+        topics,
+        status,
+        data_scope: scope.unwrap_or_else(|| "real".into()),
+    })
+}
+
+// The portal and the newly inserted scholar share their initial version.
+// Return the database timestamp and the validated, deduplicated topic IDs.
+#[derive(Debug)]
+pub(super) struct CreatedScholar {
+    pub id: ScholarId,
+    pub version: i64,
+    pub updated_at: DateTime<Utc>,
+    pub data_scope: String,
+    pub status: &'static str,
+    pub topics: Vec<Uuid>,
+}
+
+#[derive(Serialize)]
+struct SourceRef {
+    public_url: String,
+    source_name: String,
+    captured_at: DateTime<Utc>,
+}
+
+impl CreatedScholar {
+    pub(super) async fn response(
+        &self,
+        tx: &mut PgTx<'_>,
+        input: &CreateScholarInput,
+    ) -> Result<Value, AppError> {
+        let spec = &input.scholar_spec;
+        let mut refs = Vec::new();
+        let mut seen = HashSet::new();
+        let mut records = Vec::new();
+        for item in spec.evidence.iter().chain(&input.evidence) {
+            match item {
+                Evidence::PublicUrl { url, .. } => {
+                    let name = public_host(url)
+                        .ok_or_else(|| invalid_input("invalid public reference"))?;
+                    if seen.insert(url.clone()) {
+                        refs.push(SourceRef {
+                            public_url: url.clone(),
+                            source_name: name,
+                            captured_at: self.updated_at,
+                        });
+                    }
+                }
+                Evidence::SourceRecord {
+                    source_record_id, ..
+                } => {
+                    records.push(
+                        Uuid::parse_str(source_record_id)
+                            .map_err(|_| invalid_input("invalid source record id"))?,
+                    );
+                }
+            }
+        }
+        if !records.is_empty() {
+            let rows: Vec<(String, String, DateTime<Utc>)> = sqlx::query_as(
+                "SELECT r.source_url, s.name, r.fetched_at FROM source_records r
+                 JOIN data_sources s ON s.id = r.source_id
+                 WHERE r.public_id = ANY($1) AND r.source_url IS NOT NULL
+                 ORDER BY array_position($1, r.public_id)",
+            )
+            .bind(&records)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(StorageError::from)?;
+            for (public_url, source_name, captured_at) in rows {
+                if public_host(&public_url).is_some() && seen.insert(public_url.clone()) {
+                    refs.push(SourceRef {
+                        public_url,
+                        source_name,
+                        captured_at,
+                    });
+                }
+            }
+        }
+        Ok(json!({
+            "id":self.id, "name":spec.name, "aliases":spec.aliases, "biography":spec.biography,
+            "topic_ids":self.topics, "status":self.status, "version":self.version,
+            "source_refs":refs, "claim_state":"unclaimed", "public_updated_at":self.updated_at,
+            "ordered_achievement_ids":[], "portal_version":self.version,
+        }))
+    }
 }

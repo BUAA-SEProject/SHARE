@@ -2,17 +2,18 @@
 
 - **对应任务包**：[`openspec/changes/03-etl-pipeline/`](../../../../openspec/changes/03-etl-pipeline/proposal.md)
 - **负责人**：模块负责人尚未署名
-- **PR / Commit 链接**：本轮为未提交工作区变更，基线 `0e27003`
+- **PR / Commit 链接**：H1–H6 见 `534aa60`。H7、H8 见 `feat(etl): commit audited scholar creation and verify HTTP replay (H7-H8)`。
 
 ## 1 规范-代码-测试映射与覆盖率（第三章① / ⑤）
 
 | Operation / AC 编号 | 实现文件与函数 | 自动化测试文件 | 行覆盖率（`cargo llvm-cov` / 前端构建） | 状态 |
 | --- | --- | --- | --- | --- |
-| DI17 / `create_scholar` 幂等 | `scholar_http.rs::create_idempotently` | `scholar_tests.rs` 重放、冲突、回滚释放 | 未测 | 事务测试通过，HTTP 待 H8 |
+| DI17 / `create_scholar` 幂等 | `scholar_http.rs::create_idempotently` | `scholar_tests.rs` 重放、冲突、回滚释放 | 未测 | 事务及路由重放测试通过 |
 | DI10、DI30 / AC09 建人 | `scholar_store.rs::insert_scholar`、`current_source`、`display_topics` | `scholar_tests.rs` 版本、映射、发布、隔离 | 未测 | 模块测试通过，AC09 未执行 |
 | DI08、DI09、DI13 / AC06、AC08 | `lib.rs::run_batch_worker_tick` 仍为占位实现 | 尚无批处理验收测试 | 未测 | `not_executed` |
-| DI10 / `create_scholar` 输入 | `share-mod-etl/src/scholar_input.rs` 的请求、规格和证据类型 | 同文件 `tests` | 未实测行覆盖率 | 输入单测通过，完整 HTTP 待验证 |
-| DI10 / `create_scholar` 校验与路由 | `scholar_input.rs::CreateScholarInput::validate`、`scholar_http.rs::create_scholar` | `scholar_input.rs` 字段及证据边界单元测试 | 未实测行覆盖率 | 路由已注册，正式提交待 H7 |
+| DI10 / `create_scholar` 输入 | `share-mod-etl/src/scholar_input.rs` 的请求、规格和证据类型 | 同文件 `tests` | 未实测行覆盖率 | 字段与路由输入测试通过 |
+| DI10 / `create_scholar` 校验与路由 | `scholar_input.rs::CreateScholarInput::validate`、`scholar_http.rs::create_scholar` | `scholar_input.rs` 字段及证据边界单元测试 | 未实测行覆盖率 | 鉴权、CSRF 和请求错误测试通过 |
+| DI10、DI17、DI19、DI30 / `create_scholar` 提交 | `scholar_http.rs::create_in_tx`、`audit`，`scholar_store.rs::CreatedScholar::response` | `scholar_tests.rs` 的 `http_*` 路由测试 | 未测 | 创建、冲突、脱敏审计及双路投递写入测试通过 |
 
 2026-12-02，基线 `0e27003`。为适配请求上限 300 字符与 Schema v2 存储上限 240 字符，人工决定存储值取前 240 个字符。输入保留原值，供后续计算请求幂等摘要。执行 `cargo test -p share-mod-etl`，共 5 项通过。AC06、AC08、AC09 保持 `not_executed`。
 
@@ -28,14 +29,23 @@
 - **验证范围。** 在 PostgreSQL 17 用连接级临时表复制 Schema v2 的列、检查约束和索引。未复制外键，未验证跨连接并发。运行 `cargo test -p share-mod-etl -- --include-ignored`，15 项通过，其中 8 项是数据库测试。默认模块命令忽略这 8 项。环境缺少 `cargo-llvm-cov`，无行覆盖率结论。
 - **未完成。** H7 接入脱敏审计、Outbox 和正式 201 响应前，新请求即使通过业务检查也回滚并返回 503。H8 的 HTTP 验证、批次处理和两个写入器未完成。AC06、AC08、AC09 仍为 `not_executed`。
 
+### 2026-12-21　H7、H8 阶段记录
+
+输入为 `534aa60`、Baseline 2.2、Architecture 1.4、OpenAPI 2.2.0 与 Schema v2。H6 的回滚保护使合法请求无法完成创建。H7、H8 打通 DI10、DI17、DI19、DI30 的创建、审计、投影通知和重放，涉及 `create_scholar` 及 AC09 建人环节。
+
+- **写入与重放。** 成功时在同一事务提交学者、可选来源映射、脱敏审计和 201 结果。只有已发布学者产生 `SCHOLAR_UPSERTED`，由检索和统计各接收一条投递。映射或版本冲突时回滚保存点，再提交失败审计和 409 结果。重放沿用原业务结果，错误响应使用本次请求标识。审计或投递写入失败时整体回滚并释放幂等占位。
+- **响应与审计。** 初始门户版本取学者版本，公开更新时间取数据库写入时间。公开来源按网址去重，网页使用域名及建人时间，来源记录使用来源名称及采集时间。缺失网址或未通过公开 HTTPS 校验的来源不列入引用。审计使用角色和预定义原因，不复制姓名、证明正文、网页地址或请求头。
+- **测试与修正。** 合法创建、损坏 JSON 和注入写入失败最初分别得到 503、422、503。接入事务并按 DI17 区分 JSON 语法错误后，路由测试分别验证 201、400、500。另覆盖撤权后重放、同键异载荷、409 重放、同名学者隔离、公开来源过滤与故障后同键重试。`cargo test -p share-mod-etl -- --include-ignored` 实测 19 项通过，其中 12 项使用 PostgreSQL 17 临时表，包含 5 项路由测试。
+- **验证边界。** 临时表测试不覆盖外键、跨连接并发、投影消费者处理或跨模块检索与人工关联。未安装 `cargo-llvm-cov`，行覆盖率未测。批处理、两个事务写入器及整体验收待完成。AC06、AC08、AC09 保持 `not_executed`。
+
 ## 2 智能体五类任务应用实录与能力边界（第三章③）
 
 | 任务类型 | 实际使用场景（贴出具体文件/提交） | AI 产出有效部分 | AI 局限/边界与人工接管点 |
 | --- | --- | --- | --- |
 | 模块/代码生成 | `scholar_input.rs` | 定义严格请求类型及来源作者键截断 | 人工决定按 240 个字符截断存储值 |
-| 代码续写与补全 | `scholar_input.rs`、`scholar_http.rs` | 补齐字段边界并接入共享管理员会话、CSRF 和幂等键校验 | 已接入共享幂等事务，正式响应待 H7 |
+| 代码续写与补全 | `scholar_input.rs`、`scholar_http.rs` | 补齐字段边界并接入共享管理员会话、CSRF 和幂等键校验 | 门户初始版本与时间采用学者写入值，后续更新需与门户模块联调 |
 | 代码解释与依赖梳理 | OpenAPI `ScholarSpec` 与 Schema v2 | 核对来源作者键的长度差异 | 依靠人工明确机构页面确认口径 |
-| 单元测试与集成测试生成 | `scholar_input.rs`、`scholar_tests.rs` | 验证字段、来源版本、同名隔离、幂等与回滚 | HTTP、并发和跨模块测试未执行 |
+| 单元测试与集成测试生成 | `scholar_input.rs`、`scholar_tests.rs` | 验证字段、来源版本、同名隔离、幂等与回滚 | 已验证 HTTP 路由，未验证多连接并发和跨模块联调 |
 | 调试与缺陷修复 | `scholar_store.rs::current_source` | 旧 UUID 仍可命中历史版本，补查同来源同键的更新记录并验证 409 | 并发追加新版本的场景尚未验证 |
 
 ## 3 实际提示词资产（第三章⑥，须保留正文、版本与效果评价，严禁含密钥/令牌）
@@ -48,6 +58,7 @@
 | P-03-04 | 接手并核对现状 | v1.0 | Codex | 确认 H1–H4、503 保护和未实现的批处理 |
 | P-03-05 | 继续到下一个两项检查点 | v1.0 | Codex | 实施 H5、H6 |
 | P-03-06 | 明确 DI10 机构页面确认条件 | v1.0 | 人工决定，Codex 实施 | 两层任一有效页面均可确认 |
+| P-03-07 | 提交已完成变更，继续至下一个检查点 | v1.0 | Codex | 完成 H7、H8 的事务提交、路由验证和故障回滚测试 |
 
 ### 提示词正文（脱敏）
 
@@ -94,9 +105,16 @@ P-03-06 完整正文
 管理员提交任一公开机构页面并附理由即可视为确认
 ```
 
+P-03-07 完整正文
+
+```text
+提交 git并继续完成
+```
+
 ## 4 AI 审查 vs 人工审查对比与 AI→人工修正案例（第三章③ / ⑤）
 
 - **AI 审查发现项**：OpenAPI 接受的来源作者键长度高于数据库列上限。
+- **AI 测试修正**：原有统一输入错误处理将损坏 JSON 返回为 422。按 DI17 的语法错误规则单独处理并验证 400。此项由路由测试发现，尚未人工签核。
 - **人工审查额外发现项（AI 漏检）**：待人工审查。
 - **关键 AI→人工修正案例**：AI 起初报告长度差异并暂停。人工明确采用截断，Codex 实现字符边界截断并验证 `cargo test -p share-mod-etl`，5 项通过。2026-12-21 已在临时表验证同前缀映射冲突返回 409，旧映射保持原值。
 - **DI10 人工修正**：AI 建议两层证据都引用同一机构页面。人工明确任一层提交公开机构页面并附理由即可确认。实现分别验证内层和外层单独提交页面的情形，另一层的过期记录仍会导致 409。该决定仅涉及确认方式，完整人工代码审查与签核尚未进行。

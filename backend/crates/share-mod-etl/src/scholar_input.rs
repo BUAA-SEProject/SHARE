@@ -87,19 +87,7 @@ fn validate_evidence(evidence: &[Evidence], field: &str) -> Result<(), AppError>
         match entry {
             Evidence::PublicUrl { url, .. } => {
                 check_text(url, "evidence.url", 1, 2048)?;
-                if !url.starts_with("https://")
-                    || url.chars().any(char::is_whitespace)
-                    || !Url::parse(url).is_ok_and(|parsed| {
-                        parsed.username().is_empty()
-                            && parsed.password().is_none()
-                            && parsed.domain().is_some_and(|host| {
-                                let host = host.trim_end_matches('.');
-                                host.contains('.')
-                                    && !host.ends_with(".localhost")
-                                    && !host.ends_with(".local")
-                            })
-                    })
-                {
+                if public_host(url).is_none() {
                     return Err(invalid_input("evidence.url must be a public HTTPS page"));
                 }
             }
@@ -116,6 +104,26 @@ fn validate_evidence(evidence: &[Evidence], field: &str) -> Result<(), AppError>
         }
     }
     Ok(())
+}
+
+pub(crate) fn public_host(url: &str) -> Option<String> {
+    if !url.starts_with("https://")
+        || url.chars().count() > 2048
+        || url.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
+    let parsed = Url::parse(url).ok()?;
+    let host = parsed.domain()?.trim_end_matches('.');
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || !host.contains('.')
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+    {
+        return None;
+    }
+    Some(host.chars().take(200).collect())
 }
 
 fn check_public_id(value: &str, field: &str) -> Result<(), AppError> {
