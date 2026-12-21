@@ -35,6 +35,6 @@
 
 ## 验证及证据
 
-- [ ] V1 运行 `cargo test -p share-mod-etl`、`cargo llvm-cov -p share-mod-etl` 和 collector 单轮验收，记录实际覆盖率与执行边界。
-- [ ] V2 运行 workspace Clippy 和 `make check-all`，保留真实结果。
+- [x] V1 运行 `cargo test -p share-mod-etl`、`cargo llvm-cov -p share-mod-etl` 和 collector 单轮验收，记录实际覆盖率与执行边界。
+- [x] V2 运行 workspace Clippy 和 `make check-all`，保留真实结果。
 - [ ] V3 完成模块证据记录，包含规范映射、五类应用、提示词及版本、AI/人工审查对比与实际修正案例。
