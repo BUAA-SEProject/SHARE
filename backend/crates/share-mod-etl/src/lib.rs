@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 mod affiliations;
 pub mod award;
+pub mod batch;
 pub mod cie;
 mod contributor;
 mod details;

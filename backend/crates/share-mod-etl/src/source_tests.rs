@@ -6,7 +6,7 @@ pub(super) fn at() -> DateTime<Utc> {
     "2026-12-21T01:00:00Z".parse().unwrap()
 }
 
-pub(super) fn paper(id: &str, title: &str) -> SourceRecord {
+pub(crate) fn paper(id: &str, title: &str) -> SourceRecord {
     let mut row = parse_line(
         br#"{"kind":"paper","source":"file","source_record_id":"x","title":"Study",
         "source_url":"https://example.org/item","source_fields":{"type":"article"}}"#,

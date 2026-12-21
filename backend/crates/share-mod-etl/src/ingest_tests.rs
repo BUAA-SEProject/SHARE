@@ -4,7 +4,7 @@ use crate::envelope::{archive, parse_line};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-pub(super) async fn setup() -> (PgPool, TaskId) {
+pub(crate) async fn setup() -> (PgPool, TaskId) {
     let pool = crate::source::store::db::pool().await;
     let id = crate::source::store::db::task(&pool, "file", "real").await;
     for table in [
@@ -34,7 +34,7 @@ pub(super) async fn setup() -> (PgPool, TaskId) {
     (pool, id)
 }
 
-fn article(key: &str, title: &str, fields: Value) -> PreparedSource {
+pub(crate) fn article(key: &str, title: &str, fields: Value) -> PreparedSource {
     let mut attrs = json!({"type":"article"});
     attrs
         .as_object_mut()

@@ -67,6 +67,15 @@ fn valid_object_key(key: &str) -> bool {
 }
 
 impl PreparedSource {
+    pub(crate) fn kind_name(&self) -> Option<&'static str> {
+        self.kind.map(|kind| match kind {
+            AchievementType::Paper => "paper",
+            AchievementType::Project => "project",
+            AchievementType::Patent => "patent",
+            AchievementType::Award => "award",
+        })
+    }
+
     fn db_key(&self, registered: &str) -> String {
         let e = &self.envelope;
         if matches!(self.quality, Quality::RejectedLine(_)) {
@@ -113,12 +122,7 @@ pub async fn save(
     }
     let e = &source.envelope;
     let scope = scope_name(e.data_scope);
-    let kind = source.kind.map(|kind| match kind {
-        AchievementType::Paper => "paper",
-        AchievementType::Project => "project",
-        AchievementType::Patent => "patent",
-        AchievementType::Award => "award",
-    });
+    let kind = source.kind_name();
     // DI09 permits one active worker per source. A transaction-scoped lock
     // also serializes competing first inserts, where there is no row to lock.
     // Read the history in a separate statement after acquiring the lock.

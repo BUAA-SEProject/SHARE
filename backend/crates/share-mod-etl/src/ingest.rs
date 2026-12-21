@@ -413,7 +413,7 @@ pub async fn ingest(
 
 #[cfg(test)]
 #[path = "ingest_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "ingest_evidence_tests.rs"]
