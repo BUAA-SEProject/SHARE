@@ -9,6 +9,9 @@ use share_core::{
 };
 use std::sync::Arc;
 
+pub mod envelope;
+pub mod openalex;
+pub mod paper;
 mod scholar_http;
 pub mod scholar_input;
 mod scholar_store;
