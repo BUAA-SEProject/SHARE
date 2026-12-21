@@ -126,17 +126,24 @@ function scholarName(id: string): string {
   return graphNameMap.value.get(id) ?? `学者 ${shortUuid(id)}`
 }
 
-function closePath() {
+function clearPath() {
   pathRequest += 1
   pathLoading.value = false
   pathError.value = null
   pathResult.value = null
   pathNodePage.value = 0
-  evidenceOpen.value = false
+  closeEvidence()
 }
 
-function clearPath() {
-  closePath()
+function invalidateGraph(error: PublicApiError | null) {
+  graph.value = null
+  appliedGraphQuery.value = null
+  graphError.value = error
+  clearPath()
+  if (error) {
+    sourceSelection.value = null
+    targetSelection.value = null
+  }
 }
 
 function buildChartOption(
@@ -274,6 +281,7 @@ function openEvidence(sourceId: string, targetId: string) {
 
 function closeEvidence() {
   evidenceOpen.value = false
+  evidenceEdge.value = null
 }
 
 async function loadGraph() {
@@ -284,11 +292,7 @@ async function loadGraph() {
   const query = buildGraphQuery(form)
   const sequence = ++graphRequest
   graphLoading.value = true
-  graphError.value = null
-  graph.value = null
-  appliedGraphQuery.value = null
-  clearPath()
-  closeEvidence()
+  invalidateGraph(null)
   try {
     const response = await getCollaborationGraph(query)
     if (sequence !== graphRequest) return
@@ -296,10 +300,7 @@ async function loadGraph() {
     appliedGraphQuery.value = query
   } catch (cause) {
     if (sequence !== graphRequest) return
-    graph.value = null
-    appliedGraphQuery.value = null
-    graphError.value =
-      cause instanceof PublicApiError ? cause : new PublicApiError(userFacingError(cause))
+    invalidateGraph(cause instanceof PublicApiError ? cause : new PublicApiError(userFacingError(cause)))
   } finally {
     if (sequence === graphRequest) graphLoading.value = false
   }
@@ -325,9 +326,9 @@ async function queryPath() {
     pathResult.value = response
   } catch (cause) {
     if (sequence !== pathRequest) return
-    pathResult.value = null
-    pathError.value =
-      cause instanceof PublicApiError ? cause : new PublicApiError(userFacingError(cause))
+    const error = cause instanceof PublicApiError ? cause : new PublicApiError(userFacingError(cause))
+    if (isViewRebuildingError(error)) invalidateGraph(error)
+    else pathError.value = error
   } finally {
     if (sequence === pathRequest) pathLoading.value = false
   }
@@ -339,9 +340,7 @@ function swapScholars() {
   targetSelection.value = previous
 }
 
-watch([sourceSelection, targetSelection], () => {
-  if (pathResult.value || pathError.value) clearPath()
-})
+watch([sourceSelection, targetSelection], clearPath)
 
 watch(
   form,
@@ -531,10 +530,7 @@ onMounted(() => {
 
       <div v-if="pathLoading" class="public-loading" role="status">正在计算最短路径…</div>
       <div v-else-if="pathError" class="public-error" role="alert">
-        <p v-if="isViewRebuildingError(pathError)">
-          合作网络视图正在重建，暂时不能计算路径。请稍后重试，当前页面不会展示过期结果。
-        </p>
-        <p v-else>{{ userFacingError(pathError) }}</p>
+        <p>{{ userFacingError(pathError) }}</p>
         <div class="public-actions">
           <button type="button" class="public-button-secondary" @click="queryPath">
             重试路径查询
@@ -684,6 +680,7 @@ onMounted(() => {
       :source-name="evidenceEdge?.sourceName ?? null"
       :target-name="evidenceEdge?.targetName ?? null"
       :data-version="evidenceDataVersion"
+      @rebuilding="invalidateGraph"
       @close="closeEvidence"
     />
   </template>

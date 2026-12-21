@@ -2,7 +2,7 @@
 import { nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { getEdgeEvidence, PublicApiError } from '../public-api'
-import { userFacingError } from '../public-errors'
+import { isViewRebuildingError, userFacingError } from '../public-errors'
 import {
   achievementTypeLabels,
   dataScopeLabels,
@@ -20,7 +20,7 @@ const props = defineProps<{
   dataVersion: string | null
 }>()
 
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; rebuilding: [error: PublicApiError] }>()
 
 const titleId = useId()
 const closeButton = ref<HTMLButtonElement | null>(null)
@@ -85,6 +85,7 @@ async function loadPage(reset: boolean) {
     if (sequence !== requestSequence) return
     error.value =
       cause instanceof PublicApiError ? cause : new PublicApiError(userFacingError(cause))
+    if (isViewRebuildingError(error.value)) emit('rebuilding', error.value)
   } finally {
     if (sequence === requestSequence) {
       loading.value = false
@@ -103,7 +104,10 @@ function onKeydown(event: KeyboardEvent) {
 watch(
   () => [props.open, props.sourceId, props.targetId, props.dataVersion] as const,
   ([open]) => {
-    if (!open) return
+    if (!open) {
+      requestSequence += 1
+      return
+    }
     nextTick(() => closeButton.value?.focus())
     void loadPage(true)
   },
@@ -126,6 +130,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  requestSequence += 1
   document.removeEventListener('keydown', onKeydown)
   document.body.style.overflow = previousBodyOverflow
 })
@@ -219,12 +224,12 @@ onBeforeUnmount(() => {
               </article>
             </div>
 
-            <div v-else class="public-empty">
+            <div v-else-if="!nextCursor" class="public-empty">
               <strong>该合作边当前没有可公开的论文证据</strong>
               <p>可能已被下架，或当前数据快照中该边不再成立。</p>
             </div>
 
-            <div v-if="items.length" class="public-drawer-actions">
+            <div v-if="items.length || nextCursor" class="public-drawer-actions">
               <button
                 v-if="nextCursor"
                 type="button"

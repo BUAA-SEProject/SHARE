@@ -194,7 +194,134 @@ try {
     { searchCalls, statsCalls, graphCalls, pathCalls, evidenceCalls },
     { searchCalls: 3, statsCalls: 2, graphCalls: 2, pathCalls: 1, evidenceCalls: 2 },
   )
-  const expectedApiErrors = /^http (?:410|422|503): .*\/(?:search\/achievements|statistics\/query|collaboration\/graph|collaboration\/edges\/[^/]+\/[^/]+\/evidence)(?:\?.*)?$/
+  // 复用已选端点，先让路径与证据绑定同一张图，再模拟该版本失效。
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const findPath = button('查找最短路径')
+  const found = page.getByText('已找到最短路径', { exact: false })
+  const rebuilding = page.getByRole('heading', { name: '合作网络视图正在重建' })
+  const unavailable = (route) => route.fulfill(jsonResponse(
+    503, errorEnvelope('VIEW_REBUILDING', '合作网络正在重建。', 'rebuild', true), 'rebuild',
+  ))
+  const shortPage = {
+    total: 21, real_count: 21, simulated_count: 0,
+    visibility_adjusted: true, removed_in_page: 20, next_cursor: 'after-hidden',
+  }
+  const evidenceUrl = '**/api/v1/collaboration/edges/*/*/evidence*'
+  const pathUrl = '**/api/v1/collaboration/shortest-path'
+  const versions = []
+  await page.route(evidenceUrl, async (route) => {
+    const url = new URL(route.request().url())
+    const [, source, target] = url.pathname.match(/edges\/([^/]+)\/([^/]+)/)
+    const version = url.searchParams.get('data_version')
+    versions.push(version)
+    const data = mocks.mockGetEdgeEvidence(source, target, version, 20)
+    const body = url.searchParams.get('cursor') === shortPage.next_cursor
+      ? { ...data, items: data.items.slice(0, 1), total: 21, real_count: 21, next_cursor: null }
+      : { ...data, ...shortPage, items: [] }
+    await route.fulfill(jsonResponse(200, body, 'edge-page'))
+  })
+  await button('查看证据').first().click()
+  await button('加载更多证据').waitFor()
+  assert.equal(await dialog.locator('.public-empty').count(), 0)
+  await button('加载更多证据').click()
+  await dialog.getByRole('link').first().waitFor()
+  assert.equal(await button('加载更多证据').count(), 0)
+  assert.equal(versions.length, 2)
+  assert.equal(versions[1], versions[0])
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+  console.log('PASS evidence pagination after a fully hidden first page')
+
+  async function checkGraphInvalidation() {
+    await rebuilding.waitFor()
+    assert.equal(await page.locator('.public-chart canvas').count(), 0)
+    assert.equal(await found.count(), 0)
+    assert.equal(await dialog.count(), 0)
+    await button('重试当前查询').click()
+    await page.locator('.public-chart canvas').waitFor()
+  }
+  await page.route(evidenceUrl, unavailable, { times: 1 })
+  await button('查看证据').first().click()
+  await checkGraphInvalidation()
+  console.log('PASS evidence rebuild clears the graph, path and drawer before retry')
+
+  async function chooseEndpoint(label, name) {
+    await page.getByLabel(label).fill(name)
+    await page.getByRole('option', { name: new RegExp(name) }).first().click()
+  }
+  await chooseEndpoint('起点学者', '林知远')
+  await chooseEndpoint('终点学者', '陈思齐')
+  // 等待旧请求真正发出，再换端点。新查询必须能在旧请求结束前完成。
+  for (const lateError of [false, true]) {
+    const held = Promise.withResolvers()
+    await page.route(pathUrl, (route) => held.resolve(route), { times: 1 })
+    await findPath.click()
+    const route = await held.promise
+    await button('更换').last().click()
+    await chooseEndpoint('终点学者', '林知远')
+    await findPath.click()
+    await page.getByText(/最少\s*0\s*跳/).waitFor()
+    const finished = page.waitForEvent('requestfinished', {
+      predicate: (request) => request === route.request(),
+    })
+    if (lateError) await unavailable(route)
+    else await route.fallback()
+    await finished
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+    assert.match(await found.innerText(), /最少\s*0\s*跳/)
+    await button('更换').last().click()
+    await chooseEndpoint('终点学者', '陈思齐')
+  }
+  console.log('PASS late path success and rebuild cannot overwrite a new endpoint pair')
+  await page.route(pathUrl, unavailable, { times: 1 })
+  await findPath.click()
+  await checkGraphInvalidation()
+  console.log('PASS shortest path rebuild clears the graph before retry')
+
+  const scholarId = mocks.mockGetCollaborationGraph({ data_scope: 'real' }).nodes[0].id
+  const portalQueries = []
+  await page.route('**/api/v1/topics*', (route) =>
+    route.fulfill(jsonResponse(200, { items: [] }, 'topics')))
+  await page.route('**/api/v1/scholars/' + scholarId + '?*', (route) =>
+    route.fulfill(jsonResponse(200, mocks.mockGetScholar(scholarId, 'real'), 'portal')))
+  await page.route('**/api/v1/scholars/*/achievements/search', async (route) => {
+    const query = route.request().postDataJSON().search_query
+    portalQueries.push(query)
+    if (query.cursor === 'expired') {
+      return route.fulfill(jsonResponse(410, errorEnvelope('CURSOR_EXPIRED', '快照过期', 'expired'), 'expired'))
+    }
+    const data = mocks.mockSearchScholarAchievements(scholarId, { ...query, cursor: undefined })
+    let body = data
+    if (query.cursor === shortPage.next_cursor) {
+      body = { ...data, results: data.results.slice(0, 1), next_cursor: null, total: 21, real_count: 21 }
+    } else if (!query.types) {
+      body = { ...data, ...shortPage, results: [] }
+    } else if (!portalQueries.some((item) => item.cursor === 'expired')) {
+      body = { ...data, next_cursor: 'expired' }
+    }
+    await route.fulfill(jsonResponse(200, body, 'portal-page'))
+  })
+  await page.goto('/scholars/' + scholarId)
+  const more = button('加载更多')
+  await more.waitFor()
+  assert.equal(await page.getByText('暂无可展示的公开成果').count(), 0)
+  await more.click()
+  const cards = page.locator('article.public-result-card')
+  await cards.first().waitFor()
+  assert.equal(await more.count(), 0)
+  assert.equal(portalQueries[1].cursor, shortPage.next_cursor)
+  console.log('PASS scholar pagination after a fully hidden first page')
+  await button('论文').click()
+  await more.click()
+  await button('重试加载').click()
+  await cards.first().waitFor()
+  assert.equal(portalQueries.at(-2).cursor, 'expired')
+  assert.deepEqual(portalQueries.at(-1), portalQueries.at(-3))
+  assert.deepEqual(portalQueries.at(-1).types, ['paper'])
+  assert.equal(portalQueries.at(-1).cursor, undefined)
+  console.log('PASS scholar expired cursor restarts the same filtered search')
+
+  const expectedApiErrors = /^http (?:410|422|503): .*\/(?:search\/achievements|scholars\/[^/]+\/achievements\/search|statistics\/query|collaboration\/(?:graph|shortest-path|edges\/[^/]+\/[^/]+\/evidence))(?:\?.*)?$/
   const unexpectedErrors = errors.filter((entry) => !expectedApiErrors.test(entry))
   assert.deepEqual(unexpectedErrors, [])
   console.log('PASS all real-API error-handling public browser checks')

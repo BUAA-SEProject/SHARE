@@ -7,7 +7,7 @@ import {
   loadTopicCatalog,
   searchScholarAchievements,
 } from './public-api'
-import { isNotFoundError, userFacingError } from './public-errors'
+import { isCursorError, isNotFoundError, userFacingError } from './public-errors'
 import {
   achievementTypeLabels,
   achievementTypeOrder,
@@ -202,7 +202,7 @@ function changeType(type: AchievementType | '') {
 }
 
 function retryAchievements() {
-  void loadAchievements(achievements.value.length === 0)
+  void loadAchievements(!achievementsNextCursor.value || isCursorError(achievementsError.value))
 }
 
 watch([scholarId, dataScope], () => void load(), { immediate: true })
@@ -363,6 +363,7 @@ watch([scholarId, dataScope], () => void load(), { immediate: true })
           </div>
           <div v-else-if="achievementsError" class="public-error" role="alert">
             <p>{{ userFacingError(achievementsError) }}</p>
+            <p v-if="isCursorError(achievementsError)">重试将保留当前筛选条件，从第一页重新加载。</p>
             <div class="public-actions">
               <button class="public-button" type="button" @click="retryAchievements">重试加载</button>
             </div>
@@ -400,12 +401,12 @@ watch([scholarId, dataScope], () => void load(), { immediate: true })
                 </div>
               </article>
             </div>
-            <div v-else class="public-empty">
+            <div v-else-if="!achievementsNextCursor" class="public-empty">
               <strong>暂无可展示的公开成果</strong>
               <p>该学者在当前类型与数据范围下没有已确认关联的公开成果。</p>
             </div>
 
-            <div v-if="achievements.length" class="public-pager">
+            <div v-if="achievements.length || achievementsNextCursor" class="public-pager">
               <span class="public-pager-info">
                 已加载 {{ achievements.length }} 项 · 共 {{ formatNumber(achievementsTotal) }} 项
               </span>

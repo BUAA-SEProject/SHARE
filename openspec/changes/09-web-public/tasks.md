@@ -28,3 +28,9 @@
   - [x] 6.3 运行 `npm run gen:api`，确认 `schema.d.ts` 无漂移；运行 `npm run type-check`、`npm run build` 并记录结果。
   - [x] 6.4 运行 `make check-all`（已在配置好 Git Bash、uv、Rust 工具链与 Docker 基础设施的本机执行并通过：`check-docs`、`check-contracts`、`cargo test --workspace` 全部通过）。
   - [x] 6.5 更新 `docs/dev/agentic/modules/09-web-public.md`（规范映射、五类 AI 应用、提示词正文、AI→人工修正案例与未验证边界）。
+- [x] 7. 修复 FE-PUB-02、FE-PUB-03 复审问题（DI21、DI23）。
+  - [x] 7.1 路径或证据返回 `503 VIEW_REBUILDING` 时撤下旧合作图、路径和证据，重试时拉取新图。
+  - [x] 7.2 更换或清空端点时使在途路径请求失效，忽略迟到的成功和错误响应。
+  - [x] 7.3 门户成果和边证据首批全部下架且仍有游标时允许翻页，区分短页与无数据。
+  - [x] 7.4 门户翻页游标过期后保留筛选并从首页重新查询，普通请求失败仍可重试当前页。
+  - [x] 7.5 补充浏览器回归用例，执行前端与全仓检查，记录验证范围。

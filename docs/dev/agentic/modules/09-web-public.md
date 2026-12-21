@@ -198,6 +198,19 @@ Created private bucket: share-claim-proofs
 （退出码 0）
 ```
 
+### 2026-12-21 公开站复审与回归
+
+输入为 `feat/09-web-public@6fe6c6f`、Baseline 2.2、Architecture 1.4 和 FE-PUB-02、FE-PUB-03。GPT 按用户原始提示词「review成员9的任务」「修复问题」复现并修正以下行为。用户授权修复，人工签核待完成。
+
+| 依据 | 原行为与修改 | 浏览器回归结果 |
+| --- | --- | --- |
+| DI21、DI23，任务 7.1 | `CoauthorView.vue` 与 `EvidenceDrawer.vue` 收到当前路径或边证据的重建响应时撤下旧图、路径和抽屉，避免继续显示已失效的关系。 | 两个接口分别返回 503 后，图和抽屉消失，重试重新取图。 |
+| DI23，任务 7.2 | `CoauthorView.vue` 在端点变化时立即作废旧请求，避免迟到的响应覆盖新选择。 | 新端点零跳结果保留，旧成功响应和旧 503 均未覆盖它。 |
+| DI21、DI23，任务 7.3 | `ScholarDetailView.vue` 和 `EvidenceDrawer.vue` 按后续游标保留加载入口，避免把整页下架误判为无结果。 | 两处首批 20 项均隐藏，均可读取下一页，证据请求沿用同一版本。 |
+| DI21，任务 7.4 | `ScholarDetailView.vue` 在游标失效后重新发起首屏查询，避免循环重试旧游标。 | 返回 410 后重试保留论文筛选，未携带旧游标。 |
+
+验证使用 Node.js 24、Edge 和 Playwright。逻辑测试 9/9 通过，原有 Mock 浏览器脚本及扩展后的 [错误与边界回归脚本](../../../../frontend/src/features/public/tests/e2e-errors.mjs) 均通过。OpenAPI 类型生成无漂移，类型检查、生产构建和 `make check-all` 通过。构建仍提示 ECharts 分块超过 500 kB。此次多页验证采用受控接口响应，未覆盖真实业务后端、大规模数据或性能验收，AC 状态保持 `not_executed`。
+
 ## 6 人工复核（待办）
 
 | 项目 | 核对范围 | 状态 |
