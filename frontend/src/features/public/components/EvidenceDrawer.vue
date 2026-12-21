@@ -172,7 +172,9 @@ onBeforeUnmount(() => {
             部分已下架的合作论文已隐藏：已加载页累计隐藏 {{ removedInLoadedPages }} 项。
           </p>
 
-          <div v-if="error" class="public-error" role="alert">
+          <div v-if="loading" class="public-loading" role="status">正在读取该合作边的论文证据…</div>
+
+          <div v-else-if="error" class="public-error" role="alert">
             <p>{{ userFacingError(error) }}</p>
             <div class="public-drawer-actions">
               <button type="button" class="public-button-secondary" @click="loadPage(true)">
@@ -180,8 +182,6 @@ onBeforeUnmount(() => {
               </button>
             </div>
           </div>
-
-          <div v-if="loading" class="public-loading" role="status">正在读取该合作边的论文证据…</div>
 
           <template v-else>
             <p class="public-drawer-summary">

@@ -27,6 +27,7 @@ try {
   await page.getByRole('heading', { name: '成果结果', exact: true }).waitFor()
   assert.equal(await page.locator('article.public-result-card').count(), 12)
   assert.equal(await page.locator('.public-meta-strip .public-badge--real').count() > 0, true)
+  assert.equal(await page.locator('main').count(), 1)
 
   await page.locator('#public-page-size').selectOption('10')
   await page.getByRole('button', { name: '开始检索', exact: true }).click()
@@ -36,8 +37,9 @@ try {
   await page.getByText('部分已下架条目已隐藏', { exact: false }).first().waitFor()
   assert.equal(await page.locator('article.public-result-card').count(), 1)
   await page.getByText('总数按查询时刻计算', { exact: false }).waitFor()
-  await page.getByRole('button', { name: '上一页', exact: true }).click()
-  await page.getByText('第 1 页 · 本页 10 条', { exact: false }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '上一页', exact: true }).count(), 0)
+  assert.equal(await page.getByRole('button', { name: '下一页', exact: true }).isDisabled(), true)
+  await page.getByText('游标只支持在同一查询快照内向后翻页', { exact: false }).waitFor()
   console.log('PASS FE-PUB-01 PIT paging + visibility_adjusted short page')
 
   await page.locator('#public-search-q').fill('10.5555/share.demo.2024.001')

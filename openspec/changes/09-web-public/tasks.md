@@ -22,9 +22,9 @@
   - [x] 5.3 实现最短路径表单与结果：`found=true` 路径高亮、`found=false` 提示、`graph_omitted` 分页列表、范围/端点异常说明。
   - [x] 5.4 实现合作边证据抽屉：同一 `data_version` 下逐页加载论文证据、下架提示、加载/空/错误状态。
   - [x] 5.5 统一处理统计/图接口的 `503 VIEW_REBUILDING` 温和重建提示，不保留过期图或崩溃。
-- [ ] 6. 逐条对照 `specs/delta.md`（FE-PUB-01~04）手测联调，运行 `cd frontend && npm run gen:api && npm run type-check && npm run build` 与 `make check-all`，并在 `docs/dev/agentic/modules/09-web-public.md` 登记 Agentic 证据。
+- [x] 6. 逐条对照 `specs/delta.md`（FE-PUB-01~04）手测联调，运行 `cd frontend && npm run gen:api && npm run type-check && npm run build` 与 `make check-all`，并在 `docs/dev/agentic/modules/09-web-public.md` 登记 Agentic 证据。
   - [x] 6.1 增加公开模块自动化测试（查询/格式化/重定向/路径等纯逻辑与 Mock 不变量）并留存真实命令输出。
   - [x] 6.2 使用 Mock 模式在浏览器中逐条走查 FE-PUB-01~04，核对 ECharts 渲染、路径高亮与证据抽屉。
   - [x] 6.3 运行 `npm run gen:api`，确认 `schema.d.ts` 无漂移；运行 `npm run type-check`、`npm run build` 并记录结果。
-  - [ ] 6.4 运行 `make check-all`（未执行：本机 Windows 无 make/uv/cargo 工具链且 Docker 守护进程未运行；已直接运行文档与契约校验替代，Rust 门禁待具备环境后补跑）。
+  - [x] 6.4 运行 `make check-all`（已在配置好 Git Bash、uv、Rust 工具链与 Docker 基础设施的本机执行并通过：`check-docs`、`check-contracts`、`cargo test --workspace` 全部通过）。
   - [x] 6.5 更新 `docs/dev/agentic/modules/09-web-public.md`（规范映射、五类 AI 应用、提示词正文、AI→人工修正案例与未验证边界）。

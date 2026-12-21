@@ -88,6 +88,54 @@ try {
     await route.fulfill(jsonResponse(200, mocks.mockGetCollaborationGraph(query), `graph-${graphCalls}`))
   })
 
+  // ---- 合作网络选人、最短路径与证据请求：路径成功，首次证据失败后重试成功 ----
+  await context.route('**/api/v1/search/scholars', async (route) => {
+    const query = JSON.parse(route.request().postData() || '{}').search_query
+    await route.fulfill(jsonResponse(200, mocks.mockSearchScholars(query), `scholar-search-${Date.now()}`))
+  })
+
+  let pathCalls = 0
+  await context.route('**/api/v1/collaboration/shortest-path', async (route) => {
+    pathCalls += 1
+    const body = JSON.parse(route.request().postData() || '{}')
+    const result = mocks.mockGetShortestPath(
+      body.source_scholar_id,
+      body.target_scholar_id,
+      body.graph_query,
+    )
+    await route.fulfill(jsonResponse(200, result, `path-${pathCalls}`))
+  })
+
+  let evidenceCalls = 0
+  await context.route('**/api/v1/collaboration/edges/*/*/evidence*', async (route) => {
+    evidenceCalls += 1
+    if (evidenceCalls === 1) {
+      await route.fulfill(
+        jsonResponse(
+          422,
+          errorEnvelope(
+            'EVIDENCE_UNAVAILABLE',
+            '证据查询暂时失败。',
+            `evidence-${evidenceCalls}`,
+          ),
+          `evidence-${evidenceCalls}`,
+        ),
+      )
+      return
+    }
+    const url = new URL(route.request().url())
+    const segments = url.pathname.split('/')
+    const edgeIndex = segments.indexOf('edges')
+    const result = mocks.mockGetEdgeEvidence(
+      segments[edgeIndex + 1],
+      segments[edgeIndex + 2],
+      url.searchParams.get('data_version') ?? '',
+      Number(url.searchParams.get('page_size') ?? '20'),
+      url.searchParams.get('cursor'),
+    )
+    await route.fulfill(jsonResponse(200, result, `evidence-${evidenceCalls}`))
+  })
+
   await page.goto('/')
   await page.getByRole('heading', { name: '成果结果', exact: true }).waitFor()
   assert.equal(await page.locator('article.public-result-card').count(), 10)
@@ -117,8 +165,36 @@ try {
   assert.equal(await page.locator('.public-chart canvas').count(), 1)
   console.log('PASS 503 VIEW_REBUILDING graph notice + retry recovery')
 
-  assert.deepEqual({ searchCalls, statsCalls, graphCalls }, { searchCalls: 3, statsCalls: 2, graphCalls: 2 })
-  const expectedApiErrors = /^http (?:410|503): .*\/(?:search\/achievements|statistics\/query|collaboration\/graph)$/
+  await page.getByLabel('起点学者').fill('林知远')
+  await page.getByRole('option', { name: /林知远/ }).first().waitFor()
+  await page.getByRole('option', { name: /林知远/ }).first().click()
+  await page.getByLabel('终点学者').fill('陈思齐')
+  await page.getByRole('option', { name: /陈思齐/ }).first().waitFor()
+  await page.getByRole('option', { name: /陈思齐/ }).first().click()
+  await page.getByRole('button', { name: '查找最短路径', exact: true }).click()
+  await page.getByText('已找到最短路径', { exact: false }).waitFor()
+  await page.getByRole('button', { name: '查看证据', exact: true }).first().click()
+  const dialog = page.getByRole('dialog')
+  await dialog.waitFor()
+  await dialog.getByText('证据查询暂时失败。', { exact: false }).waitFor()
+  await dialog.getByRole('button', { name: '重新加载', exact: true }).waitFor()
+  assert.equal(
+    await dialog.getByText('该合作边当前没有可公开的论文证据', { exact: false }).count(),
+    0,
+  )
+  assert.equal(await dialog.getByText('共 0 篇去重论文', { exact: false }).count(), 0)
+  await dialog.getByRole('button', { name: '重新加载', exact: true }).click()
+  await dialog.getByRole('link', { name: '面向异构学术资源的实体消歧方法', exact: true }).waitFor()
+  assert.equal(await dialog.getByText('证据查询暂时失败。', { exact: false }).count(), 0)
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+  console.log('PASS evidence request error state + retry recovery')
+
+  assert.deepEqual(
+    { searchCalls, statsCalls, graphCalls, pathCalls, evidenceCalls },
+    { searchCalls: 3, statsCalls: 2, graphCalls: 2, pathCalls: 1, evidenceCalls: 2 },
+  )
+  const expectedApiErrors = /^http (?:410|422|503): .*\/(?:search\/achievements|statistics\/query|collaboration\/graph|collaboration\/edges\/[^/]+\/[^/]+\/evidence)(?:\?.*)?$/
   const unexpectedErrors = errors.filter((entry) => !expectedApiErrors.test(entry))
   assert.deepEqual(unexpectedErrors, [])
   console.log('PASS all real-API error-handling public browser checks')

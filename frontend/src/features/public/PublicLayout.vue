@@ -44,7 +44,7 @@ const mockDemoLinks = [
       </div>
     </div>
 
-    <main class="public-shell">
+    <div class="public-shell">
       <RouterView />
       <details v-if="mockEnabled" class="public-mock-menu">
         <summary>本地 Mock 演示入口</summary>
@@ -57,7 +57,7 @@ const mockDemoLinks = [
           </li>
         </ul>
       </details>
-    </main>
+    </div>
 
     <footer class="public-footer">
       <span>SHARE 学术成果分享平台 · 公开检索只展示当前已发布且公开可读的规范成果</span>

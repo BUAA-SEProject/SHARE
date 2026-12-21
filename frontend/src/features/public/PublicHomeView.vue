@@ -190,13 +190,6 @@ async function nextPage() {
   if (success) cursorHistory.value = [...cursorHistory.value, cursor]
 }
 
-async function previousPage() {
-  if (cursorHistory.value.length <= 1 || loading.value) return
-  const cursor = cursorHistory.value[cursorHistory.value.length - 2] ?? null
-  const success = await loadPage(cursor)
-  if (success) cursorHistory.value = cursorHistory.value.slice(0, -1)
-}
-
 async function resetFilters() {
   Object.assign(form, defaultSearchForm())
   validationError.value = ''
@@ -603,14 +596,6 @@ onMounted(() => {
     </div>
 
     <div class="public-pager">
-      <button
-        class="public-button-secondary"
-        type="button"
-        :disabled="loading || pageNumber <= 1"
-        @click="previousPage"
-      >
-        上一页
-      </button>
       <span class="public-pager-info">
         第 {{ pageNumber }} 页 · 本页 {{ currentResult.results.length }} 条 · 共
         {{ formatNumber(currentResult.total) }} 条
@@ -624,6 +609,9 @@ onMounted(() => {
         下一页
       </button>
     </div>
+    <p class="public-small">
+      游标只支持在同一查询快照内向后翻页；修改筛选条件后重新检索会建立新快照。
+    </p>
   </section>
 
   <section v-else-if="hasSearched" class="public-empty">

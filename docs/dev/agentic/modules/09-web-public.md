@@ -4,7 +4,7 @@
 - **负责人**：成员 9（姓名待团队补充）
 - **实现分支**：`feat/09-web-public`（本地从 `main@0e27003` 创建；拉取时远端没有同名分支，尚待推送/PR）
 - **验证日期**：2026-12-21
-- **进度**：编码与模块门禁已完成；`make check-all` 因本机缺少 `make`/`uv`/`cargo` 工具链且 Docker 未运行而未执行，真实后端联调仍为 `not_executed`
+- **进度**：编码、review 修复与全仓门禁已完成；`make check-all` 已在配置后的本机执行并通过，真实后端联调仍为 `not_executed`
 
 ## 1 规范-代码-测试映射与覆盖率（第三章① / ⑤）
 
@@ -15,25 +15,26 @@
 | FE-PUB-03，DI21/DI22/DI23 统计图表与合作网络 | [StatsView.vue](../../../../frontend/src/features/public/StatsView.vue)、[CoauthorView.vue](../../../../frontend/src/features/public/CoauthorView.vue)、[EChartPanel.vue](../../../../frontend/src/features/public/components/EChartPanel.vue)、[EvidenceDrawer.vue](../../../../frontend/src/features/public/components/EvidenceDrawer.vue)、[ScholarPicker.vue](../../../../frontend/src/features/public/components/ScholarPicker.vue) | [e2e-mock.mjs](../../../../frontend/src/features/public/tests/e2e-mock.mjs)、[e2e-errors.mjs](../../../../frontend/src/features/public/tests/e2e-errors.mjs)、[logic.test.mjs](../../../../frontend/src/features/public/tests/logic.test.mjs) | ECharts 机构/领域/热词切换、模拟范围计数、力导向图、点击渲染边打开证据抽屉、最短路径高亮、`found=false`、410/503 错误提示；`503 VIEW_REBUILDING` 由真实 `apiClient` 路径拦截验证并可重试恢复 | `not_executed` |
 | FE-PUB-04 类型与构建门禁 | [routes.ts](../../../../frontend/src/features/public/routes.ts)、[public-query.ts](../../../../frontend/src/features/public/public-query.ts)、[mocks/index.ts](../../../../frontend/src/features/public/mocks/index.ts) | `npm run gen:api`、`npm run type-check`、`npm run build`、`node --test` | 生成类型无内容漂移；类型检查与生产构建通过；详见下方“验证记录” | 前端门禁通过 |
 
-- **自动化测试**：`node --test src/features/public/tests/logic.test.mjs` 共 9 个用例全部通过；Mock 模式浏览器走查与真实 `apiClient` 错误路径走查分别通过。
+- **自动化测试**：`node --test src/features/public/tests/logic.test.mjs` 共 9 个用例全部通过；Mock 模式浏览器走查 12 条 PASS，真实 `apiClient` 错误路径走查 5 条 PASS（含证据抽屉 422 错误态与重试恢复）。
 - **覆盖率说明**：本仓库前端未配置 `cargo llvm-cov` 或前端行覆盖率脚本，本次不主张覆盖率百分比；模块门禁为类型检查、生产构建与上述逻辑/浏览器测试。
 - **Mock 与真实边界**：`VITE_USE_MOCK=true` 仅在开发服务器生效。Mock 由 [mocks/data.ts](../../../../frontend/src/features/public/mocks/data.ts) 与 [mocks/index.ts](../../../../frontend/src/features/public/mocks/index.ts) 提供；真实模式只通过 [apiClient](../../../../frontend/src/api/client.ts) 访问 `/api/v1`，没有直接写数据库或调用后端内部接口。
 
 ### 验证记录
 
-- 环境：Windows，Node `v24.14.0`，npm `11.9.0`，Vite `6.4.6`，微软 Edge（Playwright，`SHARE_BROWSER_CHANNEL=msedge`）。由于本机 `%TEMP%` 的 ACL 使 esbuild 清理临时文件报 `Access is denied`，生产构建使用前端目录内的临时目录（`TEMP`/`TMP`）后通过。
+- 环境：Windows，Git Bash，Node `v24.14.0`，npm `11.9.0`，Vite `6.4.6`，Rust/Cargo `1.100.1`，uv `0.13.0`，Docker Desktop `29.3.1`，微软 Edge（Playwright，`SHARE_BROWSER_CHANNEL=msedge`）。工程迁至 `D:\Code\SHARE` 后，旧工作区继承的低完整性 ACL 会阻止 esbuild 写缓存；已恢复标准 ACL 并重装前端依赖，迁库后的类型检查、生产构建与浏览器 E2E 均可直接复跑。
 - `npm run gen:api`：退出码 0；生成的 `schema.d.ts` 按 Git 行尾归一后与仓库一致，`git diff --exit-code -- frontend/src/api/generated/schema.d.ts` 退出码 0。验证后已恢复生成文件的 tracked 内容，避免把行尾差异带入提交。
 - `npm run type-check`：退出码 0，无类型错误。
-- `npm run build`：退出码 0；`vue-tsc --noEmit && vite build`，627 个模块转换，`✓ built in 3.47s`。Vite 提示 ECharts 完整入口产生约 1,037.57 kB 的异步 chunk（gzip 344.09 kB）超过 500 kB 建议值；这是体积告警，不是构建失败，后续可按需改为按需引入 ECharts 模块。
+- `npm run build`：退出码 0；`vue-tsc --noEmit && vite build`，627 个模块转换，`✓ built in 7.11s`。Vite 提示 ECharts 完整入口产生约 1,037.57 kB 的异步 chunk（gzip 344.09 kB）超过 500 kB 建议值；这是体积告警，不是构建失败，后续可按需改为按需引入 ECharts 模块。
 - `node --test src/features/public/tests/logic.test.mjs`：9 passed / 0 failed。
 - `node src/features/public/tests/e2e-mock.mjs`（`VITE_USE_MOCK=true`，Edge）：12 条 PASS，覆盖 FE-PUB-01~03 的检索、筛选、翻页、详情、学者门户、统计、ECharts 边点击、最短路径与边证据。
-- `node src/features/public/tests/e2e-errors.mjs`（真实 API 模式 + Playwright 路由返回约定错误信封）：4 条 PASS，覆盖 410 `CURSOR_EXPIRED`、统计 503 `VIEW_REBUILDING`、合作图 503 `VIEW_REBUILDING` 及提示后的重试恢复。
-- 替代全仓检查：`python scripts/check_repo_integrity.py` 通过；`python scripts/validate_design_input.py` 输出 `{"status": "passed", "operations": 97, "fields": 116, "rules": 32, "functional_requirements": 16, "use_cases": 12, "acceptance_scenarios": 60, "schemas": 40, "schema_examples": 31, "scenario_execution": "not_executed; requirements only"}`。
-- **未执行的门禁**：`make check-all` 在本机无法启动（`make`、`uv`、`cargo` 不在 PATH；Docker 守护进程未运行，WSL 仅有已停止的 `docker-desktop` 发行版）。因此没有声称 `check-rust` 或全仓门禁通过；`check-docs` 与 `check-contracts` 已用等价 Python 命令直接执行并通过。本次代码只改动前端 `features/public/`、任务清单与本文档，没有改动 Rust 后端。
+- `node src/features/public/tests/e2e-errors.mjs`（真实 API 模式 + Playwright 路由返回约定错误信封）：5 条 PASS，覆盖 410 `CURSOR_EXPIRED`、统计 503 `VIEW_REBUILDING`、合作图 503 `VIEW_REBUILDING`、证据接口 422 错误态与重试恢复，以及错误信封集合断言。
+- `make check-all`（Git Bash，配置 `make`、uv、Cargo、Python 3 与 Docker 后）：退出码 0；`check-docs`、`check-contracts` 与 `cargo test --workspace` 全部通过。`cargo test --workspace` 编译并运行全部 Rust 工作区测试，包含 7 个 `foundation_freeze` 集成测试，未出现失败；`check_repo_integrity.py` 与 `validate_design_input.py` 的输出见第 5 节。
+- 基础设施：Docker Desktop 已启动；PostgreSQL、Mailpit、RustFS 健康；`make verify-schema` 通过；`make init-storage` 创建私有 bucket `share-raw-sources` 与 `share-claim-proofs`。OpenSearch 2.18 镜像拉取未完成（见“未验证边界”）。
 
 ### 未验证边界
 
 - 真实后端尚未在 `main` 合并：`04-search-projection`、`05-portal-claim`、`07-stats-coauthor` 的搜索/详情/统计/合作网络真实 HTTP 联调未执行，当前验收状态保持 `not_executed`；`e2e-errors.mjs` 使用真实 `apiClient` 路径，但响应由测试路由拦截提供，不等同于真实服务联调。
+- 本机 OpenSearch 2.18 镜像经 Docker Hub 与镜像源多次拉取均因连接中断或层校验失败未完成，故 `make init-search` 与 `make verify-search` 未执行；`make check-all` 不依赖 OpenSearch。检索索引原型与真实搜索联调应在具备 OpenSearch 2.18 的环境继续补做。
 - Mock 样数据集较小：大于 200 节点的路径 `graph_omitted` 分页、5,000 节点/200,000 边上限、统计/证据多页“加载更多”有实现代码但未用大数据集在浏览器中触发；`found=false`、`found=true`、同源同表与 503 提示已有自动化覆盖。
 - 浏览器走查基于桌面 1440px 视口；未完成跨浏览器、移动端真机、性能与无障碍全量审计。
 - 未做真实数据的渲染和人工视觉审查签核；页面验收文本仍以 `docs/dev/design-input/contracts/acceptance.json` 中的 `not_executed` 为准。
@@ -46,7 +47,7 @@
 | 代码续写与补全 | 从 `PublicHomeView.vue`/`routes.ts` 骨架扩展布局、路由懒加载、[mocks/data.ts](../../../../frontend/src/features/public/mocks/data.ts)、[mocks/index.ts](../../../../frontend/src/features/public/mocks/index.ts) 与 [tests/support.mjs](../../../../frontend/src/features/public/tests/support.mjs) | 复用 `apiClient`、冻结路由与预装 `echarts`，没有修改 `package.json`、`router/index.ts` 或 `schema.d.ts` | 没有新增依赖；浏览器 E2E 依赖宿主环境的 Playwright/Chromium/Edge，未写入 package.json |
 | 代码解释与依赖梳理 | 对照 `AGENTS.md`、`openspec/specs/00-foundation.md`、09 包四份文件、OpenAPI 与 DI20—DI23 | 识别生成类型要求 `q`、`data_scope`、`page_size` 必填；区分列表查询快照、逐页下架提示、统计/边证据 503、合作图 200 节点截断规则 | 真实 API 错误码以服务端实际实现为准；仅 Mock 覆盖了部分错误码变体 |
 | 单元测试与集成测试生成 | [logic.test.mjs](../../../../frontend/src/features/public/tests/logic.test.mjs)、[e2e-mock.mjs](../../../../frontend/src/features/public/tests/e2e-mock.mjs)、[e2e-errors.mjs](../../../../frontend/src/features/public/tests/e2e-errors.mjs) | 纯逻辑/Mock 不变量 9 用例；真实浏览器走查包括 ECharts 渲染边点击、路径高亮与证据抽屉 | 浏览器测试是 Mock/路由替身；未覆盖真实后端、5,000 节点压力场景和人工视觉审核 |
-| 调试与缺陷修复 | 类型检查、截图走查、逻辑测试和 Playwright 修复（见第 4 节） | 修复 CSS 优先级、路径节点排序、404 语义标题、类型字段缺失等问题并复测 | 本次没有独立人工修复记录；人工复核与真机联调仍需负责人完成 |
+| 调试与缺陷修复 | 类型检查、截图走查、逻辑测试、Playwright 与 review 复核修复（见第 4 节） | 修复 CSS 优先级、路径节点排序、404 语义标题、类型字段缺失、证据抽屉错误态、PIT 上一页与嵌套 `main` 等问题并复测 | 本次没有独立人工修复记录；人工复核与真机联调仍需负责人完成 |
 
 ## 3 实际提示词资产（第三章⑥，须保留正文、版本与效果评价，严禁含密钥/令牌）
 
@@ -54,6 +55,8 @@
 | --- | --- | --- | --- | --- |
 | P-09-01 | 初始派发：拉取任务派发单并完成成员 9 模块 | v1.0 | DeepSeek 编码智能体 / 仓库工具 | 明确成员 9 为 `09-web-public`；检查发现远端尚无该功能分支，改为从最新 `main` 创建并记录 |
 | P-09-02 | 模块接手硬约束：先读基线、只改白名单、门禁与证据模板 | v1.0 | DeepSeek 编码智能体 / 仓库工具 | 代码按白名单完成；提示词里的 `openspec/changes/9/` 与仓库实际目录不一致，按 DISPATCH 链接和唯一对应任务包改为 `openspec/changes/09-web-public/` |
+| P-09-03 | 按硬性约束只读 review | v1.0 | DeepSeek 编码智能体 / 仓库工具 | 发现证据抽屉错误态、上一页新快照、嵌套 `main`、门禁未执行等问题；review 阶段未修改 tracked 文件 |
+| P-09-04 | 配置开发环境并继续修复 | v1.0 | DeepSeek 编码智能体 / 仓库工具 | 配置 make、uv、Rust、Docker 与基础设施；修复 review 问题并补测试，`make check-all` 通过 |
 
 ### P-09-01 提示词正文
 
@@ -80,6 +83,20 @@ https://github.com/BUAA-SEProject/SHARE/blob/main/openspec/DISPATCH.md
 5. 提交前必须运行本模块 `design.md` 中的验证命令、`cargo clippy --workspace --all-targets -- -D warnings`（或前端 `npm run type-check && npm run build`）以及 `make check-all`，并贴出真实输出；同步按模板完善 `docs/dev/agentic/modules/<change-id>.md`（规范映射、五类 AI 应用、提示词正文与版本、AI/人工审查对比及修正案例）。严禁虚报测试通过。
 ```
 
+### P-09-03 提示词正文
+
+在 P-09-02 的五条硬性约束正文之后追加：
+
+```text
+按照要求review
+```
+
+### P-09-04 提示词正文
+
+```text
+配置相关的环境并继续进行开发
+```
+
 ## 4 AI 审查 vs 人工审查对比与 AI→人工修正案例（第三章③ / ⑤）
 
 - **AI 自查发现项（本次会话真实发生）**：
@@ -89,11 +106,17 @@ https://github.com/BUAA-SEProject/SHARE/blob/main/openspec/DISPATCH.md
   4. 下架/不存在状态最初没有 `<h1>`；浏览器测试定位不到标题后补上语义标题，并复测。
   5. 错误路径测试最初用通用 `getByText('模拟数据')` 命中隐藏的 `<option>`；改为结果区域的 `.public-badge--simulated` 与实际统计卡片断言，避免误判。
   6. ECharts 真实边点击测试第一次点击了贝塞尔曲线控制点而非曲线上的点，未打开抽屉；测试脚本改为取二次贝塞尔 `t=0.5` 的坐标后验证通过（页面代码无需改动）。
+  7. review 发现 `EvidenceDrawer.vue` 的 `error` 分支与 `loading` 成功分支没有互斥：首次证据请求失败时，同一屏会同时出现错误和“该合作边当前没有可公开的论文证据”。已改为 `loading → error → success` 的互斥分支，并新增 422 错误与重试恢复的浏览器断言。
+  8. review 发现 `PublicHomeView.vue` 的“上一页”在从第 2 页回到第 1 页时传入 `cursor=null`，会新建查询快照而不是回到原快照。由于向前游标不能重放首屏且客户端缓存会绕过逐页可见性核对，已移除“上一页”，只保留同一快照内向后翻页并显示说明。
+  9. review 发现共享 `App.vue` 的 `<main>` 内又嵌套了公开布局的 `<main>`；已将公开布局外壳改为 `<div>`，并在 E2E 中断言唯一 `main` 地标。
 - **人工审查额外发现项（AI 漏检）**：未执行独立人工审查；本次编码会话没有人工代码修正或签核记录。上述条目是 AI 自查/自动化测试发现，不等同于人工审查。
 - **关键 AI→工程修正案例**：问题现象 → 发现方式 → 修改与复测。
   - CSS 堆叠问题：浏览器截图看到切换按钮文字竖排 → 对比选择器优先级定位到 `.public-section-heading > div` → 收窄选择器并用 E2E 重新走查通过。
   - 路径展示排序：`display_graph.nodes[0]` 不是起点 → 新增断言失败 → 修改 `graphDisplay` 的节点输出顺序并重跑测试全部通过。
   - 游标失效：真实 `apiClient` 路径收到 410 → 页面显示重新检索引导，重试恢复 12 条结果（E2E 通过）。
+  - 证据错误态混入空态：review 代码复核发现错误分支不是互斥 `v-else-if` → 重构模板分支 → 用 Playwright 拦截证据请求返回 422，断言错误时无空态文案，点击“重新加载”后出现论文证据（E2E 通过）。
+  - “上一页”跨快照：review 对照 DI21 发现返回第 1 页会重新建快照 → 删除该入口，仅保留向后翻页并补充说明 → E2E 断言第 2 页无“上一页”、下一页禁用且显示快照提示。
+  - 嵌套主地标：review 对照 `App.vue` 发现双重 `<main>` → 将 `PublicLayout.vue` 外壳改为 `<div>` → E2E 断言页面仅有 1 个 `main`。
 - **人工责任**：最终 PR 需要模块负责人复核页面取舍、真实后端联调结果、验收状态和人工签核；在获得确认前不得把本文档的 AI 测试记为人工验收。
 
 ## 5 实际命令输出摘录（脱敏）
@@ -109,7 +132,7 @@ vite v6.4.6 building for production...
 ✓ 627 modules transformed.
 dist/assets/index-*.js                                             122.10 kB │ gzip: 47.95 kB
 dist/assets/EChartPanel.vue_vue_type_script_setup_true_lang-*.js 1,037.57 kB │ gzip: 344.09 kB
-✓ built in 3.47s
+✓ built in 7.11s
 （退出码 0；Vite 对 >500 kB 的 ECharts chunk 给出体积告警，非失败）
 
 $ node --test src/features/public/tests/logic.test.mjs
@@ -142,6 +165,7 @@ $ node src/features/public/tests/e2e-errors.mjs
 PASS 410 CURSOR_EXPIRED guidance + restart recovery
 PASS 503 VIEW_REBUILDING stats notice + retry recovery
 PASS 503 VIEW_REBUILDING graph notice + retry recovery
+PASS evidence request error state + retry recovery
 PASS all real-API error-handling public browser checks
 
 $ python scripts/check_repo_integrity.py
@@ -151,8 +175,27 @@ $ python scripts/validate_design_input.py
 {"status": "passed", "operations": 97, "fields": 116, "rules": 32, "functional_requirements": 16, "use_cases": 12, "acceptance_scenarios": 60, "schemas": 40, "schema_examples": 31, "scenario_execution": "not_executed; requirements only"}
 
 $ make check-all
-make: 无法将“make”项识别为 cmdlet、函数、脚本文件或可运行程序的名称。
-（未执行；见“未验证边界”）
+python3 scripts/check_repo_integrity.py
+{ ... "errors": {"broken_links": [], "json_errors": [], "missing_png": [], "docx_errors": []} }
+uv run --with jsonschema python3 scripts/validate_design_input.py
+{"status": "passed", "operations": 97, ... "scenario_execution": "not_executed; requirements only"}
+bash -lc 'set -a; [ -f .env ] && source .env; set +a; cd backend && cargo test --workspace'
+   Finished `test` profile [unoptimized + debuginfo] target(s) in 6m 02s
+   Running tests\foundation_freeze.rs
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+（其余工作区单元测试均为 ok；整体退出码 0）
+
+$ make verify-schema
+BEGIN
+INSERT 0 3
+...
+ROLLBACK
+（退出码 0）
+
+$ make init-storage
+Created private bucket: share-raw-sources
+Created private bucket: share-claim-proofs
+（退出码 0）
 ```
 
 ## 6 人工复核（待办）
@@ -163,4 +206,4 @@ make: 无法将“make”项识别为 cmdlet、函数、脚本文件或可运行
 | 真实后端联调 | 用真实 `share-api` 与检索、认领、统计、合作网络模块逐项验证 | `not_executed`，待相关后端合入 |
 | 验收状态 | 结合真机结果更新 AC、证据与发布状态 | `not_executed`，保持 `docs/dev/design-input/contracts/acceptance.json` 的 `not_executed` |
 
-当前分支仅完成前端编码与 Mock/真实 `apiClient` 错误路径验证；不得将本记录作为真实系统验收已通过的依据。
+当前分支已完成前端编码、review 修复、Mock/真实 `apiClient` 错误路径验证与 `make check-all`；真实系统验收仍未执行，不得将本记录作为真实系统验收已通过的依据。
