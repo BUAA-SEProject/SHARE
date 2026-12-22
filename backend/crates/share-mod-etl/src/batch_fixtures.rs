@@ -1,5 +1,5 @@
-//! Test doubles for the 02 and 06 transaction handoffs. Only the caller's
-//! single PostgreSQL session can see or change these fixture rows.
+//! Test doubles for the 02 and 06 transaction handoffs. Each single-connection
+//! pool is restricted to pg_temp or a freshly created preflight database.
 use super::Execution;
 use async_trait::async_trait;
 use share_core::{
@@ -21,8 +21,17 @@ pub(crate) async fn setup() -> (AppState, Execution) {
         "CREATE TEMP TABLE collection_batch_receipts (LIKE public.collection_batch_receipts INCLUDING ALL);
          CREATE TEMP TABLE outbox_events (LIKE public.outbox_events INCLUDING ALL);
          CREATE TEMP TABLE outbox_consumer_deliveries (LIKE public.outbox_consumer_deliveries INCLUDING ALL);
-         CREATE TEMP TABLE ownership_bindings (LIKE public.ownership_bindings INCLUDING ALL);
-         CREATE FUNCTION pg_temp.add_counts(base jsonb, delta jsonb) RETURNS jsonb
+         CREATE TEMP TABLE ownership_bindings (LIKE public.ownership_bindings INCLUDING ALL);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for_task(pool, task_id).await
+}
+
+pub(crate) async fn for_task(pool: sqlx::PgPool, task_id: TaskId) -> (AppState, Execution) {
+    sqlx::raw_sql(
+        "CREATE FUNCTION pg_temp.add_counts(base jsonb, delta jsonb) RETURNS jsonb
          LANGUAGE SQL IMMUTABLE AS $$
             SELECT base || COALESCE(jsonb_object_agg(key,
                 COALESCE((base->>key)::bigint, 0) + value::bigint), '{}'::jsonb)
@@ -33,7 +42,7 @@ pub(crate) async fn setup() -> (AppState, Execution) {
     .await
     .unwrap();
     let (execution_version, lease_token) = sqlx::query_as(
-        "SELECT execution_version,lease_token FROM pg_temp.collection_tasks WHERE public_id=$1",
+        "SELECT execution_version,lease_token FROM collection_tasks WHERE public_id=$1",
     )
     .bind(task_id.into_inner())
     .fetch_one(&pool)
@@ -82,7 +91,7 @@ impl CollectionTaskTxWriter for Fixture {
         u: BatchProgressUpdate,
     ) -> Result<(), AppError> {
         applied(sqlx::query(
-            "UPDATE pg_temp.collection_tasks SET
+            "UPDATE collection_tasks SET
              processed_count=processed_count+$4,new_count=new_count+$5,updated_count=updated_count+$6,
              duplicate_count=duplicate_count+$7,quarantined_count=quarantined_count+$8,
              quarantine_reason_counts=pg_temp.add_counts(quarantine_reason_counts,$9),
@@ -114,17 +123,19 @@ impl CollectionTaskTxWriter for Fixture {
         expected_execution_version: i64,
         lease_token: Uuid,
     ) -> Result<(), AppError> {
-        applied(sqlx::query(
-            "UPDATE pg_temp.collection_tasks SET status='succeeded',finished_at=clock_timestamp(),
+        applied(
+            sqlx::query(
+                "UPDATE collection_tasks SET status='succeeded',finished_at=clock_timestamp(),
              lease_token=NULL,lease_until=NULL,version=version+1,updated_at=clock_timestamp()
              WHERE public_id=$1 AND status='running' AND execution_version=$2
                AND lease_token=$3 AND lease_until>clock_timestamp()",
+            )
+            .bind(task_id.into_inner())
+            .bind(expected_execution_version)
+            .bind(lease_token)
+            .execute(&mut **tx)
+            .await,
         )
-        .bind(task_id.into_inner())
-        .bind(expected_execution_version)
-        .bind(lease_token)
-        .execute(&mut **tx)
-        .await)
     }
 
     async fn mark_task_failed_or_retrying(
@@ -134,7 +145,7 @@ impl CollectionTaskTxWriter for Fixture {
     ) -> Result<(), AppError> {
         applied(
             sqlx::query(
-                "UPDATE pg_temp.collection_tasks SET
+                "UPDATE collection_tasks SET
              status=CASE WHEN $4 AND retry_count<3 THEN 'retrying' ELSE 'failed' END,
              finished_at=CASE WHEN $4 AND retry_count<3 THEN NULL ELSE clock_timestamp() END,
              next_attempt_at=CASE WHEN $4 AND retry_count<3
@@ -166,7 +177,7 @@ impl ReviewCaseTxWriter for Fixture {
         input: AutoReviewCaseInput,
     ) -> Result<ReviewCaseId, AppError> {
         sqlx::query_scalar(
-            "INSERT INTO pg_temp.review_cases
+            "INSERT INTO review_cases
              (case_type,severity,target_type,target_public_id,source_record_ids,quarantine_reason,candidates)
              VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING public_id",
         )

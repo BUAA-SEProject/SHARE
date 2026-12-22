@@ -16,7 +16,8 @@
 | B11–B12 | `e37ebd3` | 采集轮询、万条规模和首次覆盖率测量 | P-03-17 至 18 |
 | T1–T2 | `42bd474` | 事务写入器与可逆的明细去重 | P-03-19 至 20 |
 | V1–V2 | `4569686` | 默认及完整测试、采集单轮和全仓检查 | P-03-21 |
-| V3 | 本文修订 | 核对证据来源与人工决定，复测关键案例 | P-03-22 |
+| V3 | `7282621` | 核对证据来源与人工决定，复测关键案例 | P-03-22 |
+| P1–P2 | 本次修订 | 独立库、外键回滚、真实来源首批与复测 | P-03-23 至 29 |
 
 ## 1 规范-代码-测试映射与覆盖率（第三章① / ⑤）
 
@@ -29,14 +30,14 @@
 | DI17 / `create_scholar` 幂等 | `scholar_http.rs::create_idempotently` | `scholar_tests.rs` 重放、冲突、回滚释放 | 95.06% | 事务及路由重放测试通过 |
 | DI10、DI30 / AC09 建人 | `scholar_store.rs::insert_scholar`、`current_source`、`display_topics` | `scholar_tests.rs` 版本、映射、发布、隔离 | 96.32% | 模块测试通过，AC09 未执行 |
 | DI07–DI09 / `process_batch` 输入 | `envelope.rs` 中的 `archive`、`generated`、`upload` | `envelope_tests.rs` 全量归档、字段与坏行、混合数据集、上传边界 | 96.43% | 读取测试通过 |
-| SP01、DI07–DI09 / AC08 论文 | `openalex.rs::OpenAlex`、`parse_page`、`paper.rs::clean_paper` | `openalex_tests.rs`、`paper_tests.rs`、`envelope_tests.rs` | 86.32% | 离线清洗、模拟分页和临时表入库通过，未执行真实分页 |
-| DI05–DI09、DI30、SP01/02 / 项目 | `nsf.rs::Nsf`、`project.rs::clean_project`、`evidence.rs::save_fundings` | `nsf_tests.rs`、`project_tests.rs`、`evidence_tests.rs` | 94.50% | 归档分页、身份、年度事件与临时表重放通过 |
+| SP01、DI07–DI09 / AC08 论文 | `openalex.rs::OpenAlex`、`parse_page`、`paper.rs::clean_paper` | `openalex_tests.rs`、`paper_tests.rs`、`envelope_tests.rs` | 86.32% | 离线清洗、模拟分页与真实首批入库通过，在线连续分页待测 |
+| DI05–DI09、DI30、SP01/02 / 项目 | `nsf.rs::Nsf`、`project.rs::clean_project`、`evidence.rs::save_fundings` | `nsf_tests.rs`、`project_tests.rs`、`evidence_tests.rs` | 94.50% | 归档分页、身份、年度事件、临时表重放及 NSF 真实首批入库通过 |
 | DI07、DI08、DI30 / AC08 专利 | `patent.rs::clean_patent`、`evidence.rs` 中的 `save_publication`、`mark_pending_patent` | `patent_tests.rs`、`evidence_tests.rs` | 91.45% | 125 条归档清洗和临时表验证通过，AC08 未执行 |
 | DI07、DI08、DI22、DI30 / AC08 奖项 | `award.rs::clean_award`、`Award::requires_version_review`、`cie.rs::archive` | `award_tests.rs`、`cie_tests.rs` | 97.10% | 287 条归档及 187 条预提取表格记录核对通过 |
 | SP01、DI06、DI08、DI09、DI13 / 来源版本 | `source.rs::PreparedSource`、`source_store.rs::save` | `source_tests.rs`、`source_store_tests.rs` | 97.29% | 私有信封往返、隔离、重放及 PostgreSQL 临时表回滚通过 |
 | SP02、DI11、DI13、DI22、DI30 / 成果入库 | `details.rs::project`、`matching.rs::merge`、`ingest.rs::ingest` | `details_tests.rs`、`ingest_tests.rs`、`ingest_evidence_tests.rs` | 95.55% | 四类详情、跨源冲突、换版、字段保护及保存点回滚通过 |
 | SP02、DI08、DI10、DI15、DI30 / AC08、AC09 关系 | `contributor.rs::save`、`affiliations.rs::save` | `contributor_tests.rs`、`affiliations_tests.rs` | 97.01% | 强映射、拒绝保护、同名消歧、机构与分类回归通过，端到端验收未执行 |
-| ADR02/03、DI08/13/15 / `process_batch` 写入与回执 | `batch.rs::process_batch`、`batch_receipt.rs`、`batch_events.rs::publish` | `batch_tests.rs`、`batch_events_tests.rs` | 95.82% | 归档计数、重放、复核交接与双路事件通过临时表测试 |
+| ADR02/03、DI08/13/15 / `process_batch` 写入与回执 | `batch.rs::process_batch`、`batch_receipt.rs`、`batch_events.rs::publish` | `batch_tests.rs`、`batch_events_tests.rs` | 95.82% | 临时表与独立库已核对归档计数、重放、复核交接及双路事件，见 P1 |
 | DI09/19 / `process_batch` 进度与失败 | `batch.rs` 的 `active`、`check_progress`、`report_failure`、`audit` | `batch_fence_tests.rs`、`batch_tests.rs`、`batch_fixtures.rs` | 94.46% | 跨连接锁等待、停止、回滚、失败和审计验证通过，02、06 真实交接待联调 |
 | ADR02、DI07–09、DI31 / 采集轮询 | `lib.rs::run_batch_worker_tick`、`worker.rs`、`worker_api.rs`、`worker_files.rs`、`worker_pdf.rs`、`worker_store.rs` | `worker_tests.rs`、`worker_api_tests.rs`、`worker_files_tests.rs`、`worker_pdf_tests.rs` 和 `worker_store.rs` 内联测试 | 92.29% | 读取、续跑、互斥、拒绝迟到提交、失败交接通过，实际调度待联调 |
 | DI08、DI09、DI13 / AC06、AC08 | `batch.rs::process_batch`、`process_on`、`ingest.rs` | `batch_scale_tests.rs` | 95.64% | PostgreSQL 临时表规模和三类边界通过，正式验收 `not_executed` |
@@ -153,10 +154,33 @@
 - **采集单轮。** 运行 `cargo run -p share-collector -- --once` 前后，符合来源启用、运行中且租约有效的任务数均为 0，完成时返回 `processed_items=0`。仅验证启动、空队列轮询和正常结束。02 的调度仍返回 0，真实派发、外部 API、06 治理及下游检索联调未验证。
 - **工作区。** `cargo fmt -p share-mod-etl -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` 和 `make check-all` 均通过。全仓默认测试合计 140 项通过、0 项失败、122 项忽略。检查 104 份 Markdown、420 个本地链接、14 份 JSON、8 对模型与图片及 6 份构件文档，敏感信息扫描无发现。契约检查覆盖 97 个操作、40 个 Schema、31 个示例。60 个正式验收场景均保持 `not_executed`。
 
+### 2026-12-22　P1、P2 提交前补充验证
+
+本轮以 `7282621` 为起点。原有临时表不复制外键，在线采集此前仅有归档或模拟响应。补充[独立库与真实来源测试](../../../../backend/crates/share-mod-etl/src/worker_preflight_tests.rs)，核对 DI07–DI09、DI13、ADR02/03 及 AC06、AC08 的相关步骤。只改动 03 测试和测试开关，未改业务实现、迁移或共享配置。
+
+- **隔离方式**。每项测试使用本机 PostgreSQL 17 新建的独立随机库，执行原始 `0001_initial_schema.sql`，确认 78 个外键均有效。测试预置禁用账号、来源和运行中任务，03 走实际轮询、清洗、事务与回执路径。02、06 的写入接口使用测试替身。原始对象在内存中校验内容和摘要，未把在线样本写入共享对象桶。测试结束后已核对无遗留测试库。
+- **P1 归档**。使用 `normalized-records.jsonl` 的 487 条原始记录，批量上限 250。首批在提交阶段把回执关联到不存在的任务，实际触发外键拒绝。来源、成果、复核、回执、事件、投递及成功审计均为 0，游标为空。另一个事务留下 1 条失败审计，状态为 `retrying`。换发租约后两批处理 250 和 237 条，新增 410、更新 1、重复 0、隔离 76。其中缺申请号的 64 条专利均未关联成果，另有 10 条超出范围、2 条缺少主记录的补充。410 项成果中已发布 396 项、待复核 14 项。两批全部重放后仍为 2 张回执、487 条来源、404 个事件和 808 条投递，任务版本、计数、审计和游标未变化。
+- **P2 OpenAlex**。初测因未配置授权而拒绝请求，未生成来源、回执或游标。用户确认激活后，以 2024 年论文为过滤条件，按适配器固定页长 100 发起首页请求，仅处理前 5 条。5 条均入库并发布，1 张回执、185 个事件、370 条投递，游标与回执一致。授权只用于本次验证，未保存密钥或变更共享配置。
+- **P2 NSF**。按关键词 `data` 从第 1 条取 5 条。5 条均关联新项目，产生 1 张回执，游标一致。5 个项目起始年份均晚于采集年，均触发 `project_date` 复核，未发布，事件和投递均为 0。来源入库数与公开数分别核算。
+- **范围**。两源各验证首批，未继续翻页或完成全量采集。尚未验证 02 真实派发、06 治理事务、下游投影消费、生产环境和正式规模验收。AC06、AC08、AC09、AC21、AC22 保持 `not_executed`。
+
+在 `backend/` 运行以下命令。独立库测试需本机建库权限，两个在线测试还需可用网络，OpenAlex 需由运行环境提供授权。三项单独核对，不计入默认或常规完整测试的覆盖率。
+
+```bash
+cargo test -p share-mod-etl --features preflight worker::tests::preflight::archive_ -- --ignored --nocapture
+cargo test -p share-mod-etl --features preflight worker::tests::preflight::nsf_first_batch -- --ignored --nocapture
+cargo test -p share-mod-etl --features preflight worker::tests::preflight::openalex_first_batch -- --ignored --nocapture
+cargo clippy -p share-mod-etl --features preflight --all-targets -- -D warnings
+```
+
+默认模块测试通过 119 项、忽略 122 项，默认 LLVM 行覆盖率为 2911/7029（41.41%）。包含常规忽略用例的完整测试通过 241 项，耗时 147.31 秒，行覆盖率为 6623/7029（94.22%），通过 80% 门槛。P1、P2 的 3 项显式测试另行通过。 03 格式检查、启用补充测试的 Clippy、全工作区严格 Clippy 和 `make check-all` 均通过。全仓默认测试合计 140 项通过、122 项忽略。检查覆盖 104 份 Markdown、439 个本地链接、97 个操作、40 个 Schema 和 31 个示例，未发现敏感信息。60 个正式验收场景仍为 `not_executed`。
+
 ## 2 智能体五类任务应用实录与能力边界（第三章③）
 
 | 任务类型 | 实际使用场景（贴出具体文件/提交） | AI 产出有效部分 | AI 局限/边界与人工接管点 |
 | --- | --- | --- | --- |
+| 单元测试与集成测试生成 | `worker_preflight_tests.rs`、`batch_fixtures.rs` | 用真实外键拒绝无效回执，验证提交失败、重试、重放和两源首批 | 测试替身只模拟交接，在线样本会变化 |
+| 调试与缺陷修复 | `worker_preflight_tests.rs` | 修正连接释放顺序，按回执核对随采集年份变化的复核与事件数量 | 用户批准外部授权并完成激活，业务签核仍待人工执行 |
 | 模块/代码生成 | `reclassify.rs`、`lineage.rs` | 实现两项冻结事务接口和系统审计 | 06 仍负责指定映射和版本校验、治理状态及投影事件 |
 | 代码续写与补全 | `lineage_relations.rs`、`lineage_details.rs` | 复用来源证据格式，按归属迁移机构和附属记录 | 无法归属的机构依据留待复核 |
 | 代码解释与依赖梳理 | `ClassificationTxWriter`、`MappingSpec`、Schema v2 | 发现仅有主题和版本不能唯一确定指定映射 | 人工决定只接受唯一有效候选 |
@@ -196,7 +220,7 @@
 
 ## 3 实际提示词资产（第三章⑥，须保留正文、版本与效果评价，严禁含密钥/令牌）
 
-编号从 P-03-02 到 P-03-22，共 21 条有正文的记录。P-03-01 在初始模板中为示例编号，早期记录没有可核验的原文或版本，未计入实录。P-03-04 是本模块实际收到的接手请求，版本按本表管理。[项目提示词清单](../02-提示词资产清单.md)另行管理通用模板 `PROMPT-01` 的版本。简短的继续指令沿用 P-03-04 的白名单、事务边界和逐两项确认要求，适用阶段见开头的提交表。
+编号从 P-03-02 到 P-03-29，共 28 条记录，P-03-28 仅保留脱敏的授权答复。P-03-01 在初始模板中为示例编号，早期记录没有可核验的原文或版本，未计入实录。P-03-04 是本模块实际收到的接手请求，版本按本表管理。[项目提示词清单](../02-提示词资产清单.md)另行管理通用模板 `PROMPT-01` 的版本。简短的继续指令沿用 P-03-04 的白名单、事务边界和逐两项确认要求，适用阶段见开头的提交表。
 
 | 编号 | 用途 | 版本 | 使用模型/工具 | 效果评价与迭代原因 |
 | --- | --- | --- | --- | --- |
@@ -221,6 +245,13 @@
 | P-03-20 | 确认 T1 保守处理 | v1.0 | 人工决定，Codex 实施 | 仅唯一有效批准映射可继续，歧义或来源证据不符拒绝 |
 | P-03-21 | 最终验证 V1、V2 | v1.0 | Codex | 对同一提交复测两种覆盖率、采集单轮与全仓检查，标明实库和正式验收的边界 |
 | P-03-22 | 完成 V3 证据核对 | v1.0 | Codex | 核对提交、规范与复测记录，修正 H6 决定的归因及路由测试出处 |
+| P-03-23 | 确认 PR 准备情况 | v1.0 | Codex | 区分模块提交检查、跨模块联调与正式验收 |
+| P-03-24 | 确认未测范围 | v1.0 | Codex | 区分临时表测试、完整迁移与外部来源实测 |
+| P-03-25 | 安排验证顺序 | v1.0 | Codex | 明确可以在模块内执行的验证和依赖其他模块的工作 |
+| P-03-26 | 执行 P1、P2 | v1.0 | Codex | 在独立库验证真实外键、两批归档、重放与在线小样本 |
+| P-03-27 | 配置 OpenAlex | v1.0 | Codex | 依照既有接口接入临时授权，没有匿名降级 |
+| P-03-28 | 授权申请 | v1.0 | Codex | 人工确认申请地址，仅用于官方激活，正文隐去个人邮箱 |
+| P-03-29 | 确认激活 | v1.0 | Codex | 人工点击激活链接后，完成 OpenAlex 首批实测 |
 
 ### 提示词正文（脱敏）
 
@@ -363,7 +394,58 @@ P-03-22 完整正文
 继续
 ```
 
+P-03-23 完整正文
+
+```text
+距离提交 PR 还需要哪些东西
+```
+
+P-03-24 完整正文
+
+```text
+你说的验收
+
+- 02 实际任务派发、06 治理事务及下游投影联调。
+- 在线 API 采集和生产外键环境验证。
+
+是还没有做吗
+```
+
+P-03-25 完整正文
+
+```text
+需要做吗
+```
+
+P-03-26 完整正文
+
+```text
+那你把 PR 前可以做的先做了
+```
+
+P-03-27 完整正文
+
+```text
+你帮我配置吧
+```
+
+P-03-28 完整正文（私人邮箱已脱敏）
+
+```text
+[申请邮箱已脱敏]
+```
+
+P-03-29 完整正文
+
+```text
+已点击并激活
+```
+
 ## 4 AI 审查 vs 人工审查对比与 AI→人工修正案例（第三章③ / ⑤）
+
+### 2026-12-22　P1、P2 自查与人工参与
+
+首次独立库验证已完成入库和重放，但清理时仍有连接占用。核对无连接后清理该次测试库，再将测试改为显式关闭物理连接并复测。另发现当年与未来年份的项目公开条件不同，改为比较两批回执汇总与实际事件及复核记录，避免把本次的数量固定为长期预期。用户决定在本轮验证 OpenAlex 并完成邮件激活。这项人工操作只确认授权，未替代人工代码审查或正式验收。
 
 ### 2026-12-22　V3 证据核对
 

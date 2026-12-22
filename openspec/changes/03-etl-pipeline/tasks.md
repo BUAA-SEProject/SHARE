@@ -38,3 +38,8 @@
 - [x] V1 运行 `cargo test -p share-mod-etl`、`cargo llvm-cov -p share-mod-etl` 和 collector 单轮验收，记录实际覆盖率与执行边界。
 - [x] V2 运行 workspace Clippy 和 `make check-all`，保留真实结果。
 - [x] V3 完成模块证据记录，包含规范映射、五类应用、提示词及版本、AI/人工审查对比与实际修正案例。
+
+## PR 前补充验证
+
+- [x] P1 在独立 PostgreSQL 17 测试库应用原始 Schema v2，验证 487 条归档、同批重放及真实外键故障回滚，核对计数、游标、审计和 Outbox，记录 02/06 测试替身边界。
+- [x] P2 按原有来源限制分别验证 OpenAlex 和 NSF 首页小样本的采集和入库，记录成功或受阻原因、修正与复测结果，保留正式验收边界。

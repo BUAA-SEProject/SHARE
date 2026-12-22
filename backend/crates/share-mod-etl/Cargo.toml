@@ -3,6 +3,10 @@ name = "share-mod-etl"
 version.workspace = true
 edition.workspace = true
 
+[features]
+# Opt in to disposable PostgreSQL databases and live source tests.
+preflight = []
+
 [dependencies]
 async-trait.workspace = true
 axum.workspace = true

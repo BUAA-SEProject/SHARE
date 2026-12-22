@@ -1,4 +1,8 @@
 use super::*;
+
+#[cfg(feature = "preflight")]
+#[path = "worker_preflight_tests.rs"]
+mod preflight;
 use crate::batch::fixtures::setup;
 use serde_json::{Value, json};
 use sqlx::Connection;
