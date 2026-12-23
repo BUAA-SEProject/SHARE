@@ -672,5 +672,135 @@
     "min_length": 16,
     "max_length": 128,
     "definition": "DI32 匿名访客提交隐私异议后发至其已验证联系邮箱的一次性撤回令牌（已登录发起人可省略）"
+  },
+  "lookup_kind": {
+    "type": "enum",
+    "values": [
+      "institution",
+      "funder",
+      "field"
+    ],
+    "definition": "外部开放学术字典检索类型"
+  },
+  "lookup_limit": {
+    "type": "integer",
+    "min": 1,
+    "max": 20,
+    "definition": "外部联想检索最大返回条数"
+  },
+  "raw_announcement_text": {
+    "type": "string",
+    "min_length": 1,
+    "max_length": 30000,
+    "definition": "非结构化官方获奖公告原文"
+  },
+  "announcement_url": {
+    "type": "url",
+    "scheme": "https",
+    "max_length": 2048,
+    "definition": "官方公告 HTTPS 链接"
+  },
+  "award_system": {
+    "type": "string",
+    "max_length": 200,
+    "definition": "奖励体系名称"
+  },
+  "award_year": {
+    "type": "integer",
+    "min": 1950,
+    "max": 2100,
+    "definition": "获奖年度"
+  },
+  "source_code": {
+    "type": "string",
+    "max_length": 100,
+    "definition": "来源代码标识"
+  },
+  "primary_scholar_id": {
+    "type": "uuid",
+    "definition": "主候选学者公开 UUID"
+  },
+  "secondary_scholar_id": {
+    "type": "uuid",
+    "definition": "次候选学者公开 UUID"
+  },
+  "contribution_ids": {
+    "type": "array",
+    "items_type": "uuid",
+    "max_items": 50,
+    "definition": "待关联成果贡献记录公开 UUID 列表"
+  },
+  "raw_name": {
+    "type": "string",
+    "max_length": 200,
+    "definition": "成果原始作者或负责人署名"
+  },
+  "entity_type": {
+    "type": "enum",
+    "values": [
+      "achievement",
+      "scholar",
+      "organization"
+    ],
+    "definition": "后台治理实体类型"
+  },
+  "entity_id": {
+    "type": "uuid",
+    "definition": "后台治理实体公开 UUID"
+  },
+  "evidence_url": {
+    "type": "url",
+    "scheme": "https",
+    "max_length": 2048,
+    "definition": "公开证据 HTTPS 链接"
+  },
+  "evidence_note": {
+    "type": "string",
+    "max_length": 1000,
+    "definition": "公开证据说明"
+  },
+  "from_scholar_id": {
+    "type": "uuid",
+    "definition": "合作路径起点学者公开 UUID"
+  },
+  "to_scholar_id": {
+    "type": "uuid",
+    "definition": "合作路径终点学者公开 UUID"
+  },
+  "max_hops": {
+    "type": "integer",
+    "min": 1,
+    "max": 6,
+    "definition": "合作路径最大跳数"
+  },
+  "year_from": {
+    "type": "integer",
+    "min": 1900,
+    "max": 2100,
+    "definition": "起始年份（含）"
+  },
+  "year_to": {
+    "type": "integer",
+    "min": 1900,
+    "max": 2100,
+    "definition": "结束年份（含）"
+  },
+  "org_id": {
+    "type": "uuid",
+    "definition": "标准机构公开 UUID"
+  },
+  "collaborator_limit": {
+    "type": "integer",
+    "min": 1,
+    "max": 100,
+    "definition": "学者中心合作者最大返回条数"
+  },
+  "claim_scope": {
+    "type": "enum",
+    "values": [
+      "mine",
+      "review"
+    ],
+    "definition": "认领列表视角（mine 本人 / review 审核队列）"
   }
 }

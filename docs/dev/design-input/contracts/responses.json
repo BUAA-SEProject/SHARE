@@ -626,6 +626,107 @@
       "version",
       "created_at",
       "revoked_at|null"
+    ],
+    "AdminOverview": [
+      "catalog:object",
+      "pending_queues:object",
+      "pipeline:object",
+      "recent_tasks:object[]",
+      "sources:object[]"
+    ],
+    "CollectionTaskRecords": [
+      "achievements:object[]",
+      "quarantined:object[]",
+      "quarantine_reason_counts:object"
+    ],
+    "CollectionLookupResult": [
+      "items:object[]"
+    ],
+    "CollectionEstimateResult": [
+      "adapter:string",
+      "estimated_total:integer",
+      "effective_limit:integer",
+      "estimated_requests:integer",
+      "estimated_seconds:integer",
+      "note:string"
+    ],
+    "AiExtractAwardsResult": [
+      "used_llm:boolean",
+      "model:string|null",
+      "total:integer",
+      "ready_count:integer",
+      "records:object[]",
+      "jsonl:string",
+      "notice:string|null"
+    ],
+    "AiScholarCandidatesResult": [
+      "ai_configured:boolean",
+      "model:string|null",
+      "items:object[]"
+    ],
+    "AiDisambiguateResult": [
+      "used_llm:boolean",
+      "model:string|null",
+      "verdict:string",
+      "confidence:integer",
+      "recommended_name:string",
+      "reasons:string[]",
+      "signals:object"
+    ],
+    "CorrectionTargetContext": [
+      "target_type:string",
+      "target_id:uuid",
+      "version:integer",
+      "title:string",
+      "summary:string",
+      "editable_fields:object[]"
+    ],
+    "AdminEntityContext": [
+      "entity_type:string",
+      "id:uuid",
+      "version:integer",
+      "title:string",
+      "status:string",
+      "summary:string",
+      "aliases:string[]",
+      "organizations:object[]",
+      "source_records:object[]",
+      "contributions:object[]",
+      "field_decisions:object[]"
+    ],
+    "AdminOrganizationDetail": [
+      "id:uuid",
+      "version:integer",
+      "name:string",
+      "aliases:string[]",
+      "country_code:string|null",
+      "email_domains:object[]",
+      "source_mappings:object[]"
+    ],
+    "AdminPrivacyRequestPage": [
+      "items:object[]",
+      "total:integer"
+    ],
+    "BatchLinkContributionsResult": [
+      "scholar_id:uuid",
+      "succeeded_count:integer",
+      "failed_count:integer",
+      "results:object[]"
+    ],
+    "ScholarCollaborationGraph": [
+      "center_scholar:object",
+      "collaborators:object[]",
+      "nodes:object[]",
+      "edges:object[]",
+      "stats_version:integer"
+    ],
+    "DirectCollaborationPath": [
+      "found:boolean",
+      "hops:integer|null",
+      "path_nodes:object[]",
+      "path_edges:object[]",
+      "stats_version:integer",
+      "reason:string|null"
     ]
   },
   "nested_schemas": {

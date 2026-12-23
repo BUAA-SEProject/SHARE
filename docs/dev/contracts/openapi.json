@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "SHARE 学术成果分享平台统一 API 契约",
-    "version": "2.2.0",
+    "version": "2.3.0",
     "description": "基于基线 2.2（SRS/SPEC + DI01—DI32 + 97 项逻辑操作）与架构 1.4（ADR08）生成的唯一权威 HTTP 契约。统一采用公开小写 UUID 标识、PostgreSQL 服务端 Cookie 会话 + CSRF Token（由 login/get_session 返回 X-CSRF-Token 头与 csrf_token 字段）、24 小时 Idempotency-Key（16–128 可见 ASCII）与严格未知字段拒绝。"
   },
   "servers": [
@@ -2310,6 +2310,70 @@
           "public_updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "affiliations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "organization_id",
+                "name",
+                "achievement_count"
+              ],
+              "properties": {
+                "organization_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "year_from": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "year_to": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "achievement_count": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "representative_achievements": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "title",
+                "type"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "statistical_year": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              }
+            }
           }
         },
         "required": [
@@ -3202,6 +3266,12 @@
           "next_due_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "credential_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "x-share-fields": [
@@ -6932,6 +7002,70 @@
           "public_updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "affiliations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "organization_id",
+                "name",
+                "achievement_count"
+              ],
+              "properties": {
+                "organization_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "year_from": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "year_to": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "achievement_count": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "representative_achievements": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "title",
+                "type"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "statistical_year": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              }
+            }
           }
         },
         "x-share-fields": [
@@ -7091,6 +7225,1179 @@
           "created_at",
           "revoked_at|null"
         ]
+      },
+      "Resp_AdminOverview": {
+        "type": "object",
+        "required": [
+          "catalog",
+          "pending_queues",
+          "pipeline",
+          "recent_tasks",
+          "sources"
+        ],
+        "properties": {
+          "catalog": {
+            "type": "object",
+            "required": [
+              "total_achievements",
+              "papers",
+              "patents",
+              "projects",
+              "awards",
+              "total_scholars",
+              "total_organizations"
+            ],
+            "properties": {
+              "total_achievements": {
+                "type": "integer"
+              },
+              "papers": {
+                "type": "integer"
+              },
+              "patents": {
+                "type": "integer"
+              },
+              "projects": {
+                "type": "integer"
+              },
+              "awards": {
+                "type": "integer"
+              },
+              "total_scholars": {
+                "type": "integer"
+              },
+              "total_organizations": {
+                "type": "integer"
+              }
+            }
+          },
+          "pending_queues": {
+            "type": "object",
+            "required": [
+              "claims",
+              "changes",
+              "privacy",
+              "reviews",
+              "disputes",
+              "dead_letters"
+            ],
+            "properties": {
+              "claims": {
+                "type": "integer"
+              },
+              "changes": {
+                "type": "integer"
+              },
+              "privacy": {
+                "type": "integer"
+              },
+              "reviews": {
+                "type": "integer"
+              },
+              "disputes": {
+                "type": "integer"
+              },
+              "dead_letters": {
+                "type": "integer"
+              }
+            }
+          },
+          "pipeline": {
+            "type": "object",
+            "required": [
+              "active_tasks",
+              "failed_tasks_24h",
+              "pending_search_events",
+              "pending_stats_events",
+              "enabled_sources",
+              "total_sources"
+            ],
+            "properties": {
+              "active_tasks": {
+                "type": "integer"
+              },
+              "failed_tasks_24h": {
+                "type": "integer"
+              },
+              "pending_search_events": {
+                "type": "integer"
+              },
+              "pending_stats_events": {
+                "type": "integer"
+              },
+              "enabled_sources": {
+                "type": "integer"
+              },
+              "total_sources": {
+                "type": "integer"
+              }
+            }
+          },
+          "recent_tasks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "source_id",
+                "source_name",
+                "status",
+                "processed_count",
+                "new_count",
+                "created_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "source_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "source_name": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "processed_count": {
+                  "type": "integer"
+                },
+                "new_count": {
+                  "type": "integer"
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "kind",
+                "status"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "last_success_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Resp_CollectionTaskRecords": {
+        "type": "object",
+        "required": [
+          "achievements",
+          "quarantined",
+          "quarantine_reason_counts"
+        ],
+        "properties": {
+          "achievements": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "title",
+                "type",
+                "publication_status"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "statistical_year": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "publication_status": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "quarantined": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "source_record_key",
+                "quality_status",
+                "quarantine_reason"
+              ],
+              "properties": {
+                "source_record_key": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "quality_status": {
+                  "type": "string"
+                },
+                "quarantine_reason": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "quarantine_reason_counts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "Resp_CollectionLookupResult": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "short_id",
+                "name",
+                "aliases"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "short_id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "country_code": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "works_count": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "aliases": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Resp_CollectionEstimateResult": {
+        "type": "object",
+        "required": [
+          "adapter",
+          "estimated_total",
+          "effective_limit",
+          "estimated_requests",
+          "estimated_seconds",
+          "note"
+        ],
+        "properties": {
+          "adapter": {
+            "type": "string"
+          },
+          "estimated_total": {
+            "type": "integer"
+          },
+          "effective_limit": {
+            "type": "integer"
+          },
+          "estimated_requests": {
+            "type": "integer"
+          },
+          "estimated_seconds": {
+            "type": "integer"
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      },
+      "Resp_AiExtractAwardsResult": {
+        "type": "object",
+        "required": [
+          "used_llm",
+          "total",
+          "ready_count",
+          "records",
+          "jsonl"
+        ],
+        "properties": {
+          "used_llm": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "type": "integer"
+          },
+          "ready_count": {
+            "type": "integer"
+          },
+          "jsonl": {
+            "type": "string"
+          },
+          "notice": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "index",
+                "title",
+                "award_system",
+                "category",
+                "recipients",
+                "completing_organizations",
+                "status",
+                "issues"
+              ],
+              "properties": {
+                "index": {
+                  "type": "integer"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "award_system": {
+                  "type": "string"
+                },
+                "award_year": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "category": {
+                  "type": "string"
+                },
+                "grade": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "official_entry_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "issuer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "recipients": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "completing_organizations": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "issues": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Resp_AiScholarCandidatesResult": {
+        "type": "object",
+        "required": [
+          "ai_configured",
+          "items"
+        ],
+        "properties": {
+          "ai_configured": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "Resp_AiDisambiguateResult": {
+        "type": "object",
+        "required": [
+          "used_llm",
+          "verdict",
+          "confidence",
+          "recommended_name",
+          "reasons",
+          "signals"
+        ],
+        "properties": {
+          "used_llm": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "likely_same",
+              "uncertain",
+              "different"
+            ]
+          },
+          "confidence": {
+            "type": "integer"
+          },
+          "recommended_name": {
+            "type": "string"
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "signals": {
+            "type": "object"
+          }
+        }
+      },
+      "Resp_CorrectionTargetContext": {
+        "type": "object",
+        "required": [
+          "target_type",
+          "target_id",
+          "version",
+          "title",
+          "summary",
+          "editable_fields"
+        ],
+        "properties": {
+          "target_type": {
+            "type": "string",
+            "enum": [
+              "achievement",
+              "scholar"
+            ]
+          },
+          "target_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "editable_fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "field_name",
+                "current_value"
+              ],
+              "properties": {
+                "field_name": {
+                  "type": "string"
+                },
+                "current_value": {}
+              }
+            }
+          }
+        }
+      },
+      "Resp_AdminEntityContext": {
+        "type": "object",
+        "required": [
+          "entity_type",
+          "id",
+          "version",
+          "title",
+          "status",
+          "summary",
+          "aliases",
+          "organizations",
+          "source_records",
+          "contributions",
+          "field_decisions"
+        ],
+        "properties": {
+          "entity_type": {
+            "type": "string",
+            "enum": [
+              "achievement",
+              "scholar",
+              "organization"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "organizations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "role",
+                "confirmed"
+              ],
+              "properties": {
+                "id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "relation_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "role": {
+                  "type": "string"
+                },
+                "confirmed": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "source_records": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "version",
+                "source_name",
+                "title",
+                "quality_status"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "version": {
+                  "type": "integer"
+                },
+                "source_name": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "quality_status": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "contributions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "version",
+                "raw_name",
+                "role",
+                "confirmed"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "version": {
+                  "type": "integer"
+                },
+                "raw_name": {
+                  "type": "string"
+                },
+                "scholar_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "scholar_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "affiliation_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "role": {
+                  "type": "string"
+                },
+                "confirmed": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "field_decisions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "field_name",
+                "source_type",
+                "value"
+              ],
+              "properties": {
+                "field_name": {
+                  "type": "string"
+                },
+                "source_type": {
+                  "type": "string"
+                },
+                "value": {}
+              }
+            }
+          }
+        }
+      },
+      "Resp_AdminOrganizationDetail": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "name",
+          "aliases",
+          "email_domains",
+          "source_mappings"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "country_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email_domains": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "domain",
+                "public_basis",
+                "verified_at",
+                "status"
+              ],
+              "properties": {
+                "domain": {
+                  "type": "string"
+                },
+                "public_basis": {
+                  "type": "string"
+                },
+                "verified_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "status": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "source_mappings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "source_id",
+                "source_name",
+                "source_organization_key",
+                "evidence"
+              ],
+              "properties": {
+                "source_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "source_name": {
+                  "type": "string"
+                },
+                "source_organization_key": {
+                  "type": "string"
+                },
+                "evidence": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Evidence"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Resp_AdminPrivacyRequestPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "version",
+                "status",
+                "target_type",
+                "target_id",
+                "request_kind",
+                "created_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "version": {
+                  "type": "integer"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "target_type": {
+                  "type": "string"
+                },
+                "target_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "request_kind": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "Resp_BatchLinkContributionsResult": {
+        "type": "object",
+        "required": [
+          "scholar_id",
+          "succeeded_count",
+          "failed_count",
+          "results"
+        ],
+        "properties": {
+          "scholar_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "succeeded_count": {
+            "type": "integer"
+          },
+          "failed_count": {
+            "type": "integer"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "contribution_id",
+                "status"
+              ],
+              "properties": {
+                "contribution_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Resp_ScholarCollaborationGraph": {
+        "type": "object",
+        "required": [
+          "center_scholar",
+          "collaborators",
+          "nodes",
+          "edges",
+          "stats_version"
+        ],
+        "properties": {
+          "center_scholar": {
+            "type": "object",
+            "required": [
+              "scholar_id",
+              "name"
+            ],
+            "properties": {
+              "scholar_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "affiliation": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "collaborators": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "scholar_id",
+                "name",
+                "collaboration_count",
+                "sample_achievement_ids"
+              ],
+              "properties": {
+                "scholar_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "affiliation": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "collaboration_count": {
+                  "type": "integer"
+                },
+                "latest_year": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "sample_achievement_ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "source_id",
+                "target_id",
+                "weight"
+              ],
+              "properties": {
+                "source_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "target_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "weight": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "stats_version": {
+            "type": "integer"
+          }
+        }
+      },
+      "Resp_DirectCollaborationPath": {
+        "type": "object",
+        "required": [
+          "found",
+          "path_nodes",
+          "path_edges",
+          "stats_version"
+        ],
+        "properties": {
+          "found": {
+            "type": "boolean"
+          },
+          "hops": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "path_nodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "scholar_id",
+                "name"
+              ],
+              "properties": {
+                "scholar_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "affiliation": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "path_edges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "source_id",
+                "target_id",
+                "weight",
+                "evidence"
+              ],
+              "properties": {
+                "source_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "target_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "weight": {
+                  "type": "integer"
+                },
+                "evidence": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "achievement_id",
+                      "title"
+                    ],
+                    "properties": {
+                      "achievement_id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "statistical_year": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "stats_version": {
+            "type": "integer"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       }
     }
   },
@@ -13232,6 +14539,19 @@
               "type": "string",
               "description": "See DI rules on its operation"
             }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "mine",
+                "review"
+              ]
+            },
+            "description": "查询视角：mine 仅本人申请（管理员亦可用），review 审核队列"
           }
         ]
       }
@@ -13787,6 +15107,13 @@
                     "format": "email",
                     "maxLength": 254,
                     "description": "See DI rules on its operation"
+                  },
+                  "multi_portal_reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 1000
                   }
                 },
                 "required": [
@@ -17155,6 +18482,911 @@
             }
           }
         ]
+      }
+    },
+    "/admin/overview": {
+      "get": {
+        "operationId": "get_admin_overview",
+        "tags": [
+          "08-ops-audit-notify"
+        ],
+        "summary": "获取后台运行总览聚合",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_AdminOverview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/sources/{source_id}": {
+      "get": {
+        "operationId": "get_source",
+        "tags": [
+          "02-collection-control"
+        ],
+        "summary": "获取单个数据源详情",
+        "parameters": [
+          {
+            "name": "source_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_DataSource"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/collection-tasks/{task_id}/records": {
+      "get": {
+        "operationId": "get_collection_task_records",
+        "tags": [
+          "02-collection-control"
+        ],
+        "summary": "获取采集任务入库样本与隔离原因明细",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_CollectionTaskRecords"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/collection/lookup": {
+      "get": {
+        "operationId": "lookup_collection_entities",
+        "tags": [
+          "03-etl-pipeline"
+        ],
+        "summary": "实时检索全球开放学术机构、基金与学科",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "institution",
+                "funder",
+                "field"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_CollectionLookupResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/collection/estimate": {
+      "post": {
+        "operationId": "estimate_collection_scope",
+        "tags": [
+          "03-etl-pipeline"
+        ],
+        "summary": "预估采集范围命中量与请求耗时",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "source_id",
+                  "scope"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "source_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "scope": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_CollectionEstimateResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/ai/extract-awards": {
+      "post": {
+        "operationId": "ai_extract_awards",
+        "tags": [
+          "03-etl-pipeline"
+        ],
+        "summary": "AI 提取非结构化获奖公告草稿并执行规则预检",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "raw_text",
+                  "announcement_url"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "raw_text": {
+                    "type": "string"
+                  },
+                  "announcement_url": {
+                    "type": "string"
+                  },
+                  "award_system": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "award_year": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "source_code": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_AiExtractAwardsResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/ai/scholar-candidates": {
+      "get": {
+        "operationId": "ai_list_scholar_candidates",
+        "tags": [
+          "03-etl-pipeline"
+        ],
+        "summary": "召回跨语种学者消歧与未关联贡献候选",
+        "parameters": [
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_AiScholarCandidatesResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/ai/disambiguate-scholars": {
+      "post": {
+        "operationId": "ai_disambiguate_scholars",
+        "tags": [
+          "03-etl-pipeline"
+        ],
+        "summary": "只读 AI 研判两位学者或未关联贡献是否为同一人",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "primary_scholar_id"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "primary_scholar_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "secondary_scholar_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
+                  "contribution_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "raw_name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_AiDisambiguateResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/correction-targets/{target_type}/{target_id}": {
+      "get": {
+        "operationId": "get_correction_target",
+        "tags": [
+          "06-governance-taxonomy"
+        ],
+        "summary": "获取信息更正目标的当前版本与字段值",
+        "parameters": [
+          {
+            "name": "target_type",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "achievement",
+                "scholar"
+              ]
+            }
+          },
+          {
+            "name": "target_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_CorrectionTargetContext"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/entities/{entity_type}/{entity_id}": {
+      "get": {
+        "operationId": "get_admin_entity_context",
+        "tags": [
+          "06-governance-taxonomy"
+        ],
+        "summary": "获取后台治理实体完整上下文（版本、来源、贡献与字段覆盖）",
+        "parameters": [
+          {
+            "name": "entity_type",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "achievement",
+                "scholar",
+                "organization"
+              ]
+            }
+          },
+          {
+            "name": "entity_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_AdminEntityContext"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/organizations/{org_id}": {
+      "get": {
+        "operationId": "get_admin_organization",
+        "tags": [
+          "06-governance-taxonomy"
+        ],
+        "summary": "获取标准机构完整详情（含别名、邮箱域名与来源映射）",
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_AdminOrganizationDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/privacy-requests": {
+      "get": {
+        "operationId": "list_admin_privacy_requests",
+        "tags": [
+          "06-governance-taxonomy"
+        ],
+        "summary": "获取管理员隐私异议待办列表",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "submitted",
+                "approved",
+                "rejected",
+                "withdrawn"
+              ]
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_AdminPrivacyRequestPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/contributions/batch-link": {
+      "post": {
+        "operationId": "batch_link_contributions",
+        "tags": [
+          "06-governance-taxonomy"
+        ],
+        "summary": "批量关联未挂接成果贡献至目标学者",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "scholar_id",
+                  "contribution_ids",
+                  "reason"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "scholar_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "contribution_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  },
+                  "evidence_url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "evidence_note": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_BatchLinkContributionsResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/collaboration/scholars/{scholar_id}": {
+      "get": {
+        "operationId": "get_scholar_collaboration",
+        "tags": [
+          "07-stats-collaboration"
+        ],
+        "summary": "获取学者中心直接合作者与局部合著网络",
+        "parameters": [
+          {
+            "name": "scholar_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "year_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "year_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "topic_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "org_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_ScholarCollaborationGraph"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/collaboration/path-direct": {
+      "post": {
+        "operationId": "find_direct_collaboration_path",
+        "tags": [
+          "07-stats-collaboration"
+        ],
+        "summary": "独立计算两位公开学者之间的最短合著路径与逐边证据",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "from_scholar_id",
+                  "to_scholar_id"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "from_scholar_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "to_scholar_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "year_from": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "year_to": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "topic_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
+                  "org_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
+                  "max_hops": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 1,
+                    "maximum": 6
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_DirectCollaborationPath"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },

@@ -2288,6 +2288,364 @@
         "DI04",
         "DI32"
       ]
+    },
+    {
+      "operation_id": "get_admin_overview",
+      "module": "08-ops-audit-notify",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/overview",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "AdminOverview",
+      "requirements": [
+        "FR14",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC10",
+        "UC12"
+      ],
+      "rules": [
+        "DI01",
+        "DI26"
+      ]
+    },
+    {
+      "operation_id": "get_source",
+      "module": "02-collection-control",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/sources/{source_id}",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "DataSource",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "rules": [
+        "DI07",
+        "DI23"
+      ]
+    },
+    {
+      "operation_id": "get_collection_task_records",
+      "module": "02-collection-control",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/collection-tasks/{task_id}/records",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "CollectionTaskRecords",
+      "requirements": [
+        "FR01",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC01",
+        "UC12"
+      ],
+      "rules": [
+        "DI07",
+        "DI10"
+      ]
+    },
+    {
+      "operation_id": "lookup_collection_entities",
+      "module": "03-etl-pipeline",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/collection/lookup",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "CollectionLookupResult",
+      "requirements": [
+        "FR01",
+        "FR02"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "rules": [
+        "DI07",
+        "DI23"
+      ]
+    },
+    {
+      "operation_id": "estimate_collection_scope",
+      "module": "03-etl-pipeline",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/collection/estimate",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "CollectionEstimateResult",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "rules": [
+        "DI07",
+        "DI23"
+      ]
+    },
+    {
+      "operation_id": "ai_extract_awards",
+      "module": "03-etl-pipeline",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/ai/extract-awards",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "AiExtractAwardsResult",
+      "requirements": [
+        "FR02",
+        "FR03"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "rules": [
+        "DI09",
+        "DI10"
+      ]
+    },
+    {
+      "operation_id": "ai_list_scholar_candidates",
+      "module": "03-etl-pipeline",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/ai/scholar-candidates",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "AiScholarCandidatesResult",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "rules": [
+        "DI11",
+        "DI14"
+      ]
+    },
+    {
+      "operation_id": "ai_disambiguate_scholars",
+      "module": "03-etl-pipeline",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/ai/disambiguate-scholars",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "AiDisambiguateResult",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "rules": [
+        "DI11",
+        "DI14"
+      ]
+    },
+    {
+      "operation_id": "get_correction_target",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/correction-targets/{target_type}/{target_id}",
+      "auth": "session",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "authenticated_user",
+      "output": "CorrectionTargetContext",
+      "requirements": [
+        "FR10"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "rules": [
+        "DI15",
+        "DI17"
+      ]
+    },
+    {
+      "operation_id": "get_admin_entity_context",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/entities/{entity_type}/{entity_id}",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "AdminEntityContext",
+      "requirements": [
+        "FR11",
+        "FR12"
+      ],
+      "use_cases": [
+        "UC08",
+        "UC09"
+      ],
+      "rules": [
+        "DI14",
+        "DI17"
+      ]
+    },
+    {
+      "operation_id": "get_admin_organization",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/organizations/{org_id}",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "AdminOrganizationDetail",
+      "requirements": [
+        "FR12"
+      ],
+      "use_cases": [
+        "UC09"
+      ],
+      "rules": [
+        "DI12",
+        "DI14"
+      ]
+    },
+    {
+      "operation_id": "list_admin_privacy_requests",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/privacy-requests",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "AdminPrivacyRequestPage",
+      "requirements": [
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03",
+        "UC06"
+      ],
+      "rules": [
+        "DI04",
+        "DI32"
+      ]
+    },
+    {
+      "operation_id": "batch_link_contributions",
+      "module": "06-governance-taxonomy",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/contributions/batch-link",
+      "auth": "admin",
+      "idempotent": true,
+      "mutates": true,
+      "actor": "admin",
+      "output": "BatchLinkContributionsResult",
+      "requirements": [
+        "FR11"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "rules": [
+        "DI11",
+        "DI14",
+        "DI17"
+      ]
+    },
+    {
+      "operation_id": "get_scholar_collaboration",
+      "module": "07-stats-collaboration",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/collaboration/scholars/{scholar_id}",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public_visitor",
+      "output": "ScholarCollaborationGraph",
+      "requirements": [
+        "FR07"
+      ],
+      "use_cases": [
+        "UC05"
+      ],
+      "rules": [
+        "DI20",
+        "DI22"
+      ]
+    },
+    {
+      "operation_id": "find_direct_collaboration_path",
+      "module": "07-stats-collaboration",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/collaboration/path-direct",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public_visitor",
+      "output": "DirectCollaborationPath",
+      "requirements": [
+        "FR07"
+      ],
+      "use_cases": [
+        "UC05"
+      ],
+      "rules": [
+        "DI20",
+        "DI22"
+      ]
     }
   ]
 }

@@ -1992,6 +1992,261 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取后台运行总览聚合 */
+        get: operations["get_admin_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取单个数据源详情 */
+        get: operations["get_source"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/collection-tasks/{task_id}/records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取采集任务入库样本与隔离原因明细 */
+        get: operations["get_collection_task_records"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/collection/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 实时检索全球开放学术机构、基金与学科 */
+        get: operations["lookup_collection_entities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/collection/estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 预估采集范围命中量与请求耗时 */
+        post: operations["estimate_collection_scope"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/extract-awards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** AI 提取非结构化获奖公告草稿并执行规则预检 */
+        post: operations["ai_extract_awards"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/scholar-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 召回跨语种学者消歧与未关联贡献候选 */
+        get: operations["ai_list_scholar_candidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/disambiguate-scholars": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 只读 AI 研判两位学者或未关联贡献是否为同一人 */
+        post: operations["ai_disambiguate_scholars"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/correction-targets/{target_type}/{target_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取信息更正目标的当前版本与字段值 */
+        get: operations["get_correction_target"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/entities/{entity_type}/{entity_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取后台治理实体完整上下文（版本、来源、贡献与字段覆盖） */
+        get: operations["get_admin_entity_context"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/organizations/{org_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取标准机构完整详情（含别名、邮箱域名与来源映射） */
+        get: operations["get_admin_organization"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/privacy-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取管理员隐私异议待办列表 */
+        get: operations["list_admin_privacy_requests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/contributions/batch-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批量关联未挂接成果贡献至目标学者 */
+        post: operations["batch_link_contributions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaboration/scholars/{scholar_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取学者中心直接合作者与局部合著网络 */
+        get: operations["get_scholar_collaboration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaboration/path-direct": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 独立计算两位公开学者之间的最短合著路径与逐边证据 */
+        post: operations["find_direct_collaboration_path"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2429,6 +2684,21 @@ export interface components {
             claim_state: "unclaimed" | "claimed";
             /** Format: date-time */
             public_updated_at: string;
+            affiliations?: {
+                /** Format: uuid */
+                organization_id: string;
+                name: string;
+                year_from?: number | null;
+                year_to?: number | null;
+                achievement_count: number;
+            }[];
+            representative_achievements?: {
+                /** Format: uuid */
+                id: string;
+                title: string;
+                type: string;
+                statistical_year?: number | null;
+            }[];
         };
         GovernanceProposal: {
             /** @constant */
@@ -2622,6 +2892,7 @@ export interface components {
             last_reviewed_at: string;
             /** Format: date-time */
             next_due_at: string;
+            credential_ref?: string | null;
         };
         /** @description Baseline 2.2 response contract for CollectionTask */
         Resp_CollectionTask: {
@@ -3434,6 +3705,21 @@ export interface components {
             claim_state: string;
             /** Format: date-time */
             public_updated_at: string;
+            affiliations?: {
+                /** Format: uuid */
+                organization_id: string;
+                name: string;
+                year_from?: number | null;
+                year_to?: number | null;
+                achievement_count: number;
+            }[];
+            representative_achievements?: {
+                /** Format: uuid */
+                id: string;
+                title: string;
+                type: string;
+                statistical_year?: number | null;
+            }[];
         };
         /** @description Baseline 2.2 response contract for PrivacyRequest */
         Resp_PrivacyRequest: {
@@ -3467,6 +3753,290 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             revoked_at: string | null;
+        };
+        Resp_AdminOverview: {
+            catalog: {
+                total_achievements: number;
+                papers: number;
+                patents: number;
+                projects: number;
+                awards: number;
+                total_scholars: number;
+                total_organizations: number;
+            };
+            pending_queues: {
+                claims: number;
+                changes: number;
+                privacy: number;
+                reviews: number;
+                disputes: number;
+                dead_letters: number;
+            };
+            pipeline: {
+                active_tasks: number;
+                failed_tasks_24h: number;
+                pending_search_events: number;
+                pending_stats_events: number;
+                enabled_sources: number;
+                total_sources: number;
+            };
+            recent_tasks: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                source_id: string;
+                source_name: string;
+                status: string;
+                processed_count: number;
+                new_count: number;
+                /** Format: date-time */
+                created_at: string;
+            }[];
+            sources: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                kind: string;
+                status: string;
+                /** Format: date-time */
+                last_success_at?: string | null;
+            }[];
+        };
+        Resp_CollectionTaskRecords: {
+            achievements: {
+                /** Format: uuid */
+                id: string;
+                title: string;
+                type: string;
+                statistical_year?: number | null;
+                publication_status: string;
+            }[];
+            quarantined: {
+                source_record_key: string;
+                title?: string | null;
+                quality_status: string;
+                quarantine_reason: string;
+            }[];
+            quarantine_reason_counts: {
+                [key: string]: number;
+            };
+        };
+        Resp_CollectionLookupResult: {
+            items: {
+                id: string;
+                short_id: string;
+                name: string;
+                country_code?: string | null;
+                works_count?: number | null;
+                aliases: string[];
+            }[];
+        };
+        Resp_CollectionEstimateResult: {
+            adapter: string;
+            estimated_total: number;
+            effective_limit: number;
+            estimated_requests: number;
+            estimated_seconds: number;
+            note: string;
+        };
+        Resp_AiExtractAwardsResult: {
+            used_llm: boolean;
+            model?: string | null;
+            total: number;
+            ready_count: number;
+            jsonl: string;
+            notice?: string | null;
+            records: {
+                index: number;
+                title: string;
+                award_system: string;
+                award_year?: number | null;
+                category: string;
+                grade?: string | null;
+                official_entry_id?: string | null;
+                issuer?: string | null;
+                recipients: string[];
+                completing_organizations: string[];
+                status: string;
+                issues: string[];
+            }[];
+        };
+        Resp_AiScholarCandidatesResult: {
+            ai_configured: boolean;
+            model?: string | null;
+            items: Record<string, never>[];
+        };
+        Resp_AiDisambiguateResult: {
+            used_llm: boolean;
+            model?: string | null;
+            /** @enum {string} */
+            verdict: "likely_same" | "uncertain" | "different";
+            confidence: number;
+            recommended_name: string;
+            reasons: string[];
+            signals: Record<string, never>;
+        };
+        Resp_CorrectionTargetContext: {
+            /** @enum {string} */
+            target_type: "achievement" | "scholar";
+            /** Format: uuid */
+            target_id: string;
+            version: number;
+            title: string;
+            summary: string;
+            editable_fields: {
+                field_name: string;
+                current_value: unknown;
+            }[];
+        };
+        Resp_AdminEntityContext: {
+            /** @enum {string} */
+            entity_type: "achievement" | "scholar" | "organization";
+            /** Format: uuid */
+            id: string;
+            version: number;
+            title: string;
+            status: string;
+            summary: string;
+            aliases: string[];
+            organizations: {
+                /** Format: uuid */
+                id?: string | null;
+                name: string;
+                /** Format: uuid */
+                relation_id?: string | null;
+                role: string;
+                confirmed: boolean;
+            }[];
+            source_records: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+                source_name: string;
+                title: string;
+                quality_status: string;
+            }[];
+            contributions: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+                raw_name: string;
+                /** Format: uuid */
+                scholar_id?: string | null;
+                scholar_name?: string | null;
+                affiliation_name?: string | null;
+                role: string;
+                confirmed: boolean;
+            }[];
+            field_decisions: {
+                field_name: string;
+                source_type: string;
+                value: unknown;
+            }[];
+        };
+        Resp_AdminOrganizationDetail: {
+            /** Format: uuid */
+            id: string;
+            version: number;
+            name: string;
+            aliases: string[];
+            country_code?: string | null;
+            email_domains: {
+                domain: string;
+                public_basis: string;
+                /** Format: date-time */
+                verified_at: string;
+                status: string;
+            }[];
+            source_mappings: {
+                /** Format: uuid */
+                source_id: string;
+                source_name: string;
+                source_organization_key: string;
+                evidence: components["schemas"]["Evidence"][];
+            }[];
+        };
+        Resp_AdminPrivacyRequestPage: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+                status: string;
+                target_type: string;
+                /** Format: uuid */
+                target_id: string;
+                request_kind: string;
+                /** Format: date-time */
+                created_at: string;
+            }[];
+            total: number;
+        };
+        Resp_BatchLinkContributionsResult: {
+            /** Format: uuid */
+            scholar_id: string;
+            succeeded_count: number;
+            failed_count: number;
+            results: {
+                /** Format: uuid */
+                contribution_id: string;
+                status: string;
+                error?: string | null;
+            }[];
+        };
+        Resp_ScholarCollaborationGraph: {
+            center_scholar: {
+                /** Format: uuid */
+                scholar_id: string;
+                name: string;
+                affiliation?: string | null;
+            };
+            collaborators: {
+                /** Format: uuid */
+                scholar_id: string;
+                name: string;
+                affiliation?: string | null;
+                collaboration_count: number;
+                latest_year?: number | null;
+                sample_achievement_ids: string[];
+            }[];
+            nodes: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            }[];
+            edges: {
+                /** Format: uuid */
+                source_id: string;
+                /** Format: uuid */
+                target_id: string;
+                weight: number;
+            }[];
+            stats_version: number;
+        };
+        Resp_DirectCollaborationPath: {
+            found: boolean;
+            hops?: number | null;
+            path_nodes: {
+                /** Format: uuid */
+                scholar_id: string;
+                name: string;
+                affiliation?: string | null;
+            }[];
+            path_edges: {
+                /** Format: uuid */
+                source_id: string;
+                /** Format: uuid */
+                target_id: string;
+                weight: number;
+                evidence: {
+                    /** Format: uuid */
+                    achievement_id: string;
+                    title: string;
+                    statistical_year?: number | null;
+                }[];
+            }[];
+            stats_version: number;
+            reason?: string | null;
         };
     };
     responses: never;
@@ -5873,6 +6443,8 @@ export interface operations {
                 claim_status?: string;
                 page_size?: number;
                 cursor?: string;
+                /** @description 查询视角：mine 仅本人申请（管理员亦可用），review 审核队列 */
+                scope?: "mine" | "review";
             };
             header?: never;
             path?: never;
@@ -6165,6 +6737,7 @@ export interface operations {
                      * @description See DI rules on its operation
                      */
                     email?: string;
+                    multi_portal_reason?: string | null;
                 };
             };
         };
@@ -7567,6 +8140,531 @@ export interface operations {
                 };
             };
             /** @description 422 unknown_system */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_admin_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AdminOverview"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_source: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_DataSource"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_collection_task_records: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_CollectionTaskRecords"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    lookup_collection_entities: {
+        parameters: {
+            query: {
+                kind: "institution" | "funder" | "field";
+                q: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_CollectionLookupResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    estimate_collection_scope: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    source_id: string;
+                    scope: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_CollectionEstimateResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ai_extract_awards: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    raw_text: string;
+                    announcement_url: string;
+                    award_system?: string | null;
+                    award_year?: number | null;
+                    source_code?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiExtractAwardsResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ai_list_scholar_candidates: {
+        parameters: {
+            query?: {
+                organization_id?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiScholarCandidatesResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ai_disambiguate_scholars: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    primary_scholar_id: string;
+                    /** Format: uuid */
+                    secondary_scholar_id?: string | null;
+                    contribution_ids?: string[];
+                    raw_name?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiDisambiguateResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_correction_target: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_type: "achievement" | "scholar";
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_CorrectionTargetContext"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_admin_entity_context: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entity_type: "achievement" | "scholar" | "organization";
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AdminEntityContext"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_admin_organization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AdminOrganizationDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_admin_privacy_requests: {
+        parameters: {
+            query?: {
+                status?: "submitted" | "approved" | "rejected" | "withdrawn";
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AdminPrivacyRequestPage"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    batch_link_contributions: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    scholar_id: string;
+                    contribution_ids: string[];
+                    reason: string;
+                    evidence_url?: string | null;
+                    evidence_note?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_BatchLinkContributionsResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_scholar_collaboration: {
+        parameters: {
+            query?: {
+                year_from?: number;
+                year_to?: number;
+                topic_id?: string;
+                org_id?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                scholar_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_ScholarCollaborationGraph"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    find_direct_collaboration_path: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    from_scholar_id: string;
+                    /** Format: uuid */
+                    to_scholar_id: string;
+                    year_from?: number | null;
+                    year_to?: number | null;
+                    /** Format: uuid */
+                    topic_id?: string | null;
+                    /** Format: uuid */
+                    org_id?: string | null;
+                    max_hops?: number | null;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_DirectCollaborationPath"];
+                };
+            };
+            /** @description Error */
             default: {
                 headers: {
                     [name: string]: unknown;

@@ -3043,6 +3043,469 @@
       ],
       "optional_inputs": [],
       "conditional_inputs": []
+    },
+    {
+      "id": "get_admin_overview",
+      "requirements": [
+        "FR14",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC10",
+        "UC12"
+      ],
+      "actor": "admin",
+      "input_fields": [],
+      "output": "AdminOverview",
+      "rules": [
+        "DI01",
+        "DI26"
+      ],
+      "success": "返回后台运行总览聚合（成果规模、待审积压、采集与投影状态、最近任务与数据源健康度）",
+      "exceptions": "401 unauthenticated; 403 forbidden",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_source",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "source_id"
+      ],
+      "output": "DataSource",
+      "rules": [
+        "DI07",
+        "DI23"
+      ],
+      "success": "按公开 UUID 返回单个数据源完整配置与状态",
+      "exceptions": "401 unauthenticated; 403 forbidden; 404 not_found",
+      "mutates": false,
+      "required_inputs": [
+        "source_id"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_collection_task_records",
+      "requirements": [
+        "FR01",
+        "FR14"
+      ],
+      "use_cases": [
+        "UC01",
+        "UC12"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "task_id"
+      ],
+      "output": "CollectionTaskRecords",
+      "rules": [
+        "DI07",
+        "DI10"
+      ],
+      "success": "返回指定采集任务的最新入库成果样本、隔离记录样本与隔离原因统计",
+      "exceptions": "401 unauthenticated; 403 forbidden; 404 not_found",
+      "mutates": false,
+      "required_inputs": [
+        "task_id"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "lookup_collection_entities",
+      "requirements": [
+        "FR01",
+        "FR02"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "lookup_kind",
+        "q",
+        "lookup_limit"
+      ],
+      "output": "CollectionLookupResult",
+      "rules": [
+        "DI07",
+        "DI23"
+      ],
+      "success": "代理检索全球开放学术机构、基金与学科字典，返回标准化 ID 与名称",
+      "exceptions": "401 unauthenticated; 403 forbidden; 422 invalid_input; 503 upstream_unavailable",
+      "mutates": false,
+      "required_inputs": [
+        "lookup_kind",
+        "q"
+      ],
+      "optional_inputs": [
+        "lookup_limit"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "estimate_collection_scope",
+      "requirements": [
+        "FR01"
+      ],
+      "use_cases": [
+        "UC01"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "source_id",
+        "scope"
+      ],
+      "output": "CollectionEstimateResult",
+      "rules": [
+        "DI07",
+        "DI23"
+      ],
+      "success": "校验采集参数并实时测算命中总量、预计请求数与耗时",
+      "exceptions": "401 unauthenticated; 403 forbidden; 422 invalid_scope; 503 upstream_unavailable",
+      "mutates": false,
+      "required_inputs": [
+        "source_id",
+        "scope"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "ai_extract_awards",
+      "requirements": [
+        "FR02",
+        "FR03"
+      ],
+      "use_cases": [
+        "UC02"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "raw_announcement_text",
+        "announcement_url",
+        "award_system",
+        "award_year",
+        "source_code"
+      ],
+      "output": "AiExtractAwardsResult",
+      "rules": [
+        "DI09",
+        "DI10"
+      ],
+      "success": "将非结构化获奖公告解析为待人工核验记录并执行规则预检，不直接写入权威库",
+      "exceptions": "401 unauthenticated; 403 forbidden; 422 invalid_input",
+      "mutates": false,
+      "required_inputs": [
+        "raw_announcement_text",
+        "announcement_url"
+      ],
+      "optional_inputs": [
+        "award_system",
+        "award_year",
+        "source_code"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "ai_list_scholar_candidates",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "organization_id",
+        "lookup_limit"
+      ],
+      "output": "AiScholarCandidatesResult",
+      "rules": [
+        "DI11",
+        "DI14"
+      ],
+      "success": "基于本人署名机构与跨语种拼音规则分页召回待消歧学者与未关联贡献候选",
+      "exceptions": "401 unauthenticated; 403 forbidden",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [
+        "organization_id",
+        "lookup_limit"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "ai_disambiguate_scholars",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "primary_scholar_id",
+        "secondary_scholar_id",
+        "contribution_ids",
+        "raw_name"
+      ],
+      "output": "AiDisambiguateResult",
+      "rules": [
+        "DI11",
+        "DI14"
+      ],
+      "success": "综合跨源成果、机构与合作者信号执行只读 AI 消歧研判并返回结构化理由，不直接修改数据库",
+      "exceptions": "401 unauthenticated; 403 forbidden; 404 not_found; 422 invalid_input",
+      "mutates": false,
+      "required_inputs": [
+        "primary_scholar_id"
+      ],
+      "optional_inputs": [
+        "secondary_scholar_id",
+        "contribution_ids",
+        "raw_name"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_correction_target",
+      "requirements": [
+        "FR10"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "actor": "authenticated_user",
+      "input_fields": [
+        "target_type",
+        "target_id"
+      ],
+      "output": "CorrectionTargetContext",
+      "rules": [
+        "DI15",
+        "DI17"
+      ],
+      "success": "返回目标成果或学者的当前版本与可更正字段当前值，消除手填版本号与抄写当前值",
+      "exceptions": "401 unauthenticated; 403 forbidden; 404 not_found",
+      "mutates": false,
+      "required_inputs": [
+        "target_type",
+        "target_id"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_admin_entity_context",
+      "requirements": [
+        "FR11",
+        "FR12"
+      ],
+      "use_cases": [
+        "UC08",
+        "UC09"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "entity_type",
+        "entity_id"
+      ],
+      "output": "AdminEntityContext",
+      "rules": [
+        "DI14",
+        "DI17"
+      ],
+      "success": "返回后台合并、拆分与字段治理所需的当前版本、来源记录、贡献关系与人工覆盖状态",
+      "exceptions": "401 unauthenticated; 403 forbidden; 404 not_found",
+      "mutates": false,
+      "required_inputs": [
+        "entity_type",
+        "entity_id"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_admin_organization",
+      "requirements": [
+        "FR12"
+      ],
+      "use_cases": [
+        "UC09"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "org_id"
+      ],
+      "output": "AdminOrganizationDetail",
+      "rules": [
+        "DI12",
+        "DI14"
+      ],
+      "success": "完整回显标准机构名称、别名、国家代码、机构邮箱域名与来源映射",
+      "exceptions": "401 unauthenticated; 403 forbidden; 404 not_found",
+      "mutates": false,
+      "required_inputs": [
+        "org_id"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": []
+    },
+    {
+      "id": "list_admin_privacy_requests",
+      "requirements": [
+        "FR08",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC03",
+        "UC06"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "status",
+        "page_size"
+      ],
+      "output": "AdminPrivacyRequestPage",
+      "rules": [
+        "DI04",
+        "DI32"
+      ],
+      "success": "返回排除回避案件后的管理员隐私异议待办摘要列表",
+      "exceptions": "401 unauthenticated; 403 forbidden",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [
+        "status",
+        "page_size"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "batch_link_contributions",
+      "requirements": [
+        "FR11"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "scholar_id",
+        "contribution_ids",
+        "reason",
+        "evidence_url",
+        "evidence_note"
+      ],
+      "output": "BatchLinkContributionsResult",
+      "rules": [
+        "DI11",
+        "DI14",
+        "DI17"
+      ],
+      "success": "批量将未关联成果贡献挂接至目标学者，同步刷新受影响学者版本与索引事件并返回逐项结果",
+      "exceptions": "401 unauthenticated; 403 forbidden; 422 invalid_input",
+      "mutates": true,
+      "required_inputs": [
+        "scholar_id",
+        "contribution_ids",
+        "reason"
+      ],
+      "optional_inputs": [
+        "evidence_url",
+        "evidence_note"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_scholar_collaboration",
+      "requirements": [
+        "FR07"
+      ],
+      "use_cases": [
+        "UC05"
+      ],
+      "actor": "public_visitor",
+      "input_fields": [
+        "scholar_id",
+        "year_from",
+        "year_to",
+        "topic_id",
+        "org_id",
+        "collaborator_limit"
+      ],
+      "output": "ScholarCollaborationGraph",
+      "rules": [
+        "DI20",
+        "DI22"
+      ],
+      "success": "以指定学者为中心返回直接合作者列表及局部 1 跳关系子图，不受全图规模门槛阻断",
+      "exceptions": "404 not_found; 422 invalid_input; 503 view_rebuilding",
+      "mutates": false,
+      "required_inputs": [
+        "scholar_id"
+      ],
+      "optional_inputs": [
+        "year_from",
+        "year_to",
+        "topic_id",
+        "org_id",
+        "collaborator_limit"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "find_direct_collaboration_path",
+      "requirements": [
+        "FR07"
+      ],
+      "use_cases": [
+        "UC05"
+      ],
+      "actor": "public_visitor",
+      "input_fields": [
+        "from_scholar_id",
+        "to_scholar_id",
+        "year_from",
+        "year_to",
+        "topic_id",
+        "org_id",
+        "max_hops"
+      ],
+      "output": "DirectCollaborationPath",
+      "rules": [
+        "DI20",
+        "DI22"
+      ],
+      "success": "无需预加载全图，直接按需双向 BFS 计算两位公开学者间最短合著路径与逐边论文证据",
+      "exceptions": "404 not_found; 422 invalid_input; 503 view_rebuilding",
+      "mutates": false,
+      "required_inputs": [
+        "from_scholar_id",
+        "to_scholar_id"
+      ],
+      "optional_inputs": [
+        "year_from",
+        "year_to",
+        "topic_id",
+        "org_id",
+        "max_hops"
+      ],
+      "conditional_inputs": []
     }
   ],
   "version": "2.2"
