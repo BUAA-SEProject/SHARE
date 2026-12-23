@@ -37,7 +37,7 @@ pub async fn run_projector_tick(state: &AppState) -> Result<usize, AppError> {
     let mut claimed = sqlx::query(
         r#"
         WITH urgent_events AS (
-            SELECT id, priority FROM outbox_events WHERE priority < 100
+            SELECT id, priority FROM outbox_events WHERE priority < 10
         ), next AS (
             SELECT d.id, d.available_at, e.priority, e.event_type = ANY($3) AS urgent
             FROM outbox_consumer_deliveries d
