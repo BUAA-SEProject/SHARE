@@ -3,6 +3,7 @@ use crate::input::{EmailChallenge, VerifyEmail};
 use axum::http::StatusCode;
 use lettre::{
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
+    message::{Mailbox, MultiPart},
     transport::smtp::authentication::Credentials,
 };
 use rand::{Rng, rngs::OsRng};
@@ -77,13 +78,42 @@ async fn deliver(config: &AppConfig, target: &str, code: &str) -> Result<(), App
     } else if !matches!(config.app_env.as_str(), "development" | "test") {
         return Err(unavailable());
     }
+    let sender_addr: lettre::Address = sender.parse().map_err(|_| unavailable())?;
+    let from_box = Mailbox::new(Some("SHARE 学术成果共享平台".into()), sender_addr);
+    let plain_body = format!(
+        "SHARE 学术成果共享平台 · 学者门户机构邮箱验证\r\n\r\nSHARE verification code: {code}\r\n验证码 5 分钟内有效，请勿向他人泄露。\r\n"
+    );
+    let html_body = format!(
+        concat!(
+            "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">",
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0\">",
+            "<title>SHARE 机构邮箱验证码</title></head>",
+            "<body style=\"margin:0;padding:0;background-color:#f4f6f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;color:#111816;\">",
+            "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background-color:#f4f6f5;padding:32px 16px;\">",
+            "<tr><td align=\"center\">",
+            "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:560px;background-color:#ffffff;border:1px solid #e2e8e5;border-radius:12px;overflow:hidden;\">",
+            "<tr><td style=\"background-color:#0f5142;padding:20px 28px;\">",
+            "<div style=\"font-size:16px;font-weight:700;letter-spacing:0.6px;color:#ffffff;\">SHARE</div>",
+            "<div style=\"font-size:12px;color:#cce3dc;margin-top:2px;\">学术成果共享平台 · 学者门户认领</div>",
+            "</td></tr>",
+            "<tr><td style=\"padding:28px 28px 24px 28px;\">",
+            "<h1 style=\"margin:0 0 12px 0;font-size:20px;line-height:1.4;font-weight:600;color:#111816;\">机构邮箱验证码</h1>",
+            "<p style=\"margin:0 0 20px 0;font-size:14px;line-height:1.7;color:#4a5954;\">您正在 SHARE 平台验证学者机构邮箱归属，请在页面中输入下方 6 位验证码：</p>",
+            "<div style=\"margin:0 0 20px 0;padding:18px 16px;text-align:center;background-color:#f4f7f6;border:1px solid #d5e2dd;border-radius:8px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:30px;font-weight:700;letter-spacing:8px;color:#0f5142;\">{code}</div>",
+            "<p style=\"margin:0;font-size:13px;color:#6e7d77;\">验证码 <strong>5 分钟</strong> 内有效，请勿向他人泄露。</p>",
+            "</td></tr>",
+            "<tr><td style=\"padding:16px 28px 20px 28px;border-top:1px solid #edf1ef;background-color:#fafcfb;\">",
+            "<p style=\"margin:0;font-size:12px;line-height:1.6;color:#6e7d77;\">若非您本人发起学者认领，请直接忽略此邮件。</p>",
+            "</td></tr>",
+            "</table></td></tr></table></body></html>"
+        ),
+        code = code
+    );
     let message = Message::builder()
-        .from(sender.parse().map_err(|_| unavailable())?)
+        .from(from_box)
         .to(target.parse().map_err(|_| unavailable())?)
         .subject("SHARE 机构邮箱验证码")
-        .body(format!(
-            "SHARE verification code: {code}\r\nValid for 5 minutes."
-        ))
+        .multipart(MultiPart::alternative_plain_html(plain_body, html_body))
         .map_err(|_| unavailable())?;
     transport
         .port(port)

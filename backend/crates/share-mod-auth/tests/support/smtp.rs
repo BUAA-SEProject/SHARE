@@ -52,13 +52,21 @@ fn check_message(data: &str, route: &str) -> Zeroizing<String> {
                 .is_none()
         );
     }
-    assert_eq!(fields.get("from"), Some(&FROM));
+    let from = fields.get("from").copied().expect("missing From header");
+    assert!(
+        from == FROM || from.ends_with(&format!("<{FROM}>")),
+        "unexpected From header: {from}"
+    );
     assert_eq!(fields.get("to"), Some(&TO));
     assert_eq!(fields.get("mime-version"), Some(&"1.0"));
-    assert_eq!(
-        fields.get("content-type"),
-        Some(&"text/plain; charset=utf-8")
-    );
+    let content_type = fields
+        .get("content-type")
+        .copied()
+        .expect("missing Content-Type header");
+    let boundary = content_type
+        .strip_prefix("multipart/alternative; boundary=\"")
+        .and_then(|s| s.strip_suffix('"'))
+        .expect("expected multipart/alternative Content-Type");
     let subject = fields["subject"]
         .strip_prefix("=?UTF-8?B?")
         .and_then(|s| s.strip_suffix("?="))
@@ -70,12 +78,33 @@ fn check_message(data: &str, route: &str) -> Zeroizing<String> {
     };
     assert!(STANDARD.decode(subject).unwrap() == expected.as_bytes());
     let prefix = format!("{BASE}/console/{route}?token=");
-    let token = body
-        .strip_suffix("\r\n")
-        .and_then(|s| s.strip_prefix(&prefix))
-        .expect("expected frozen console link in DATA body");
-    assert!(token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()));
-    Zeroizing::new(token.to_owned())
+    let delim = format!("--{boundary}");
+    let mut parts = body.split(&delim).skip(1);
+    let mut decoded_parts = Vec::new();
+    for raw_part in &mut parts {
+        if raw_part.starts_with("--") {
+            break;
+        }
+        let part = raw_part.strip_prefix("\r\n").unwrap_or(raw_part);
+        let (_, encoded) = part.split_once("\r\n\r\n").expect("missing MIME part body");
+        let compact: String = encoded.chars().filter(|c| !c.is_whitespace()).collect();
+        let bytes = STANDARD.decode(compact).expect("valid base64 MIME part");
+        decoded_parts.push(String::from_utf8(bytes).expect("valid UTF-8 MIME part"));
+    }
+    assert_eq!(decoded_parts.len(), 2, "expected plain + html MIME parts");
+    let plain_token = decoded_parts[0]
+        .lines()
+        .find_map(|line| line.strip_prefix(&prefix))
+        .expect("expected frozen console link in plain text part");
+    assert!(
+        plain_token.len() == 64 && plain_token.bytes().all(|b| b.is_ascii_hexdigit()),
+        "expected 64-hex token"
+    );
+    assert!(
+        decoded_parts[1].contains(&format!("{prefix}{plain_token}")),
+        "expected matching frozen console link in HTML part"
+    );
+    Zeroizing::new(plain_token.to_owned())
 }
 
 pub async fn peer(

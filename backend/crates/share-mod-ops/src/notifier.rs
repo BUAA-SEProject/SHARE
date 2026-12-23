@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 use lettre::{
-    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor, message::Mailbox,
+    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
+    message::{Mailbox, MultiPart},
     transport::smtp::authentication::Credentials,
 };
 use share_core::{AppError, AppState};
@@ -158,6 +159,69 @@ pub async fn send_withdraw_token(
     send_message(config, request, contact, "SHARE 隐私异议撤回令牌", body).await
 }
 
+fn escape_html(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn render_ops_html(subject: &str, body: &str, portal_url: Option<&str>) -> String {
+    let paragraphs = body
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            format!(
+                "<p style=\"margin:0 0 12px 0;font-size:14px;line-height:1.7;color:#2c3a35;word-break:break-word;\">{}</p>",
+                escape_html(line)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("");
+    let cta = portal_url
+        .map(|url| {
+            let safe = escape_html(url);
+            format!(
+                "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:20px 0 4px 0;\"><tr><td align=\"center\" style=\"border-radius:8px;background-color:#0f5142;\"><a href=\"{safe}\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"display:inline-block;padding:10px 22px;font-size:13px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:8px;\">前往 SHARE 平台查看</a></td></tr></table>"
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        concat!(
+            "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">",
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0\">",
+            "<title>{subject}</title></head>",
+            "<body style=\"margin:0;padding:0;background-color:#f4f6f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;color:#111816;\">",
+            "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background-color:#f4f6f5;padding:32px 16px;\">",
+            "<tr><td align=\"center\">",
+            "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:560px;background-color:#ffffff;border:1px solid #e2e8e5;border-radius:12px;overflow:hidden;\">",
+            "<tr><td style=\"background-color:#0f5142;padding:20px 28px;\">",
+            "<div style=\"font-size:16px;font-weight:700;letter-spacing:0.6px;color:#ffffff;\">SHARE</div>",
+            "<div style=\"font-size:12px;color:#cce3dc;margin-top:2px;\">学术成果共享平台 · 站内通知</div>",
+            "</td></tr>",
+            "<tr><td style=\"padding:28px 28px 24px 28px;\">",
+            "<h1 style=\"margin:0 0 16px 0;font-size:19px;line-height:1.4;font-weight:600;color:#111816;\">{subject}</h1>",
+            "{paragraphs}{cta}",
+            "</td></tr>",
+            "<tr><td style=\"padding:16px 28px 20px 28px;border-top:1px solid #edf1ef;background-color:#fafcfb;\">",
+            "<p style=\"margin:0;font-size:11px;color:#8fa099;\">此邮件由 SHARE 系统自动发送，请勿直接回复。</p>",
+            "</td></tr>",
+            "</table></td></tr></table></body></html>"
+        ),
+        subject = escape_html(subject),
+        paragraphs = paragraphs,
+        cta = cta,
+    )
+}
+
 async fn send_message(
     config: &AppConfig,
     id: Uuid,
@@ -175,7 +239,10 @@ async fn send_message(
     else {
         return Err("SMTP_UNAVAILABLE");
     };
-    let sender = from.parse::<Mailbox>().map_err(|_| "SMTP_UNAVAILABLE")?;
+    let mut sender = from.parse::<Mailbox>().map_err(|_| "SMTP_UNAVAILABLE")?;
+    if sender.name.is_none() {
+        sender.name = Some("SHARE 学术成果共享平台".into());
+    }
     let recipient = email
         .parse::<Mailbox>()
         .map_err(|_| "SMTP_INVALID_ADDRESS")?;
@@ -197,12 +264,13 @@ async fn send_message(
         builder = builder.credentials(Credentials::new(username, password.clone()));
     }
     let transport = builder.port(port).timeout(Some(SMTP_TIMEOUT)).build();
+    let html_body = render_ops_html(subject, &body, config.public_base_url.as_deref());
     let message = Message::builder()
         .from(sender)
         .to(recipient)
         .message_id(Some(format!("<{id}@share-notifications.local>")))
         .subject(subject)
-        .body(body)
+        .multipart(MultiPart::alternative_plain_html(body, html_body))
         .map_err(|_| "SMTP_INVALID_ADDRESS")?;
     match tokio::time::timeout(SMTP_TIMEOUT, transport.send(message)).await {
         Ok(Ok(_)) => Ok(()),
