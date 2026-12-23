@@ -10,7 +10,9 @@ use uuid::Uuid;
 
 use crate::cursor::{SearchCursorPayload, encode_cursor};
 use crate::error::not_found;
-use crate::ports::{AchievementSearchHits, IndexedAchievementHit, ScholarSearchHits, SearchServices};
+use crate::ports::{
+    AchievementSearchHits, IndexedAchievementHit, ScholarSearchHits, SearchServices,
+};
 use crate::query::SearchQuery;
 use crate::response::{
     SearchPageParts, achievement_detail_response, scholar_detail_response, search_page_response,
@@ -50,23 +52,43 @@ pub async fn search_scholars(
 pub async fn list_scholar_achievements(
     services: &SearchServices,
     scholar_id: ScholarId,
-    query: &SearchQuery,
+    mut query: SearchQuery,
     parsed: &ParsedQueryText,
-    cursor: Option<&SearchCursorPayload>,
     app_secret: &str,
 ) -> Result<Value, AppError> {
     let scholar = services
         .authority
         .get_scholar(scholar_id, query.data_scope)
-        .await?;
-    if scholar.status != ScholarStatus::Published {
+        .await;
+    if let Ok(record) = &scholar {
+        query.portal_order = record.body["ordered_achievement_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(public_id)
+            .collect();
+    }
+    // 跨门户游标优先返回查询变化，即使新学者尚未公开。
+    let cursor = query
+        .cursor
+        .as_deref()
+        .map(|token| {
+            crate::decode_cursor(
+                app_secret,
+                token,
+                &query.fingerprint_for(Some(scholar_id)),
+                Utc::now(),
+            )
+        })
+        .transpose()?;
+    if scholar?.status != ScholarStatus::Published {
         return Err(not_found("学者不存在或未公开"));
     }
     let hits = services
         .index
-        .list_scholar_achievements(scholar_id, query, parsed, cursor)
+        .list_scholar_achievements(scholar_id, &query, parsed, cursor.as_ref())
         .await?;
-    assemble_achievement_page(services, query, hits, Some(scholar_id), app_secret).await
+    assemble_achievement_page(services, &query, hits, Some(scholar_id), app_secret).await
 }
 
 pub async fn get_achievement(

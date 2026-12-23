@@ -60,6 +60,8 @@ impl SearchQuery {
             types: Vec<&'a str>,
             sort: Option<&'a str>,
             page_size: i32,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            portal_order: &'a Vec<uuid::Uuid>,
         }
 
         let mut topic_ids: Vec<String> = self
@@ -86,10 +88,7 @@ impl SearchQuery {
             })
             .collect();
 
-        let sort = self.sort.map(|s| match s {
-            crate::query::SearchSort::Relevance => "relevance",
-            crate::query::SearchSort::Time => "time",
-        });
+        let sort = self.sort.map(crate::query::SearchSort::name);
 
         let fp = Fingerprint {
             operation: match (self.mode, scholar_id) {
@@ -109,6 +108,7 @@ impl SearchQuery {
             types,
             sort,
             page_size: self.page_size,
+            portal_order: &self.portal_order,
         };
         let json = serde_json::to_vec(&fp).expect("fingerprint serialization");
         hex::encode(Sha256::digest(json))

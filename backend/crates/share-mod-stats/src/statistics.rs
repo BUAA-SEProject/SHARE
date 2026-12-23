@@ -227,6 +227,18 @@ mod tests {
     }
 
     #[test]
+    fn topic_distribution_respects_top_n_bounds() {
+        for (top_n, accepted) in [(0, false), (1, true), (50, true), (51, false)] {
+            let mut filters: Filters = serde_json::from_value(json!({
+                "statistic":"topic_distribution", "top_n":top_n
+            }))
+            .unwrap();
+            assert_eq!(filters.normalize().is_ok(), accepted);
+            assert_eq!(filters.top_n, top_n);
+        }
+    }
+
+    #[test]
     fn validates_year_bounds_limits_and_topic_system_version() {
         for invalid_filter in [
             json!({"statistic":"keyword_trend","top_n":51}),

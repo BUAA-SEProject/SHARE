@@ -158,7 +158,7 @@ pub fn achievement_sort_key(
     let browse = query.is_browse();
     let hit_level = achievement_hit_level(query, doc);
     let bm25 = if browse { 0.0 } else { doc.bm25 };
-    let time_primary = matches!(sort, Some(SearchSort::Time)) || browse;
+    let time_primary = matches!(sort, Some(SearchSort::Time | SearchSort::YearDesc)) || browse;
 
     AchievementSortKey {
         hit_level,

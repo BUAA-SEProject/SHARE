@@ -291,6 +291,210 @@ fn db_error(error: sqlx::Error) -> AppError {
     AppError::Internal(error.to_string())
 }
 
+/// 一次局部查询使用同一个只读快照，保证路径、证据与统计版本一致。
+pub(crate) struct LocalGraph {
+    tx: sqlx::Transaction<'static, sqlx::Postgres>,
+    version: i64,
+    years: (Option<i16>, Option<i16>),
+    topics: Option<Vec<Uuid>>,
+    organizations: Option<Vec<i64>>,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub(crate) struct Person {
+    pub scholar_id: Uuid,
+    pub name: String,
+    pub affiliation: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+pub(crate) struct Partner {
+    pub scholar_id: Uuid,
+    pub collaboration_count: i64,
+    pub latest_year: Option<i16>,
+    pub sample_achievement_ids: Vec<Uuid>,
+}
+
+impl LocalGraph {
+    pub async fn open(
+        pool: &PgPool,
+        years: (Option<i16>, Option<i16>),
+        topic: Option<Uuid>,
+        org: Option<Uuid>,
+    ) -> Result<Self, AppError> {
+        if !valid_years(years.0, years.1) {
+            return Err(invalid("年份范围无效"));
+        }
+        let mut tx = pool.begin().await.map_err(db_error)?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        let version = sqlx::query_scalar(
+            "SELECT data_version FROM stat_summary_meta WHERE summary_key = 'stats:real' AND status = 'ready'"
+        ).fetch_optional(&mut *tx).await.map_err(db_error)?
+            .ok_or_else(|| AppError::Unavailable {
+                code: "VIEW_REBUILDING", message: "合著投影尚未就绪".into(), retryable: true,
+            })?;
+        let topics = if let Some(id) = topic {
+            let ids = sqlx::query_scalar(
+                "WITH RECURSIVE selected AS (
+                    SELECT id, public_id, system, system_version FROM topics WHERE public_id = $1 AND active
+                    UNION
+                    SELECT t.id, t.public_id, t.system, t.system_version FROM topics t
+                    JOIN selected p ON p.id = t.parent_id AND p.system = t.system AND p.system_version = t.system_version
+                    WHERE t.active
+                 ) SELECT public_id FROM selected",
+            ).bind(id).fetch_all(&mut *tx).await.map_err(db_error)?;
+            if ids.is_empty() {
+                return Err(invalid("领域不存在或已停用"));
+            }
+            Some(ids)
+        } else {
+            None
+        };
+        let organizations = if let Some(id) = org {
+            let ids = sqlx::query_scalar(
+                "WITH RECURSIVE selected AS (
+                    SELECT id, merged_into_id FROM organizations WHERE public_id = $1
+                    UNION
+                    SELECT o.id, o.merged_into_id FROM organizations o
+                    JOIN selected s ON o.id = s.merged_into_id OR o.merged_into_id = s.id
+                 ) SELECT id FROM selected",
+            )
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(db_error)?;
+            if ids.is_empty() {
+                return Err(invalid("机构不存在"));
+            }
+            Some(ids)
+        } else {
+            None
+        };
+        Ok(Self {
+            tx,
+            version,
+            years,
+            topics,
+            organizations,
+        })
+    }
+
+    pub async fn finish(self) -> Result<i64, AppError> {
+        self.tx.commit().await.map_err(db_error)?;
+        Ok(self.version)
+    }
+
+    pub async fn people(&mut self, ids: &[Uuid]) -> Result<Vec<Person>, AppError> {
+        let rows = sqlx::query_as(
+            "SELECT s.public_id AS scholar_id, s.name,
+                (SELECT o.canonical_name FROM contributions c
+                 JOIN organizations o ON o.id = c.affiliation_org_id
+                 JOIN achievements a ON a.id = c.achievement_id
+                 WHERE c.scholar_id = s.id AND c.status = 'confirmed' AND c.role_code = 'author'
+                   AND a.publication_status = 'published' AND a.type = 'paper' AND a.data_scope = 'real'
+                 ORDER BY a.statistical_year DESC NULLS LAST, a.public_id, o.public_id LIMIT 1) AS affiliation
+             FROM unnest($1::uuid[]) WITH ORDINALITY wanted(id, pos)
+             JOIN scholars s ON s.public_id = wanted.id
+             WHERE s.publication_status = 'published' AND s.data_scope = 'real' ORDER BY wanted.pos"
+        ).bind(ids).fetch_all(&mut *self.tx).await.map_err(db_error)?;
+        if rows.len() != ids.len() {
+            return Err(AppError::NotFound("学者不存在或未公开".into()));
+        }
+        Ok(rows)
+    }
+
+    async fn edges<T>(
+        &mut self,
+        sources: &[Uuid],
+        targets: Option<&[Uuid]>,
+        select: &str,
+    ) -> Result<Vec<T>, AppError>
+    where
+        T: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> + Send + Unpin,
+    {
+        let sql = format!("{} {select}", include_str!("local_edges.sql"));
+        sqlx::query_as(&sql)
+            .bind(sources)
+            .bind(self.years.0)
+            .bind(self.years.1)
+            .bind(&self.topics)
+            .bind(&self.organizations)
+            .bind(targets)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(db_error)
+    }
+
+    pub async fn partners(&mut self, center: Uuid, limit: u16) -> Result<Vec<Partner>, AppError> {
+        self.edges(&[center], None, &format!(
+            "SELECT target_id AS scholar_id, count(*) AS collaboration_count, max(statistical_year) AS latest_year,
+                    (array_agg(achievement_id ORDER BY statistical_year DESC NULLS LAST, achievement_id))[1:3]
+                        AS sample_achievement_ids
+             FROM (SELECT DISTINCT target_id, achievement_id, statistical_year FROM local_edges) papers
+             GROUP BY target_id ORDER BY collaboration_count DESC, target_id LIMIT {limit}"
+        )).await
+    }
+
+    pub async fn path(
+        &mut self,
+        from: Uuid,
+        to: Uuid,
+        max_hops: u8,
+    ) -> Result<Vec<Uuid>, AppError> {
+        let visible: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM scholars WHERE public_id IN ($1, $2)
+             AND publication_status = 'published' AND data_scope = 'real'",
+        )
+        .bind(from)
+        .bind(to)
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(db_error)?;
+        if visible != if from == to { 1 } else { 2 } {
+            return Err(AppError::NotFound("学者不存在或未公开".into()));
+        }
+        if from == to {
+            return Ok(vec![from]);
+        }
+        let mut search = crate::collaboration::DirectSearch::new(from, to);
+        for _ in 0..max_hops {
+            let frontier = search.frontier();
+            if frontier.is_empty() {
+                break;
+            }
+            let edges = self
+                .edges(
+                    &frontier,
+                    None,
+                    "SELECT DISTINCT source_id, target_id FROM local_edges",
+                )
+                .await?;
+            if let Some(path) = search.advance(edges) {
+                return Ok(path);
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    pub async fn evidence(&mut self, path: &[Uuid]) -> Result<Vec<Value>, AppError> {
+        if path.len() < 2 {
+            return Ok(Vec::new());
+        }
+        let rows: Vec<(Value,)> = self.edges(&path[..path.len()-1], Some(&path[1..]),
+            "SELECT jsonb_build_object('source_id', source_id, 'target_id', target_id,
+                 'weight', count(*), 'evidence', jsonb_agg(jsonb_build_object(
+                     'achievement_id', achievement_id, 'title', title, 'statistical_year', statistical_year)
+                     ORDER BY statistical_year DESC NULLS LAST, achievement_id))
+             FROM (SELECT DISTINCT * FROM local_edges) papers
+             GROUP BY source_id, target_id ORDER BY array_position($1, source_id)"
+        ).await?;
+        Ok(rows.into_iter().map(|(value,)| value).collect())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -24,12 +24,13 @@ use uuid::Uuid;
 use crate::{
     collaboration::CollaborationGraph,
     collaboration_store::{
-        EdgeKey, GraphData, GraphEdge, GraphFilters, edge_key, invalid, load_graph,
+        EdgeKey, GraphData, GraphEdge, GraphFilters, LocalGraph, edge_key, invalid, load_graph,
         public_evidence, recheck_graph,
     },
 };
 
 const MAX_DISPLAY_NODES: usize = 200;
+const MAX_DISPLAY_EDGES: usize = 800;
 const SNAPSHOT_LIFETIME: TimeDelta = TimeDelta::minutes(10);
 /// Memory for issued snapshots. Beyond it the oldest ones expire early.
 const SNAPSHOT_CAPACITY: usize = 256 * 1024 * 1024;
@@ -40,11 +41,105 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/collaboration/graph", post(collaboration_graph))
         .route("/collaboration/shortest-path", post(shortest_path))
+        .route("/collaboration/path", post(shortest_path))
         .route(
             "/collaboration/edges/{source_scholar_id}/{target_scholar_id}/evidence",
             get(edge_evidence),
         )
         .layer(Extension(Snapshots::default()))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NeighborhoodQuery {
+    year_from: Option<i16>,
+    year_to: Option<i16>,
+    topic_id: Option<Uuid>,
+    org_id: Option<Uuid>,
+    limit: Option<u16>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DirectPathRequest {
+    from_scholar_id: Uuid,
+    to_scholar_id: Uuid,
+    year_from: Option<i16>,
+    year_to: Option<i16>,
+    topic_id: Option<Uuid>,
+    org_id: Option<Uuid>,
+    max_hops: Option<u8>,
+}
+
+pub(crate) async fn scholar_network(
+    State(state): State<AppState>,
+    path: Result<Path<Uuid>, PathRejection>,
+    query: Result<Query<NeighborhoodQuery>, QueryRejection>,
+) -> Result<Json<Value>, AppError> {
+    let Path(center) = path.map_err(|_| invalid("学者编号无效"))?;
+    let Query(q) = query.map_err(|_| invalid("合作者查询参数无效"))?;
+    let limit = q.limit.unwrap_or(30);
+    if !(1..=100).contains(&limit) {
+        return Err(invalid("limit 应在 1 到 100 之间"));
+    }
+    let mut graph =
+        LocalGraph::open(&state.pool, (q.year_from, q.year_to), q.topic_id, q.org_id).await?;
+    let partners = graph.partners(center, limit).await?;
+    let mut ids = vec![center];
+    ids.extend(partners.iter().map(|p| p.scholar_id));
+    let people = graph.people(&ids).await?;
+    let collaborators: Vec<_> = partners
+        .iter()
+        .zip(&people[1..])
+        .map(|(p, person)| {
+            json!({
+                "scholar_id":p.scholar_id, "name":person.name, "affiliation":person.affiliation,
+                "collaboration_count":p.collaboration_count, "latest_year":p.latest_year,
+                "sample_achievement_ids":p.sample_achievement_ids
+            })
+        })
+        .collect();
+    let nodes: Vec<_> = people
+        .iter()
+        .map(|p| json!({"id":p.scholar_id, "name":p.name}))
+        .collect();
+    let edges: Vec<_> = partners
+        .iter()
+        .map(|p| {
+            json!({
+                "source_id":center, "target_id":p.scholar_id, "weight":p.collaboration_count
+            })
+        })
+        .collect();
+    let version = graph.finish().await?;
+    Ok(Json(json!({
+        "center_scholar":people[0], "collaborators":collaborators,
+        "nodes":nodes, "edges":edges, "stats_version":version
+    })))
+}
+
+pub(crate) async fn direct_path(
+    State(state): State<AppState>,
+    input: Result<Json<DirectPathRequest>, JsonRejection>,
+) -> Result<Json<Value>, AppError> {
+    let Json(q) = input.map_err(|_| invalid("合作路径查询参数无效"))?;
+    let max_hops = q.max_hops.unwrap_or(4);
+    if !(1..=6).contains(&max_hops) {
+        return Err(invalid("max_hops 应在 1 到 6 之间"));
+    }
+    let mut graph =
+        LocalGraph::open(&state.pool, (q.year_from, q.year_to), q.topic_id, q.org_id).await?;
+    let path = graph
+        .path(q.from_scholar_id, q.to_scholar_id, max_hops)
+        .await?;
+    let nodes = graph.people(&path).await?;
+    let edges = graph.evidence(&path).await?;
+    let version = graph.finish().await?;
+    Ok(Json(json!({
+        "found":!path.is_empty(), "hops":path.len().checked_sub(1),
+        "path_nodes":nodes, "path_edges":edges, "stats_version":version,
+        "reason":path.is_empty().then_some("no_path_within_max_hops")
+    })))
 }
 
 /// Equal answers to the same query share one network, so repeating a query does
@@ -339,10 +434,25 @@ fn display_graph(snapshot: &Snapshot, graph: &GraphData, path: &[ScholarId]) -> 
         .into_iter()
         .map(|node| json!({"id": node.id, "name": node.name, "degree": node_degree(node.id)}))
         .collect();
-    let edges: Vec<_> = network
+    let mut visible: Vec<_> = network
         .edges
         .iter()
         .filter(|edge| selected.contains(&edge.source_id) && selected.contains(&edge.target_id))
+        .collect();
+    let truncated = network.nodes.len() > MAX_DISPLAY_NODES || visible.len() > MAX_DISPLAY_EDGES;
+    if visible.len() > MAX_DISPLAY_EDGES {
+        let required: HashSet<_> = path.windows(2).map(|p| edge_key(p[0], p[1])).collect();
+        visible.sort_unstable_by_key(|e| {
+            (
+                !required.contains(&e.key()),
+                std::cmp::Reverse(e.paper_ids.len()),
+                e.key(),
+            )
+        });
+        visible.truncate(MAX_DISPLAY_EDGES);
+    }
+    let edges: Vec<_> = visible
+        .into_iter()
         .map(|edge| {
             let (source, target) = edge.key();
             json!({"source_id": source, "target_id": target, "weight": edge.paper_ids.len()})
@@ -350,7 +460,7 @@ fn display_graph(snapshot: &Snapshot, graph: &GraphData, path: &[ScholarId]) -> 
         .collect();
     json!({
         "nodes": nodes, "edges": edges, "total_nodes": network.nodes.len(),
-        "total_edges": network.edges.len(), "display_truncated": network.nodes.len() > MAX_DISPLAY_NODES,
+        "total_edges": network.edges.len(), "display_truncated": truncated,
         "data_version": snapshot.version, "filters": snapshot.filters,
         "data_scope": snapshot.filters.scope(), "real_count": graph.real_count,
         "simulated_count": graph.simulated_count, "snapshot_id": snapshot.version.to_string(),
@@ -490,6 +600,51 @@ mod tests {
             visibility_version: 0,
             cutoff_at: Utc::now(),
         }
+    }
+
+    #[test]
+    fn display_cap_keeps_heaviest_edges_and_required_path() {
+        let mut graph = graph("甲");
+        let network = Arc::make_mut(&mut graph.network);
+        network.nodes = (1..=42)
+            .map(|id| GraphNode {
+                id: ScholarId(Uuid::from_u128(id)),
+                name: id.to_string(),
+            })
+            .collect();
+        for i in 0..42 {
+            for j in i + 1..42 {
+                network.edges.push(GraphEdge {
+                    source_id: network.nodes[i].id,
+                    target_id: network.nodes[j].id,
+                    paper_ids: vec![1; if j == 41 && i == 40 { 5 } else { 1 }],
+                    real_count: 1,
+                    simulated_count: 0,
+                });
+            }
+        }
+        let snapshot = Snapshots::default().insert(filters(2020), graph).unwrap();
+        let display = display_graph(&snapshot, &snapshot.graph, &[]);
+        assert_eq!(display["total_edges"], 861);
+        assert_eq!(display["display_truncated"], true);
+        assert_eq!(display["edges"].as_array().unwrap().len(), 800);
+        assert_eq!(display["edges"][0]["weight"], 5);
+        let path = [
+            ScholarId(Uuid::from_u128(40)),
+            ScholarId(Uuid::from_u128(41)),
+        ];
+        let display = display_graph(&snapshot, &snapshot.graph, &path);
+        assert_eq!(display["edges"][0]["source_id"], json!(path[0]));
+        assert_eq!(display["edges"][0]["target_id"], json!(path[1]));
+    }
+
+    #[test]
+    fn local_requests_reject_unknown_filters() {
+        let mut payload = json!({"from_scholar_id":Uuid::new_v4(), "to_scholar_id":Uuid::new_v4()});
+        assert!(serde_json::from_value::<DirectPathRequest>(payload.clone()).is_ok());
+        payload["graph_query"] = json!({});
+        assert!(serde_json::from_value::<DirectPathRequest>(payload).is_err());
+        assert!(serde_json::from_value::<NeighborhoodQuery>(json!({"topic_ids":[]})).is_err());
     }
 
     #[test]

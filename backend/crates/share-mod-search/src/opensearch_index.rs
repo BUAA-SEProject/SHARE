@@ -25,6 +25,46 @@ pub struct OpenSearchIndex {
     client: reqwest::Client,
 }
 
+fn bulk_body(index: &str, docs: &[(Uuid, Option<Value>)]) -> String {
+    use std::fmt::Write;
+    let mut body = String::new();
+    for (id, doc) in docs {
+        let action = if doc.is_some() { "index" } else { "delete" };
+        let header = json!({(action): {"_index":index, "_id":id}});
+        writeln!(body, "{header}").unwrap();
+        if let Some(doc) = doc {
+            writeln!(body, "{doc}").unwrap();
+        }
+    }
+    body
+}
+
+fn bulk_result(
+    docs: &[(Uuid, Option<Value>)],
+    response: &Value,
+) -> Result<(bool, Vec<Uuid>), AppError> {
+    let items = response["items"]
+        .as_array()
+        .filter(|items| items.len() == docs.len())
+        .ok_or_else(|| search_backend_unavailable("批量写入回执数量不符"))?;
+    let mut missing_fields = false;
+    let mut failed = Vec::new();
+    for ((id, doc), item) in docs.iter().zip(items) {
+        let result = &item[if doc.is_some() { "index" } else { "delete" }];
+        let status = result["status"].as_u64().unwrap_or_default();
+        if (200..300).contains(&status)
+            || (doc.is_none() && status == 404 && result["error"].is_null())
+        {
+            continue;
+        }
+        missing_fields |= result["error"]
+            .to_string()
+            .contains("strict_dynamic_mapping_exception");
+        failed.push(*id);
+    }
+    Ok((missing_fields, failed))
+}
+
 impl OpenSearchIndex {
     pub fn from_config(config: &AppConfig) -> Self {
         Self::new(
@@ -135,7 +175,10 @@ impl OpenSearchIndex {
 
         let must = if let Some(doi) = &parsed.doi {
             let canon = try_canonicalize_doi(doi).unwrap_or_else(|| doi.to_ascii_lowercase());
-            json!({"term": {"doi": {"value": canon, "boost": 100000.0}}})
+            json!({"bool":{"should":[
+                {"term":{"doi":{"value":canon,"boost":100000.0}}},
+                {"term":{"primary_identifier":{"value":canon,"boost":100000.0}}}
+            ],"minimum_should_match":1}})
         } else if parsed.is_browse() {
             json!({"match_all": {}})
         } else {
@@ -147,7 +190,7 @@ impl OpenSearchIndex {
                     json!({
                         "multi_match": {
                             "query": term,
-                            "fields": ["title^5", "keywords^3", "author_names^2", "venue^1"],
+                            "fields": ["title^5", "keywords^3", "author_names^2", "venue^1", "primary_identifier.text^3"],
                             "operator": "and"
                         }
                     })
@@ -156,7 +199,8 @@ impl OpenSearchIndex {
             json!({
                 "bool": {
                     "should": [
-                        {"term": {"normalized_title": {"value": norm_q, "boost": 10000.0}}},
+                        {"constant_score":{"filter":{"term":{"primary_identifier":norm_q}}, "boost":100000.0}},
+                        {"constant_score":{"filter":{"term":{"normalized_title":norm_q}}, "boost":10000.0}},
                         {"bool": {"must": all_terms_must}}
                     ],
                     "minimum_should_match": 1
@@ -165,22 +209,19 @@ impl OpenSearchIndex {
         };
 
         let sort = match query.sort.unwrap_or(SearchSort::Relevance) {
-            SearchSort::Time => json!([
+            SearchSort::Time | SearchSort::YearDesc => json!([
                 {"statistical_year": {"order": "desc", "missing": "_last"}},
                 {"_score": {"order": "desc"}},
                 {"public_id": {"order": "asc"}}
             ]),
-            SearchSort::Relevance => json!([
+            SearchSort::Relevance | SearchSort::AchievementCountDesc => json!([
                 {"_score": {"order": "desc"}},
                 {"statistical_year": {"order": "desc", "missing": "_last"}},
                 {"public_id": {"order": "asc"}}
             ]),
         };
 
-        (
-            json!({"bool": { "filter": filters, "must": [must] }}),
-            sort,
-        )
+        (json!({"bool": { "filter": filters, "must": [must] }}), sort)
     }
 
     fn scholars_query_and_sort(query: &SearchQuery, parsed: &ParsedQueryText) -> (Value, Value) {
@@ -229,21 +270,25 @@ impl OpenSearchIndex {
                 "bool": {
                     "should": [
                         {"term": {"normalized_name": {"value": q.to_ascii_lowercase(), "boost": 10000.0}}},
-                        {"match": {"name": {"query": q, "operator": "and"}}},
-                        {"match": {"aliases": {"query": q, "operator": "and"}}}
+                        {"term": {"aliases_exact": {"value": parsed.normalized, "boost": 100.0}}},
+                        {"multi_match": {"query": q, "type": "cross_fields", "operator": "and",
+                            "fields": ["name^5", "aliases^3", "research_directions^2", "affiliation_names"]}}
                     ],
                     "minimum_should_match": 1
                 }
             })
         };
 
-        (
-            json!({"bool": { "filter": filters, "must": [must] }}),
-            json!([
-                {"_score": {"order": "desc"}},
-                {"public_id": {"order": "asc"}}
-            ]),
-        )
+        let year =
+            json!({"latest_year":{"order":"desc","missing":"_last","unmapped_type":"short"}});
+        let count = json!({"achievement_count":{"order":"desc","missing":"_last","unmapped_type":"integer"}});
+        let id = json!({"public_id":{"order":"asc"}});
+        let sort = match query.sort.unwrap_or(SearchSort::Relevance) {
+            SearchSort::Time | SearchSort::YearDesc => json!([year, count, id]),
+            SearchSort::AchievementCountDesc => json!([count, year, id]),
+            SearchSort::Relevance => json!([{"_score":{"order":"desc"}}, id]),
+        };
+        (json!({"bool": { "filter": filters, "must": [must] }}), sort)
     }
 
     async fn run_paged(
@@ -272,7 +317,7 @@ impl OpenSearchIndex {
         };
 
         let mut body = json!({
-            "size": page_size,
+            "size": page_size + 1,
             "track_total_hits": true,
             "query": query_body,
             "sort": sort,
@@ -312,11 +357,7 @@ impl OpenSearchIndex {
             out.push((id, score, sort_vals, h["_source"].take()));
         }
 
-        let next = if out.len() as i32 >= page_size {
-            out.last().map(|hit| hit.2.clone())
-        } else {
-            None
-        };
+        let next = page_boundary(&mut out, page_size as usize).map(|hit| hit.2.clone());
 
         Ok((pit_id, total, stats, out, next, expires_at))
     }
@@ -384,6 +425,14 @@ impl OpenSearchIndex {
             "missing_fields": []
         })
     }
+}
+
+fn page_boundary<T>(items: &mut Vec<T>, size: usize) -> Option<&T> {
+    if items.len() <= size {
+        return None;
+    }
+    items.truncate(size);
+    items.last()
 }
 
 fn scope_filter(scope: DataScope) -> Value {
@@ -485,7 +534,24 @@ impl SearchIndex for OpenSearchIndex {
         parsed: &ParsedQueryText,
         cursor: Option<&SearchCursorPayload>,
     ) -> Result<AchievementSearchHits, AppError> {
-        let (mut query_body, sort) = Self::works_query_and_sort(query, parsed);
+        let (mut query_body, mut sort) = Self::works_query_and_sort(query, parsed);
+        if !query.portal_order.is_empty() {
+            // 在分页前按门户位置排序，未指定的成果按年份排列。
+            let positions: serde_json::Map<_, _> = query
+                .portal_order
+                .iter()
+                .enumerate()
+                .map(|(i, id)| (id.to_string(), json!(i)))
+                .collect();
+            sort = json!([
+                {"_script":{"type":"number", "order":"asc", "script":{
+                    "lang":"painless", "params":{"positions":positions},
+                    "source":"return params.positions.getOrDefault(doc['public_id'].value, params.positions.size());"
+                }}},
+                {"statistical_year":{"order":"desc","missing":"_last"}},
+                {"public_id":{"order":"asc"}}
+            ]);
+        }
         if let Some(filter) = query_body
             .pointer_mut("/bool/filter")
             .and_then(|v| v.as_array_mut())
@@ -544,8 +610,21 @@ impl OpenSearchIndex {
                 "索引写入失败 {status} {error}"
             )));
         }
+        self.extend_mapping(index).await?;
+        put()
+            .await
+            .map_err(unavailable)?
+            .error_for_status()
+            .map_err(unavailable)?;
+        Ok(())
+    }
+
+    async fn extend_mapping(&self, index: &str) -> Result<(), AppError> {
+        let unavailable = |e: reqwest::Error| search_backend_unavailable(e.to_string());
         let properties = if index == self.works_index {
             json!({
+                "primary_identifier": {"type":"keyword", "normalizer":"share_lower",
+                    "fields":{"text":{"type":"text", "analyzer":"share_cjk"}}},
                 "source_names": {"type": "keyword", "index": false, "doc_values": false},
                 "organization_roles": {"type": "nested", "properties": {
                     "name": {"type": "keyword", "index": false, "doc_values": false}
@@ -553,9 +632,13 @@ impl OpenSearchIndex {
             })
         } else {
             json!({
+                "research_directions": {"type":"text", "analyzer":"share_cjk"},
+                "affiliation_names": {"type":"text", "analyzer":"share_cjk"},
+                "latest_year": {"type":"short"},
+                "achievement_count": {"type":"integer"},
                 "source_affiliation_and_years": {"type": "keyword", "index": false, "doc_values": false},
                 "confirmed_works": {"type": "nested", "properties": {
-                    "title": {"type": "text"},
+                    "title": {"type": "text", "analyzer": "share_cjk"},
                     "organization_ids": {"type": "keyword"}
                 }}
             })
@@ -568,19 +651,54 @@ impl OpenSearchIndex {
             .map_err(unavailable)?
             .error_for_status()
             .map_err(unavailable)?;
-        put()
-            .await
-            .map_err(unavailable)?
-            .error_for_status()
-            .map_err(unavailable)?;
         Ok(())
     }
 
+    /// 同一批中逐项确认，单份文档失败只重试依赖它的投递。
+    pub(crate) async fn bulk(
+        &self,
+        scholars: bool,
+        docs: &[(Uuid, Option<Value>)],
+    ) -> Result<Vec<Uuid>, AppError> {
+        let index = if scholars {
+            &self.scholars_index
+        } else {
+            &self.works_index
+        };
+        let body = bulk_body(index, docs);
+        let (missing_fields, failed) = self.send_bulk(docs, body.clone()).await?;
+        if !missing_fields {
+            return Ok(failed);
+        }
+        self.extend_mapping(index).await?;
+        let (_, failed) = self.send_bulk(docs, body).await?;
+        Ok(failed)
+    }
+
+    async fn send_bulk(
+        &self,
+        docs: &[(Uuid, Option<Value>)],
+        body: String,
+    ) -> Result<(bool, Vec<Uuid>), AppError> {
+        let unavailable = |e: reqwest::Error| search_backend_unavailable(e.to_string());
+        let response = self
+            .client
+            .post(format!("{}/_bulk", self.base_url))
+            .header("Content-Type", "application/x-ndjson")
+            .body(body)
+            .send()
+            .await
+            .map_err(unavailable)?
+            .error_for_status()
+            .map_err(unavailable)?
+            .json::<Value>()
+            .await
+            .map_err(unavailable)?;
+        bulk_result(docs, &response)
+    }
+
     pub async fn delete_work_doc(&self, public_id: Uuid) -> Result<(), AppError> {
-        let url = format!(
-            "{}/{}/_doc/{}",
-            self.base_url, self.works_index, public_id
-        );
+        let url = format!("{}/{}/_doc/{}", self.base_url, self.works_index, public_id);
         let resp = self
             .client
             .delete(&url)
@@ -760,11 +878,78 @@ mod tests {
     }
 
     #[test]
+    fn bulk_checks_each_item_and_keeps_delete_idempotent() {
+        let ids = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+        let docs = [
+            (ids[0], Some(json!({"name":"甲"}))),
+            (ids[1], None),
+            (ids[2], None),
+        ];
+        let body = bulk_body("scholars", &docs);
+        assert!(body.ends_with('\n'));
+        let lines: Vec<Value> = body
+            .lines()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[0]["index"]["_id"], json!(ids[0]));
+        assert_eq!(lines[1]["name"], "甲");
+        assert_eq!(lines[2]["delete"]["_id"], json!(ids[1]));
+        let response = json!({"items":[
+            {"index":{"status":400,"error":{"type":"strict_dynamic_mapping_exception"}}},
+            {"delete":{"status":404,"result":"not_found"}},
+            {"delete":{"status":429}}]});
+        assert_eq!(
+            bulk_result(&docs, &response).unwrap(),
+            (true, vec![ids[0], ids[2]])
+        );
+        assert!(bulk_result(&docs, &json!({"items":[]})).is_err());
+    }
+
+    #[test]
+    fn only_extra_hit_advances_cursor() {
+        let mut hits = vec![1, 2, 3];
+        assert_eq!(page_boundary(&mut hits, 2), Some(&2));
+        assert_eq!(hits, [1, 2]);
+        assert_eq!(page_boundary(&mut hits, 2), None);
+    }
+
+    #[test]
+    fn identifier_and_scholar_fields_are_searchable() {
+        let q = sample_query("achievement", "CN-123");
+        let (body, _) = OpenSearchIndex::works_query_and_sort(&q, &parse_query_text(&q.q));
+        let text = body.to_string();
+        assert!(text.contains("primary_identifier.text"));
+        assert!(text.contains("cn-123"));
+
+        for (sort, field) in [
+            ("year_desc", "latest_year"),
+            ("achievement_count_desc", "achievement_count"),
+        ] {
+            let q: SearchQuery =
+                serde_json::from_value(json!({"mode":"scholar","q":"计算机","sort":sort})).unwrap();
+            let (body, order) =
+                OpenSearchIndex::scholars_query_and_sort(&q, &parse_query_text(&q.q));
+            for key in ["research_directions", "affiliation_names", "aliases"] {
+                assert!(body.to_string().contains(key));
+            }
+            assert_eq!(order[0][field]["order"], "desc");
+        }
+    }
+
+    #[test]
     fn works_query_covers_filters_doi_browse_and_sorts() {
         let rich = rich_achievement_query();
         let parsed = parse_query_text(&rich.q);
         let (body, sort) = OpenSearchIndex::works_query_and_sort(&rich, &parsed);
-        assert!(body.pointer("/bool/filter").unwrap().as_array().unwrap().len() >= 5);
+        assert!(
+            body.pointer("/bool/filter")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len()
+                >= 5
+        );
         assert_eq!(sort[0]["statistical_year"]["order"], "desc");
 
         let doi_q = sample_query("achievement", "10.5555/example");
@@ -850,10 +1035,7 @@ mod tests {
         assert_eq!(ach["title"], "Graph Mining");
         let sch = OpenSearchIndex::scholar_summary(&source, &sample_query("scholar", ""));
         assert_eq!(
-            sch["representative_achievements"]
-                .as_array()
-                .unwrap()
-                .len(),
+            sch["representative_achievements"].as_array().unwrap().len(),
             2
         );
         assert_eq!(sch["representative_achievements"][0]["title"], "论文标题");
@@ -922,6 +1104,7 @@ mod tests {
             vec![
                 hit(id1, 9.0, vec![json!(9.0), json!(id1.to_string())]),
                 hit(id2, 8.0, vec![json!(8.0), json!(id2.to_string())]),
+                hit(Uuid::new_v4(), 7.0, vec![json!(7.0)]),
             ],
             5,
         )
@@ -937,7 +1120,12 @@ mod tests {
         assert_eq!(page.total, 5);
         assert_eq!(page.snapshot_id, "pit-abc");
         assert_eq!(page.hits.len(), 2);
-        assert!(page.next_search_after.is_some());
+        assert_eq!(page.next_search_after, Some(vec![json!(8.0), json!(id2)]));
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(
+            requests.last().unwrap().body_json::<Value>().unwrap()["size"],
+            3
+        );
 
         // 翻页复用 PIT，不再 open_pit
         let cursor = SearchCursorPayload {
@@ -966,11 +1154,12 @@ mod tests {
         )
         .await;
         let idx = OpenSearchIndex::new(server.uri(), "share_works", "share_scholars");
-        let q = sample_query("scholar", "Ada");
+        let mut q = sample_query("scholar", "Ada");
+        q.page_size = 1;
         let parsed = parse_query_text(&q.q);
         let page = idx.search_scholars(&q, &parsed, None).await.unwrap();
         assert_eq!(page.hits.len(), 1);
-        assert!(page.next_search_after.is_none()); // size 2 but only 1 hit
+        assert!(page.next_search_after.is_none());
 
         let aq = sample_query("achievement", "graph");
         let ap = parse_query_text(&aq.q);
@@ -1010,13 +1199,17 @@ mod tests {
                 .is_err()
         );
         assert!(
-            idx.search_scholars(&sample_query("scholar", "x"), &parsed, Some(&SearchCursorPayload {
-                mode: SearchMode::Achievement,
-                snapshot_id: "x".into(),
-                query_fingerprint: "y".into(),
-                expires_at: Utc::now() + Duration::minutes(5),
-                search_after: vec![],
-            }))
+            idx.search_scholars(
+                &sample_query("scholar", "x"),
+                &parsed,
+                Some(&SearchCursorPayload {
+                    mode: SearchMode::Achievement,
+                    snapshot_id: "x".into(),
+                    query_fingerprint: "y".into(),
+                    expires_at: Utc::now() + Duration::minutes(5),
+                    search_after: vec![],
+                })
+            )
             .await
             .is_err()
         );

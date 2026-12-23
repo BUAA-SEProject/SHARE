@@ -34,27 +34,28 @@ fn resolve_services(
     }
 }
 
-fn prepare_query(
+fn validated_query(
     body: Result<Json<SearchQueryBody>, axum::extract::rejection::JsonRejection>,
     expected: SearchMode,
-    scholar_id: Option<ScholarId>,
-    app_secret: &str,
-) -> Result<(SearchQuery, Option<crate::cursor::SearchCursorPayload>), AppError> {
+) -> Result<SearchQuery, AppError> {
     let Json(body) = body.map_err(map_json_rejection)?;
     let query = body.search_query;
     query.validate()?;
     query.require_mode(expected)?;
+    Ok(query)
+}
 
-    let cursor = if let Some(token) = query.cursor.as_deref() {
-        Some(decode_cursor(
-            app_secret,
-            token,
-            &query.fingerprint_for(scholar_id),
-            Utc::now(),
-        )?)
-    } else {
-        None
-    };
+fn prepare_query(
+    body: Result<Json<SearchQueryBody>, axum::extract::rejection::JsonRejection>,
+    expected: SearchMode,
+    app_secret: &str,
+) -> Result<(SearchQuery, Option<crate::cursor::SearchCursorPayload>), AppError> {
+    let query = validated_query(body, expected)?;
+    let cursor = query
+        .cursor
+        .as_deref()
+        .map(|token| decode_cursor(app_secret, token, &query.fingerprint(), Utc::now()))
+        .transpose()?;
     Ok((query, cursor))
 }
 
@@ -65,12 +66,7 @@ pub async fn search_achievements(
     body: Result<Json<SearchQueryBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let services = resolve_services(&state, injected);
-    let (query, cursor) = prepare_query(
-        body,
-        SearchMode::Achievement,
-        None,
-        &state.config.app_secret,
-    )?;
+    let (query, cursor) = prepare_query(body, SearchMode::Achievement, &state.config.app_secret)?;
     let parsed = parse_query_text(&query.q);
     let value = service::search_achievements(
         services.as_ref(),
@@ -90,7 +86,7 @@ pub async fn search_scholars(
     body: Result<Json<SearchQueryBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let services = resolve_services(&state, injected);
-    let (query, cursor) = prepare_query(body, SearchMode::Scholar, None, &state.config.app_secret)?;
+    let (query, cursor) = prepare_query(body, SearchMode::Scholar, &state.config.app_secret)?;
     let parsed = parse_query_text(&query.q);
     let value = service::search_scholars(
         services.as_ref(),
@@ -134,8 +130,7 @@ pub async fn get_scholar(
 ) -> Result<Json<serde_json::Value>, AppError> {
     let services = resolve_services(&state, injected);
     let data_scope = parse_data_scope(scope)?;
-    let value =
-        service::get_scholar(services.as_ref(), ScholarId(scholar_id), data_scope).await?;
+    let value = service::get_scholar(services.as_ref(), ScholarId(scholar_id), data_scope).await?;
     Ok(Json(value))
 }
 
@@ -147,19 +142,13 @@ pub async fn list_scholar_achievements(
     body: Result<Json<SearchQueryBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let services = resolve_services(&state, injected);
-    let (query, cursor) = prepare_query(
-        body,
-        SearchMode::Achievement,
-        Some(ScholarId(scholar_id)),
-        &state.config.app_secret,
-    )?;
+    let query = validated_query(body, SearchMode::Achievement)?;
     let parsed = parse_query_text(&query.q);
     let value = service::list_scholar_achievements(
         services.as_ref(),
         ScholarId(scholar_id),
-        &query,
+        query,
         &parsed,
-        cursor.as_ref(),
         &state.config.app_secret,
     )
     .await?;

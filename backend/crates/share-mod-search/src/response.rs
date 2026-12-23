@@ -35,6 +35,8 @@ pub const PUBLIC_SCHOLAR_KEYS: &[&str] = &[
     "topic_ids",
     "claim_state",
     "public_updated_at",
+    "affiliations",
+    "representative_achievements",
 ];
 
 /// 从可能含内部字段的对象裁剪为 PublicAchievement（AC46）。
@@ -108,19 +110,33 @@ pub fn applied_filters(query: &SearchQuery) -> Value {
 
 pub fn sort_explanation(query: &SearchQuery) -> Value {
     let sort = query.sort.unwrap_or(SearchSort::Relevance);
-    json!({
-        "sort": match sort {
-            SearchSort::Relevance => "relevance",
-            SearchSort::Time => "time",
-        },
-        "rules": [
+    let rules = if !query.portal_order.is_empty() {
+        vec!["portal_order", "year_desc", "public_id_asc"]
+    } else if query.mode == SearchMode::Scholar {
+        match sort {
+            SearchSort::Time | SearchSort::YearDesc => {
+                vec!["year_desc", "achievement_count_desc", "public_id_asc"]
+            }
+            SearchSort::AchievementCountDesc => {
+                vec!["achievement_count_desc", "year_desc", "public_id_asc"]
+            }
+            SearchSort::Relevance => vec!["relevance", "public_id_asc"],
+        }
+    } else {
+        let mut rules = vec![
             "exact_doi_tier_3",
+            "exact_primary_identifier_tier_3",
             "exact_title_tier_2",
             "weighted_bm25_title^5_keywords^3_author_names^2_venue^1",
             "year_desc",
-            "public_id_asc"
-        ]
-    })
+            "public_id_asc",
+        ];
+        if sort != SearchSort::Relevance {
+            rules[..5].rotate_right(1);
+        }
+        rules
+    };
+    json!({"sort":sort.name(), "rules":rules})
 }
 
 pub fn data_scope_wire(scope: DataScope) -> &'static str {

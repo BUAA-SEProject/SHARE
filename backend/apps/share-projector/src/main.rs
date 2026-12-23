@@ -6,6 +6,7 @@
 use share_core::{AppState, tx_handoffs::TxServices};
 use share_storage::{AppConfig, connect_pg_pool, ensure_initial_schema};
 use std::time::Duration;
+use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 
 fn build_worker_state(pool: sqlx::PgPool, config: AppConfig) -> AppState {
@@ -75,7 +76,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .max(50);
 
     let config = AppConfig::from_env()?;
-    let pool = connect_pg_pool(&config.database_url, 8).await?;
+    let pool = connect_pg_pool(&config.database_url, 16).await?;
     ensure_initial_schema(&pool).await?;
     let opensearch_url = config.opensearch_url.clone();
     let state = build_worker_state(pool, config);
@@ -99,20 +100,71 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    loop {
-        let (work_done, _err) = run_pass(&state).await;
-        if work_done > 0 {
-            continue;
-        }
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {
-                tracing::info!("share-projector received shutdown signal");
-                break;
-            }
-            _ = tokio::time::sleep(Duration::from_millis(poll_ms)) => {}
+    let (shutdown, stop) = watch::channel(false);
+    let poll = Duration::from_millis(poll_ms);
+    let workers = [
+        tokio::spawn(worker(
+            state.clone(),
+            stop.clone(),
+            poll,
+            "search_projector",
+            share_mod_search::run_projector_tick,
+        )),
+        tokio::spawn(worker(
+            state.clone(),
+            stop.clone(),
+            poll,
+            "stats_projector",
+            share_mod_stats::run_projector_tick,
+        )),
+        tokio::spawn(worker(
+            state.clone(),
+            stop.clone(),
+            poll,
+            "claim_maintenance",
+            share_mod_claim::run_claim_maintenance_tick,
+        )),
+        tokio::spawn(worker(
+            state,
+            stop,
+            poll,
+            "notifier",
+            share_mod_ops::run_notifier_tick,
+        )),
+    ];
+    tokio::signal::ctrl_c().await?;
+    shutdown.send_replace(true);
+    // 让已领取的任务完成投递与回执，再关闭连接池。
+    let mut failure = None;
+    for task in workers {
+        if let Err(err) = task.await {
+            failure = Some(err);
         }
     }
+    if let Some(err) = failure {
+        return Err(err.into());
+    }
     Ok(())
+}
+
+async fn worker(
+    state: AppState,
+    mut stop: watch::Receiver<bool>,
+    poll: Duration,
+    stage: &'static str,
+    tick: impl AsyncFn(&AppState) -> Result<usize, share_core::AppError>,
+) {
+    while !*stop.borrow() {
+        match tick(&state).await {
+            Ok(n) if n > 0 => continue,
+            Ok(_) => {}
+            Err(err) => tracing::error!(stage, error = %err, "后台任务执行失败"),
+        }
+        tokio::select! {
+            _ = stop.changed() => break,
+            _ = tokio::time::sleep(poll) => {}
+        }
+    }
 }
 
 #[cfg(test)]
@@ -126,8 +178,15 @@ mod tests {
             combine_pass_results::<&str>(Err("search_down"), Ok(3), Ok(1), Ok(2), |stage, _| {
                 logged.push(stage);
             });
-        assert_eq!(total, 6, "stats, claim maintenance and notifier must still run when search fails");
-        assert_eq!(err, Some("search_down"), "--once mode must propagate failure");
+        assert_eq!(
+            total, 6,
+            "stats, claim maintenance and notifier must still run when search fails"
+        );
+        assert_eq!(
+            err,
+            Some("search_down"),
+            "--once mode must propagate failure"
+        );
         assert_eq!(logged, vec!["search_projector"]);
     }
 }

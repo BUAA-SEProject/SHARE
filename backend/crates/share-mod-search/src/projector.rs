@@ -4,7 +4,6 @@
 //! 无 poll/complete 辅助函数；在不修改 `share-storage` 的白名单约束下，本模块
 //! 对 `outbox_consumer_deliveries` 使用只读/状态更新 SQL，审计经 `record_audit_in_tx`。
 
-use chrono::Utc;
 use serde_json::{Value, json};
 use share_core::{AppError, AppState};
 use share_domain::{
@@ -13,18 +12,17 @@ use share_domain::{
 };
 use share_storage::{AuditLogInput, record_audit_in_tx};
 use sqlx::Row;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use crate::error::search_backend_unavailable;
 use crate::opensearch_index::OpenSearchIndex;
 use crate::policy::SEARCH_PROJECTOR_CONSUMER;
-use crate::text::normalize_title_for_match;
 
-const BATCH_LIMIT: i64 = 32;
+const BATCH_LIMIT: i64 = 128;
 
 pub async fn run_projector_tick(state: &AppState) -> Result<usize, AppError> {
     let index = OpenSearchIndex::from_config(&state.config);
-    let mut processed = 0usize;
 
     // 投递表没有 updated_at。processing 期间 available_at 记录本次领取时间。
     let claimed = sqlx::query(
@@ -45,164 +43,204 @@ pub async fn run_projector_tick(state: &AppState) -> Result<usize, AppError> {
             FROM next WHERE d.id = next.id
             RETURNING d.id, d.outbox_event_id, d.attempts, next.urgent, next.priority, next.available_at
         )
-        SELECT * FROM claimed ORDER BY urgent DESC, priority, available_at, id
+        SELECT c.*, e.object_kind, e.object_public_id, e.object_version, e.event_type, e.payload,
+               e.event_type = $4 AND EXISTS (
+                   SELECT 1 FROM audit_logs l WHERE l.target_kind = 'scholar'
+                   AND l.target_public_id = e.object_public_id AND l.operation_id = 'set_publication'
+                   AND l.after_version = e.object_version
+               ) AS republished
+        FROM claimed c JOIN outbox_events e ON e.id = c.outbox_event_id
+        ORDER BY c.urgent DESC, c.priority, c.available_at, c.id
         "#,
     )
     .bind(SEARCH_PROJECTOR_CONSUMER)
     .bind(BATCH_LIMIT)
     .bind(&[event_type::ACHIEVEMENT_HIDDEN, event_type::ACHIEVEMENT_MERGED,
         event_type::ACHIEVEMENT_SPLIT, event_type::SCHOLAR_HIDDEN, event_type::SCHOLAR_MERGED][..])
+    .bind(event_type::SCHOLAR_UPSERTED)
     .fetch_all(&state.pool)
     .await
-    .map_err(|e| search_backend_unavailable(e.to_string()))?;
+    .map_err(db_error)?;
 
-    for row in claimed {
-        let delivery_id: i64 = row.get("id");
-        let event_id: i64 = row.get("outbox_event_id");
-        let attempts: i32 = row.get("attempts");
-        match process_one(state, &index, event_id).await {
-            Ok(()) => {
-                let completed = sqlx::query(
-                    r#"
-                    UPDATE outbox_consumer_deliveries
-                    SET status = 'succeeded', processed_at = now(),
-                        last_error_code = NULL, last_error_message = NULL
-                    WHERE id = $1 AND attempts = $2 AND status = 'processing'
-                    "#,
-                )
-                .bind(delivery_id)
-                .bind(attempts)
-                .execute(&state.pool)
-                .await
-                .map_err(|e| search_backend_unavailable(e.to_string()))?;
-                processed += completed.rows_affected() as usize;
-            }
-            Err(err) => {
-                let msg = format!("{err:?}");
-                let truncated: String = msg.chars().take(500).collect();
-                sqlx::query(
-                    r#"
-                    UPDATE outbox_consumer_deliveries
-                    SET status = CASE WHEN attempts >= 8 THEN 'dead' ELSE 'pending' END,
-                        available_at = now() + interval '30 seconds',
-                        last_error_code = 'PROJECTOR_FAILED',
-                        last_error_message = $2
-                    WHERE id = $1 AND attempts = $3 AND status = 'processing'
-                    "#,
-                )
-                .bind(delivery_id)
-                .bind(&truncated)
-                .bind(attempts)
-                .execute(&state.pool)
-                .await
-                .map_err(|e| search_backend_unavailable(e.to_string()))?;
-            }
-        }
+    if claimed.is_empty() {
+        return Ok(0);
     }
 
-    Ok(processed)
+    let mut targets = Targets::default();
+    for event in &claimed {
+        targets.add(
+            event.get("id"),
+            event.get("object_kind"),
+            event.get("object_public_id"),
+            event.get("event_type"),
+            event.get("payload"),
+            event.get("republished"),
+        );
+    }
+    let mut failed = HashSet::new();
+    let result = targets.project(&state.pool, &index, &mut failed).await;
+    let error = match result {
+        Ok(()) => "部分索引文档写入失败".to_owned(),
+        Err(err) => {
+            failed.extend(claimed.iter().map(|r| r.get::<i64, _>("id")));
+            err.to_string().chars().take(500).collect()
+        }
+    };
+    let ids: Vec<i64> = claimed.iter().map(|r| r.get("id")).collect();
+    let attempts: Vec<i32> = claimed.iter().map(|r| r.get("attempts")).collect();
+    let mut tx = state.pool.begin().await.map_err(db_error)?;
+    let succeeded: Vec<i64> = sqlx::query_scalar(
+        r#"UPDATE outbox_consumer_deliveries d
+           SET status = CASE WHEN NOT x.failed THEN 'succeeded' WHEN d.attempts >= 8 THEN 'dead' ELSE 'pending' END,
+               processed_at = CASE WHEN NOT x.failed THEN now() END,
+               available_at = CASE WHEN x.failed THEN now() + interval '30 seconds' ELSE d.available_at END,
+               last_error_code = CASE WHEN x.failed THEN 'PROJECTOR_FAILED' END,
+               last_error_message = CASE WHEN x.failed THEN $4::text END
+           FROM unnest($1::bigint[], $2::integer[], $3::boolean[]) x(id, attempts, failed)
+           WHERE d.id = x.id AND d.attempts = x.attempts AND d.status = 'processing' AND d.consumer_name = $5
+           RETURNING CASE WHEN NOT x.failed THEN d.id ELSE 0 END"#,
+    )
+    .bind(&ids).bind(attempts).bind(ids.iter().map(|id| failed.contains(id)).collect::<Vec<_>>())
+    .bind(error).bind(SEARCH_PROJECTOR_CONSUMER)
+    .fetch_all(&mut *tx).await.map_err(db_error)?;
+    let succeeded: HashSet<_> = succeeded.into_iter().filter(|id| *id != 0).collect();
+    for event in claimed
+        .iter()
+        .filter(|r| succeeded.contains(&r.get::<i64, _>("id")))
+    {
+        record_audit_in_tx(
+            &mut tx,
+            AuditLogInput {
+                actor_kind: "system",
+                actor_account_db_id: None,
+                operator_id: None,
+                operation_id: "search_projector_tick",
+                target_kind: event.get("object_kind"),
+                target_public_id: Some(event.get("object_public_id")),
+                result: AuditResult::Succeeded,
+                before_version: None,
+                after_version: Some(event.get("object_version")),
+                reason: Some(event.get("event_type")),
+                request_id: &format!("search-projector-{}", Uuid::new_v4()),
+                details: json!({
+                    "consumer": OutboxConsumer::SearchProjector.as_str(),
+                    "consumer_name": SEARCH_PROJECTOR_CONSUMER,
+                }),
+            },
+        )
+        .await
+        .map_err(|e| search_backend_unavailable(e.to_string()))?;
+    }
+    tx.commit().await.map_err(db_error)?;
+    Ok(succeeded.len())
 }
 
-async fn process_one(
-    state: &AppState,
-    index: &OpenSearchIndex,
-    event_db_id: i64,
-) -> Result<(), AppError> {
-    let event = sqlx::query(
-        r#"
-        SELECT object_kind, object_public_id, object_version, event_type, payload
-        FROM outbox_events WHERE id = $1
-        "#,
-    )
-    .bind(event_db_id)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(|e| search_backend_unavailable(e.to_string()))?;
+fn db_error(e: sqlx::Error) -> AppError {
+    search_backend_unavailable(e.to_string())
+}
 
-    let kind: String = event.get("object_kind");
-    let public_id: Uuid = event.get("object_public_id");
-    let version: i64 = event.get("object_version");
-    let etype: String = event.get("event_type");
-    let payload: Value = event.get("payload");
+// 每个文档只读取一次，保留等待该文档的投递编号。
+type Dependencies = HashMap<Uuid, HashSet<i64>>;
 
-    let pool = &state.pool;
-    match (kind.as_str(), etype.as_str()) {
-        (object_kind::ACHIEVEMENT, event_type::ACHIEVEMENT_UPSERTED) => {
-            refresh_work(pool, index, public_id).await?;
-        }
-        (object_kind::ACHIEVEMENT, event_type::ACHIEVEMENT_HIDDEN) => {
-            index.delete_work_doc(public_id).await?;
-            refresh_linked_scholars(pool, index, public_id).await?;
-        }
-        (object_kind::ACHIEVEMENT, event_type::ACHIEVEMENT_MERGED) => {
-            let (survivor, removed) = merge_targets(public_id, &payload);
-            for id in removed {
-                index.delete_work_doc(id).await?;
+#[derive(Default)]
+struct Targets {
+    works: Dependencies,
+    scholars: Dependencies,
+    changed_visibility: Dependencies,
+}
+
+impl Targets {
+    fn add(
+        &mut self,
+        delivery: i64,
+        kind: &str,
+        id: Uuid,
+        event: &str,
+        payload: Value,
+        republished: bool,
+    ) {
+        let mut ids = vec![id];
+        if matches!(
+            event,
+            event_type::ACHIEVEMENT_MERGED | event_type::SCHOLAR_MERGED
+        ) {
+            let (survivor, absorbed) = merge_targets(id, &payload);
+            ids.push(survivor);
+            ids.extend(absorbed);
+        } else if event == event_type::ACHIEVEMENT_SPLIT {
+            ids.extend(payload_ids(&payload["replacement_ids"]));
+            if let Some(original) = payload["original_id"].as_str().and_then(|v| v.parse().ok()) {
+                ids.push(original);
             }
-            refresh_work(pool, index, survivor).await?;
         }
-        (object_kind::ACHIEVEMENT, event_type::ACHIEVEMENT_SPLIT) => {
-            index.delete_work_doc(public_id).await?;
-            for id in payload_ids(&payload["replacement_ids"]) {
-                refresh_work(pool, index, id).await?;
+        for id in ids {
+            if kind == object_kind::ACHIEVEMENT {
+                self.works.entry(id).or_default().insert(delivery);
+            } else if kind == object_kind::SCHOLAR {
+                self.scholars.entry(id).or_default().insert(delivery);
+                if republished || event != event_type::SCHOLAR_UPSERTED {
+                    self.changed_visibility
+                        .entry(id)
+                        .or_default()
+                        .insert(delivery);
+                }
             }
         }
-        (object_kind::SCHOLAR, event_type::SCHOLAR_UPSERTED) => {
-            if let Some(doc) = load_scholar_doc(pool, public_id).await? {
-                index.index_scholar_doc(&doc).await?;
-            }
-        }
-        (object_kind::SCHOLAR, event_type::SCHOLAR_HIDDEN) => {
-            index.delete_scholar_doc(public_id).await?;
-            refresh_linked_works(pool, index, public_id).await?;
-        }
-        (object_kind::SCHOLAR, event_type::SCHOLAR_MERGED) => {
-            let (survivor, removed) = merge_targets(public_id, &payload);
-            for id in removed {
-                index.delete_scholar_doc(id).await?;
-            }
-            if let Some(doc) = load_scholar_doc(pool, survivor).await? {
-                index.index_scholar_doc(&doc).await?;
-            }
-            refresh_linked_works(pool, index, survivor).await?;
-        }
-        _ => {}
     }
 
-    // DI19 最小化审计：仅记录投影消费成功
-    let mut tx = state
-        .pool
-        .begin()
+    async fn project(
+        mut self,
+        pool: &sqlx::PgPool,
+        index: &OpenSearchIndex,
+        failed: &mut HashSet<i64>,
+    ) -> Result<(), AppError> {
+        let links: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
+            "SELECT DISTINCT a.public_id, s.public_id, true
+             FROM contributions c JOIN scholars s ON s.id = c.scholar_id
+             JOIN achievements a ON a.id = c.achievement_id
+             WHERE a.public_id = ANY($1) AND c.status = 'confirmed'
+             UNION ALL
+             SELECT DISTINCT a.public_id, s.public_id, false
+             FROM contributions c JOIN scholars s ON s.id = c.scholar_id
+             JOIN achievements a ON a.id = c.achievement_id
+             WHERE s.public_id = ANY($2) AND c.status = 'confirmed'",
+        )
+        .bind(self.works.keys().copied().collect::<Vec<_>>())
+        .bind(self.changed_visibility.keys().copied().collect::<Vec<_>>())
+        .fetch_all(pool)
         .await
-        .map_err(|e| search_backend_unavailable(e.to_string()))?;
-    record_audit_in_tx(
-        &mut tx,
-        AuditLogInput {
-            actor_kind: "system",
-            actor_account_db_id: None,
-            // system 角色要求 operator_id / actor_account_id 均为 NULL（audit_logs CHECK）。
-            operator_id: None,
-            operation_id: "search_projector_tick",
-            target_kind: &kind,
-            target_public_id: Some(public_id),
-            result: AuditResult::Succeeded,
-            before_version: None,
-            after_version: Some(version),
-            reason: Some(&etype),
-            request_id: &format!("search-projector-{}", Uuid::new_v4()),
-            details: json!({
-                "consumer": OutboxConsumer::SearchProjector.as_str(),
-                "consumer_name": SEARCH_PROJECTOR_CONSUMER,
-            }),
-        },
-    )
-    .await
-    .map_err(|e| search_backend_unavailable(e.to_string()))?;
-    tx.commit()
-        .await
-        .map_err(|e| search_backend_unavailable(e.to_string()))?;
-
-    Ok(())
+        .map_err(db_error)?;
+        for (work, scholar, from_work) in links {
+            if from_work {
+                self.scholars
+                    .entry(scholar)
+                    .or_default()
+                    .extend(&self.works[&work]);
+            } else {
+                self.works
+                    .entry(work)
+                    .or_default()
+                    .extend(&self.changed_visibility[&scholar]);
+            }
+        }
+        for (scholars, targets, sql) in [
+            (false, self.works, include_str!("work_documents.sql")),
+            (true, self.scholars, include_str!("scholar_documents.sql")),
+        ] {
+            let ids = targets.keys().copied().collect::<Vec<_>>();
+            for chunk in ids.chunks(BATCH_LIMIT as usize) {
+                let docs = sqlx::query_as(sql)
+                    .bind(chunk)
+                    .fetch_all(pool)
+                    .await
+                    .map_err(db_error)?;
+                for id in index.bulk(scholars, &docs).await? {
+                    failed.extend(&targets[&id]);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 fn payload_ids(value: &Value) -> impl Iterator<Item = Uuid> + '_ {
@@ -227,267 +265,6 @@ fn merge_targets(public_id: Uuid, payload: &Value) -> (Uuid, Vec<Uuid>) {
     (survivor, removed)
 }
 
-async fn refresh_work(
-    pool: &sqlx::PgPool,
-    index: &OpenSearchIndex,
-    id: Uuid,
-) -> Result<(), AppError> {
-    if let Some(doc) = load_work_doc(pool, id).await? {
-        index.index_work_doc(&doc).await?;
-    }
-    refresh_linked_scholars(pool, index, id).await
-}
-
-async fn refresh_linked_scholars(
-    pool: &sqlx::PgPool,
-    index: &OpenSearchIndex,
-    work: Uuid,
-) -> Result<(), AppError> {
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        r#"SELECT DISTINCT s.public_id FROM contributions c
-           JOIN scholars s ON s.id = c.scholar_id
-           JOIN achievements a ON a.id = c.achievement_id
-           WHERE a.public_id = $1 AND s.publication_status = 'published'"#,
-    )
-    .bind(work)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| search_backend_unavailable(e.to_string()))?;
-    for id in ids {
-        if let Some(doc) = load_scholar_doc(pool, id).await? {
-            index.index_scholar_doc(&doc).await?;
-        }
-    }
-    Ok(())
-}
-
-async fn refresh_linked_works(
-    pool: &sqlx::PgPool,
-    index: &OpenSearchIndex,
-    scholar: Uuid,
-) -> Result<(), AppError> {
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        r#"SELECT DISTINCT a.public_id FROM contributions c
-           JOIN scholars s ON s.id = c.scholar_id
-           JOIN achievements a ON a.id = c.achievement_id
-           WHERE s.public_id = $1 AND a.publication_status = 'published'"#,
-    )
-    .bind(scholar)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| search_backend_unavailable(e.to_string()))?;
-    for id in ids {
-        if let Some(doc) = load_work_doc(pool, id).await? {
-            index.index_work_doc(&doc).await?;
-        }
-    }
-    Ok(())
-}
-
-async fn load_work_doc(pool: &sqlx::PgPool, public_id: Uuid) -> Result<Option<Value>, AppError> {
-    let row = sqlx::query(
-        r#"
-        SELECT a.id, a.public_id, a.type, a.data_scope, a.publication_status, a.statistical_year,
-               a.doi, a.title, a.normalized_title, a.keywords, a.venue, a.version, a.updated_at
-        FROM achievements a WHERE a.public_id = $1 AND a.publication_status = 'published'
-        "#,
-    )
-    .bind(public_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| search_backend_unavailable(e.to_string()))?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    let db_id: i64 = row.get("id");
-
-    let authors: Vec<String> = sqlx::query_scalar(
-        "SELECT raw_name FROM contributions WHERE achievement_id = $1 ORDER BY author_order NULLS LAST, id",
-    )
-    .bind(db_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| search_backend_unavailable(e.to_string()))?;
-
-    let scholar_ids: Vec<Uuid> = sqlx::query_scalar(
-        r#"
-        SELECT DISTINCT s.public_id FROM contributions c
-        JOIN scholars s ON s.id = c.scholar_id
-        WHERE c.achievement_id = $1 AND c.status = 'confirmed' AND s.publication_status = 'published'
-        "#,
-    )
-    .bind(db_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| search_backend_unavailable(e.to_string()))?;
-
-    let roles: Vec<Value> = sqlx::query_scalar(
-        r#"SELECT jsonb_build_object(
-               'organization_id', o.public_id,
-               'role', ao.role_code,
-               'name', COALESCE(o.canonical_name, ao.raw_organization_name)
-           )
-           FROM achievement_organizations ao LEFT JOIN organizations o ON o.id = ao.organization_id
-           WHERE ao.achievement_id = $1 ORDER BY ao.id"#,
-    )
-    .bind(db_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| search_backend_unavailable(e.to_string()))?;
-    let org_ids: Vec<_> = roles
-        .iter()
-        .filter_map(|r| r["organization_id"].as_str())
-        .collect();
-
-    let source_names: Vec<String> = sqlx::query_scalar(
-        r#"SELECT DISTINCT d.name FROM source_records r JOIN data_sources d ON d.id = r.source_id
-           WHERE r.achievement_id = $1 ORDER BY d.name"#,
-    )
-    .bind(db_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| search_backend_unavailable(e.to_string()))?;
-
-    let topic_ids: Vec<Uuid> = sqlx::query_scalar(
-        r#"
-        SELECT t.public_id FROM achievement_classifications ac
-        JOIN topics t ON t.id = ac.topic_id
-        WHERE ac.achievement_id = $1
-        "#,
-    )
-    .bind(db_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| search_backend_unavailable(e.to_string()))?;
-
-    let year: Option<i16> = row.try_get("statistical_year").ok().flatten();
-    let title: String = row.get("title");
-    let norm: String = row
-        .try_get::<String, _>("normalized_title")
-        .unwrap_or_else(|_| normalize_title_for_match(&title));
-    let keywords: Vec<String> = row.try_get("keywords").unwrap_or_default();
-    let doi: Option<String> = row.try_get("doi").ok().flatten();
-    let venue: Option<String> = row.try_get("venue").ok().flatten();
-    let updated_at: chrono::DateTime<Utc> = row.get("updated_at");
-    let version: i64 = row.get("version");
-
-    Ok(Some(json!({
-        "public_id": row.get::<Uuid, _>("public_id"),
-        "type": row.get::<String, _>("type"),
-        "data_scope": row.get::<String, _>("data_scope"),
-        "publication_status": row.get::<String, _>("publication_status"),
-        "statistical_year": year,
-        "has_year": year.is_some(),
-        "doi": doi,
-        "normalized_title": norm,
-        "title": title,
-        "keywords": keywords,
-        "author_names": authors,
-        "venue": venue,
-        "scholar_ids": scholar_ids,
-        "topic_ids": topic_ids,
-        "organization_ids": org_ids,
-        "organization_roles": roles,
-        "source_names": source_names,
-        "source_version": version,
-        "updated_at": updated_at.to_rfc3339(),
-    })))
-}
-
-async fn load_scholar_doc(
-    pool: &sqlx::PgPool,
-    public_id: Uuid,
-) -> Result<Option<Value>, AppError> {
-    let row = sqlx::query(
-        r#"
-        SELECT s.id, s.public_id, s.name, s.normalized_name, s.aliases, s.orcid, s.data_scope,
-               s.publication_status, s.version, s.updated_at,
-               CASE WHEN EXISTS (SELECT 1 FROM ownership_bindings b
-                    WHERE b.scholar_id = s.id AND b.status = 'active')
-                    THEN 'claimed' ELSE 'unclaimed' END AS claim_state
-        FROM scholars s WHERE s.public_id = $1 AND s.publication_status = 'published'
-        "#,
-    )
-    .bind(public_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| search_backend_unavailable(e.to_string()))?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    let db_id: i64 = row.get("id");
-    let works = sqlx::query(
-        r#"
-        SELECT a.public_id, a.title, a.type, a.statistical_year,
-               ARRAY(SELECT t.public_id FROM achievement_classifications ac
-                     JOIN topics t ON t.id = ac.topic_id WHERE ac.achievement_id = a.id) AS topic_ids,
-               ARRAY(SELECT DISTINCT o.public_id FROM achievement_organizations ao
-                     JOIN organizations o ON o.id = ao.organization_id
-                     WHERE ao.achievement_id = a.id) AS organization_ids,
-               array_agg(DISTINCT org.public_id) FILTER (WHERE org.public_id IS NOT NULL) AS affiliations,
-               array_agg(DISTINCT coalesce(c.raw_affiliation, org.canonical_name))
-                   FILTER (WHERE c.raw_affiliation IS NOT NULL OR org.id IS NOT NULL) AS names
-        FROM contributions c
-        JOIN achievements a ON a.id = c.achievement_id
-        LEFT JOIN organizations org ON org.id = c.affiliation_org_id
-        WHERE c.scholar_id = $1 AND c.status = 'confirmed' AND a.publication_status = 'published'
-        GROUP BY a.id
-        ORDER BY a.statistical_year DESC NULLS LAST, a.public_id ASC
-        "#,
-    )
-    .bind(db_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| search_backend_unavailable(e.to_string()))?;
-
-    let mut affiliation_years = std::collections::BTreeSet::new();
-    let mut confirmed_works = Vec::with_capacity(works.len());
-    for w in works {
-        let year = w.get::<Option<i16>, _>("statistical_year");
-        for name in w.get::<Option<Vec<String>>, _>("names").unwrap_or_default() {
-            affiliation_years.insert(match year {
-                Some(y) => format!("{name}/{y}"),
-                None => name,
-            });
-        }
-        let affiliations = w
-            .get::<Option<Vec<Uuid>>, _>("affiliations")
-            .unwrap_or_default();
-        confirmed_works.push(json!({
-            "achievement_id": w.get::<Uuid, _>("public_id"),
-            "title": w.get::<String, _>("title"),
-            "type": w.get::<String, _>("type"),
-            "statistical_year": year,
-            "topic_ids": w.get::<Vec<Uuid>, _>("topic_ids"),
-            "organization_ids": w.get::<Vec<Uuid>, _>("organization_ids"),
-            "affiliation_org_id": match affiliations.as_slice() {
-                [] => Value::Null,
-                [id] => json!(id),
-                _ => json!(affiliations),
-            }
-        }));
-    }
-
-    let aliases: Vec<String> = row.try_get("aliases").unwrap_or_default();
-    let updated_at: chrono::DateTime<Utc> = row.get("updated_at");
-
-    Ok(Some(json!({
-        "public_id": row.get::<Uuid, _>("public_id"),
-        "data_scope": row.get::<String, _>("data_scope"),
-        "publication_status": row.get::<String, _>("publication_status"),
-        "claim_state": row.get::<String, _>("claim_state"),
-        "source_affiliation_and_years": affiliation_years,
-        "orcid": row.try_get::<Option<String>, _>("orcid").ok().flatten(),
-        "normalized_name": row.get::<String, _>("normalized_name"),
-        "name": row.get::<String, _>("name"),
-        "aliases_exact": aliases,
-        "aliases": aliases,
-        "confirmed_works": confirmed_works,
-        "source_version": row.get::<i64, _>("version"),
-        "updated_at": updated_at.to_rfc3339(),
-    })))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -496,6 +273,48 @@ mod tests {
     use tokio::sync::Mutex;
     use wiremock::matchers::{method, path_regex};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn repeated_events_share_a_single_current_document() {
+        let mut targets = Targets::default();
+        let work = Uuid::new_v4();
+        let scholar = Uuid::new_v4();
+        targets.add(
+            1,
+            object_kind::ACHIEVEMENT,
+            work,
+            event_type::ACHIEVEMENT_HIDDEN,
+            json!({}),
+            false,
+        );
+        targets.add(
+            2,
+            object_kind::ACHIEVEMENT,
+            work,
+            event_type::ACHIEVEMENT_UPSERTED,
+            json!({}),
+            false,
+        );
+        targets.add(
+            3,
+            object_kind::SCHOLAR,
+            scholar,
+            event_type::SCHOLAR_UPSERTED,
+            json!({}),
+            false,
+        );
+        targets.add(
+            4,
+            object_kind::SCHOLAR,
+            scholar,
+            event_type::SCHOLAR_HIDDEN,
+            json!({}),
+            false,
+        );
+        assert_eq!(targets.works[&work], HashSet::from([1, 2]));
+        assert_eq!(targets.scholars[&scholar], HashSet::from([3, 4]));
+        assert_eq!(targets.changed_visibility[&scholar], HashSet::from([4]));
+    }
 
     #[test]
     fn merge_keeps_survivor_for_both_event_id_conventions() {
@@ -607,14 +426,17 @@ mod tests {
         };
         let _guard = LIVE_PROJECTOR_LOCK.lock().await;
         let server = MockServer::start().await;
-        Mock::given(method("PUT"))
-            .and(path_regex(r".*/_doc/.*"))
-            .respond_with(ResponseTemplate::new(201).set_body_json(json!({"result": "created"})))
-            .mount(&server)
-            .await;
-        Mock::given(method("DELETE"))
-            .and(path_regex(r".*/_doc/.*"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result": "deleted"})))
+        Mock::given(method("POST"))
+            .and(path_regex(r"^/_bulk$"))
+            .respond_with(|request: &wiremock::Request| {
+                let items: Vec<_> = std::str::from_utf8(&request.body)
+                    .unwrap()
+                    .lines()
+                    .step_by(2)
+                    .map(|_| json!({"index":{"status":201}}))
+                    .collect();
+                ResponseTemplate::new(200).set_body_json(json!({"items":items}))
+            })
             .mount(&server)
             .await;
 
@@ -649,7 +471,10 @@ mod tests {
 
         let scholar_id = Uuid::new_v4();
         let scholar_survivor = Uuid::new_v4();
-        for (pid, name) in [(scholar_id, "Proj Scholar"), (scholar_survivor, "Surv Scholar")] {
+        for (pid, name) in [
+            (scholar_id, "Proj Scholar"),
+            (scholar_survivor, "Surv Scholar"),
+        ] {
             sqlx::query(
                 r#"
                 INSERT INTO scholars (public_id, name, normalized_name, data_scope, publication_status)
@@ -748,32 +573,34 @@ mod tests {
         let processed = run_projector_tick(&state).await.expect("tick");
         assert_eq!(processed, 8);
         let requests = server.received_requests().await.unwrap();
-        assert_eq!(requests[0].method.as_str(), "DELETE");
-        for id in [survivor_id, scholar_survivor] {
-            let methods: Vec<_> = requests
-                .iter()
-                .filter(|r| r.url.path().ends_with(&id.to_string()))
-                .map(|r| r.method.as_str())
-                .collect();
-            assert_eq!(methods, ["PUT"]);
+        assert_eq!(requests.len(), 2);
+        let docs: Vec<Value> = requests
+            .iter()
+            .flat_map(|r| {
+                std::str::from_utf8(&r.body)
+                    .unwrap()
+                    .lines()
+                    .skip(1)
+                    .step_by(2)
+                    .map(|line| serde_json::from_str(line).unwrap())
+            })
+            .collect();
+        assert_eq!(docs.len(), 6);
+        for id in [
+            work_id,
+            survivor_id,
+            split_a,
+            split_b,
+            scholar_id,
+            scholar_survivor,
+        ] {
+            assert_eq!(
+                docs.iter()
+                    .filter(|doc| doc["public_id"] == json!(id))
+                    .count(),
+                1
+            );
         }
-
-        // load helpers for missing ids
-        assert!(load_work_doc(&pool, Uuid::from_bytes([0xee; 16]))
-            .await
-            .unwrap()
-            .is_none());
-        assert!(load_scholar_doc(&pool, Uuid::from_bytes([0xef; 16]))
-            .await
-            .unwrap()
-            .is_none());
-        let doc = load_work_doc(&pool, survivor_id).await.unwrap().unwrap();
-        assert_eq!(doc["title"], "Survivor Work");
-        let sdoc = load_scholar_doc(&pool, scholar_survivor)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(sdoc["name"], "Surv Scholar");
 
         for pid in [work_id, survivor_id, split_a, split_b] {
             let _ = sqlx::query("DELETE FROM achievements WHERE public_id = $1")

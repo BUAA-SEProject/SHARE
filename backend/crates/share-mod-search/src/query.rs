@@ -21,6 +21,19 @@ pub enum SearchMode {
 pub enum SearchSort {
     Relevance,
     Time,
+    YearDesc,
+    AchievementCountDesc,
+}
+
+impl SearchSort {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Relevance => "relevance",
+            Self::Time => "time",
+            Self::YearDesc => "year_desc",
+            Self::AchievementCountDesc => "achievement_count_desc",
+        }
+    }
 }
 
 /// 成果机构角色过滤（DI20 / DI22）。
@@ -57,6 +70,9 @@ pub struct SearchQuery {
     #[serde(default = "default_page_size")]
     pub page_size: i32,
     pub cursor: Option<String>,
+    /// 由权威库提供，不接受客户端指定顺序。
+    #[serde(skip)]
+    pub(crate) portal_order: Vec<Uuid>,
 }
 
 fn default_data_scope() -> DataScope {
@@ -84,6 +100,9 @@ fn invalid(message: impl Into<String>) -> AppError {
 impl SearchQuery {
     /// DI20 边界校验（未知字段由 serde 在反序列化阶段拒绝）。
     pub fn validate(&self) -> Result<(), AppError> {
+        if self.mode != SearchMode::Scholar && self.sort == Some(SearchSort::AchievementCountDesc) {
+            return Err(invalid("成果数排序仅适用于学者检索"));
+        }
         if self.q.chars().count() > 200 {
             return Err(invalid("q must be at most 200 characters"));
         }
@@ -194,7 +213,10 @@ fn role_compatible_with_type(role: OrganizationRole, ty: AchievementType) -> boo
                 OrganizationRole::Host | OrganizationRole::Implementer,
                 AchievementType::Project
             )
-            | (OrganizationRole::CompletingOrganization, AchievementType::Award)
+            | (
+                OrganizationRole::CompletingOrganization,
+                AchievementType::Award
+            )
     )
 }
 
@@ -226,7 +248,13 @@ mod tests {
     fn rejects_unknown_fields() {
         let raw = r#"{"search_query":{"mode":"achievement","extra":1}}"#;
         let err = SearchQuery::parse_body_json(raw).unwrap_err();
-        assert!(matches!(err, AppError::Unprocessable { code: "INVALID_ARGUMENT", .. }));
+        assert!(matches!(
+            err,
+            AppError::Unprocessable {
+                code: "INVALID_ARGUMENT",
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -257,17 +285,13 @@ mod tests {
 
     #[test]
     fn rejects_too_many_topic_ids() {
-        let ids: Vec<String> = (0..21)
-            .map(|_| Uuid::new_v4().to_string())
-            .collect();
+        let ids: Vec<String> = (0..21).map(|_| Uuid::new_v4().to_string()).collect();
         let joined = ids
             .iter()
             .map(|s| format!("\"{s}\""))
             .collect::<Vec<_>>()
             .join(",");
-        let raw = format!(
-            r#"{{"search_query":{{"mode":"achievement","topic_ids":[{joined}]}}}}"#
-        );
+        let raw = format!(r#"{{"search_query":{{"mode":"achievement","topic_ids":[{joined}]}}}}"#);
         assert!(SearchQuery::parse_body_json(&raw).is_err());
     }
 
@@ -293,17 +317,11 @@ mod tests {
 
     #[test]
     fn require_mode_enforces_operation_contract_ac52() {
-        let q = SearchQuery::parse_body_json(
-            r#"{"search_query":{"mode":"scholar"}}"#,
-        )
-        .unwrap();
+        let q = SearchQuery::parse_body_json(r#"{"search_query":{"mode":"scholar"}}"#).unwrap();
         assert!(q.require_mode(SearchMode::Scholar).is_ok());
         assert!(q.require_mode(SearchMode::Achievement).is_err());
 
-        let q = SearchQuery::parse_body_json(
-            r#"{"search_query":{"mode":"achievement"}}"#,
-        )
-        .unwrap();
+        let q = SearchQuery::parse_body_json(r#"{"search_query":{"mode":"achievement"}}"#).unwrap();
         assert!(q.require_mode(SearchMode::Achievement).is_ok());
         assert!(q.require_mode(SearchMode::Scholar).is_err());
     }

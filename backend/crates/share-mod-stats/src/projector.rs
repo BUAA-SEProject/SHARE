@@ -1,7 +1,10 @@
 use std::time::{Duration, Instant};
 
 use share_core::AppError;
-use share_domain::{OutboxConsumer, outbox_events::PRIORITY_VISIBILITY_TIGHTEN};
+use share_domain::{
+    OutboxConsumer,
+    outbox_events::{PRIORITY_VISIBILITY_TIGHTEN, event_type},
+};
 use sqlx::{PgConnection, PgPool};
 
 /// DI21 and AC33 give a takedown 60 seconds to reach a rebuilt view.
@@ -59,7 +62,8 @@ struct Backlog {
 impl Backlog {
     async fn load(pool: &PgPool) -> Result<Self, sqlx::Error> {
         sqlx::query_as(
-            "SELECT count(*) FILTER (WHERE d.status = 'pending' AND d.available_at <= CURRENT_TIMESTAMP) > 0
+            "SELECT count(*) FILTER (WHERE d.status = 'pending' AND d.available_at <= CURRENT_TIMESTAMP
+                        AND (e.event_type <> $3 OR e.priority = $2)) > 0
                     OR NOT EXISTS (
                         SELECT 1 FROM stat_summary_meta WHERE summary_key = 'stats:mixed'
                     ) AS rebuild_due,
@@ -74,6 +78,7 @@ impl Backlog {
         )
         .bind(OutboxConsumer::StatsProjector.as_str())
         .bind(PRIORITY_VISIBILITY_TIGHTEN)
+        .bind(event_type::SCHOLAR_UPSERTED)
         .fetch_one(pool)
         .await
     }
@@ -117,6 +122,8 @@ async fn refresh(pool: &PgPool) -> Result<usize, sqlx::Error> {
     // A delivery with a legacy receipt only needs its shared status updated.
     let pending: Vec<(i64, Option<String>)> = sqlx::query_as(include_str!("projector_pending.sql"))
         .bind(consumer.as_str())
+        .bind(PRIORITY_VISIBILITY_TIGHTEN)
+        .bind(event_type::SCHOLAR_UPSERTED)
         .fetch_all(&mut *tx)
         .await?;
     let dirty = |scope: &str| {

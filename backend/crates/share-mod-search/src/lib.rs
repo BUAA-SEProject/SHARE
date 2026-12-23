@@ -522,6 +522,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn portal_order_applies_before_pagination() {
+        let backend = InMemorySearchBackend::new();
+        let app = test_app_with(backend.clone().services());
+        let sid = Uuid::new_v4();
+        let portal = format!("/api/v1/scholars/{sid}/achievements/search");
+        let pinned = Uuid::new_v4();
+        let recent = Uuid::new_v4();
+        seed_achievement(&backend, recent, "新作", 2025, &[], &[sid], AchievementStatus::Published);
+        seed_achievement(&backend, pinned, "代表作", 2018, &[], &[sid], AchievementStatus::Published);
+        let mut scholar = MockScholarDoc {
+            public_id: sid, name: "李".into(), organization_ids: vec![], years: vec![],
+            status: ScholarStatus::Published, data_scope: DataScope::Real,
+            summary: json!({}), detail_body: json!({"ordered_achievement_ids":[pinned]}),
+            replacement_ids: vec![], public_message: None, confirmed_link_edges: vec![],
+        };
+        backend.upsert_scholar(scholar.clone());
+        let mut body = json!({"search_query":{"mode":"achievement","page_size":1}});
+        let (_, page) = post_json_app(app.clone(), &portal, &body.to_string()).await;
+        let page: Value = serde_json::from_str(&page).unwrap();
+        assert_eq!(page["results"][0]["title"], "代表作");
+        body["search_query"]["cursor"] = page["next_cursor"].clone();
+        let (_, next) = post_json_app(app.clone(), &portal, &body.to_string()).await;
+        let next: Value = serde_json::from_str(&next).unwrap();
+        assert_eq!(next["results"][0]["title"], "新作");
+        assert_eq!(next["next_cursor"], Value::Null);
+        scholar.detail_body = json!({"ordered_achievement_ids":[recent]});
+        backend.upsert_scholar(scholar);
+        assert_eq!(post_json_app(app, &portal, &body.to_string()).await.0, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
     async fn portal_visibility_and_cursor_binding() {
         let backend = InMemorySearchBackend::new();
         let app = test_app_with(backend.clone().services());

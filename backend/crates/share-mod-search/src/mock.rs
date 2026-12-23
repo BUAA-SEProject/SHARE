@@ -361,10 +361,9 @@ impl SearchIndex for InMemorySearchBackend {
                         && d.confirmed_scholar_ids.contains(&scholar_id.0)
                 })
                 .collect();
-            matched.sort_by(|a, b| {
-                b.year
-                    .cmp(&a.year)
-                    .then_with(|| a.public_id.to_string().cmp(&b.public_id.to_string()))
+            matched.sort_by_key(|doc| {
+                let rank = query.portal_order.iter().position(|id| *id == doc.public_id);
+                (rank.unwrap_or(usize::MAX), std::cmp::Reverse(doc.year), doc.public_id)
             });
             let ordered: Vec<Uuid> = matched.iter().map(|d| d.public_id).collect();
             let stats = SnapshotStats {

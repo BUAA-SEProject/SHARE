@@ -5,9 +5,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use share_core::AppError;
-use share_domain::{
-    AchievementId, AchievementStatus, DataScope, ScholarId, ScholarStatus,
-};
+use share_domain::{AchievementId, AchievementStatus, DataScope, ScholarId, ScholarStatus};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
@@ -207,10 +205,12 @@ impl AuthorityStore for PgAuthorityStore {
 
         let authors = sqlx::query(
             r#"
-            SELECT c.raw_name, s.public_id AS scholar_id, c.role_code
+            SELECT c.raw_name, s.public_id AS scholar_id, c.role_code,
+                   s.name AS canonical_name, o.canonical_name AS affiliation_name
             FROM contributions c
             LEFT JOIN scholars s ON s.id = c.scholar_id
                 AND c.status = 'confirmed' AND s.publication_status = 'published'
+            LEFT JOIN organizations o ON o.id = c.affiliation_org_id
             WHERE c.achievement_id = $1
             ORDER BY c.author_order NULLS LAST, c.id
             "#,
@@ -230,6 +230,9 @@ impl AuthorityStore for PgAuthorityStore {
                 confirmed_scholars.push(json!({
                     "id": sp,
                     "name": name,
+                    "raw_name": name,
+                    "canonical_name": a.get::<&str, _>("canonical_name"),
+                    "affiliation_name": a.get::<Option<&str>, _>("affiliation_name"),
                     "role": role,
                 }));
             }
@@ -350,7 +353,32 @@ impl AuthorityStore for PgAuthorityStore {
     ) -> Result<AuthorityScholarRecord, AppError> {
         let row = sqlx::query(
             r#"
-            SELECT s.public_id, s.name, s.aliases, s.biography, s.display_topic_ids,
+            SELECT s.public_id, s.name, s.aliases, s.biography, s.display_topic_ids, s.ordered_achievement_ids,
+                   COALESCE((
+                       SELECT jsonb_agg(to_jsonb(org) ORDER BY org.year_to DESC NULLS LAST, org.organization_id)
+                       FROM (
+                           SELECT o.public_id AS organization_id, o.canonical_name AS name,
+                                  min(a.statistical_year) AS year_from, max(a.statistical_year) AS year_to,
+                                  count(DISTINCT a.id) AS achievement_count
+                           FROM contributions c
+                           JOIN achievements a ON a.id = c.achievement_id
+                           JOIN organizations o ON o.id = c.affiliation_org_id
+                           WHERE c.scholar_id = s.id AND c.status = 'confirmed'
+                             AND a.publication_status = 'published' AND ($2 = 'mixed' OR a.data_scope = $2)
+                           GROUP BY o.public_id, o.canonical_name
+                       ) org
+                   ), '[]') AS affiliations,
+                   COALESCE((
+                       SELECT jsonb_agg(to_jsonb(work)) FROM (
+                           SELECT a.public_id AS id, a.title, a.type, a.statistical_year
+                           FROM achievements a
+                           WHERE a.publication_status = 'published' AND ($2 = 'mixed' OR a.data_scope = $2)
+                             AND a.id IN (SELECT c.achievement_id FROM contributions c
+                                          WHERE c.scholar_id = s.id AND c.status = 'confirmed')
+                           ORDER BY array_position(s.ordered_achievement_ids, a.public_id) NULLS LAST,
+                                    a.statistical_year DESC NULLS LAST, a.public_id LIMIT 2
+                       ) work
+                   ), '[]') AS representatives,
                    CASE WHEN EXISTS (SELECT 1 FROM ownership_bindings b
                         WHERE b.scholar_id = s.id AND b.status = 'active')
                         THEN 'claimed' ELSE 'unclaimed' END AS claim_state,
@@ -378,6 +406,9 @@ impl AuthorityStore for PgAuthorityStore {
             "id": row.get::<Uuid, _>("public_id"),
             "name": row.get::<String, _>("name"),
             "aliases": aliases,
+            "affiliations": row.get::<Value, _>("affiliations"),
+            "representative_achievements": row.get::<Value, _>("representatives"),
+            "ordered_achievement_ids": row.get::<Vec<Uuid>, _>("ordered_achievement_ids"),
             "biography": row.get::<String, _>("biography"),
             "topic_ids": row.get::<Vec<Uuid>, _>("display_topic_ids"),
             "claim_state": row.get::<String, _>("claim_state"),
@@ -584,6 +615,19 @@ mod tests {
         assert_eq!(
             detail.body["confirmed_scholars"][0]["id"],
             json!(scholar_id)
+        );
+        let author = &detail.body["confirmed_scholars"][0];
+        assert_eq!(author["raw_name"], "原始署名");
+        assert_eq!(author["canonical_name"], "Cov Scholar");
+        assert_eq!(author["affiliation_name"], Value::Null);
+        let portal = store
+            .get_scholar(ScholarId(scholar_id), DataScope::Real)
+            .await
+            .unwrap();
+        assert_eq!(portal.body["affiliations"], json!([]));
+        assert_eq!(
+            portal.body["representative_achievements"][0]["id"],
+            json!(pub_id)
         );
         sqlx::query("UPDATE scholars SET publication_status='hidden' WHERE public_id=$1")
             .bind(scholar_id)

@@ -27,7 +27,7 @@ WITH RECURSIVE organization_path(original_id, current_id, next_id, seen) AS (
 ), pending_events AS MATERIALIZED (
     SELECT e.object_kind, e.object_public_id, e.priority, e.payload
     FROM outbox_consumer_deliveries d JOIN outbox_events e ON e.id = d.outbox_event_id
-    WHERE d.consumer_name = $13 AND d.status <> 'succeeded'
+    WHERE d.consumer_name = $13 AND d.status <> 'succeeded' AND e.object_kind <> 'scholar'
       AND NOT EXISTS (
           SELECT 1 FROM stat_summary_meta receipt WHERE receipt.summary_key = 'stats:event:' || e.id
       )
@@ -126,6 +126,14 @@ WITH RECURSIVE organization_path(original_id, current_id, next_id, seen) AS (
       AND ($3 IS NULL OR y.stat_year >= $3) AND ($4 IS NULL OR y.stat_year BETWEEN 1000 AND $4)
       AND (y.topic_id = 0 OR t.system = $10)
     GROUP BY t.public_id, t.name
+), ranked_topics AS (
+    -- 父领域已按成果去重。只比较根领域，避免子领域与父领域重复上榜。
+    SELECT c.*, row_number() OVER (ORDER BY c.n DESC, c.public_id NULLS LAST) AS position
+    FROM topic_counts c LEFT JOIN topics t ON t.public_id = c.public_id
+    WHERE NOT EXISTS (
+        SELECT 1 FROM topics parent WHERE parent.id = t.parent_id AND parent.active
+        AND parent.system = t.system AND parent.system_version = t.system_version
+    )
 ), keyword_input AS MATERIALIZED (
     SELECT DISTINCT p.id, p.statistical_year AS year, btrim(word) AS keyword
     FROM published p CROSS JOIN LATERAL unnest(p.keywords) words(word)
@@ -171,8 +179,8 @@ SELECT
             WHEN 'topic_distribution' THEN (
                 SELECT jsonb_agg(jsonb_build_object('kind', $8, 'topic_id', public_id,
                     'name', name, 'system', $10::text, 'system_version', $11::text, 'count', n)
-                    ORDER BY public_id IS NULL, name COLLATE "C", public_id)
-                FROM topic_counts
+                    ORDER BY position)
+                FROM ranked_topics WHERE position <= $9
             )
             WHEN 'keyword_trend' THEN (
                 SELECT jsonb_agg(jsonb_build_object('kind', $8, 'keyword', keyword, 'year', year,
@@ -191,6 +199,7 @@ SELECT
         'keyword_coverage', (SELECT count(DISTINCT id) FROM keyword_input)::double precision /
                             NULLIF(count(*), 0),
         'has_more', EXISTS (SELECT 1 FROM institutions WHERE position > $9)
+                 OR EXISTS (SELECT 1 FROM ranked_topics WHERE position > $9)
                  OR EXISTS (SELECT 1 FROM keywords WHERE position > $9),
         'data_scope', $1::text,
         'data_version', COALESCE((SELECT data_version FROM metadata), 1),
