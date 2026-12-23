@@ -1,8 +1,36 @@
 # Implementation Tasks: `09-web-public`
 
-- [ ] 1. 通读 `AGENTS.md`、`openspec/specs/00-foundation.md`（冻结共享路由表）、本包 `proposal.md`/`design.md` 与 `frontend/src/api/client.ts`。
-- [ ] 2. 在 `frontend/src/features/public/routes.ts` 注册冻结路由（`/`、`/works/:id`、`/scholars/:id`、`/stats`、`/coauthor`），并搭建可选 `VITE_USE_MOCK=true` 本地模拟开关。
-- [ ] 3. 实现公开成果/学者双模式检索页（分面筛选、排序解释、`data_scope` 标识、下架短页提示与 PIT 翻页）。
-- [ ] 4. 实现四类成果详情页（含 `merged`/`split` 重定向卡片）与学者门户页（含“认领此门户”跳 `/console/claims/new` 入口）。
-- [ ] 5. 使用预装 `echarts` 实现统计仪表盘（机构排名/领域分布/热词趋势/`503 VIEW_REBUILDING` 提示）与合作网络最短路径图及逐边论文证据抽屉。
-- [ ] 6. 逐条对照 `specs/delta.md`（FE-PUB-01~04）手测联调，运行 `cd frontend && npm run gen:api && npm run type-check && npm run build` 与 `make check-all`，并在 `docs/dev/agentic/modules/09-web-public.md` 登记 Agentic 证据。
+- [x] 1. 通读 `AGENTS.md`、`openspec/specs/00-foundation.md`（冻结共享路由表）、本包 `proposal.md`/`design.md` 与 `frontend/src/api/client.ts`。
+  - [x] 1.1 核对公开检索、成果详情、学者门户、统计、合作网络五组 OpenAPI 路径与请求/响应 Schema（含 `SearchQuery`、`GraphQuery`、`StatisticsQuery`、`ErrorResponse`）。
+  - [x] 1.2 核对 DI20—DI23 公开语义（专用快照、逐页可见性核对、统计范围、最短路径与边证据）及冻结共享路由。
+  - [x] 1.3 核对前端白名单：仅修改 `frontend/src/features/public/` 与 `docs/dev/agentic/modules/09-web-public.md`。
+- [x] 2. 在 `frontend/src/features/public/routes.ts` 注册冻结路由（`/`、`/works/:id`、`/scholars/:id`、`/stats`、`/coauthor`），并搭建可选 `VITE_USE_MOCK=true` 本地模拟开关。
+  - [x] 2.1 增加公开模块 `env.d.ts`、路由懒加载与统一页面壳（导航、数据范围/状态提示、加载与错误状态）。
+  - [x] 2.2 增加强类型 API 适配层：真实模式只调用 `apiClient`，Mock 仅由显式开关启用，统一映射 `ErrorResponse`（404/409/410/422/503）。
+  - [x] 2.3 在 `mocks/` 建立覆盖五组接口的最小完整演示数据，并保留可复现的 merged/split 样例。
+- [x] 3. 实现公开成果/学者双模式检索页（分面筛选、排序解释、`data_scope` 标识、下架短页提示与 PIT 翻页）。
+  - [x] 3.1 实现查询表单：模式、关键词、四类成果、年份、领域、机构、数据范围、排序、页大小；参数变化后重置游标。
+  - [x] 3.2 实现成果/学者结果卡片与字段缺失标记，输出数据范围、真实/模拟计数、快照有效期、排序解释与生效过滤。
+  - [x] 3.3 实现游标翻页、`visibility_adjusted`/`removed_in_page` 短页提示、410/409/400 错误后的重新检索引导。
+- [x] 4. 实现四类成果详情页（含 `merged`/`split` 重定向卡片）与学者门户页（含“认领此门户”跳 `/console/claims/new` 入口）。
+  - [x] 4.1 实现 `detail` 四类类型化字段、日期精度、原始署名、已确认学者链接、机构角色、分类、关键词、标识符与来源。
+  - [x] 4.2 实现 `merged`/`split` 公共说明与 `replacement_ids` 跳转，以及 404 下架/缺失状态。
+  - [x] 4.3 实现学者门户：公开简介、领域、认领状态、公开更新时间、四类成果分页列表与 `scholar_id` 认领入口。
+- [x] 5. 使用预装 `echarts` 实现统计仪表盘（机构排名/领域分布/热词趋势/`503 VIEW_REBUILDING` 提示）与合作网络最短路径图及逐边论文证据抽屉。
+  - [x] 5.1 实现统计筛选与三类 ECharts 图表：机构排名、领域分布、热词趋势；展示口径、覆盖量、缺失量与截止日期。
+  - [x] 5.2 实现合作网络筛选与 ≤200 节点力导向图，展示完整计数/截断说明与节点选择。
+  - [x] 5.3 实现最短路径表单与结果：`found=true` 路径高亮、`found=false` 提示、`graph_omitted` 分页列表、范围/端点异常说明。
+  - [x] 5.4 实现合作边证据抽屉：同一 `data_version` 下逐页加载论文证据、下架提示、加载/空/错误状态。
+  - [x] 5.5 统一处理统计/图接口的 `503 VIEW_REBUILDING` 温和重建提示，不保留过期图或崩溃。
+- [x] 6. 逐条对照 `specs/delta.md`（FE-PUB-01~04）手测联调，运行 `cd frontend && npm run gen:api && npm run type-check && npm run build` 与 `make check-all`，并在 `docs/dev/agentic/modules/09-web-public.md` 登记 Agentic 证据。
+  - [x] 6.1 增加公开模块自动化测试（查询/格式化/重定向/路径等纯逻辑与 Mock 不变量）并留存真实命令输出。
+  - [x] 6.2 使用 Mock 模式在浏览器中逐条走查 FE-PUB-01~04，核对 ECharts 渲染、路径高亮与证据抽屉。
+  - [x] 6.3 运行 `npm run gen:api`，确认 `schema.d.ts` 无漂移；运行 `npm run type-check`、`npm run build` 并记录结果。
+  - [x] 6.4 运行 `make check-all`（已在配置好 Git Bash、uv、Rust 工具链与 Docker 基础设施的本机执行并通过：`check-docs`、`check-contracts`、`cargo test --workspace` 全部通过）。
+  - [x] 6.5 更新 `docs/dev/agentic/modules/09-web-public.md`（规范映射、五类 AI 应用、提示词正文、AI→人工修正案例与未验证边界）。
+- [x] 7. 修复 FE-PUB-02、FE-PUB-03 复审问题（DI21、DI23）。
+  - [x] 7.1 路径或证据返回 `503 VIEW_REBUILDING` 时撤下旧合作图、路径和证据，重试时拉取新图。
+  - [x] 7.2 更换或清空端点时使在途路径请求失效，忽略迟到的成功和错误响应。
+  - [x] 7.3 门户成果和边证据首批全部下架且仍有游标时允许翻页，区分短页与无数据。
+  - [x] 7.4 门户翻页游标过期后保留筛选并从首页重新查询，普通请求失败仍可重试当前页。
+  - [x] 7.5 补充浏览器回归用例，执行前端与全仓检查，记录验证范围。
