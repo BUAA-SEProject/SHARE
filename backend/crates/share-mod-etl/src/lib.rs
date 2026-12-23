@@ -5,31 +5,65 @@
 use axum::Router;
 use share_core::{
     AppError, AppState,
-    tx_handoffs::{AchievementLineageTxWriter, ClassificationTxWriter, UnimplementedTxWriter},
+    tx_handoffs::{AchievementLineageTxWriter, ClassificationTxWriter},
 };
 use std::sync::Arc;
+
+mod affiliations;
+pub mod award;
+pub mod batch;
+pub mod cie;
+mod contributor;
+mod details;
+pub mod envelope;
+pub mod evidence;
+pub mod ingest;
+mod lineage;
+mod lineage_details;
+#[cfg(test)]
+mod lineage_details_tests;
+#[cfg(test)]
+mod lineage_tests;
+mod normalize;
+pub mod nsf;
+pub mod openalex;
+pub mod paper;
+pub mod patent;
+pub mod project;
+mod reclassify;
+#[cfg(test)]
+mod reclassify_tests;
+mod scholar_http;
+pub mod scholar_input;
+mod scholar_store;
+pub mod source;
+mod transport;
+mod worker;
 
 pub const MODULE_ID: &str = "03-etl-pipeline";
 
 /// 挂载至 `/api/v1` 下的模块子路由（由 `00-foundation` 预装配，开发者只需在此添加本模块路由）。
 pub fn router() -> Router<AppState> {
-    Router::new()
+    Router::new().route(
+        "/admin/scholars",
+        axum::routing::post(scholar_http::create_scholar),
+    )
 }
 
 /// 导出供 `06-governance-taxonomy` 通过 `state.tx_services.classification` 调用的存量重分类写入器。
 pub fn classification_tx_writer() -> Arc<dyn ClassificationTxWriter> {
-    Arc::new(UnimplementedTxWriter)
+    Arc::new(reclassify::Writer)
 }
 
 /// 导出供 `06-governance-taxonomy` 通过 `state.tx_services.achievement_lineage` 调用的
 /// 成果合并/拆分同事务来源迁移与机构关系重建写入器（DI14 / AC21 / AC22）。
 pub fn achievement_lineage_tx_writer() -> Arc<dyn AchievementLineageTxWriter> {
-    Arc::new(UnimplementedTxWriter)
+    Arc::new(lineage::Writer)
 }
 
 /// 由 `apps/share-collector` 循环调用的 ETL 批次处理 tick（返回本轮处理的批次数）。
-pub async fn run_batch_worker_tick(_state: &AppState) -> Result<usize, AppError> {
-    Ok(0)
+pub async fn run_batch_worker_tick(state: &AppState) -> Result<usize, AppError> {
+    worker::tick(state).await
 }
 
 #[cfg(test)]
