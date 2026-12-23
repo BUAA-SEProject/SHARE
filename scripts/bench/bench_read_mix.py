@@ -250,15 +250,13 @@ def run_benchmark(
                 )
             elif not include_coauthor or r < 0.96:
                 cat, name = "stats", "stats_query"
-                stat_kind = rng.choice(["institution_ranking", "keyword_trends"])
+                stat_kind = rng.choice(["institution_ranking", "keyword_trend"])
                 body: dict[str, Any] = {
-                    "type": rng.choice(["paper", "patent", "all"]),
+                    "type": rng.choice(["paper", "patent"]),
                     "statistic": stat_kind,
                     "data_scope": scope,
                     "top_n": 10,
                 }
-                if stat_kind == "institution_ranking":
-                    body["institution_role"] = "affiliation"
                 st, ms, _ = client.request("POST", "/statistics/query", {"statistics_query": body})
             else:
                 cat, name = "coauthor", "coauthor_ego"

@@ -1,12 +1,23 @@
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
 use axum::{
-    Json,
+    Extension, Json,
+    body::Bytes,
+    http::header,
+    response::IntoResponse,
     extract::{State, rejection::JsonRejection},
 };
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use share_core::{AppError, AppState};
 use share_domain::{AchievementType, DataScope, OutboxConsumer, outbox_events};
-use sqlx::types::Json as PgJson;
+use sqlx::{PgPool, types::Json as PgJson};
+use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
 use crate::{
@@ -161,17 +172,100 @@ impl Filters {
     }
 }
 
+const CACHE_LIMIT: usize = 256;
+const CACHE_TTL: Duration = Duration::from_secs(30);
+type Generation = (i64, DateTime<Utc>);
+type CacheKey = (String, Generation);
+
+struct CachedResponse {
+    created_at: Instant,
+    last_used: Instant,
+    body: Arc<Mutex<Option<Bytes>>>,
+}
+
+#[derive(Default)]
+pub(crate) struct StatisticsService {
+    cache: RwLock<HashMap<CacheKey, CachedResponse>>,
+}
+
+impl StatisticsService {
+    async fn entry(&self, key: CacheKey) -> Arc<Mutex<Option<Bytes>>> {
+        let mut cache = self.cache.write().await;
+        let now = Instant::now();
+        if let Some(entry) = cache.get_mut(&key) {
+            if now.duration_since(entry.created_at) < CACHE_TTL {
+                entry.last_used = now;
+                return entry.body.clone();
+            }
+            cache.remove(&key);
+        }
+        if cache.len() == CACHE_LIMIT {
+            cache.retain(|_, entry| now.duration_since(entry.created_at) < CACHE_TTL);
+            if cache.len() == CACHE_LIMIT
+                && let Some(oldest) = cache.iter().min_by_key(|(_, entry)| entry.last_used)
+            {
+                let oldest = oldest.0.clone();
+                cache.remove(&oldest);
+            }
+        }
+        let body = Arc::new(Mutex::new(None));
+        cache.insert(
+            key,
+            CachedResponse {
+                created_at: now,
+                last_used: now,
+                body: body.clone(),
+            },
+        );
+        body
+    }
+}
+
+async fn generation(pool: &PgPool, scope: &str) -> Result<Option<Generation>, AppError> {
+    sqlx::query_as(
+        "SELECT data_version, generated_at FROM stat_summary_meta
+         WHERE summary_key = 'stats:' || $1 AND status = 'ready'
+           AND EXTRACT(YEAR FROM cutoff_at) = EXTRACT(YEAR FROM CURRENT_DATE)
+           AND NOT EXISTS (
+               SELECT 1 FROM outbox_consumer_deliveries
+               WHERE consumer_name = $2 AND status <> 'succeeded'
+           )",
+    )
+    .bind(scope)
+    .bind(OutboxConsumer::StatsProjector.as_str())
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| AppError::Internal(error.to_string()))
+}
+
 pub(crate) async fn query(
     State(state): State<AppState>,
+    Extension(service): Extension<Arc<StatisticsService>>,
     request: Result<Json<Request>, JsonRejection>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<impl IntoResponse, AppError> {
     let Json(Request {
         statistics_query: mut filters,
     }) = request.map_err(|_| invalid("invalid statistics request"))?;
     let (kind, role) = filters.normalize()?;
+    let scope = scope_name(filters.data_scope);
+    let headers = [(header::CONTENT_TYPE, "application/json")];
+    let version = generation(&state.pool, scope).await?;
+    // 同一版本的相同查询只执行一次聚合，其余请求复用序列化后的响应。
+    let slot = if let Some(version) = version {
+        let key = serde_json::to_string(&filters)
+            .map_err(|error| AppError::Internal(error.to_string()))?;
+        let entry = service.entry((key, version)).await.lock_owned().await;
+        if let Some(body) = entry.as_ref() {
+            return Ok((headers, body.clone()));
+        }
+        Some(entry)
+    } else {
+        None
+    };
+
     let (references_valid, rebuilding, PgJson(mut response)): (bool, bool, PgJson<Value>) =
         sqlx::query_as(include_str!("statistics.sql"))
-            .bind(scope_name(filters.data_scope))
+            .bind(scope)
             .bind(kind)
             .bind(filters.year_from)
             .bind(filters.year_to)
@@ -196,13 +290,48 @@ pub(crate) async fn query(
     }
     response["filters"] =
         serde_json::to_value(filters).map_err(|error| AppError::Internal(error.to_string()))?;
-    Ok(Json(response))
+    let body = Bytes::from(
+        serde_json::to_vec(&response).map_err(|error| AppError::Internal(error.to_string()))?,
+    );
+    // 聚合过程中可能发生投影更新或收到下架事件，旧版本不能缓存这次结果。
+    if let Some(mut slot) = slot
+        && generation(&state.pool, scope).await? == version
+    {
+        *slot = Some(body.clone());
+    }
+    Ok((headers, body))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn cache_respects_generation_expiration_and_recent_use() {
+        let service = StatisticsService::default();
+        let generated = Utc::now();
+        let key = |n: usize| (n.to_string(), (1, generated));
+        let first = service.entry(key(0)).await;
+        *first.lock().await = Some(Bytes::from_static(b"{}"));
+        for n in 1..CACHE_LIMIT {
+            service.entry(key(n)).await;
+        }
+        assert!(Arc::ptr_eq(&first, &service.entry(key(0)).await));
+        service.entry(key(CACHE_LIMIT)).await;
+        {
+            let mut cache = service.cache.write().await;
+            assert_eq!(cache.len(), CACHE_LIMIT);
+            assert!(!cache.contains_key(&key(1)));
+            cache.get_mut(&key(0)).unwrap().created_at -= CACHE_TTL;
+        }
+        assert!(service.entry(key(0)).await.lock().await.is_none());
+        let current = service.entry(key(0)).await;
+        let changed = service.entry(("0".into(), (2, generated))).await;
+        assert!(!Arc::ptr_eq(&current, &changed));
+        let rebuilt = service.entry(("0".into(), (1, generated + CACHE_TTL))).await;
+        assert!(!Arc::ptr_eq(&current, &rebuilt));
+    }
 
     #[test]
     fn keeps_statistical_roles_tied_to_achievement_type() {

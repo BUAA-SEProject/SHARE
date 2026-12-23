@@ -2,8 +2,10 @@
 //! 职责：统计汇总与交互式合作网络最短路径
 //! 开发前请阅读对应 `proposal.md` 确认允许写入的数据库表白名单与跨模块同事务 trait。
 
+use std::sync::Arc;
+
 use axum::{
-    Router,
+    Extension, Router,
     routing::{get, post},
 };
 use share_core::{AppError, AppState};
@@ -18,6 +20,7 @@ pub const MODULE_ID: &str = "07-stats-coauthor";
 
 /// 挂载至 `/api/v1` 下的模块子路由（由 `00-foundation` 预装配，开发者只需在此添加本模块路由）。
 pub fn router() -> Router<AppState> {
+    let statistics = Arc::new(statistics::StatisticsService::default());
     collaboration_http::routes()
         .route(
             "/collaboration/scholars/{scholar_id}",
@@ -27,7 +30,10 @@ pub fn router() -> Router<AppState> {
             "/collaboration/path-direct",
             post(collaboration_http::direct_path),
         )
-        .route("/statistics/query", post(statistics::query))
+        .route(
+            "/statistics/query",
+            post(statistics::query).layer(Extension(statistics)),
+        )
 }
 
 /// 由 `apps/share-projector` 循环调用的 `stats_projector` Outbox 消费 tick（返回本轮处理的事件数）。

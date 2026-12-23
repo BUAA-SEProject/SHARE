@@ -8,7 +8,12 @@ use serde_json::{Value, json};
 use share_core::AppError;
 use share_domain::{DataScope, ScholarId};
 use share_storage::AppConfig;
-use std::{sync::LazyLock, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::LazyLock,
+    time::{Duration, Instant},
+};
+use tokio::sync::RwLock;
 use uuid::Uuid;
 
 use crate::cursor::SearchCursorPayload;
@@ -24,6 +29,13 @@ pub struct OpenSearchIndex {
     works_index: String,
     scholars_index: String,
     client: reqwest::Client,
+    pit_cache: RwLock<HashMap<String, CachedPit>>,
+    pit_cache_ttl: Duration,
+}
+
+struct CachedPit {
+    pit_id: String,
+    created_at: Instant,
 }
 
 fn bulk_body(index: &str, docs: &[(Uuid, Option<Value>)]) -> String {
@@ -94,12 +106,19 @@ impl OpenSearchIndex {
             works_index: works_index.into(),
             scholars_index: scholars_index.into(),
             client: CLIENT.clone(),
+            pit_cache: RwLock::default(),
+            pit_cache_ttl: Duration::from_secs(
+                std::env::var("SHARE_SEARCH_PIT_CACHE_SECS")
+                    .ok()
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(10),
+            ),
         }
     }
 
     fn pit_request(&self, index: &str) -> reqwest::RequestBuilder {
         self.client.post(format!(
-            "{}/{}/_search/point_in_time?keep_alive=10m",
+            "{}/{}/_search/point_in_time?keep_alive=5m",
             self.base_url, index
         ))
     }
@@ -126,6 +145,40 @@ impl OpenSearchIndex {
             .ok_or_else(|| search_backend_unavailable("opensearch PIT response missing pit_id"))
     }
 
+    async fn first_page_pit(
+        &self,
+        index: &str,
+        open: impl Future<Output = Result<String, AppError>>,
+    ) -> Result<String, AppError> {
+        if self.pit_cache_ttl.is_zero() {
+            return open.await;
+        }
+        let fresh_id = |pit: &CachedPit| {
+            (pit.created_at.elapsed() < self.pit_cache_ttl).then(|| pit.pit_id.clone())
+        };
+        if let Some(id) = self.pit_cache.read().await.get(index).and_then(fresh_id) {
+            return Ok(id);
+        }
+        // 等待写锁期间其他请求可能已更新快照。旧快照留给已有游标，交由 OpenSearch 回收。
+        let mut cache = self.pit_cache.write().await;
+        if let Some(id) = cache.get(index).and_then(fresh_id) {
+            return Ok(id);
+        }
+        let pit_id = open.await?;
+        cache.insert(
+            index.to_owned(),
+            CachedPit {
+                pit_id: pit_id.clone(),
+                created_at: Instant::now(),
+            },
+        );
+        Ok(pit_id)
+    }
+
+    async fn invalidate_pit_cache(&self, index: &str) {
+        self.pit_cache.write().await.remove(index);
+    }
+
     async fn close_pit(&self, pit_id: &str) {
         let result = self
             .client
@@ -145,7 +198,7 @@ impl OpenSearchIndex {
         }
     }
 
-    async fn search_raw(&self, body: Value) -> Result<Value, AppError> {
+    async fn search_raw(&self, body: Value, has_cursor: bool) -> Result<Value, AppError> {
         let url = format!("{}/_search", self.base_url);
         let resp = self
             .client
@@ -155,7 +208,20 @@ impl OpenSearchIndex {
             .await
             .map_err(|e| search_backend_unavailable(e.to_string()))?;
         if !resp.status().is_success() {
+            let status = resp.status();
             let text = resp.text().await.unwrap_or_default();
+            if has_cursor
+                && (status == reqwest::StatusCode::NOT_FOUND
+                    || (status == reqwest::StatusCode::BAD_REQUEST
+                        && (text.contains("point_in_time")
+                            || text.contains("search_context_missing")
+                            || text.contains("pit_id"))))
+            {
+                return Err(AppError::Conflict {
+                    code: "SEARCH_CURSOR_EXPIRED",
+                    message: "检索快照已失效，请重新查询".into(),
+                });
+            }
             return Err(search_backend_unavailable(format!(
                 "opensearch search failed: {text}"
             )));
@@ -369,10 +435,11 @@ impl OpenSearchIndex {
         let expires_at = cursor.map_or_else(|| Utc::now() + CURSOR_TTL, |c| c.expires_at);
         let pit_id = match cursor {
             Some(c) => c.snapshot_id.clone(),
-            None => self.open_pit(index).await?,
+            None => self.first_page_pit(index, self.open_pit(index)).await?,
         };
         let (body, cached) = Self::page_request(&pit_id, query_body, sort, page_size, cursor);
-        let page = self.search_raw(body).await.and_then(|mut raw| {
+        let response = self.search_raw(body, cursor.is_some()).await;
+        let page = response.and_then(|mut raw| {
             let (total, stats) = match cached {
                 Some(snapshot) => snapshot,
                 None => (
@@ -405,8 +472,11 @@ impl OpenSearchIndex {
 
             Ok((total, stats, out, next))
         });
-        // 旧游标在有效期内可以重放，只释放本次新建且没有后续页的 PIT。
-        if cursor.is_none() && !matches!(page, Ok((_, _, _, Some(_)))) {
+        // 仅回收本次独占且不再用于翻页的快照。
+        if self.pit_cache_ttl.is_zero()
+            && cursor.is_none()
+            && !matches!(page, Ok((_, _, _, Some(_))))
+        {
             self.close_pit(&pit_id).await;
         }
         let (total, stats, out, next) = page?;
@@ -649,6 +719,7 @@ impl OpenSearchIndex {
         let unavailable = |e: reqwest::Error| search_backend_unavailable(e.to_string());
         let resp = put().await.map_err(unavailable)?;
         if resp.status().is_success() {
+            self.invalidate_pit_cache(index).await;
             return Ok(());
         }
         let status = resp.status();
@@ -667,6 +738,7 @@ impl OpenSearchIndex {
             .map_err(unavailable)?
             .error_for_status()
             .map_err(unavailable)?;
+        self.invalidate_pit_cache(index).await;
         Ok(())
     }
 
@@ -717,17 +789,18 @@ impl OpenSearchIndex {
             &self.works_index
         };
         let body = bulk_body(index, docs);
-        let (missing_fields, failed) = self.send_bulk(docs, body.clone()).await?;
+        let (missing_fields, failed) = self.send_bulk(index, docs, body.clone()).await?;
         if !missing_fields {
             return Ok(failed);
         }
         self.extend_mapping(index).await?;
-        let (_, failed) = self.send_bulk(docs, body).await?;
+        let (_, failed) = self.send_bulk(index, docs, body).await?;
         Ok(failed)
     }
 
     async fn send_bulk(
         &self,
+        index: &str,
         docs: &[(Uuid, Option<Value>)],
         body: String,
     ) -> Result<(bool, Vec<Uuid>), AppError> {
@@ -745,6 +818,7 @@ impl OpenSearchIndex {
             .json::<Value>()
             .await
             .map_err(unavailable)?;
+        self.invalidate_pit_cache(index).await;
         bulk_result(docs, &response)
     }
 
@@ -756,16 +830,12 @@ impl OpenSearchIndex {
             .send()
             .await
             .map_err(|e| search_backend_unavailable(e.to_string()))?;
-        if resp.status().as_u16() == 404 {
+        if resp.status().is_success() || resp.status().as_u16() == 404 {
+            self.invalidate_pit_cache(&self.works_index).await;
             return Ok(());
         }
-        if !resp.status().is_success() {
-            let t = resp.text().await.unwrap_or_default();
-            return Err(search_backend_unavailable(format!(
-                "delete work failed: {t}"
-            )));
-        }
-        Ok(())
+        let t = resp.text().await.unwrap_or_default();
+        Err(search_backend_unavailable(format!("delete work failed: {t}")))
     }
 
     pub async fn delete_scholar_doc(&self, public_id: Uuid) -> Result<(), AppError> {
@@ -779,16 +849,12 @@ impl OpenSearchIndex {
             .send()
             .await
             .map_err(|e| search_backend_unavailable(e.to_string()))?;
-        if resp.status().as_u16() == 404 {
+        if resp.status().is_success() || resp.status().as_u16() == 404 {
+            self.invalidate_pit_cache(&self.scholars_index).await;
             return Ok(());
         }
-        if !resp.status().is_success() {
-            let t = resp.text().await.unwrap_or_default();
-            return Err(search_backend_unavailable(format!(
-                "delete scholar failed: {t}"
-            )));
-        }
-        Ok(())
+        let t = resp.text().await.unwrap_or_default();
+        Err(search_backend_unavailable(format!("delete scholar failed: {t}")))
     }
 }
 
@@ -896,7 +962,7 @@ mod tests {
         let request = index.pit_request(&index.works_index).build().unwrap();
         assert_eq!(request.method(), reqwest::Method::POST);
         assert_eq!(request.url().path(), "/share_works/_search/point_in_time");
-        assert_eq!(request.url().query(), Some("keep_alive=10m"));
+        assert_eq!(request.url().query(), Some("keep_alive=5m"));
     }
 
     #[test]
@@ -1131,7 +1197,7 @@ mod tests {
             .and(path_regex(
                 r"^/share_(works|scholars)/_search/point_in_time$",
             ))
-            .and(wiremock::matchers::query_param("keep_alive", "10m"))
+            .and(wiremock::matchers::query_param("keep_alive", "5m"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"pit_id": "pit-abc"})))
             .mount(server)
             .await;
@@ -1177,6 +1243,49 @@ mod tests {
         assert_eq!(first["track_total_hits"], true);
         assert!(first["aggs"].is_object());
         assert!(first.get("search_after").is_none());
+    }
+
+    #[tokio::test]
+    async fn concurrent_first_pages_rotate_once_per_index() {
+        use std::sync::Arc;
+
+        let mut index = OpenSearchIndex::new("http://localhost", "works", "scholars");
+        index.pit_cache_ttl = std::time::Duration::from_secs(10);
+        let index = Arc::new(index);
+        index.pit_cache.write().await.insert(
+            "works".into(),
+            CachedPit {
+                pit_id: "old".into(),
+                created_at: Instant::now() - index.pit_cache_ttl,
+            },
+        );
+        let mut tasks = tokio::task::JoinSet::new();
+        for n in 0..200 {
+            let index = index.clone();
+            tasks.spawn(async move {
+                index
+                    .first_page_pit("works", async {
+                        tokio::task::yield_now().await;
+                        Ok(n.to_string())
+                    })
+                    .await
+                    .unwrap()
+            });
+        }
+        let id = tasks.join_next().await.unwrap().unwrap();
+        assert_ne!(id, "old");
+        while let Some(result) = tasks.join_next().await {
+            assert_eq!(result.unwrap(), id);
+        }
+        let other = index
+            .first_page_pit("scholars", async { Ok("other".into()) })
+            .await
+            .unwrap();
+        assert_eq!(other, "other");
+        index.invalidate_pit_cache("works").await;
+        let cache = index.pit_cache.read().await;
+        assert!(!cache.contains_key("works"));
+        assert!(cache.contains_key("scholars"));
     }
 
     #[tokio::test]
@@ -1243,6 +1352,17 @@ mod tests {
         assert_eq!(second["track_total_hits"], false);
         assert!(second.get("aggs").is_none());
         assert_eq!(second["search_after"], json!(cursor.search_after));
+
+        server.reset().await;
+        Mock::given(method("POST"))
+            .and(path_regex(r"^/_search$"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        assert!(matches!(
+            idx.search_achievements(&q, &parsed, Some(&cursor)).await,
+            Err(AppError::Conflict { code: "SEARCH_CURSOR_EXPIRED", .. })
+        ));
     }
 
     #[tokio::test]
@@ -1255,7 +1375,8 @@ mod tests {
             1,
         )
         .await;
-        let idx = OpenSearchIndex::new(server.uri(), "share_works", "share_scholars");
+        let mut idx = OpenSearchIndex::new(server.uri(), "share_works", "share_scholars");
+        idx.pit_cache_ttl = std::time::Duration::ZERO;
         Mock::given(method("DELETE"))
             .and(path_regex(r"^/_search/point_in_time$"))
             .and(wiremock::matchers::body_json(json!({"id":"pit-abc"})))
@@ -1286,7 +1407,7 @@ mod tests {
             .and(path_regex(
                 r"^/share_(works|scholars)/_search/point_in_time$",
             ))
-            .and(wiremock::matchers::query_param("keep_alive", "10m"))
+            .and(wiremock::matchers::query_param("keep_alive", "5m"))
             .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
             .mount(&server)
             .await;
@@ -1335,7 +1456,7 @@ mod tests {
             .and(path_regex(
                 r"^/share_(works|scholars)/_search/point_in_time$",
             ))
-            .and(wiremock::matchers::query_param("keep_alive", "10m"))
+            .and(wiremock::matchers::query_param("keep_alive", "5m"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
             .mount(&server)
             .await;
@@ -1349,7 +1470,7 @@ mod tests {
             .and(path_regex(
                 r"^/share_(works|scholars)/_search/point_in_time$",
             ))
-            .and(wiremock::matchers::query_param("keep_alive", "10m"))
+            .and(wiremock::matchers::query_param("keep_alive", "5m"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"pit_id": "p"})))
             .mount(&server2)
             .await;
@@ -1365,7 +1486,8 @@ mod tests {
             .expect(1)
             .mount(&server2)
             .await;
-        let idx2 = OpenSearchIndex::new(server2.uri(), "share_works", "share_scholars");
+        let mut idx2 = OpenSearchIndex::new(server2.uri(), "share_works", "share_scholars");
+        idx2.pit_cache_ttl = std::time::Duration::ZERO;
         assert!(idx2.search_achievements(&q, &parsed, None).await.is_err());
 
         let server3 = MockServer::start().await;
@@ -1439,10 +1561,18 @@ mod tests {
             .respond_with(ResponseTemplate::new(404))
             .mount(&server)
             .await;
-        let idx = OpenSearchIndex::new(server.uri(), "share_works", "share_scholars");
+        let mut idx = OpenSearchIndex::new(server.uri(), "share_works", "share_scholars");
+        idx.pit_cache_ttl = std::time::Duration::from_secs(10);
+        mount_pit_and_search(&server, vec![], 0).await;
+        let q = sample_query("achievement", "graph");
+        let parsed = parse_query_text(&q.q);
+        idx.search_achievements(&q, &parsed, None).await.unwrap();
+        assert!(idx.pit_cache.read().await.contains_key("share_works"));
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
         idx.index_work_doc(&json!({"public_id": id.to_string(), "title": "t"}))
             .await
             .unwrap();
+        assert!(!idx.pit_cache.read().await.contains_key("share_works"));
         idx.index_scholar_doc(&json!({"public_id": id.to_string(), "name": "n"}))
             .await
             .unwrap();

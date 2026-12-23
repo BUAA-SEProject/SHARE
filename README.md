@@ -14,7 +14,8 @@
 | `docs/archive/` | 停用的旧模型和旧版课堂材料，仅供追溯 | — |
 | `dist/` | 各次作业的提交 ZIP、校验记录和提交说明 | [提交操作说明](dist/提交操作说明.md) |
 | `infra/` | 本地基础设施配置：PostgreSQL Schema v2 迁移与校验、OpenSearch v2 双索引映射与原型校验 | [开发启动指南](DEVELOPMENT.md) |
-| `scripts/` | 契约补丁、OpenAPI/OpenSpec 生成、文档校验与数据源实测脚本 | [脚本说明](scripts/README.md) |
+| `scripts/` | 仓库校验、OpenAPI 生成、生产部署（`deploy/`）、性能基准（`bench/`）与课程构建归档（`course-build/`） | [脚本说明](scripts/README.md) |
+| `.github/workflows/` | GitHub Actions 自动化门禁（`ci.yml`）与 `main` 分支原子生产发布流水线（`deploy.yml`） | [部署与压测说明](scripts/README.md) |
 
 总入口和文件状态规则见[docs 文档入口](docs/README.md)与[文档治理](docs/00-文档治理.md)。
 
