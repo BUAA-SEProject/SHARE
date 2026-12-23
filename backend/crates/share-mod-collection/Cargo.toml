@@ -4,5 +4,24 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-axum.workspace = true
+axum = { workspace = true, features = ["multipart"] }
 share-core = { path = "../share-core" }
+share-domain = { path = "../share-domain" }
+share-storage = { path = "../share-storage" }
+async-trait.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+cron = "0.15"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+object_store = { version = "0.12", default-features = false, features = ["aws"] }
+lopdf = { version = "0.38", default-features = false }
+hmac = "0.12"
+sha2.workspace = true
+hex.workspace = true
+
+[dev-dependencies]
+tower.workspace = true
