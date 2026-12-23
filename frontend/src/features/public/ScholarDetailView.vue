@@ -27,7 +27,6 @@ import { isCursorError, isNotFoundError, userFacingError } from './public-errors
 import {
   achievementTypeLabels,
   achievementTypeOrder,
-  dataScopeLabels,
   formatDateTime,
   formatGroupedOrganizations,
   formatNumber,
@@ -92,20 +91,26 @@ const typeChoices: Array<{ value: AchievementType | ''; label: string }> = [
   ...achievementTypeOrder.map((type) => ({ value: type, label: achievementTypeLabels[type] })),
 ]
 const visibilityAdjusted = computed(() => removedInLoadedPages.value > 0)
-const knownAffiliations = computed(() => {
-  const seen = new Set<string>()
-  const names: string[] = []
-  for (const item of achievements.value) {
-    for (const role of item.organization_roles ?? []) {
-      const orgName = typeof role.name === 'string' ? role.name.trim() : ''
-      if (orgName && !seen.has(orgName)) {
-        seen.add(orgName)
-        names.push(orgName)
-      }
+const personalAffiliations = computed(() => {
+  const direct = scholar.value?.affiliations ?? []
+  return direct.map((item) => {
+    const span =
+      item.year_from && item.year_to
+        ? item.year_from === item.year_to
+          ? `${item.year_from}`
+          : `${item.year_from}–${item.year_to}`
+        : item.year_from
+          ? `${item.year_from} 起`
+          : ''
+    return {
+      id: item.organization_id,
+      name: item.name,
+      label: span ? `${item.name}（${span}）` : item.name,
+      count: item.achievement_count,
     }
-  }
-  return names
+  })
 })
+const knownAffiliations = computed(() => personalAffiliations.value.map((a) => a.label))
 
 function claimLink(id: string) {
   return { path: '/console/claims/new', query: { scholar_id: id } }
@@ -118,10 +123,6 @@ function missingFieldsNote(fields: string[]): string {
 
 function typeLabel(type: string): string {
   return achievementTypeLabels[type as AchievementType] ?? type
-}
-
-function scopeLabel(scope: string): string {
-  return dataScopeLabels[scope as DataScope] ?? scope
 }
 
 function organizationSummary(roles: Record<string, unknown>[]): string {
@@ -331,14 +332,6 @@ watch([scholarId, dataScope], () => void load(), { immediate: true })
                     <BadgeCheck v-if="scholar.claim_state === 'claimed'" class="h-3 w-3" />
                     <span>{{ scholar.claim_state === 'claimed' ? '门户已认领' : '门户待认领' }}</span>
                   </span>
-                  <span
-                    :class="[
-                      'tag',
-                      dataScope === 'real' ? 'tag-success' : 'tag-warn',
-                    ]"
-                  >
-                    {{ dataScopeLabels[dataScope] }}
-                  </span>
                   <span class="text-[12px] text-ink-muted tabular-nums">
                     更新于 {{ formatDateTime(scholar.public_updated_at) }}
                   </span>
@@ -367,19 +360,30 @@ watch([scholarId, dataScope], () => void load(), { immediate: true })
                 </div>
 
                 <div class="mt-4 flex flex-wrap items-center gap-2">
-                  <RouterLink class="btn-primary" :to="claimLink(scholar.id)">
+                  <RouterLink
+                    v-if="scholar.claim_state !== 'claimed'"
+                    class="btn-primary"
+                    :to="claimLink(scholar.id)"
+                  >
                     <UserCheck class="h-4 w-4" />
                     <span>认领此门户</span>
                   </RouterLink>
                   <RouterLink
-                    class="btn-secondary"
+                    :class="scholar.claim_state === 'claimed' ? 'btn-primary' : 'btn-secondary'"
                     :to="{
                       name: 'coauthor',
-                      query: { data_scope: dataScope, scholar_id: scholar.id, scholar_name: scholar.name },
+                      query: { scholar_id: scholar.id, scholar_name: scholar.name },
                     }"
                   >
                     <Network class="h-4 w-4" />
-                    <span>在合作网络中查看</span>
+                    <span>查看合作网络</span>
+                  </RouterLink>
+                  <RouterLink
+                    v-if="scholar.claim_state === 'claimed'"
+                    class="btn-secondary"
+                    :to="claimLink(scholar.id)"
+                  >
+                    <span>归属争议申诉</span>
                   </RouterLink>
                 </div>
               </div>
@@ -479,14 +483,6 @@ watch([scholarId, dataScope], () => void load(), { immediate: true })
                   >
                     <div class="mb-1 flex flex-wrap items-center gap-1.5 text-[12px]">
                       <span class="tag tag-brand">{{ typeLabel(item.type) }}</span>
-                      <span
-                        :class="[
-                          'tag',
-                          item.data_scope === 'real' ? 'tag-success' : 'tag-warn',
-                        ]"
-                      >
-                        {{ scopeLabel(item.data_scope) }}
-                      </span>
                       <span class="font-mono text-ink-muted tabular-nums">
                         {{ formatYear(item.statistical_year) }}
                       </span>

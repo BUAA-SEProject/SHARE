@@ -9,11 +9,13 @@ import type {
   AchievementPage,
   AchievementSearchResult,
   DataScope,
+  DirectCollaborationPath,
   ErrorResponse,
   GraphQuery,
   GraphResult,
   OrganizationPage,
   PathResult,
+  ScholarCollaborationGraph,
   ScholarDetailResponse,
   ScholarSearchResult,
   SearchQuery,
@@ -131,6 +133,42 @@ export async function getShortestPath(
         target_scholar_id: targetScholarId,
         graph_query: graphQuery,
       },
+    }),
+  )
+}
+
+export async function getScholarCollaboration(
+  scholarId: string,
+  params?: {
+    year_from?: number
+    year_to?: number
+    topic_id?: string
+    org_id?: string
+    limit?: number
+  },
+): Promise<ScholarCollaborationGraph> {
+  return expectData(() =>
+    apiClient.GET('/collaboration/scholars/{scholar_id}', {
+      params: {
+        path: { scholar_id: scholarId },
+        query: params,
+      },
+    }),
+  )
+}
+
+export async function findDirectCollaborationPath(body: {
+  from_scholar_id: string
+  to_scholar_id: string
+  year_from?: number | null
+  year_to?: number | null
+  topic_id?: string | null
+  org_id?: string | null
+  max_hops?: number | null
+}): Promise<DirectCollaborationPath> {
+  return expectData(() =>
+    apiClient.POST('/collaboration/path-direct', {
+      body,
     }),
   )
 }

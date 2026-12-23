@@ -13,14 +13,10 @@ import {
   ShieldCheck,
   User,
 } from '@lucide/vue'
-import ScopeSwitch from './shared/ui/ScopeSwitch.vue'
-import { useScopeStore } from './shared/scope'
 import { useConsoleSession } from './features/console/session'
-import type { DataScope } from './features/public/public-types'
 
 const route = useRoute()
 const router = useRouter()
-const scopeStore = useScopeStore()
 const consoleSession = useConsoleSession()
 
 const quickSearchInput = ref<HTMLInputElement | null>(null)
@@ -30,19 +26,6 @@ const inConsole = computed(() => route.path.startsWith('/console'))
 const inAdmin = computed(() => route.path.startsWith('/console/admin'))
 const isDiscoveryActive = computed(() =>
   ['public-home', 'work-detail', 'scholar-detail'].includes(String(route.name)),
-)
-const showScopeControl = computed(() => !inConsole.value)
-const showScopeBanner = computed(
-  () => !inConsole.value && scopeStore.dataScope !== 'real',
-)
-
-// Keep global data_scope synchronized with URL query whenever present
-watch(
-  () => route.query.data_scope,
-  (val) => {
-    scopeStore.syncFromQuery(val)
-  },
-  { immediate: true },
 )
 
 // Keep topbar search box synchronized with home search query
@@ -57,22 +40,11 @@ watch(
   { immediate: true },
 )
 
-function handleScopeChange(next: DataScope) {
-  scopeStore.setScope(next)
-  if (!inConsole.value) {
-    const query = { ...route.query, data_scope: next }
-    void router.replace({ query })
-  }
-}
-
 function submitQuickSearch() {
   const trimmed = quickQuery.value.trim()
   void router.push({
     name: 'public-home',
-    query: {
-      ...(trimmed ? { q: trimmed } : {}),
-      data_scope: scopeStore.dataScope,
-    },
+    query: trimmed ? { q: trimmed } : {},
   })
 }
 
@@ -99,7 +71,7 @@ whenever(
   <TooltipProvider :delay-duration="180">
   <div
     class="share-shell flex min-h-dvh flex-col bg-canvas text-ink"
-    :style="{ '--share-header-offset': showScopeBanner ? '82px' : '52px' }"
+    :style="{ '--share-header-offset': '52px' }"
   >
     <header
       class="sticky top-0 z-40 h-[52px] border-b border-hairline bg-surface/95 backdrop-blur supports-[backdrop-filter]:bg-surface/85"
@@ -108,7 +80,7 @@ whenever(
         <!-- Left: Brand + Primary Navigation -->
         <div class="flex min-w-0 items-center gap-5">
           <RouterLink
-            :to="{ name: 'public-home', query: { data_scope: scopeStore.dataScope } }"
+            :to="{ name: 'public-home' }"
             class="flex shrink-0 items-center gap-2 text-ink no-underline transition-opacity hover:opacity-85"
           >
             <span
@@ -120,43 +92,43 @@ whenever(
             <span class="text-[15px] font-semibold tracking-tight text-ink">SHARE</span>
           </RouterLink>
 
-          <nav class="hidden items-center gap-1 sm:flex" aria-label="主导航">
+          <nav class="flex items-center gap-0.5 sm:gap-1" aria-label="主导航">
             <RouterLink
-              :to="{ name: 'public-home', query: { data_scope: scopeStore.dataScope } }"
+              :to="{ name: 'public-home' }"
               :class="[
-                'inline-flex h-[52px] items-center gap-1.5 border-b-2 px-2.5 text-[13.5px] font-medium no-underline transition-colors',
+                'inline-flex h-[52px] items-center gap-1.5 border-b-2 px-2 sm:px-2.5 text-[13px] sm:text-[13.5px] font-medium no-underline transition-colors',
                 isDiscoveryActive
                   ? 'border-brand text-brand'
                   : 'border-transparent text-ink-secondary hover:text-ink',
               ]"
             >
-              <Compass class="h-3.5 w-3.5" />
+              <Compass class="h-3.5 w-3.5 shrink-0" />
               <span>发现</span>
             </RouterLink>
 
             <RouterLink
-              :to="{ name: 'stats', query: { data_scope: scopeStore.dataScope } }"
+              :to="{ name: 'stats' }"
               :class="[
-                'inline-flex h-[52px] items-center gap-1.5 border-b-2 px-2.5 text-[13.5px] font-medium no-underline transition-colors',
+                'inline-flex h-[52px] items-center gap-1.5 border-b-2 px-2 sm:px-2.5 text-[13px] sm:text-[13.5px] font-medium no-underline transition-colors',
                 route.name === 'stats'
                   ? 'border-brand text-brand'
                   : 'border-transparent text-ink-secondary hover:text-ink',
               ]"
             >
-              <BarChart3 class="h-3.5 w-3.5" />
-              <span>统计洞察</span>
+              <BarChart3 class="h-3.5 w-3.5 shrink-0" />
+              <span>统计</span>
             </RouterLink>
 
             <RouterLink
-              :to="{ name: 'coauthor', query: { data_scope: scopeStore.dataScope } }"
+              :to="{ name: 'coauthor' }"
               :class="[
-                'inline-flex h-[52px] items-center gap-1.5 border-b-2 px-2.5 text-[13.5px] font-medium no-underline transition-colors',
+                'inline-flex h-[52px] items-center gap-1.5 border-b-2 px-2 sm:px-2.5 text-[13px] sm:text-[13.5px] font-medium no-underline transition-colors',
                 route.name === 'coauthor'
                   ? 'border-brand text-brand'
                   : 'border-transparent text-ink-secondary hover:text-ink',
               ]"
             >
-              <Network class="h-3.5 w-3.5" />
+              <Network class="h-3.5 w-3.5 shrink-0" />
               <span>合作网络</span>
             </RouterLink>
           </nav>
@@ -188,15 +160,8 @@ whenever(
           </div>
         </form>
 
-        <!-- Right: Global Scope Switch + User / Console Area -->
+        <!-- Right: User / Console Area -->
         <div class="flex shrink-0 items-center gap-2.5">
-          <ScopeSwitch
-            v-if="showScopeControl"
-            :model-value="scopeStore.dataScope"
-            @update:model-value="handleScopeChange"
-          />
-
-          <div class="h-4 w-px bg-hairline" aria-hidden="true" />
 
           <template v-if="consoleSession.session">
             <RouterLink
@@ -240,26 +205,6 @@ whenever(
         </div>
       </div>
     </header>
-
-    <!-- Subtle ambient data-scope bar when viewing mixed / simulated records -->
-    <div
-      v-if="showScopeBanner"
-      class="border-b border-sem-warn/20 bg-sem-warn-bg px-4 py-1 text-center text-[12px] text-sem-warn"
-      role="status"
-    >
-      <span>
-        当前处于
-        <strong>{{ scopeStore.dataScope === 'mixed' ? '混合数据' : '模拟数据' }}</strong>
-        口径，展示范围包含基准模拟记录。
-      </span>
-      <button
-        type="button"
-        class="ml-2 cursor-pointer border-0 bg-transparent p-0 font-semibold text-sem-warn underline underline-offset-2 hover:opacity-80"
-        @click="handleScopeChange('real')"
-      >
-        切回真实数据
-      </button>
-    </div>
 
     <main class="flex-1">
       <RouterView />

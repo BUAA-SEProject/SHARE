@@ -32,7 +32,6 @@ import { isCursorError, userFacingError } from './public-errors'
 import {
   achievementTypeLabels,
   achievementTypeOrder,
-  dataScopeLabels,
   explanationRows,
   formatDateTime,
   formatGroupedOrganizations,
@@ -51,7 +50,6 @@ import type {
   AchievementSearchResult,
   AchievementSummary,
   AchievementType,
-  DataScope,
   OrganizationRole,
   ScholarSearchResult,
   ScholarSummary,
@@ -124,10 +122,6 @@ const selectedRoleNote = computed(() =>
       ? '单选一种成果类型时可指定机构角色。'
       : '',
 )
-
-function scopeLabel(scope: string): string {
-  return dataScopeLabels[scope as DataScope] ?? scope
-}
 
 function sortExplanationText(): string {
   return activeMode.value === 'achievement' ? '成果排序依据' : '学者排序依据'
@@ -224,6 +218,23 @@ function applyRouteQueryToForm(): boolean {
     form.mode = rawMode
     changed = true
   }
+  const rawYearFrom = Array.isArray(route.query.year_from) ? route.query.year_from[0] : route.query.year_from
+  if (typeof rawYearFrom === 'string' && /^\d{4}$/.test(rawYearFrom) && form.yearFrom !== Number(rawYearFrom)) {
+    form.yearFrom = Number(rawYearFrom)
+    changed = true
+  }
+  const rawYearTo = Array.isArray(route.query.year_to) ? route.query.year_to[0] : route.query.year_to
+  if (typeof rawYearTo === 'string' && /^\d{4}$/.test(rawYearTo) && form.yearTo !== Number(rawYearTo)) {
+    form.yearTo = Number(rawYearTo)
+    changed = true
+  }
+  const rawOrgRole = Array.isArray(route.query.organization_role)
+    ? route.query.organization_role[0]
+    : route.query.organization_role
+  if (typeof rawOrgRole === 'string' && rawOrgRole && form.organizationRole !== rawOrgRole) {
+    form.organizationRole = rawOrgRole as OrganizationRole
+    changed = true
+  }
   return changed
 }
 
@@ -298,6 +309,17 @@ async function startNewSearch() {
   achievementResult.value = null
   scholarResult.value = null
   loadError.value = null
+  // Sync search criteria to URL so opening a detail page and going Back restores context
+  const nextQuery: Record<string, string> = {}
+  if (form.q.trim()) nextQuery.q = form.q.trim()
+  if (form.mode !== 'achievement') nextQuery.mode = form.mode
+  if (form.types.length === 1) nextQuery.type = form.types[0]
+  if (form.yearFrom !== null) nextQuery.year_from = String(form.yearFrom)
+  if (form.yearTo !== null) nextQuery.year_to = String(form.yearTo)
+  if (form.organizationIds.length === 1) nextQuery.organization_id = form.organizationIds[0]
+  if (form.topicIds.length === 1) nextQuery.topic_id = form.topicIds[0]
+  if (form.organizationRole) nextQuery.organization_role = form.organizationRole
+  void router.replace({ name: 'public-home', query: nextQuery })
   await loadPage(null)
 }
 
@@ -346,18 +368,6 @@ async function firstPage() {
   }
 }
 
-function inferScholarScope(
-  item: ScholarSummary,
-  resultScope: string,
-): 'real' | 'simulated' | null {
-  if (resultScope === 'real' || resultScope === 'simulated') return resultScope
-  if (/^Demo\s+\d+/i.test(item.name)) return 'simulated'
-  if (item.source_affiliation_and_years.some((entry) => /Demo Synthetic/i.test(entry))) {
-    return 'simulated'
-  }
-  return 'real'
-}
-
 async function resetFilters() {
   Object.assign(form, defaultSearchForm())
   scopeStore.setScope('real')
@@ -380,8 +390,8 @@ function clearYears() {
   void startNewSearch()
 }
 
-function detailQuery(scope: string) {
-  return { data_scope: scope }
+function detailQuery(_scope?: string) {
+  return {}
 }
 
 function organizationSummary(roles: Record<string, unknown>[]): string {
@@ -396,9 +406,9 @@ function representativeTitle(item: Record<string, unknown>): string {
   return typeof item.title === 'string' ? item.title : '相关成果'
 }
 
-function representativePath(item: Record<string, unknown>, scope: string): string | null {
+function representativePath(item: Record<string, unknown>, _scope?: string): string | null {
   return typeof item.id === 'string'
-    ? `/works/${encodeURIComponent(item.id)}?data_scope=${encodeURIComponent(scope)}`
+    ? `/works/${encodeURIComponent(item.id)}`
     : null
 }
 
@@ -734,22 +744,6 @@ onMounted(() => {
               </div>
 
               <div class="public-meta-strip flex flex-wrap items-center gap-2 text-[12px] text-ink-muted">
-                <span
-                  :class="[
-                    'tag',
-                    currentResult.data_scope === 'real'
-                      ? 'public-badge--real tag-success'
-                      : currentResult.data_scope === 'simulated'
-                        ? 'public-badge--simulated tag-warn'
-                        : 'public-badge--mixed tag-info',
-                  ]"
-                >
-                  {{ scopeLabel(currentResult.data_scope) }}
-                </span>
-                <span class="hidden tabular-nums sm:inline">
-                  真实 {{ formatNumber(currentResult.real_count) }} / 模拟 {{ formatNumber(currentResult.simulated_count) }}
-                </span>
-
                 <details class="public-sort-box group relative">
                   <summary
                     class="inline-flex h-6 cursor-pointer list-none items-center gap-1 rounded-[var(--radius-xs)] border border-hairline bg-canvas px-2 text-[11.5px] font-medium leading-none text-ink-secondary hover:border-border-strong hover:text-ink"
@@ -860,14 +854,6 @@ onMounted(() => {
               >
                 <div class="mb-1 flex flex-wrap items-center gap-1.5 text-[12px]">
                   <span class="tag tag-brand">{{ typeLabel(item.type) }}</span>
-                  <span
-                    :class="[
-                      'tag',
-                      item.data_scope === 'real' ? 'tag-success' : 'tag-warn',
-                    ]"
-                  >
-                    {{ scopeLabel(item.data_scope) }}
-                  </span>
                   <span class="font-mono text-[12px] text-ink-muted tabular-nums">
                     {{ formatYear(item.statistical_year) }}
                   </span>
@@ -959,24 +945,12 @@ onMounted(() => {
                       <span>已认领门户</span>
                     </span>
                     <span v-else class="tag tag-neutral">待认领门户</span>
-                    <span
-                      v-if="inferScholarScope(item, scholarResult.data_scope)"
-                      :class="[
-                        'tag',
-                        inferScholarScope(item, scholarResult.data_scope) === 'real'
-                          ? 'tag-success'
-                          : 'tag-warn',
-                      ]"
-                    >
-                      {{ scopeLabel(inferScholarScope(item, scholarResult.data_scope)!) }}
-                    </span>
                   </div>
 
                   <RouterLink
                     :to="{
                       name: 'coauthor',
                       query: {
-                        data_scope: scholarResult.data_scope,
                         scholar_id: item.id,
                         scholar_name: item.name,
                       },

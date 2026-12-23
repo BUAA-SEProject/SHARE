@@ -1,1047 +1,555 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import type { EChartsOption } from 'echarts'
 import {
   ArrowRight,
   ArrowUpDown,
-  ChevronLeft,
-  ChevronRight,
   ExternalLink,
   FileText,
   GitBranch,
+  Network,
   RefreshCw,
   SlidersHorizontal,
   User,
-  X,
+  Users,
 } from '@lucide/vue'
 import EChartPanel from './components/EChartPanel.vue'
 import EntityPicker from './components/EntityPicker.vue'
-import EvidenceDrawer from './components/EvidenceDrawer.vue'
 import ScholarPicker from './components/ScholarPicker.vue'
 import InfoTip from '../../shared/ui/InfoTip.vue'
-import { useScopeStore, parseDataScope } from '../../shared/scope'
 import {
   PublicApiError,
+  findDirectCollaborationPath,
   getCollaborationGraph,
-  getShortestPath,
+  getScholarCollaboration,
 } from './public-api'
 import { isViewRebuildingError, userFacingError } from './public-errors'
-import {
-  dataScopeLabels,
-  formatDateTime,
-  formatNumber,
-  formatShortVersion,
-  shortUuid,
-} from './public-format'
-import {
-  buildGraphQuery,
-  defaultGraphForm,
-  graphFormErrors,
-} from './public-query'
-import type { GraphFormState } from './public-query'
+import { formatNumber } from './public-format'
 import type {
-  DataScope,
-  GraphQuery,
+  DirectCollaborationPath,
   GraphResult,
-  PathResult,
+  ScholarCollaborationGraph,
   ScholarSelection,
 } from './public-types'
 
-const PATH_NODE_PAGE_SIZE = 50
 const route = useRoute()
-const scopeStore = useScopeStore()
 
-const form = reactive<GraphFormState>(defaultGraphForm())
-const graph = ref<GraphResult | null>(null)
-const appliedGraphQuery = ref<GraphQuery | null>(null)
-const graphLoading = ref(false)
-const graphError = ref<PublicApiError | null>(null)
-const graphValidationError = ref('')
-const pathResult = ref<PathResult | null>(null)
-const pathError = ref<PublicApiError | null>(null)
+type ViewMode = 'scholar' | 'path' | 'overview'
+const activeMode = ref<ViewMode>('scholar')
+
+const filters = reactive({
+  yearFrom: null as number | null,
+  yearTo: null as number | null,
+  topicIds: [] as string[],
+  orgIds: [] as string[],
+  maxHops: 4,
+})
+const filtersOpen = ref(false)
+
+// Mode 1: Scholar-Centric Ego Network
+const centerSelection = ref<ScholarSelection | null>(null)
+const egoGraph = ref<ScholarCollaborationGraph | null>(null)
+const egoLoading = ref(false)
+const egoError = ref<PublicApiError | null>(null)
+
+// Mode 2: Direct Two-Scholar Path Finder (never blocked by global graph limits)
+const fromSelection = ref<ScholarSelection | null>(null)
+const toSelection = ref<ScholarSelection | null>(null)
+const directPath = ref<DirectCollaborationPath | null>(null)
 const pathLoading = ref(false)
-const sourceSelection = ref<ScholarSelection | null>(null)
-const targetSelection = ref<ScholarSelection | null>(null)
-const focusPathOnly = ref(true)
-const pathNodePage = ref(0)
-const panelOpen = ref(true)
-const filtersExpanded = ref(false)
-const selectedNode = ref<{ id: string; name: string; degree: number } | null>(null)
-const evidenceOpen = ref(false)
-const evidenceEdge = ref<{
-  sourceId: string
-  targetId: string
-  sourceName: string
-  targetName: string
-} | null>(null)
-let graphRequest = 0
-let pathRequest = 0
+const pathError = ref<PublicApiError | null>(null)
 
-const scopeChoices: DataScope[] = ['real', 'simulated', 'mixed']
-
-const graphFiltersDirty = computed(() => {
-  if (!graph.value || !appliedGraphQuery.value) return false
-  return JSON.stringify(buildGraphQuery(form)) !== JSON.stringify(appliedGraphQuery.value)
-})
-const graphNodes = computed(() => graph.value?.nodes ?? [])
-const graphOmitted = computed(
-  () => Boolean(pathResult.value?.found && pathResult.value.graph_omitted),
-)
-const graphNameMap = computed(() => {
-  const names = new Map<string, string>()
-  for (const node of graph.value?.nodes ?? []) names.set(node.id, node.name)
-  for (const node of pathResult.value?.display_graph?.nodes ?? []) names.set(node.id, node.name)
-  if (sourceSelection.value) names.set(sourceSelection.value.id, sourceSelection.value.name)
-  if (targetSelection.value) names.set(targetSelection.value.id, targetSelection.value.name)
-  return names
-})
-
-const displayGraph = computed<GraphResult | null>(() => {
-  const path = pathResult.value
-  const base =
-    path?.found && !path.graph_omitted ? (path.display_graph ?? graph.value) : graph.value
-  if (path?.found && path.graph_omitted) return null
-  if (!base) return null
-  if (!path?.found || !path.ordered_scholar_ids.length) return base
-
-  const nodeMap = new Map(base.nodes.map((node) => [node.id, node]))
-  const edgeMap = new Map(base.edges.map((edge) => [pairKey(edge.source_id, edge.target_id), edge]))
-
-  for (const id of path.ordered_scholar_ids) {
-    if (!nodeMap.has(id)) {
-      const deg = path.edges.filter((edge) => edge.source_id === id || edge.target_id === id).length
-      nodeMap.set(id, {
-        id,
-        name: graphNameMap.value.get(id) ?? `学者 ${shortUuid(id)}`,
-        degree: Math.max(1, deg),
-      })
-    }
-  }
-  for (const edge of path.edges) {
-    const key = pairKey(edge.source_id, edge.target_id)
-    if (!edgeMap.has(key)) {
-      edgeMap.set(key, {
-        source_id: edge.source_id,
-        target_id: edge.target_id,
-        weight: Math.max(1, edge.evidence_total),
-      })
-    }
-  }
-
-  if (focusPathOnly.value && base.nodes.length > 36) {
-    const pathSet = new Set(path.ordered_scholar_ids)
-    const neighborIds = new Set<string>(pathSet)
-    const focusedEdges = [...edgeMap.values()].filter((edge) => {
-      const touchesPath = pathSet.has(edge.source_id) || pathSet.has(edge.target_id)
-      if (touchesPath && neighborIds.size < 28) {
-        neighborIds.add(edge.source_id)
-        neighborIds.add(edge.target_id)
-      }
-      return neighborIds.has(edge.source_id) && neighborIds.has(edge.target_id)
-    })
-    const focusedNodes = [...neighborIds]
-      .map((id) => nodeMap.get(id))
-      .filter((node): node is NonNullable<typeof node> => Boolean(node))
-    return {
-      ...base,
-      nodes: focusedNodes,
-      edges: focusedEdges,
-    }
-  }
-
-  return {
-    ...base,
-    nodes: [...nodeMap.values()],
-    edges: [...edgeMap.values()],
-  }
-})
-
-const graphForSummary = computed(() => displayGraph.value ?? graph.value)
-const chartEmpty = computed(() => graphOmitted.value || !displayGraph.value?.nodes.length)
-const chartEmptyText = computed(() =>
-  graphOmitted.value
-    ? '最短路径超过 200 位学者，按规范不绘制截断路径图；请在左侧查看路径与逐边证据列表。'
-    : '当前筛选条件下没有可展示的合作网络数据。',
-)
-const canQueryPath = computed(
-  () =>
-    Boolean(
-      graph.value && appliedGraphQuery.value && sourceSelection.value && targetSelection.value,
-    ) &&
-    !graphFiltersDirty.value &&
-    !pathLoading.value,
-)
-const activeDataVersion = computed(
-  () => pathResult.value?.data_version ?? graph.value?.data_version ?? null,
-)
-const evidenceDataVersion = computed(() =>
-  activeDataVersion.value === null ? null : String(activeDataVersion.value),
-)
-const pathNodePageCount = computed(() =>
-  Math.max(1, Math.ceil((pathResult.value?.ordered_scholar_ids.length ?? 0) / PATH_NODE_PAGE_SIZE)),
-)
-const pagedPathNodes = computed(() => {
-  const start = pathNodePage.value * PATH_NODE_PAGE_SIZE
-  return (pathResult.value?.ordered_scholar_ids ?? []).slice(start, start + PATH_NODE_PAGE_SIZE)
-})
-
-function scopeLabel(scope: string): string {
-  return dataScopeLabels[scope as DataScope] ?? scope
-}
+// Mode 3: Optional Filtered Overview Graph
+const overviewGraph = ref<GraphResult | null>(null)
+const overviewLoading = ref(false)
+const overviewError = ref<PublicApiError | null>(null)
 
 function setYear(field: 'yearFrom' | 'yearTo', event: Event) {
-  const input = event.target as HTMLInputElement
-  const raw = input.value.trim()
-  form[field] = raw === '' ? null : Number(raw)
+  const raw = (event.target as HTMLInputElement).value.trim()
+  filters[field] = raw === '' ? null : Number(raw)
 }
 
-function pairKey(left: string, right: string): string {
-  return left.localeCompare(right) <= 0 ? `${left}|${right}` : `${right}|${left}`
+async function loadScholarNetwork(scholarId?: string) {
+  const targetId = scholarId ?? centerSelection.value?.id
+  if (!targetId) return
+  egoLoading.value = true
+  egoError.value = null
+  try {
+    const res = await getScholarCollaboration(targetId, {
+      year_from: filters.yearFrom ?? undefined,
+      year_to: filters.yearTo ?? undefined,
+      topic_id: filters.topicIds[0] || undefined,
+      org_id: filters.orgIds[0] || undefined,
+      limit: 30,
+    })
+    egoGraph.value = res
+    centerSelection.value = { id: res.center_scholar.scholar_id, name: res.center_scholar.name }
+  } catch (err) {
+    egoError.value = err instanceof PublicApiError ? err : new PublicApiError(userFacingError(err))
+  } finally {
+    egoLoading.value = false
+  }
 }
 
-function scholarName(id: string): string {
-  return graphNameMap.value.get(id) ?? `学者 ${shortUuid(id)}`
-}
-
-function clearPath() {
-  pathRequest += 1
-  pathLoading.value = false
+async function runDirectPath() {
+  if (!fromSelection.value || !toSelection.value) return
+  pathLoading.value = true
   pathError.value = null
-  pathResult.value = null
-  pathNodePage.value = 0
-  closeEvidence()
-}
-
-function invalidateGraph(error: PublicApiError | null) {
-  graph.value = null
-  appliedGraphQuery.value = null
-  graphError.value = error
-  selectedNode.value = null
-  clearPath()
-  if (error) {
-    sourceSelection.value = null
-    targetSelection.value = null
+  directPath.value = null
+  try {
+    directPath.value = await findDirectCollaborationPath({
+      from_scholar_id: fromSelection.value.id,
+      to_scholar_id: toSelection.value.id,
+      year_from: filters.yearFrom,
+      year_to: filters.yearTo,
+      topic_id: filters.topicIds[0] || null,
+      org_id: filters.orgIds[0] || null,
+      max_hops: filters.maxHops,
+    })
+  } catch (err) {
+    pathError.value = err instanceof PublicApiError ? err : new PublicApiError(userFacingError(err))
+  } finally {
+    pathLoading.value = false
   }
 }
 
-function buildChartOption(value: GraphResult, path: PathResult | null): EChartsOption {
-  const duplicates = new Map<string, number>()
-  for (const node of value.nodes) {
-    duplicates.set(node.name, (duplicates.get(node.name) ?? 0) + 1)
+function swapPathEndpoints() {
+  const prevFrom = fromSelection.value
+  fromSelection.value = toSelection.value
+  toSelection.value = prevFrom
+  directPath.value = null
+}
+
+async function loadOverviewGraph() {
+  overviewLoading.value = true
+  overviewError.value = null
+  try {
+    overviewGraph.value = await getCollaborationGraph({
+      data_scope: 'real',
+      year_from: filters.yearFrom ?? 2025,
+      year_to: filters.yearTo ?? 2026,
+      ...(filters.topicIds[0] ? { topic_id: filters.topicIds[0] } : {}),
+      ...(filters.orgIds[0] ? { organization_id: filters.orgIds[0] } : {}),
+    })
+  } catch (err) {
+    overviewError.value = err instanceof PublicApiError ? err : new PublicApiError(userFacingError(err))
+  } finally {
+    overviewLoading.value = false
   }
-  const chartName = new Map<string, string>()
-  for (const node of value.nodes) {
-    chartName.set(
-      node.id,
-      (duplicates.get(node.name) ?? 0) > 1 ? `${node.name}（${shortUuid(node.id)}）` : node.name,
-    )
+}
+
+function focusCollaborator(scholarId: string, name: string) {
+  centerSelection.value = { id: scholarId, name }
+  activeMode.value = 'scholar'
+  void loadScholarNetwork(scholarId)
+}
+
+function queryPathWith(targetId: string, targetName: string) {
+  if (centerSelection.value) {
+    fromSelection.value = { ...centerSelection.value }
   }
-  const pathNodeIds = new Set(path?.found ? path.ordered_scholar_ids : [])
-  const pathEdgeKeys = new Set(
-    path?.found ? path.edges.map((edge) => pairKey(edge.source_id, edge.target_id)) : [],
-  )
-  const pathEdgeEvidence = new Map(
-    path?.found
-      ? path.edges.map((edge) => [pairKey(edge.source_id, edge.target_id), edge.evidence_total])
-      : [],
-  )
-  const pathActive = pathNodeIds.size > 0
-  const focusedMode = pathActive && focusPathOnly.value && value.nodes.length <= 32
-  const showAllLabels = !pathActive && value.nodes.length <= 22
+  toSelection.value = { id: targetId, name: targetName }
+  activeMode.value = 'path'
+  if (fromSelection.value && toSelection.value) {
+    void runDirectPath()
+  }
+}
 
-  // Put shortest-path nodes FIRST so ECharts hideOverlap ALWAYS prioritizes path labels over background nodes
-  const orderedNodes = [...value.nodes].sort((a, b) => {
-    const aPath = pathNodeIds.has(a.id) ? 0 : 1
-    const bPath = pathNodeIds.has(b.id) ? 0 : 1
-    return aPath - bPath || b.degree - a.degree
-  })
-
-  const nodes = orderedNodes.map((node) => {
-    const onPath = pathNodeIds.has(node.id)
-    const baseSize =
-      value.nodes.length > 80
-        ? 10 + Math.sqrt(Math.max(node.degree, 0)) * 2.1
-        : 15 + Math.sqrt(Math.max(node.degree, 0)) * 3.6
-    return {
-      name: chartName.get(node.id) ?? node.name,
-      nodeId: node.id,
-      rawName: node.name,
-      value: node.degree,
-      z: onPath ? 10 : 2,
-      symbolSize: Math.min(44, onPath ? Math.max(26, baseSize + 9) : baseSize),
-      itemStyle: {
-        color: onPath ? '#ea580c' : pathActive ? '#9bb8ac' : '#0f5142',
-        borderColor: onPath ? '#fff7ed' : '#ffffff',
-        borderWidth: onPath ? 3 : 1.5,
-        shadowBlur: onPath ? 14 : 0,
-        shadowColor: onPath ? 'rgba(234, 88, 12, 0.45)' : 'transparent',
-        opacity: pathActive && !onPath ? 0.48 : 1,
-      },
-      label: {
-        show: showAllLabels || onPath,
-        position: (onPath ? 'top' : 'bottom') as 'top' | 'bottom',
-        distance: onPath ? 12 : 7,
-        color: onPath ? '#9a3412' : '#111816',
-        fontWeight: onPath ? 700 : 500,
-        fontSize: onPath ? 12 : 10.5,
-        backgroundColor: onPath ? 'rgba(255, 247, 237, 0.96)' : 'rgba(255, 255, 255, 0.85)',
-        padding: onPath ? [3, 6] : [1, 4],
-        borderRadius: 4,
-      },
-    }
-  })
-
-  const links = value.edges.map((edge) => {
-    const isPath = pathEdgeKeys.has(pairKey(edge.source_id, edge.target_id))
-    const evidenceTotal =
-      pathEdgeEvidence.get(pairKey(edge.source_id, edge.target_id)) ?? edge.weight
-    return {
-      source: chartName.get(edge.source_id) ?? edge.source_id,
-      target: chartName.get(edge.target_id) ?? edge.target_id,
-      sourceId: edge.source_id,
-      targetId: edge.target_id,
-      isPath,
-      evidenceTotal,
-      value: edge.weight,
-      label: isPath
-        ? {
-            show: true,
-            position: 'middle' as const,
-            distance: 8,
-            formatter: `${evidenceTotal} 篇`,
-            color: '#9a3412',
-            fontSize: 11,
-            fontWeight: 700,
-            backgroundColor: 'rgba(255, 247, 237, 0.96)',
-            padding: [2, 6],
-            borderRadius: 4,
-          }
-        : undefined,
-      lineStyle: {
-        color: isPath ? '#ea580c' : '#8cb0a2',
-        width: isPath ? 4 : Math.min(3, 1.4 + Math.sqrt(edge.weight) * 0.35),
-        opacity: isPath ? 1 : pathActive ? 0.25 : 0.65,
-        curveness: focusedMode && isPath ? 0.12 : 0.08,
-      },
-    }
-  })
+const egoChartOption = computed<EChartsOption | null>(() => {
+  const g = egoGraph.value
+  if (!g || !g.nodes.length) return null
+  const centerId = g.center_scholar.scholar_id
+  const weightByNode = new Map<string, number>()
+  for (const c of g.collaborators) weightByNode.set(c.scholar_id, c.collaboration_count)
 
   return {
-    aria: { enabled: true },
     tooltip: {
       trigger: 'item',
-      formatter: (params: unknown) => {
-        const p = params as { dataType?: string; name?: string; data?: Record<string, unknown> }
-        if (p.dataType === 'edge' && p.data) {
-          return `<strong>合作关系</strong><br/>${p.data.source} ↔ ${p.data.target}<br/>合作论文：${p.data.evidenceTotal ?? p.data.value} 篇（点击查看证据）`
-        }
-        if (p.dataType === 'node' && p.data) {
-          return `<strong>${p.name}</strong><br/>合作学者数：${p.data.value}（点击查看快捷操作）`
-        }
-        return ''
-      },
+      backgroundColor: '#ffffff',
+      borderColor: '#e4e8e6',
+      textStyle: { color: '#111816', fontSize: 12 },
     },
-    animationDurationUpdate: 350,
     series: [
       {
         type: 'graph',
         layout: 'force',
         roam: true,
-        zoom: value.nodes.length > 80 ? 0.72 : focusedMode ? 0.82 : 0.92,
         draggable: true,
-        left: panelOpen.value ? 360 : 56,
-        right: 56,
-        top: 112,
-        bottom: 72,
-        selectedMode: false,
-        data: nodes,
-        links,
-        edgeSymbol: ['none', 'none'],
-        edgeLabel: {
-          show: false,
-          position: 'middle',
-          fontSize: 11,
-        },
+        force: { repulsion: 260, edgeLength: [70, 150], gravity: 0.1 },
         label: {
-          show: false,
-          position: 'top',
-          distance: 6,
-          formatter: '{b}',
-          fontSize: 11,
+          show: true,
+          position: 'right',
+          fontSize: 11.5,
           color: '#111816',
         },
-        labelLayout: { hideOverlap: true, moveOverlap: 'shiftY' },
-        lineStyle: { curveness: 0.08, color: '#8cb0a2', opacity: 0.65 },
-        emphasis: {
-          focus: 'adjacency',
-          lineStyle: { width: 3.6 },
-          label: { show: true },
-        },
-        force: {
-          repulsion:
-            value.nodes.length > 80
-              ? 135
-              : focusedMode
-                ? 650
-                : value.nodes.length <= 16
-                  ? 420
-                  : 290,
-          edgeLength: value.nodes.length > 80 ? [50, 96] : focusedMode ? [175, 240] : [100, 165],
-          gravity: value.nodes.length > 80 ? 0.16 : 0.05,
-        },
+        lineStyle: { color: '#cbd5d1', curveness: 0.08, opacity: 0.78 },
+        data: g.nodes.map((n) => {
+          const isCenter = n.id === centerId
+          const count = weightByNode.get(n.id) ?? 1
+          return {
+            id: n.id,
+            name: n.name,
+            symbolSize: isCenter ? 32 : Math.min(24, 12 + count * 2),
+            itemStyle: {
+              color: isCenter ? '#0f5142' : '#4f7a6c',
+              borderColor: '#ffffff',
+              borderWidth: isCenter ? 2.5 : 1.5,
+            },
+            label: { show: isCenter || g.nodes.length <= 28, fontWeight: isCenter ? 700 : 400 },
+          }
+        }),
+        links: g.edges.map((e) => ({
+          source: e.source_id,
+          target: e.target_id,
+          value: e.weight,
+          lineStyle: {
+            width: Math.min(5, 1 + e.weight * 0.6),
+            color: e.source_id === centerId || e.target_id === centerId ? '#0f5142' : '#cbd5d1',
+          },
+        })),
       },
     ],
   }
-}
-
-const chartOption = computed<EChartsOption | null>(() => {
-  if (graphOmitted.value || !displayGraph.value?.nodes.length) return null
-  return buildChartOption(displayGraph.value, pathResult.value)
 })
 
-function onGraphClick(payload: unknown) {
-  const event = payload as { dataType?: string; data?: Record<string, unknown> } | null
-  const data = event?.data
-  if (!data) return
-  if (typeof data.sourceId === 'string' && typeof data.targetId === 'string') {
-    openEvidence(data.sourceId, data.targetId)
-    return
+const overviewChartOption = computed<EChartsOption | null>(() => {
+  const g = overviewGraph.value
+  if (!g || !g.nodes.length) return null
+  return {
+    tooltip: {
+      trigger: 'item',
+      backgroundColor: '#ffffff',
+      borderColor: '#e4e8e6',
+      textStyle: { color: '#111816', fontSize: 12 },
+    },
+    series: [
+      {
+        type: 'graph',
+        layout: 'force',
+        roam: true,
+        draggable: true,
+        force: { repulsion: 180, edgeLength: [50, 120], gravity: 0.12 },
+        label: { show: g.nodes.length <= 26, position: 'right', fontSize: 11, color: '#111816' },
+        lineStyle: { color: '#cbd5d1', opacity: 0.65 },
+        data: g.nodes.map((n) => ({
+          id: n.id,
+          name: n.name,
+          symbolSize: Math.min(26, 10 + Math.sqrt(n.degree) * 3),
+          itemStyle: { color: '#0f5142', borderColor: '#ffffff', borderWidth: 1.5 },
+        })),
+        links: g.edges.map((e) => ({
+          source: e.source_id,
+          target: e.target_id,
+          value: e.weight,
+          lineStyle: { width: Math.min(4, 1 + e.weight * 0.4) },
+        })),
+      },
+    ],
   }
-  if (typeof data.nodeId === 'string') {
-    selectedNode.value = {
-      id: data.nodeId,
-      name: typeof data.rawName === 'string' ? data.rawName : scholarName(data.nodeId),
-      degree: typeof data.value === 'number' ? data.value : 0,
-    }
-  }
-}
+})
 
-function setSelectedAs(role: 'source' | 'target') {
-  if (!selectedNode.value) return
-  const pick = { id: selectedNode.value.id, name: selectedNode.value.name }
-  if (role === 'source') sourceSelection.value = pick
-  else targetSelection.value = pick
-  panelOpen.value = true
-}
-
-function openEvidence(sourceId: string, targetId: string) {
-  if (activeDataVersion.value === null) return
-  evidenceEdge.value = {
-    sourceId,
-    targetId,
-    sourceName: scholarName(sourceId),
-    targetName: scholarName(targetId),
-  }
-  evidenceOpen.value = true
-}
-
-function closeEvidence() {
-  evidenceOpen.value = false
-  evidenceEdge.value = null
-}
-
-async function loadGraph() {
-  if (graphLoading.value) return
-  const errors = graphFormErrors(form)
-  graphValidationError.value = errors.join(' ')
-  if (errors.length) return
-  const query = buildGraphQuery(form)
-  const sequence = ++graphRequest
-  graphLoading.value = true
-  invalidateGraph(null)
-  try {
-    const response = await getCollaborationGraph(query)
-    if (sequence !== graphRequest) return
-    graph.value = response
-    appliedGraphQuery.value = query
-  } catch (cause) {
-    if (sequence !== graphRequest) return
-    invalidateGraph(
-      cause instanceof PublicApiError ? cause : new PublicApiError(userFacingError(cause)),
-    )
-  } finally {
-    if (sequence === graphRequest) graphLoading.value = false
+function onEgoNodeClick(payload: unknown) {
+  const ev = payload as { dataType?: string; data?: { id?: string; name?: string } } | null
+  if (ev?.dataType === 'node' && ev.data?.id && ev.data.id !== centerSelection.value?.id) {
+    focusCollaborator(ev.data.id, ev.data.name ?? '学者')
   }
 }
-
-async function queryPath() {
-  if (!canQueryPath.value || !graph.value || !appliedGraphQuery.value) return
-  const source = sourceSelection.value
-  const target = targetSelection.value
-  if (!source || !target) return
-  const sequence = ++pathRequest
-  pathLoading.value = true
-  pathError.value = null
-  pathResult.value = null
-  pathNodePage.value = 0
-  closeEvidence()
-  try {
-    const response = await getShortestPath(source.id, target.id, {
-      ...appliedGraphQuery.value,
-      data_version: String(graph.value.data_version),
-    })
-    if (sequence !== pathRequest) return
-    pathResult.value = response
-  } catch (cause) {
-    if (sequence !== pathRequest) return
-    const error =
-      cause instanceof PublicApiError ? cause : new PublicApiError(userFacingError(cause))
-    if (isViewRebuildingError(error)) invalidateGraph(error)
-    else pathError.value = error
-  } finally {
-    if (sequence === pathRequest) pathLoading.value = false
-  }
-}
-
-function swapScholars() {
-  const previous = sourceSelection.value
-  sourceSelection.value = targetSelection.value
-  targetSelection.value = previous
-}
-
-// Sync global topbar ScopeSwitch <-> Coauthor form
-watch(
-  () => scopeStore.dataScope,
-  (next) => {
-    if (form.dataScope !== next) {
-      form.dataScope = next
-      sourceSelection.value = null
-      targetSelection.value = null
-      void loadGraph()
-    }
-  },
-)
-
-watch(
-  () => form.dataScope,
-  (nextScope, prevScope) => {
-    if (scopeStore.dataScope !== nextScope) {
-      scopeStore.setScope(nextScope)
-    }
-    if (prevScope && nextScope !== prevScope) {
-      sourceSelection.value = null
-      targetSelection.value = null
-    }
-  },
-)
-
-watch([sourceSelection, targetSelection], clearPath)
-
-watch(
-  form,
-  () => {
-    if (graphFiltersDirty.value) clearPath()
-  },
-  { deep: true },
-)
-
-watch(
-  () => pathResult.value?.ordered_scholar_ids.length ?? 0,
-  () => {
-    pathNodePage.value = 0
-  },
-)
 
 onMounted(() => {
-  const scopeParam = parseDataScope(route.query.data_scope)
-  if (scopeParam) {
-    form.dataScope = scopeParam
-    scopeStore.setScope(scopeParam)
-  } else {
-    form.dataScope = scopeStore.dataScope
+  const qId = typeof route.query.scholar_id === 'string' ? route.query.scholar_id : ''
+  const qName = typeof route.query.scholar_name === 'string' ? route.query.scholar_name : ''
+  if (qId) {
+    centerSelection.value = { id: qId, name: qName || '已选学者' }
+    fromSelection.value = { id: qId, name: qName || '已选学者' }
+    activeMode.value = 'scholar'
+    void loadScholarNetwork(qId)
   }
-  const initialScholarId = typeof route.query.scholar_id === 'string' ? route.query.scholar_id : ''
-  const initialScholarName =
-    typeof route.query.scholar_name === 'string' ? route.query.scholar_name : ''
-  if (initialScholarId) {
-    sourceSelection.value = {
-      id: initialScholarId,
-      name: initialScholarName || `学者 ${shortUuid(initialScholarId)}`,
-    }
-  }
-  void loadGraph()
 })
 </script>
 
 <template>
-  <!-- Full-Viewport Canvas-First Interactive Map Workspace -->
-  <div class="relative h-[calc(100dvh-var(--share-header-offset,52px))] min-h-[560px] w-full overflow-hidden bg-canvas">
-    <!-- Background Full-Bleed Graph Canvas -->
-    <div class="absolute inset-0">
-      <div
-        v-if="graphError"
-        class="flex h-full items-center justify-center p-6"
-        role="alert"
-      >
-        <div class="max-w-md rounded-[var(--radius-md)] border border-hairline bg-surface p-6 text-center shadow-[var(--shadow-float)]">
-          <h1 class="m-0 text-[16px] font-semibold text-ink">
-            {{ isViewRebuildingError(graphError) ? '合作网络视图正在重建' : '合作网络暂不可用' }}
-          </h1>
-          <p class="mt-2 mb-4 text-[13px] text-ink-secondary">
-            {{
-              isViewRebuildingError(graphError)
-                ? '受下架或关系变化影响的分片正在重建，请稍后重试。'
-                : userFacingError(graphError)
-            }}
-          </p>
-          <button class="btn-primary" type="button" @click="loadGraph">重试当前查询</button>
-        </div>
+  <section class="mx-auto max-w-[1440px] space-y-4 px-4 py-5 lg:px-6">
+    <!-- Top Header & Mode Switcher -->
+    <header class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
+      <div class="flex items-center gap-2">
+        <Network class="h-5 w-5 text-brand" />
+        <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">学术合作网络</h1>
+        <InfoTip text="以学者为中心直接展开合作关系，或无需加载全图即可实时计算任意两位学者的最短合著路径与论文证据。" />
       </div>
 
-      <EChartPanel
-        v-else
-        :option="chartOption"
-        :loading="graphLoading"
-        :empty="!graphLoading && chartEmpty"
-        :empty-text="chartEmptyText"
-        aria-label="学者合作网络关系图"
-        height="100%"
-        show-zoom-controls
-        zoom-position="bottom-right"
-        @chart-click="onGraphClick"
-      />
-    </div>
-
-    <!-- Top-Right Floating Telemetry & Legend Bar -->
-    <div
-      v-if="graph"
-      class="pointer-events-auto absolute top-3.5 right-4 z-20 hidden max-w-[calc(100vw-380px)] flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-hairline bg-surface/95 px-3 py-1.5 text-[12px] text-ink-secondary shadow-[var(--shadow-float)] backdrop-blur md:flex"
-    >
-      <span
-        :class="[
-          'tag',
-          (graphForSummary?.data_scope ?? graph.data_scope) === 'real'
-            ? 'tag-success'
-            : 'tag-warn',
-        ]"
-      >
-        {{ scopeLabel(graphForSummary?.data_scope ?? graph.data_scope) }}
-      </span>
-      <span class="tabular-nums">
-        展示 <strong class="text-ink">{{ formatNumber(graphForSummary?.nodes.length ?? 0) }}</strong> 节点 /
-        <strong class="text-ink">{{ formatNumber(graphForSummary?.edges.length ?? 0) }}</strong> 边
-      </span>
-      <span class="text-ink-muted tabular-nums">
-        (全图 {{ formatNumber(graph.total_nodes) }} / {{ formatNumber(graph.total_edges) }})
-      </span>
-      <span class="h-3.5 w-px bg-hairline" aria-hidden="true" />
-      <span class="inline-flex items-center gap-1.5">
-        <span class="h-2.5 w-2.5 rounded-full bg-[#ea580c]" aria-hidden="true" />
-        <span>最短路径</span>
-      </span>
-      <span class="inline-flex items-center gap-1.5">
-        <span class="h-2.5 w-2.5 rounded-full bg-brand" aria-hidden="true" />
-        <span>合著节点</span>
-      </span>
-      <span
-        class="font-mono text-[11px] text-ink-muted"
-        :title="`完整版本 v${graph.data_version} · 统计截止 ${formatDateTime(graph.cutoff_at)}`"
-      >
-        {{ formatShortVersion(graph.data_version) }}
-      </span>
-    </div>
-
-    <!-- Collapsed Panel Re-Open Trigger -->
-    <button
-      v-if="!panelOpen"
-      type="button"
-      class="btn-secondary absolute top-3.5 left-4 z-20 shadow-[var(--shadow-float)]"
-      aria-label="展开合作网络面板"
-      @click="panelOpen = true"
-    >
-      <ChevronRight class="h-4 w-4" />
-      <span>路径与筛选</span>
-    </button>
-
-    <!-- Left Floating Exploration Panel (Map Navigation Style) -->
-    <aside
-      v-show="panelOpen"
-      class="absolute top-3.5 bottom-4 left-4 z-20 flex w-[348px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[var(--radius-lg)] border border-hairline bg-surface/96 shadow-[var(--shadow-float)] backdrop-blur"
-      aria-label="合作网络探索面板"
-    >
-      <!-- Panel Header -->
-      <div class="flex items-center justify-between gap-2 border-b border-hairline px-4 py-2.5">
-        <div class="flex items-center gap-1.5">
-          <GitBranch class="h-4 w-4 text-brand" />
-          <h1 class="m-0 text-[14.5px] font-semibold text-ink">合作网络</h1>
-          <InfoTip text="滚轮缩放画布；点击节点可设为起终点或查看门户；点击连边查看合著论文证据。" label="交互提示" side="right" />
-        </div>
-        <button
-          type="button"
-          class="btn-ghost h-7 w-7 p-0 text-ink-muted"
-          title="收起面板"
-          aria-label="收起面板"
-          @click="panelOpen = false"
-        >
-          <ChevronLeft class="h-4 w-4" />
-        </button>
-      </div>
-
-      <!-- Scrollable Controls & Path Results -->
-      <div class="flex-1 space-y-4 overflow-y-auto px-4 py-3.5">
-        <!-- Path Query Section -->
-        <section class="space-y-2.5" aria-label="最短路径查询">
-          <div class="flex items-center justify-between">
-            <span class="text-[12px] font-semibold tracking-wide text-ink-muted uppercase">
-              最短路径查找
-            </span>
-            <button
-              type="button"
-              class="btn-ghost btn-sm h-6 gap-1 px-1.5 text-[11.5px]"
-              :disabled="pathLoading || (!sourceSelection && !targetSelection)"
-              @click="swapScholars"
-            >
-              <ArrowUpDown class="h-3 w-3" />
-              <span>交换起终</span>
-            </button>
-          </div>
-
-          <ScholarPicker
-            v-model="sourceSelection"
-            :scope="form.dataScope"
-            label="起点学者"
-            :nodes="graphNodes"
-            placeholder="搜索起点学者姓名…"
-          />
-
-          <ScholarPicker
-            v-model="targetSelection"
-            :scope="form.dataScope"
-            label="终点学者"
-            :nodes="graphNodes"
-            placeholder="搜索终点学者姓名…"
-          />
-
-          <div class="flex items-center gap-2 pt-0.5">
-            <button
-              class="btn-primary flex-1"
-              type="button"
-              :disabled="!canQueryPath"
-              :title="graphFiltersDirty ? '请先更新合作图' : undefined"
-              @click="queryPath"
-            >
-              {{ pathLoading ? '计算中…' : '查找最短路径' }}
-            </button>
-            <button
-              v-if="pathResult || pathError"
-              class="btn-secondary"
-              type="button"
-              :disabled="pathLoading"
-              @click="clearPath"
-            >
-              清除
-            </button>
-          </div>
-
-          <p v-if="graphFiltersDirty" class="m-0 text-[11.5px] text-sem-warn">
-            筛选条件已修改，请先更新合作图再查找路径。
-          </p>
-
-          <!-- Path Feedback & Step-by-Step Evidence -->
-          <div v-if="pathLoading" class="text-[12.5px] text-ink-muted" role="status">
-            正在计算最少跳数合作路径…
-          </div>
-
-          <div
-            v-else-if="pathError"
-            class="rounded-[var(--radius-sm)] border border-sem-danger/25 bg-sem-danger-bg p-3 text-[12.5px] text-sem-danger"
-            role="alert"
-          >
-            <p class="m-0">{{ userFacingError(pathError) }}</p>
-            <button type="button" class="btn-secondary btn-sm mt-2" @click="queryPath">
-              重试路径查询
-            </button>
-          </div>
-
-          <template v-else-if="pathResult">
-            <p
-              v-if="!pathResult.found"
-              class="m-0 rounded-[var(--radius-sm)] border border-sem-warn/25 bg-sem-warn-bg p-3 text-[12.5px] text-sem-warn"
-              role="status"
-            >
-              当前筛选范围内两位学者之间无合作路径。可展开下方网络筛选放宽条件。
-            </p>
-
-            <div v-else class="space-y-3">
-              <div
-                class="rounded-[var(--radius-sm)] border border-brand/25 bg-brand-soft/65 px-3 py-2 text-[12.5px] text-brand-ink"
-                role="status"
-              >
-                <div class="font-semibold tabular-nums">
-                  找到最短路径：{{ pathResult.hops ?? 0 }} 跳 · 经过 {{ pathResult.ordered_scholar_ids.length }} 位学者
-                </div>
-                <div
-                  v-if="!pathResult.graph_omitted && (graph?.nodes.length ?? 0) > 36"
-                  class="mt-2 inline-flex rounded-[var(--radius-sm)] border border-brand/20 bg-surface p-0.5"
-                  role="group"
-                  aria-label="画布视角"
-                >
-                  <button
-                    type="button"
-                    :class="[
-                      'cursor-pointer rounded px-2 py-0.5 text-[11.5px] font-medium',
-                      focusPathOnly ? 'bg-brand text-white' : 'text-ink-secondary hover:text-ink',
-                    ]"
-                    @click="focusPathOnly = true"
-                  >
-                    聚焦最短路径
-                  </button>
-                  <button
-                    type="button"
-                    :class="[
-                      'cursor-pointer rounded px-2 py-0.5 text-[11.5px] font-medium',
-                      !focusPathOnly ? 'bg-brand text-white' : 'text-ink-secondary hover:text-ink',
-                    ]"
-                    @click="focusPathOnly = false"
-                  >
-                    完整网络视角
-                  </button>
-                </div>
-              </div>
-
-              <!-- Step-by-step Evidence Cards -->
-              <div v-if="pathResult.edges.length" class="space-y-1.5">
-                <span class="block text-[11.5px] font-semibold text-ink-muted">
-                  逐跳合著证据（点击查看论文）
-                </span>
-                <ol class="m-0 list-none space-y-1.5 p-0">
-                  <li
-                    v-for="(edge, index) in pathResult.edges"
-                    :key="`${edge.source_id}-${edge.target_id}`"
-                  >
-                    <button
-                      type="button"
-                      class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-hairline bg-canvas px-2.5 py-2 text-left transition-colors hover:border-brand/40 hover:bg-brand-soft/40"
-                      @click="openEvidence(edge.source_id, edge.target_id)"
-                    >
-                      <div class="min-w-0">
-                        <div class="text-[11px] font-medium text-ink-muted">第 {{ index + 1 }} 跳</div>
-                        <div class="flex items-center gap-1 truncate text-[12.5px] font-medium text-ink">
-                          <span class="truncate">{{ scholarName(edge.source_id) }}</span>
-                          <ArrowRight class="h-3 w-3 shrink-0 text-ink-muted" />
-                          <span class="truncate">{{ scholarName(edge.target_id) }}</span>
-                        </div>
-                      </div>
-                      <span class="tag tag-warn shrink-0 tabular-nums">
-                        <FileText class="h-3 w-3" />
-                        <span>{{ formatNumber(edge.evidence_total) }} 篇</span>
-                      </span>
-                    </button>
-                  </li>
-                </ol>
-              </div>
-
-              <!-- Omitted Huge Path Node List -->
-              <div v-if="pathResult.graph_omitted" class="space-y-2 border-t border-hairline pt-2.5">
-                <span class="block text-[11.5px] font-semibold text-ink-muted">完整路径节点</span>
-                <ol class="m-0 max-h-40 list-none space-y-1 overflow-y-auto p-0 text-[12.5px]">
-                  <li
-                    v-for="(scholarId, index) in pagedPathNodes"
-                    :key="scholarId"
-                    class="flex items-center gap-1.5"
-                  >
-                    <span class="font-mono text-[11px] text-ink-muted tabular-nums">
-                      {{ pathNodePage * PATH_NODE_PAGE_SIZE + index + 1 }}.
-                    </span>
-                    <RouterLink
-                      :to="{
-                        name: 'scholar-detail',
-                        params: { id: scholarId },
-                        query: { data_scope: graph?.data_scope ?? form.dataScope },
-                      }"
-                      class="truncate text-brand hover:underline"
-                    >
-                      {{ scholarName(scholarId) }}
-                    </RouterLink>
-                  </li>
-                </ol>
-                <div v-if="pathNodePageCount > 1" class="flex items-center justify-between text-[12px]">
-                  <button
-                    type="button"
-                    class="btn-secondary btn-sm"
-                    :disabled="pathNodePage <= 0"
-                    @click="pathNodePage -= 1"
-                  >
-                    上一页
-                  </button>
-                  <span class="tabular-nums text-ink-muted">
-                    {{ pathNodePage + 1 }} / {{ pathNodePageCount }}
-                  </span>
-                  <button
-                    type="button"
-                    class="btn-secondary btn-sm"
-                    :disabled="pathNodePage >= pathNodePageCount - 1"
-                    @click="pathNodePage += 1"
-                  >
-                    下一页
-                  </button>
-                </div>
-              </div>
-            </div>
-          </template>
-        </section>
-
-        <!-- Collapsible Network Scope & Facet Filters -->
-        <section class="border-t border-hairline pt-3" aria-label="合作网络筛选">
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="inline-flex rounded-[var(--radius-md)] border border-hairline bg-surface p-1">
           <button
             type="button"
-            class="flex w-full cursor-pointer items-center justify-between border-0 bg-transparent p-0 text-[12.5px] font-semibold text-ink"
-            :aria-expanded="filtersExpanded"
-            @click="filtersExpanded = !filtersExpanded"
+            :class="['inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-3 py-1.5 text-[13px] font-medium transition-colors', activeMode === 'scholar' ? 'bg-brand text-white' : 'text-ink-secondary hover:text-ink']"
+            @click="activeMode = 'scholar'"
           >
-            <span class="inline-flex items-center gap-1.5">
-              <SlidersHorizontal class="h-3.5 w-3.5 text-ink-muted" />
-              <span>网络筛选条件</span>
-            </span>
-            <span class="text-[11.5px] font-normal text-ink-muted">
-              {{ filtersExpanded ? '收起' : '展开' }}
-            </span>
+            <Users class="h-3.5 w-3.5" />
+            <span>学者合作圈</span>
           </button>
-
-          <div v-show="filtersExpanded" class="mt-3 space-y-3">
-            <div class="space-y-1">
-              <label for="coauthor-scope" class="block text-[12px] font-medium text-ink-secondary">
-                数据范围
-              </label>
-              <select id="coauthor-scope" v-model="form.dataScope" class="field-select">
-                <option v-for="scope in scopeChoices" :key="scope" :value="scope">
-                  {{ dataScopeLabels[scope] }}
-                </option>
-              </select>
-            </div>
-
-            <div class="grid grid-cols-2 gap-2">
-              <div class="space-y-1">
-                <label
-                  for="coauthor-year-from"
-                  class="block text-[12px] font-medium text-ink-secondary"
-                >
-                  起始年份
-                </label>
-                <input
-                  id="coauthor-year-from"
-                  type="number"
-                  inputmode="numeric"
-                  min="1000"
-                  max="9999"
-                  placeholder="不限"
-                  class="field-input tabular-nums"
-                  :value="form.yearFrom ?? ''"
-                  @input="setYear('yearFrom', $event)"
-                />
-              </div>
-              <div class="space-y-1">
-                <label
-                  for="coauthor-year-to"
-                  class="block text-[12px] font-medium text-ink-secondary"
-                >
-                  结束年份
-                </label>
-                <input
-                  id="coauthor-year-to"
-                  type="number"
-                  inputmode="numeric"
-                  min="1000"
-                  max="9999"
-                  placeholder="不限"
-                  class="field-input tabular-nums"
-                  :value="form.yearTo ?? ''"
-                  @input="setYear('yearTo', $event)"
-                />
-              </div>
-            </div>
-
-            <EntityPicker
-              v-model="form.topicIds"
-              kind="topics"
-              label="领域（可选）"
-              placeholder="搜索主题或学科…"
-            />
-
-            <EntityPicker
-              v-model="form.organizationIds"
-              kind="organizations"
-              label="论文署名机构（可选）"
-              placeholder="搜索机构名称…"
-            />
-
-            <p v-if="graphValidationError" class="m-0 text-[12px] text-sem-danger" role="alert">
-              {{ graphValidationError }}
-            </p>
-
-            <button
-              class="btn-primary w-full"
-              type="button"
-              :disabled="graphLoading"
-              @click="loadGraph"
-            >
-              <RefreshCw class="h-3.5 w-3.5" />
-              <span>{{ graphLoading ? '正在构建…' : '更新合作图' }}</span>
-            </button>
-          </div>
-        </section>
-      </div>
-    </aside>
-
-    <!-- Floating Selected Scholar Node Inspector Card (Bottom Center-Right) -->
-    <div
-      v-if="selectedNode"
-      class="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-hairline bg-surface/96 px-3.5 py-2.5 shadow-[var(--shadow-float)] backdrop-blur"
-    >
-      <div class="flex items-center gap-2">
-        <span class="flex h-7 w-7 items-center justify-center rounded-full bg-brand-soft text-brand">
-          <User class="h-3.5 w-3.5" />
-        </span>
-        <div>
-          <div class="text-[13px] font-semibold text-ink">{{ selectedNode.name }}</div>
-          <div class="text-[11.5px] text-ink-muted tabular-nums">
-            合著学者数：{{ formatNumber(selectedNode.degree) }}
-          </div>
+          <button
+            type="button"
+            :class="['inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-3 py-1.5 text-[13px] font-medium transition-colors', activeMode === 'path' ? 'bg-brand text-white' : 'text-ink-secondary hover:text-ink']"
+            @click="activeMode = 'path'"
+          >
+            <GitBranch class="h-3.5 w-3.5" />
+            <span>双人最短路径</span>
+          </button>
+          <button
+            type="button"
+            :class="['inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-3 py-1.5 text-[13px] font-medium transition-colors', activeMode === 'overview' ? 'bg-brand text-white' : 'text-ink-secondary hover:text-ink']"
+            @click="activeMode = 'overview'; if (!overviewGraph && !overviewLoading) loadOverviewGraph()"
+          >
+            <Network class="h-3.5 w-3.5" />
+            <span>范围总览图</span>
+          </button>
         </div>
+
+        <button type="button" class="btn-secondary btn-sm" @click="filtersOpen = !filtersOpen">
+          <SlidersHorizontal class="h-3.5 w-3.5" />
+          <span>{{ filtersOpen ? '收起条件' : '年份/学科筛选' }}</span>
+        </button>
       </div>
+    </header>
 
-      <span class="h-5 w-px bg-hairline" aria-hidden="true" />
-
-      <div class="flex items-center gap-1.5">
-        <button type="button" class="btn-secondary btn-sm" @click="setSelectedAs('source')">
-          设为起点
-        </button>
-        <button type="button" class="btn-secondary btn-sm" @click="setSelectedAs('target')">
-          设为终点
-        </button>
-        <RouterLink
-          class="btn-primary btn-sm"
-          :to="{
-            name: 'scholar-detail',
-            params: { id: selectedNode.id },
-            query: { data_scope: graph?.data_scope ?? form.dataScope },
-          }"
-        >
-          <span>查看门户</span>
-          <ExternalLink class="h-3 w-3" />
-        </RouterLink>
-        <button
-          type="button"
-          class="btn-ghost h-7 w-7 p-0 text-ink-muted"
-          aria-label="关闭节点卡片"
-          @click="selectedNode = null"
-        >
-          <X class="h-3.5 w-3.5" />
-        </button>
+    <!-- Optional Shared Scope Filter Strip -->
+    <div v-if="filtersOpen" class="grid grid-cols-1 gap-3 rounded-[var(--radius-md)] border border-hairline bg-surface p-4 sm:grid-cols-2 lg:grid-cols-4">
+      <label class="block space-y-1 text-[12.5px] font-medium text-ink-secondary">
+        <span>起始年份（选填）</span>
+        <input :value="filters.yearFrom ?? ''" type="number" min="1950" max="2030" placeholder="不限" class="field-input tabular-nums" @input="setYear('yearFrom', $event)" />
+      </label>
+      <label class="block space-y-1 text-[12.5px] font-medium text-ink-secondary">
+        <span>结束年份（选填）</span>
+        <input :value="filters.yearTo ?? ''" type="number" min="1950" max="2030" placeholder="不限" class="field-input tabular-nums" @input="setYear('yearTo', $event)" />
+      </label>
+      <div>
+        <EntityPicker v-model="filters.orgIds" kind="organizations" :max="1" label="限定机构（选填）" />
+      </div>
+      <div>
+        <EntityPicker v-model="filters.topicIds" kind="topics" :max="1" label="限定领域（选填）" />
       </div>
     </div>
 
-    <!-- Right-side Slide Evidence Drawer -->
-    <EvidenceDrawer
-      :open="evidenceOpen"
-      :source-id="evidenceEdge?.sourceId ?? null"
-      :target-id="evidenceEdge?.targetId ?? null"
-      :source-name="evidenceEdge?.sourceName ?? null"
-      :target-name="evidenceEdge?.targetName ?? null"
-      :data-version="evidenceDataVersion"
-      @close="closeEvidence"
-      @rebuilding="(err) => invalidateGraph(err)"
-    />
-  </div>
+    <!-- MODE 1: Scholar-Centric Collaboration Network -->
+    <template v-if="activeMode === 'scholar'">
+      <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <!-- Left Control + Collaborator Ranking List -->
+        <aside class="space-y-4 lg:col-span-4">
+          <div class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4 space-y-3">
+            <ScholarPicker
+              v-model="centerSelection"
+              scope="real"
+              label="选择中心学者"
+              placeholder="输入学者中英文姓名检索…"
+              @update:model-value="(val) => { if (val) loadScholarNetwork(val.id) }"
+            />
+            <button
+              v-if="centerSelection"
+              type="button"
+              class="btn-primary w-full"
+              :disabled="egoLoading"
+              @click="loadScholarNetwork()"
+            >
+              <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': egoLoading }" />
+              <span>{{ egoLoading ? '加载合作关系…' : '刷新该学者合作圈' }}</span>
+            </button>
+          </div>
+
+          <p v-if="egoError" class="rounded-[var(--radius-sm)] border border-sem-danger/30 bg-sem-danger/5 p-3 text-[13px] text-sem-danger" role="alert">
+            {{ isViewRebuildingError(egoError) ? '合著统计正在同步更新，请稍后重试。' : egoError.message }}
+          </p>
+
+          <div v-if="egoGraph" class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4 space-y-3">
+            <div class="flex items-start justify-between gap-2 border-b border-hairline pb-3">
+              <div>
+                <div class="text-[15px] font-semibold text-ink">{{ egoGraph.center_scholar.name }}</div>
+                <div v-if="egoGraph.center_scholar.affiliation" class="text-[12px] text-ink-secondary">
+                  {{ egoGraph.center_scholar.affiliation }}
+                </div>
+              </div>
+              <RouterLink class="btn-secondary btn-sm shrink-0" :to="`/scholars/${egoGraph.center_scholar.scholar_id}`">
+                <ExternalLink class="h-3 w-3" />
+                <span>门户</span>
+              </RouterLink>
+            </div>
+
+            <div class="flex items-center justify-between text-[12px] text-ink-secondary">
+              <span>主要直接合作者（前 {{ egoGraph.collaborators.length }} 位）</span>
+              <span class="tabular-nums">共 {{ egoGraph.edges.length }} 条合作边</span>
+            </div>
+
+            <div v-if="egoGraph.collaborators.length" class="max-h-[460px] divide-y divide-hairline overflow-y-auto">
+              <div
+                v-for="col in egoGraph.collaborators"
+                :key="col.scholar_id"
+                class="flex items-center justify-between gap-2 py-2.5"
+              >
+                <div class="min-w-0">
+                  <button
+                    type="button"
+                    class="truncate text-left text-[13.5px] font-semibold text-ink hover:text-brand"
+                    @click="focusCollaborator(col.scholar_id, col.name)"
+                  >
+                    {{ col.name }}
+                  </button>
+                  <div class="truncate text-[11.5px] text-ink-muted">
+                    {{ col.affiliation || '机构待确认' }}
+                    <template v-if="col.latest_year"> · 最近合作 {{ col.latest_year }}</template>
+                  </div>
+                </div>
+                <div class="flex shrink-0 items-center gap-1.5">
+                  <span class="tag tag-brand tabular-nums">{{ col.collaboration_count }} 篇</span>
+                  <button
+                    type="button"
+                    class="btn-ghost btn-sm text-[11.5px]"
+                    title="查看与该学者的合作证据"
+                    @click="queryPathWith(col.scholar_id, col.name)"
+                  >
+                    证据
+                  </button>
+                </div>
+              </div>
+            </div>
+            <p v-else class="m-0 py-4 text-center text-[13px] text-ink-muted">
+              当前筛选条件下暂无已确认的合作学者记录。
+            </p>
+          </div>
+        </aside>
+
+        <!-- Right Interactive Ego Graph -->
+        <div class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4 lg:col-span-8">
+          <div v-if="egoChartOption" class="h-[560px]">
+            <EChartPanel :option="egoChartOption" @chart-click="onEgoNodeClick" />
+          </div>
+          <div v-else class="flex h-[440px] flex-col items-center justify-center gap-2 text-center">
+            <User class="h-9 w-9 text-ink-muted/60" />
+            <strong class="text-[14.5px] text-ink">在左侧搜索任意学者，秒级展开其学术合作圈</strong>
+            <p class="m-0 max-w-md text-[13px] text-ink-muted">
+              按指定学者直接查询 1 跳合作网络与合作频次，在 5 万–100 万级真实数据下依然稳定秒开；点击任意节点即可切换中心学者。
+            </p>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <!-- MODE 2: Direct Two-Scholar Shortest Path -->
+    <template v-else-if="activeMode === 'path'">
+      <div class="rounded-[var(--radius-md)] border border-hairline bg-surface p-5 space-y-4">
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-[1fr_auto_1fr_auto] items-end">
+          <ScholarPicker v-model="fromSelection" scope="real" label="起点学者" placeholder="搜索起点学者姓名…" />
+          <button type="button" class="btn-secondary h-9 px-2.5" title="互换起终点" @click="swapPathEndpoints">
+            <ArrowUpDown class="h-4 w-4" />
+          </button>
+          <ScholarPicker v-model="toSelection" scope="real" label="终点学者" placeholder="搜索终点学者姓名…" />
+          <button
+            type="button"
+            class="btn-primary h-9"
+            :disabled="pathLoading || !fromSelection || !toSelection"
+            @click="runDirectPath"
+          >
+            <GitBranch class="h-4 w-4" />
+            <span>{{ pathLoading ? '计算中…' : '查找最短合作路径' }}</span>
+          </button>
+        </div>
+
+        <p v-if="pathError" class="rounded-[var(--radius-sm)] border border-sem-danger/30 bg-sem-danger/5 p-3 text-[13px] text-sem-danger" role="alert">
+          {{ isViewRebuildingError(pathError) ? '合著索引正在重建，请稍后再试。' : pathError.message }}
+        </p>
+
+        <div v-if="directPath" class="space-y-4 border-t border-hairline pt-4">
+          <div v-if="directPath.found" class="space-y-4">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="tag tag-success">已找到最短合著路径</span>
+              <span class="text-[13.5px] font-semibold text-ink tabular-nums">
+                共 {{ directPath.hops ?? 0 }} 跳（{{ directPath.path_nodes.length }} 位学者）
+              </span>
+            </div>
+
+            <!-- Visual Scholar Chain -->
+            <div class="flex flex-wrap items-center gap-2 rounded-[var(--radius-sm)] border border-hairline bg-canvas p-3.5">
+              <template v-for="(node, idx) in directPath.path_nodes" :key="node.scholar_id">
+                <RouterLink
+                  :to="`/scholars/${node.scholar_id}`"
+                  class="rounded-[var(--radius-sm)] border border-brand/30 bg-surface px-3 py-1.5 text-[13px] font-semibold text-ink no-underline hover:border-brand hover:text-brand"
+                >
+                  <div>{{ node.name }}</div>
+                  <div v-if="node.affiliation" class="text-[11px] font-normal text-ink-muted">{{ node.affiliation }}</div>
+                </RouterLink>
+                <ArrowRight v-if="idx < directPath.path_nodes.length - 1" class="h-4 w-4 text-brand shrink-0" />
+              </template>
+            </div>
+
+            <!-- Per-Edge Co-Authored Paper Evidence -->
+            <div v-if="directPath.path_edges.length" class="space-y-3">
+              <h3 class="m-0 text-[14px] font-semibold text-ink">逐边合著论文证据</h3>
+              <div
+                v-for="(edge, idx) in directPath.path_edges"
+                :key="`${edge.source_id}-${edge.target_id}`"
+                class="rounded-[var(--radius-sm)] border border-hairline bg-canvas p-3.5 space-y-2"
+              >
+                <div class="flex items-center justify-between gap-2 text-[13px]">
+                  <strong class="text-ink">
+                    第 {{ idx + 1 }} 跳：{{ directPath.path_nodes[idx]?.name }} ↔ {{ directPath.path_nodes[idx + 1]?.name }}
+                  </strong>
+                  <span class="tag tag-brand tabular-nums">共合著 {{ formatNumber(edge.weight) }} 篇</span>
+                </div>
+                <div class="divide-y divide-hairline rounded border border-hairline bg-surface">
+                  <RouterLink
+                    v-for="ev in edge.evidence"
+                    :key="ev.achievement_id"
+                    :to="`/works/${ev.achievement_id}`"
+                    class="flex items-center justify-between gap-3 px-3 py-2 text-[12.5px] no-underline hover:bg-canvas"
+                  >
+                    <span class="flex items-center gap-2 min-w-0">
+                      <FileText class="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                      <span class="truncate text-ink">{{ ev.title }}</span>
+                    </span>
+                    <span class="shrink-0 text-[11.5px] text-ink-muted tabular-nums">{{ ev.statistical_year ?? '—' }}</span>
+                  </RouterLink>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div v-else class="rounded-[var(--radius-sm)] border border-hairline bg-canvas p-5 text-center">
+            <strong class="text-[14px] text-ink">在 {{ filters.maxHops }} 跳范围内未发现直接或间接合著路径</strong>
+            <p class="mt-1 mb-0 text-[12.5px] text-ink-muted">
+              两位学者在当前筛选范围内尚无共同署名链条，可放宽年份/机构条件后重试。
+            </p>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <!-- MODE 3: Optional Filtered Overview Graph -->
+    <template v-else>
+      <div class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="text-[13px] text-ink-secondary">
+            范围总览图适用于特定年份/机构/学科下的中小型子集（默认展示 2025–2026 核心合作骨干，最多渲染 800 条强连接边）。
+          </div>
+          <button type="button" class="btn-primary btn-sm" :disabled="overviewLoading" @click="loadOverviewGraph">
+            <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': overviewLoading }" />
+            <span>{{ overviewLoading ? '加载中…' : '按当前条件刷新总览图' }}</span>
+          </button>
+        </div>
+
+        <div v-if="overviewError" class="rounded-[var(--radius-sm)] border border-sem-warn/30 bg-sem-warn/5 p-4 space-y-2 text-[13px]">
+          <div class="font-semibold text-ink">{{ overviewError.message }}</div>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" class="btn-primary btn-sm" @click="activeMode = 'scholar'">切换到「学者合作圈」（大库无上限）</button>
+            <button type="button" class="btn-secondary btn-sm" @click="filtersOpen = true">展开年份/机构筛选缩小范围</button>
+          </div>
+        </div>
+
+        <div v-else-if="overviewChartOption" class="h-[560px]">
+          <EChartPanel :option="overviewChartOption" />
+        </div>
+        <div v-else-if="!overviewLoading" class="py-12 text-center text-[13px] text-ink-muted">
+          当前筛选条件下暂无合作网络数据。
+        </div>
+      </div>
+    </template>
+  </section>
 </template>

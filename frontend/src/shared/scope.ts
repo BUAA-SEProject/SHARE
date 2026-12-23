@@ -15,17 +15,12 @@ export function parseDataScope(value: unknown): DataScope | null {
 export const useScopeStore = defineStore('share-data-scope', () => {
   const dataScope = ref<DataScope>('real')
 
-  function setScope(next: DataScope) {
-    if (dataScope.value !== next) {
-      dataScope.value = next
-    }
+  function setScope(_next: DataScope) {
+    dataScope.value = 'real'
   }
 
-  function syncFromQuery(raw: unknown) {
-    const parsed = parseDataScope(Array.isArray(raw) ? raw[0] : raw)
-    if (parsed && parsed !== dataScope.value) {
-      dataScope.value = parsed
-    }
+  function syncFromQuery(_raw: unknown) {
+    dataScope.value = 'real'
   }
 
   return {

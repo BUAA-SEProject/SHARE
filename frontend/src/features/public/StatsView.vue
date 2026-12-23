@@ -20,14 +20,13 @@ import { isViewRebuildingError, userFacingError } from './public-errors'
 import {
   achievementTypeLabels,
   achievementTypeOrder,
-  dataScopeLabels,
   defaultOrganizationRole,
   formatDateTime,
   formatNumber,
   formatPercent,
   formatShortVersion,
   organizationRoleLabels,
-  rolesForAchievementType,
+  statisticalRolesForAchievementType,
   statisticLabels,
   topicSystemLabels,
 } from './public-format'
@@ -39,7 +38,6 @@ import {
 import type { StatisticsFormState } from './public-query'
 import type {
   AchievementType,
-  DataScope,
   StatisticsName,
   StatisticsQuery,
   StatisticsResult,
@@ -65,12 +63,11 @@ const statisticChoices: Array<{ value: StatisticsName; label: string }> = [
   { value: 'topic_distribution', label: '领域分布' },
   { value: 'keyword_trend', label: '热词趋势' },
 ]
-const scopeChoices: DataScope[] = ['real', 'simulated', 'mixed']
 const typeChoices = achievementTypeOrder
 const topicSystemChoices: TopicSystem[] = ['topic', 'moe-2022']
 const topNChoices = [10, 20, 50]
 
-const roleOptions = computed(() => rolesForAchievementType(form.type))
+const roleOptions = computed(() => statisticalRolesForAchievementType(form.type))
 
 function setYear(field: 'yearFrom' | 'yearTo', event: Event) {
   const input = event.target as HTMLInputElement
@@ -91,10 +88,6 @@ watch(
 
 function truncateLabel(label: string, limit = 44): string {
   return label.length > limit ? `${label.slice(0, limit - 1)}…` : label
-}
-
-function scopeLabel(scope: string): string {
-  return dataScopeLabels[scope as DataScope] ?? scope
 }
 
 function sortedInstitutionRows(value: StatisticsResult) {
@@ -313,47 +306,46 @@ function onChartClick(payload: unknown) {
   const ev = payload as { seriesName?: string; data?: Record<string, unknown> } | null
   if (!ev) return
 
+  const sharedQuery: Record<string, string> = {
+    type: form.type,
+    ...(form.yearFrom !== null ? { year_from: String(form.yearFrom) } : {}),
+    ...(form.yearTo !== null ? { year_to: String(form.yearTo) } : {}),
+    ...(form.topicIds[0] ? { topic_id: form.topicIds[0] } : {}),
+    ...(form.organizationIds[0] ? { organization_id: form.organizationIds[0] } : {}),
+  }
+
   if (value.statistic === 'institution_ranking' && typeof ev.data?.orgId === 'string') {
     void router.push({
       name: 'public-home',
       query: {
+        ...sharedQuery,
         organization_id: ev.data.orgId,
+        organization_role: form.institutionRole,
         ...(typeof ev.data.orgName === 'string' ? { organization_name: ev.data.orgName } : {}),
-        type: form.type,
-        data_scope: form.dataScope,
       },
     })
   } else if (value.statistic === 'topic_distribution' && typeof ev.data?.topicId === 'string') {
     void router.push({
       name: 'public-home',
       query: {
+        ...sharedQuery,
         topic_id: ev.data.topicId,
         ...(typeof ev.data.topicName === 'string' ? { topic_name: ev.data.topicName } : {}),
-        type: form.type,
-        data_scope: form.dataScope,
       },
     })
   } else if (value.statistic === 'keyword_trend' && typeof ev.seriesName === 'string') {
     void router.push({
       name: 'public-home',
       query: {
+        ...sharedQuery,
         q: ev.seriesName,
-        type: form.type,
-        data_scope: form.dataScope,
       },
     })
   }
 }
 
-async function quickSwitchToSimulated() {
-  form.dataScope = 'simulated'
-  scopeStore.setScope('simulated')
-  await applyFilters()
-}
-
 async function quickSwitchToRealAwards() {
   form.dataScope = 'real'
-  scopeStore.setScope('real')
   form.type = 'award'
   await applyFilters()
 }
@@ -572,18 +564,7 @@ onMounted(() => {
       class="rounded-[var(--radius-md)] border border-hairline bg-surface p-3.5"
       aria-label="统计筛选"
     >
-      <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <div class="space-y-1">
-          <label for="stats-scope" class="block text-[12px] font-medium text-ink-secondary">
-            数据范围
-          </label>
-          <select id="stats-scope" v-model="form.dataScope" class="field-select">
-            <option v-for="scope in scopeChoices" :key="scope" :value="scope">
-              {{ dataScopeLabels[scope] }}
-            </option>
-          </select>
-        </div>
-
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <div class="space-y-1">
           <label for="stats-type" class="block text-[12px] font-medium text-ink-secondary">
             成果类型
@@ -739,26 +720,14 @@ onMounted(() => {
     <template v-else-if="result">
       <div
         :class="[
-          'grid grid-cols-2 gap-3 sm:grid-cols-3',
-          result.statistic === 'keyword_trend' ? 'lg:grid-cols-6' : 'lg:grid-cols-5',
+          'grid grid-cols-2 gap-3',
+          result.statistic === 'keyword_trend' ? 'sm:grid-cols-4' : 'sm:grid-cols-3',
         ]"
       >
         <div class="rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3">
           <div class="text-[11.5px] text-ink-muted">统计成果总数</div>
-          <div class="mt-1 text-[20px] font-semibold text-ink tabular-nums">
-            {{ formatNumber(result.total_achievements) }}
-          </div>
-        </div>
-        <div class="rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3">
-          <div class="text-[11.5px] text-ink-muted">真实数据</div>
           <div class="mt-1 text-[20px] font-semibold text-brand tabular-nums">
-            {{ formatNumber(result.real_count) }}
-          </div>
-        </div>
-        <div class="rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3">
-          <div class="text-[11.5px] text-ink-muted">模拟数据</div>
-          <div class="mt-1 text-[20px] font-semibold text-ink-secondary tabular-nums">
-            {{ formatNumber(result.simulated_count) }}
+            {{ formatNumber(result.total_achievements) }}
           </div>
         </div>
         <div class="rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3">
@@ -795,14 +764,6 @@ onMounted(() => {
             <InfoTip :text="chartFootnote" label="统计口径与交互说明" />
           </div>
           <div class="flex flex-wrap items-center gap-2 text-[12px] text-ink-muted">
-            <span
-              :class="[
-                'tag',
-                result.data_scope === 'real' ? 'tag-success' : 'tag-warn',
-              ]"
-            >
-              {{ scopeLabel(result.data_scope) }}
-            </span>
             <InfoTip
               :text="`统计截止 ${formatDateTime(result.cutoff_at)} · 生成于 ${formatDateTime(result.generated_at)} · 数据版本 ${formatShortVersion(result.data_version)}`"
               label="查看数据版本与截止时间"
@@ -824,19 +785,16 @@ onMounted(() => {
             当前筛选下的 {{ formatNumber(result.unknown_organization_count) }} 项成果尚未归一至标准机构字典
           </p>
           <p class="mt-1.5 mb-4 text-[13px] text-ink-secondary">
-            公开检索页会保留原始署名机构文本供查阅；统计看板仅聚合已确认的标准机构实体。你可以切换查看已完成标准机构映射的模拟基准数据或真实获奖数据。
+            公开检索页会保留原始署名机构文本供查阅；统计看板仅聚合已确认的标准机构实体。可在管理台完成机构映射，或切换查看其它成果类别。
           </p>
           <div class="flex flex-wrap gap-2">
-            <button type="button" class="btn-primary btn-sm" @click="quickSwitchToSimulated">
-              查看模拟数据机构排名
-            </button>
             <button
-              v-if="form.dataScope === 'real' && form.type !== 'award'"
+              v-if="form.type !== 'award'"
               type="button"
-              class="btn-secondary btn-sm"
+              class="btn-primary btn-sm"
               @click="quickSwitchToRealAwards"
             >
-              查看真实获奖机构排名
+              查看获奖机构排名
             </button>
           </div>
         </div>

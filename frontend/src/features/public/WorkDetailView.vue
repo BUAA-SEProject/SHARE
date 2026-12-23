@@ -25,7 +25,6 @@ import {
   achievementTypeLabels,
   awardIdentifierTypeLabels,
   awardReleaseStatusLabels,
-  dataScopeLabels,
   datePrecisionLabels,
   fieldLabel,
   formatAmount,
@@ -262,7 +261,31 @@ function normalizeIdentifiers(
 
 const identifierRows = computed(() => normalizeIdentifiers(result.value?.achievement?.identifiers))
 const sourceRefs = computed(() => result.value?.achievement?.source_refs ?? [])
-const confirmedScholars = computed(() => result.value?.achievement?.confirmed_scholars ?? [])
+const bibtexCitation = computed(() => {
+  const a = achievement.value
+  if (!a) return ''
+  const key = `share_${a.statistical_year ?? 'nd'}_${a.id.slice(0, 6)}`
+  const authorStr = a.authors_display.join(' and ') || 'Unknown'
+  const details = (a.type_details ?? {}) as Record<string, unknown>
+  const venue = typeof details.venue === 'string' && details.venue ? `\n  journal = {${details.venue}},` : ''
+  const doi = typeof details.doi === 'string' && details.doi ? `\n  doi = {${details.doi}},` : ''
+  const entryType = a.type === 'paper' ? 'article' : 'misc'
+  return `@${entryType}{${key},\n  title = {${a.title}},\n  author = {${authorStr}},\n  year = {${a.statistical_year ?? ''}},${venue}${doi}\n}`
+})
+
+const confirmedScholars = computed(() =>
+  (result.value?.achievement?.confirmed_scholars ?? [])
+    .map((entry) => {
+      const rec = entry as Record<string, unknown>
+      const id = typeof rec.id === 'string' ? rec.id : ''
+      const rawName = typeof rec.raw_name === 'string' ? rec.raw_name : typeof rec.name === 'string' ? rec.name : ''
+      const canonical = typeof rec.canonical_name === 'string' ? rec.canonical_name : rawName
+      const affiliation = typeof rec.affiliation_name === 'string' ? rec.affiliation_name : ''
+      const role = typeof rec.role === 'string' ? rec.role : ''
+      return { id, name: canonical || rawName || shortUuid(id), rawName, affiliation, role }
+    })
+    .filter((entry) => entry.id),
+)
 const organizationRelations = computed(() => result.value?.achievement?.organization_relations ?? [])
 const classifications = computed(() => result.value?.achievement?.classifications ?? [])
 const keywords = computed(() => result.value?.achievement?.keywords ?? [])
@@ -394,14 +417,6 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
             <header class="border-b border-hairline px-6 py-5">
               <div class="mb-2.5 flex flex-wrap items-center gap-1.5">
                 <span class="tag tag-brand">{{ achievementTypeLabels[achievement.type] }}</span>
-                <span
-                  :class="[
-                    'tag',
-                    achievement.data_scope === 'real' ? 'tag-success' : 'tag-warn',
-                  ]"
-                >
-                  {{ dataScopeLabels[achievement.data_scope] }}
-                </span>
                 <span class="tag tag-neutral tabular-nums">
                   {{ formatYear(achievement.statistical_year) }}
                 </span>
@@ -431,6 +446,13 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
                     {{ formatDateTime(achievement.updated_at) }}
                   </time>
                 </span>
+                <CopyChip
+                  v-if="bibtexCitation"
+                  :value="bibtexCitation"
+                  display="复制 BibTeX 引用"
+                  label="BibTeX 引用已复制"
+                  compact
+                />
                 <CopyChip
                   :value="achievement.id"
                   :display="`ID ${shortUuid(achievement.id)}`"
@@ -554,6 +576,12 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
                   class="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-hairline bg-canvas px-2.5 py-1 text-[13px] font-medium text-ink no-underline transition-colors hover:border-brand/40 hover:bg-brand-soft hover:text-brand-ink"
                 >
                   <span>{{ scholar.name }}</span>
+                  <span v-if="scholar.rawName && scholar.rawName !== scholar.name" class="text-[11.5px] text-ink-muted">
+                    ({{ scholar.rawName }})
+                  </span>
+                  <span v-if="scholar.affiliation" class="text-[11.5px] text-ink-secondary">
+                    · {{ scholar.affiliation }}
+                  </span>
                   <span class="text-[11.5px] text-ink-muted">
                     {{ scholarRoleLabels[scholar.role] ?? scholar.role }}
                   </span>

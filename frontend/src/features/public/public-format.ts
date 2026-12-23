@@ -296,6 +296,19 @@ export function rolesForAchievementType(type: AchievementType): OrganizationRole
   }
 }
 
+export function statisticalRolesForAchievementType(type: AchievementType): OrganizationRole[] {
+  switch (type) {
+    case 'paper':
+      return ['affiliation']
+    case 'patent':
+      return ['rightsholder', 'applicant']
+    case 'project':
+      return ['host']
+    case 'award':
+      return ['completing_organization']
+  }
+}
+
 export function defaultOrganizationRole(type: AchievementType): OrganizationRole {
   switch (type) {
     case 'paper':
@@ -351,22 +364,27 @@ export function formatExplanationValue(value: unknown, mode?: 'achievement' | 's
 }
 
 export function formatSourceName(raw: string, url?: string | null): string {
+  if (raw === 'openalex' || raw === 'openalex_works') return 'OpenAlex 学术论文库'
+  if (raw === 'openalex_awards') return 'OpenAlex 科研项目库'
+  if (raw === 'lens_patents') return 'The Lens 专利数据库'
+  if (raw === 'haidian_public_files') return '海淀五校官方获奖公报'
+  if (raw === 'most_award') return '国家科学技术奖公报'
+  if (raw === 'cie_award') return '中国电子学会科技奖公报'
   if (url) {
     try {
       const host = new URL(url).hostname.toLowerCase()
+      if (host.includes('lens.org')) return 'The Lens 专利数据库'
       if (host.includes('openalex.org')) return 'OpenAlex 公开索引'
       if (host.includes('nsfc.gov.cn') || host.includes('kd.nsfc')) return '国家自然科学基金（NSFC）'
       if (host.includes('nsf.gov')) return '美国国家科学基金会（NSF）'
       if (host.includes('cnipa.gov.cn') || host.includes('patents.google.com')) return '公开专利文献库'
-      if (host.includes('most.gov.cn') || host.includes('nosta.gov.cn')) return '科技奖励公开名录'
+      if (host.includes('most.gov.cn') || host.includes('nosta.gov.cn')) return '国家科学技术奖公报'
+      if (host.includes('cie.org.cn')) return '中国电子学会科技奖公报'
     } catch {
       // 忽略非法 URL
     }
   }
-  if (raw === 'real-seed-487-v1') return '公开归档数据集'
-  if (raw === 'demo-supplement-10000-v1') return '模拟基准数据集'
-  if (/^real-seed-/i.test(raw)) return '公开归档数据集'
-  if (/^demo-|^simulated-/i.test(raw)) return '模拟基准数据集'
+  if (/^real-seed-/i.test(raw)) return '官方公开名录'
   return raw
 }
 
