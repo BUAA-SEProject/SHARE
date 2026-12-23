@@ -475,7 +475,7 @@ async function release() {
               <select v-model="choice" aria-label="添加关联成果" class="field-select">
                 <option value="">选择成果</option>
                 <option v-for="item in availableWorks" :key="item.id" :value="item.id">
-                  {{ item.title }}{{ item.data_scope === 'simulated' ? '（模拟数据）' : '' }}
+                  {{ item.title }}
                 </option>
               </select>
             </label>

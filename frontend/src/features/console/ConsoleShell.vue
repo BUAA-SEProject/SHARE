@@ -5,9 +5,11 @@ import {
   Activity,
   AlertTriangle,
   Bell,
+  Building2,
   Database,
   FileCheck2,
   FileUp,
+  Gauge,
   GitMerge,
   Inbox,
   KeyRound,
@@ -40,32 +42,34 @@ const isAuthPage = computed(() =>
 
 const adminGroups = [
   {
-    title: '人工裁决',
+    title: '工作台总览',
+    items: [
+      { path: 'overview', label: '运行总览', icon: Gauge },
+    ],
+  },
+  {
+    title: '数据采集',
+    items: [
+      { path: 'sources', label: '数据源管理', icon: Database },
+      { path: 'tasks', label: '采集任务', icon: Activity },
+      { path: 'import', label: '离线导入与 AI', icon: FileUp },
+    ],
+  },
+  {
+    title: '审核与治理',
     items: [
       { path: 'claims', label: '认领审核', icon: UserCheck },
-      { path: 'changes', label: '补录、更正与隐私', icon: FileCheck2 },
-      { path: 'reviews', label: '复核队列', icon: AlertTriangle },
+      { path: 'changes', label: '变更与隐私', icon: FileCheck2 },
+      { path: 'reviews', label: '质量复核', icon: AlertTriangle },
+      { path: 'governance', label: '治理与 AI 消歧', icon: GitMerge },
+      { path: 'organizations', label: '标准机构字典', icon: Building2 },
     ],
   },
   {
-    title: '对象治理',
-    items: [
-      { path: 'governance', label: '数据治理', icon: GitMerge },
-    ],
-  },
-  {
-    title: '数据流水线',
-    items: [
-      { path: 'sources', label: '来源管理', icon: Database },
-      { path: 'import', label: '文件导入', icon: FileUp },
-      { path: 'tasks', label: '采集任务', icon: Activity },
-      { path: 'dead-letters', label: '投递死信', icon: MailWarning },
-    ],
-  },
-  {
-    title: '审计与溯源',
+    title: '系统运维',
     items: [
       { path: 'audit', label: '审计日志', icon: ScrollText },
+      { path: 'dead-letters', label: '邮件投递死信', icon: MailWarning },
     ],
   },
 ] as const

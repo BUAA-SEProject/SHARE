@@ -39,6 +39,9 @@ const notice = ref('')
 const self = computed(() => record.value?.submitter_id === session.session?.account.id)
 const privacyId = ref('')
 const privacy = ref<Privacy | null>(null)
+const privacyQueue = ref<Schemas['Resp_AdminPrivacyRequestPage']['items']>([])
+const privacyQueueTotal = ref(0)
+const { pending: loadingPrivacyQueue, run: runPrivacyQueue } = useRequest()
 const privacyDecision = ref<'approve' | 'reject'>('reject')
 const privacyReason = ref('')
 const privacyNotice = ref('')
@@ -78,7 +81,22 @@ const { pending: writing, error: writeError, runWrite } = useMutation()
 const { pending: openingPrivacy, error: privacyError, run: runPrivacy } = useRequest()
 const { pending: writingPrivacy, error: privacyWriteError, runWrite: runPrivacyWrite } = useMutation()
 
+async function loadPrivacyQueue() {
+  const res = await runPrivacyQueue(async () =>
+    expectData(
+      await apiClient.GET('/admin/privacy-requests', {
+        params: { query: { status: 'submitted', page_size: 20 } },
+      }),
+    ),
+  )
+  if (res) {
+    privacyQueue.value = res.items
+    privacyQueueTotal.value = res.total
+  }
+}
+
 function reload() {
+  void loadPrivacyQueue()
   return page.reload({ record_type: recordType.value, status: status.value || undefined })
 }
 onMounted(reload)
@@ -380,21 +398,58 @@ async function decidePrivacy() {
       </section>
     </div>
 
-    <!-- Privacy Request Lookup Section -->
+    <!-- Privacy Request Queue & Lookup Section -->
     <section class="rounded-[var(--radius-md)] border border-hairline bg-surface p-5 space-y-4">
-      <div class="flex items-start gap-2.5 border-b border-hairline pb-3">
-        <ShieldAlert class="mt-0.5 h-4 w-4 shrink-0 text-sem-warn" />
-        <div>
-          <h2 class="m-0 text-[15.5px] font-semibold text-ink">隐私异议</h2>
-          <p class="mt-0.5 mb-0 text-[12.5px] text-ink-secondary">
-            出于隐私最小化原则，异议单不批量暴露个人信息；请输入站内通知或邮件中的异议单号 UUID 调阅审核。
-          </p>
+      <div class="flex flex-wrap items-start justify-between gap-2.5 border-b border-hairline pb-3">
+        <div class="flex items-start gap-2.5">
+          <ShieldAlert class="mt-0.5 h-4 w-4 shrink-0 text-sem-warn" />
+          <div>
+            <h2 class="m-0 text-[15.5px] font-semibold text-ink">隐私异议审核</h2>
+            <p class="mt-0.5 mb-0 text-[12.5px] text-ink-secondary">
+              待办队列仅展示脱敏摘要，点选任意待审异议或输入单号 UUID 即可调阅审核。
+            </p>
+          </div>
         </div>
+        <button type="button" class="btn-secondary btn-sm" :disabled="loadingPrivacyQueue" @click="loadPrivacyQueue">
+          <RefreshCw class="h-3.5 w-3.5" />
+          <span>刷新队列（{{ privacyQueueTotal }}）</span>
+        </button>
       </div>
+
+      <div v-if="privacyQueue.length" class="console-table-wrap">
+        <table class="console-table">
+          <thead>
+            <tr>
+              <th>异议类型</th>
+              <th>目标对象</th>
+              <th>提交时间</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in privacyQueue" :key="item.id">
+              <td><span class="tag tag-warn">{{ privacyTypes[item.request_kind] ?? item.request_kind }}</span></td>
+              <td class="console-mono">{{ item.target_id.slice(0, 8) }}…</td>
+              <td>{{ showDate(item.created_at) }}</td>
+              <td>
+                <button
+                  type="button"
+                  class="btn-secondary btn-sm"
+                  :disabled="openingPrivacy"
+                  @click="privacyId = item.id; openPrivacy()"
+                >
+                  调阅审核
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else-if="!loadingPrivacyQueue" class="m-0 text-[12.5px] text-ink-muted">当前没有待处理的隐私异议。</p>
 
       <form class="flex flex-wrap items-end gap-2.5" @submit.prevent="openPrivacy">
         <label class="min-w-[260px] flex-1 space-y-1">
-          <span class="text-[12px] font-medium text-ink-secondary">异议单号</span>
+          <span class="text-[12px] font-medium text-ink-secondary">或按单号调阅</span>
           <input
             v-model.trim="privacyId"
             :pattern="uuidPattern"
@@ -403,7 +458,7 @@ async function decidePrivacy() {
             class="field-input font-mono text-[12px]"
           />
         </label>
-        <button class="btn-primary" :disabled="openingPrivacy || writingPrivacy">查看异议</button>
+        <button class="btn-secondary" :disabled="openingPrivacy || writingPrivacy">按单号查看</button>
       </form>
 
       <p v-if="privacyError" class="console-error m-0" role="alert">{{ privacyError }}</p>

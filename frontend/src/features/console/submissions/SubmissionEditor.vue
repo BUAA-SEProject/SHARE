@@ -201,7 +201,7 @@ async function save() {
         </label>
       </div>
       <label>题名 <input v-model.trim="form.title" class="field-input" required maxlength="500" /></label>
-      <div class="console-grid console-grid--3">
+      <div class="console-grid">
         <label>统计年份 <input v-model.number="form.statistical_year" class="field-input tabular-nums" type="number" min="1000" max="9999" step="1" /></label>
         <label>
           日期精度
@@ -210,13 +210,6 @@ async function save() {
             <option value="year">年</option>
             <option value="month">月</option>
             <option value="day">日</option>
-          </select>
-        </label>
-        <label>
-          数据范围
-          <select v-model="form.data_scope" class="field-select">
-            <option value="real">真实</option>
-            <option value="simulated">模拟</option>
           </select>
         </label>
       </div>

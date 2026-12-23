@@ -68,9 +68,9 @@ watch(
 
       <div class="flex flex-wrap items-center gap-2">
         <template v-if="state.session">
-          <RouterLink v-if="state.isAdmin" class="btn-primary" to="/console/admin/claims">
+          <RouterLink v-if="state.isAdmin" class="btn-primary" to="/console/admin/overview">
             <ShieldCheck class="h-4 w-4" />
-            <span>进入治理台</span>
+            <span>进入管理后台</span>
           </RouterLink>
           <RouterLink
             :class="state.isAdmin ? 'btn-secondary' : 'btn-primary'"

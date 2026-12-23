@@ -177,15 +177,14 @@ async function loadTargetPreview(item: Review) {
           meta: [
             typeMap[a.type] ?? a.type,
             a.statistical_year ? `${a.statistical_year} 年` : '年份未知',
-            a.data_scope === 'simulated' ? '模拟数据' : '真实数据',
             ...(orgs.length ? [`机构：${orgs.join('、')}`] : []),
           ],
-          publicPath: `/works/${a.id}?data_scope=${a.data_scope}`,
+          publicPath: `/works/${a.id}`,
         }
       }
     } else {
       const resp = await apiClient.GET('/scholars/{scholar_id}', {
-        params: { path: { scholar_id: item.target_id }, query: { data_scope: 'mixed' } },
+        params: { path: { scholar_id: item.target_id }, query: { data_scope: 'real' } },
       })
       const s = resp.data?.scholar
       if (s && review.value?.id === item.id) {

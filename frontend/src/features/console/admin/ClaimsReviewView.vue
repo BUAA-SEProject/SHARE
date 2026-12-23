@@ -12,6 +12,7 @@ import { localDateInput, showDate, useAdminPage, type Schemas } from './admin-da
 import ReviewMaterials from './ReviewMaterials.vue'
 
 type Claim = Schemas['Resp_ClaimApplication']
+type Dispute = Schemas['Resp_OwnershipDispute']
 type Decision = 'approve' | 'reject' | 'request_supplement'
 const states: Record<string, string> = {
   submitted: '已提交',
@@ -104,7 +105,54 @@ const { rows, nextCursor, pending, error } = page
 const { pending: opening, error: openError, run } = useRequest()
 const { pending: writing, error: writeError, runWrite } = useMutation()
 const { pending: verifying, error: verifyError, runWrite: runManual } = useMutation()
-onMounted(() => page.reload(claimStatus.value))
+
+const disputes = ref<Dispute[]>([])
+const activeDispute = ref<Dispute | null>(null)
+const disputeDecision = ref<'dismiss' | 'revoke'>('dismiss')
+const disputeReason = ref('')
+const disputeNotice = ref('')
+const { pending: loadingDisputes, error: disputesError, run: runLoadDisputes } = useRequest()
+const { pending: decidingDispute, error: disputeWriteError, runWrite: runDecideDispute } = useMutation()
+
+async function loadDisputes() {
+  const res = await runLoadDisputes(async () =>
+    expectData(
+      await apiClient.GET('/ownership-disputes', {
+        params: { query: { page_size: 20 } },
+      }),
+    ),
+  )
+  if (res) disputes.value = res.items
+}
+
+async function submitDisputeDecision() {
+  const current = activeDispute.value
+  if (!current || current.status !== 'open') return
+  disputeNotice.value = ''
+  const res = await runDecideDispute(async (key) =>
+    expectData(
+      await apiClient.POST('/admin/ownership-disputes/{dispute_id}/decision', {
+        params: { path: { dispute_id: current.id }, header: { 'Idempotency-Key': key } },
+        body: {
+          expected_binding_version: current.expected_binding_version,
+          decision: disputeDecision.value,
+          reason: disputeReason.value.trim(),
+        },
+      }),
+    ),
+  )
+  if (res) {
+    activeDispute.value = res
+    disputeNotice.value = disputeDecision.value === 'revoke' ? '已撤销原门户绑定。' : '已驳回该归属争议。'
+    disputeReason.value = ''
+    await loadDisputes()
+  }
+}
+
+onMounted(() => {
+  void page.reload(claimStatus.value)
+  void loadDisputes()
+})
 
 function expireProof() {
   if (!claim.value || proofExpired.value) return
@@ -472,5 +520,78 @@ async function verifyManually() {
         </div>
       </section>
     </div>
+
+    <!-- Ownership Disputes Resolution Queue -->
+    <section class="rounded-[var(--radius-md)] border border-hairline bg-surface p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-3">
+        <div>
+          <h2 class="m-0 text-[15.5px] font-semibold text-ink">门户归属争议裁决</h2>
+          <p class="mt-0.5 mb-0 text-[12.5px] text-ink-secondary">
+            处理科研人员对已绑定学者门户发起的归属争议，支持驳回争议或撤销原绑定。
+          </p>
+        </div>
+        <button type="button" class="btn-secondary btn-sm" :disabled="loadingDisputes" @click="loadDisputes">
+          <RefreshCw class="h-3.5 w-3.5" />
+          <span>刷新争议（{{ disputes.length }}）</span>
+        </button>
+      </div>
+      <p v-if="disputesError" class="console-error m-0">{{ disputesError }}</p>
+      <div v-if="disputes.length" class="console-table-wrap">
+        <table class="console-table">
+          <thead>
+            <tr>
+              <th>学者门户</th>
+              <th>争议状态</th>
+              <th>提交时间</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="d in disputes" :key="d.id">
+              <td>
+                <RouterLink :to="`/scholars/${d.scholar_id}`" class="font-mono text-[12px]">
+                  {{ d.scholar_id.slice(0, 8) }}…
+                </RouterLink>
+              </td>
+              <td><span class="tag" :class="d.status === 'open' ? 'tag-warn' : 'tag-neutral'">{{ d.status === 'open' ? '待裁决' : d.status }}</span></td>
+              <td>{{ showDate(d.created_at) }}</td>
+              <td>
+                <button type="button" class="btn-secondary btn-sm" @click="activeDispute = d; disputeNotice = ''; disputeReason = ''">
+                  查看裁决
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else-if="!loadingDisputes" class="m-0 text-[12.5px] text-ink-muted">当前没有待裁决的门户归属争议。</p>
+
+      <div v-if="activeDispute" class="space-y-3 rounded-[var(--radius-sm)] border border-hairline bg-canvas p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+          <span class="font-semibold text-ink">争议单 {{ activeDispute.id.slice(0, 8) }}… · 门户 {{ activeDispute.scholar_id.slice(0, 8) }}…</span>
+          <button type="button" class="btn-ghost btn-sm" @click="activeDispute = null">收起</button>
+        </div>
+        <p v-if="disputeNotice" class="console-notice m-0" role="status">{{ disputeNotice }}</p>
+        <p v-if="disputeWriteError" class="console-error m-0" role="alert">{{ disputeWriteError }}</p>
+        <form v-if="activeDispute.status === 'open'" class="space-y-3" @submit.prevent="submitDisputeDecision">
+          <div class="console-grid">
+            <label>
+              裁决结果
+              <select v-model="disputeDecision" class="field-select">
+                <option value="dismiss">驳回争议（维持原绑定）</option>
+                <option value="revoke">撤销原门户绑定</option>
+              </select>
+            </label>
+            <label>
+              裁决理由
+              <input v-model.trim="disputeReason" class="field-input" required maxlength="1000" placeholder="填写核查依据" />
+            </label>
+          </div>
+          <button type="submit" class="btn-primary" :disabled="decidingDispute || !disputeReason.trim()">
+            {{ decidingDispute ? '提交中…' : '提交争议裁决' }}
+          </button>
+        </form>
+      </div>
+    </section>
   </section>
 </template>

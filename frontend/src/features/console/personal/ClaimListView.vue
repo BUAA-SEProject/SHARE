@@ -17,7 +17,7 @@ const cursor = ref<string | null>(null)
 async function loadMore(append = false) {
   const requestedStatus = append ? appliedStatus.value : status.value
   const page = await run(async () => expectData(await apiClient.GET('/claims', {
-    params: { query: { claim_status: requestedStatus || undefined, page_size: 20, cursor: append ? cursor.value ?? undefined : undefined } },
+    params: { query: { scope: 'mine', claim_status: requestedStatus || undefined, page_size: 20, cursor: append ? cursor.value ?? undefined : undefined } },
   })))
   if (!page) return
   const mine = page.items.filter((item) => item.account_id === account.session?.account.id)
