@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { useDebounceFn } from '@vueuse/core'
 import {
   BadgeCheck,
   BookOpen,
@@ -99,12 +100,6 @@ const currentQueryKey = computed(() => {
   return JSON.stringify(buildSearchQuery(form))
 })
 const activeQueryKey = computed(() => (lastQuery.value ? JSON.stringify(lastQuery.value) : ''))
-const filtersDirty = computed(
-  () =>
-    hasSearched.value &&
-    currentQueryKey.value !== '' &&
-    currentQueryKey.value !== activeQueryKey.value,
-)
 const activeFilterCount = computed(() => {
   let count = 0
   if (form.types.length) count += form.types.length
@@ -131,11 +126,58 @@ function sortedFilters() {
   return form.types.slice().sort().join('|')
 }
 
+let suppressAutoSearch = false
+
+const scheduleFacetSearch = useDebounceFn(() => {
+  if (!hasSearched.value || suppressAutoSearch) return
+  if (searchFormErrors(form).length) return
+  if (currentQueryKey.value === activeQueryKey.value) return
+  void startNewSearch()
+}, 120)
+
+const scheduleYearSearch = useDebounceFn(() => {
+  if (!hasSearched.value || suppressAutoSearch) return
+  const errors = searchFormErrors(form)
+  if (errors.length) {
+    validationError.value = errors.join(' ')
+    return
+  }
+  validationError.value = ''
+  if (currentQueryKey.value === activeQueryKey.value) return
+  void startNewSearch()
+}, 450)
+
 watch(sortedFilters, () => {
   if (form.organizationRole && !roleOptions.value.includes(form.organizationRole)) {
     form.organizationRole = ''
   }
 })
+
+// Auto-apply discrete facet changes immediately without disruptive warning banners
+watch(
+  () => [
+    sortedFilters(),
+    form.topicIds.join('|'),
+    form.organizationIds.join('|'),
+    form.organizationRole,
+    form.sort,
+    form.pageSize,
+  ],
+  () => {
+    if (!hasSearched.value || suppressAutoSearch) return
+    scheduleFacetSearch()
+  },
+)
+
+// Auto-apply valid year range changes after a short typing debounce
+watch(
+  () => [form.yearFrom, form.yearTo],
+  () => {
+    if (!hasSearched.value || suppressAutoSearch) return
+    validationError.value = ''
+    scheduleYearSearch()
+  },
+)
 
 // Sync global topbar ScopeSwitch -> Home form & re-run
 watch(
@@ -143,7 +185,7 @@ watch(
   (next) => {
     if (form.dataScope !== next) {
       form.dataScope = next
-      if (hasSearched.value && !loading.value) {
+      if (hasSearched.value) {
         void startNewSearch()
       }
     }
@@ -242,7 +284,10 @@ watch(
   () => route.query,
   () => {
     if (route.name !== 'public-home') return
-    if (applyRouteQueryToForm() && hasSearched.value) {
+    suppressAutoSearch = true
+    const changed = applyRouteQueryToForm()
+    suppressAutoSearch = false
+    if (changed && hasSearched.value) {
       void startNewSearch()
     }
   },
@@ -296,18 +341,20 @@ async function loadPage(cursor: string | null): Promise<boolean> {
 }
 
 async function startNewSearch() {
-  if (loading.value) return
   normalizeSearchForm()
   const errors = searchFormErrors(form)
   validationError.value = errors.join(' ')
   if (errors.length) return
   const query = buildSearchQuery(form)
+  const modeChanged = activeMode.value !== query.mode
   activeMode.value = query.mode
   lastQuery.value = query
   hasSearched.value = true
   cursorHistory.value = [null]
-  achievementResult.value = null
-  scholarResult.value = null
+  if (modeChanged) {
+    achievementResult.value = null
+    scholarResult.value = null
+  }
   loadError.value = null
   // Sync search criteria to URL so opening a detail page and going Back restores context
   const nextQuery: Record<string, string> = {}
@@ -324,12 +371,14 @@ async function startNewSearch() {
 }
 
 async function switchMode(mode: SearchMode) {
-  if (loading.value || form.mode === mode) return
+  if (form.mode === mode) return
+  suppressAutoSearch = true
   form.mode = mode
   if (mode === 'scholar') {
     form.types = []
     form.organizationRole = ''
   }
+  suppressAutoSearch = false
   await startNewSearch()
 }
 
@@ -369,25 +418,32 @@ async function firstPage() {
 }
 
 async function resetFilters() {
+  suppressAutoSearch = true
   Object.assign(form, defaultSearchForm())
   scopeStore.setScope('real')
   validationError.value = ''
   loadError.value = null
+  suppressAutoSearch = false
   if (Object.keys(route.query).length) {
     await router.replace({ name: 'public-home', query: {} })
   }
   await startNewSearch()
 }
 
+function handleQueryInput() {
+  validationError.value = ''
+  if (form.q.trim() === '' && lastQuery.value && lastQuery.value.q !== '') {
+    void startNewSearch()
+  }
+}
+
 function removeTypeFilter(t: AchievementType) {
   form.types = form.types.filter((x) => x !== t)
-  void startNewSearch()
 }
 
 function clearYears() {
   form.yearFrom = null
   form.yearTo = null
-  void startNewSearch()
 }
 
 function detailQuery(_scope?: string) {
@@ -487,7 +543,7 @@ onMounted(() => {
               : '搜索题名、关键词、DOI、专利号或项目号…'
           "
           class="field-input h-[36px] pl-9 pr-3 text-[13.5px]"
-          @input="validationError = ''"
+          @input="handleQueryInput"
         />
       </div>
 
@@ -526,14 +582,6 @@ onMounted(() => {
       role="alert"
     >
       {{ validationError }}
-    </p>
-    <p
-      v-if="filtersDirty"
-      class="m-0 flex items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-sem-warn/25 bg-sem-warn-bg px-3 py-1.5 text-[12.5px] text-sem-warn"
-      role="status"
-    >
-      <span>筛选条件已变更</span>
-      <button type="submit" class="btn-secondary btn-sm">立即刷新</button>
     </p>
 
     <!-- Single-Layer 2-Column Workspace (Primer / Linear style — zero outer double-box) -->
@@ -686,8 +734,13 @@ onMounted(() => {
           </div>
         </div>
 
-        <button class="btn-primary w-full" type="submit" :disabled="loading">
-          应用筛选
+        <button
+          v-if="filtersOpenMobile"
+          class="btn-primary w-full lg:hidden"
+          type="button"
+          @click="filtersOpenMobile = false"
+        >
+          完成筛选
         </button>
       </aside>
 
@@ -738,6 +791,13 @@ onMounted(() => {
                 <span class="text-[12.5px] text-ink-secondary tabular-nums">
                   共 <strong class="font-semibold text-ink">{{ formatNumber(currentResult.total) }}</strong> 条 ·
                   第 {{ pageNumber }} 页
+                </span>
+                <span
+                  v-if="loading"
+                  class="text-[12px] text-brand"
+                  role="status"
+                >
+                  更新中…
                 </span>
                 <InfoTip
                   :text="`快照有效至 ${formatDateTime(currentResult.expires_at)} · 统计截止 ${formatDateTime(currentResult.cutoff_at)} · 数据版本 ${formatShortVersion(currentResult.data_version)}`"
@@ -846,7 +906,10 @@ onMounted(() => {
             <!-- Achievement Editorial Index List -->
             <div
               v-if="activeMode === 'achievement' && achievementResult && achievementResult.results.length"
-              class="divide-y divide-hairline"
+              :class="[
+                'divide-y divide-hairline transition-opacity duration-150',
+                loading ? 'opacity-60' : 'opacity-100',
+              ]"
               aria-label="成果检索结果"
             >
               <article
@@ -916,7 +979,10 @@ onMounted(() => {
             <!-- Scholar Editorial Index List -->
             <div
               v-else-if="activeMode === 'scholar' && scholarResult && scholarResult.results.length"
-              class="divide-y divide-hairline"
+              :class="[
+                'divide-y divide-hairline transition-opacity duration-150',
+                loading ? 'opacity-60' : 'opacity-100',
+              ]"
               aria-label="学者检索结果"
             >
               <article
@@ -1018,10 +1084,6 @@ onMounted(() => {
               </template>
             </EmptyState>
 
-            <div v-if="loading" class="text-[12.5px] text-ink-muted" role="status">
-              正在加载当前页…
-            </div>
-
             <!-- Clean Pagination Bar -->
             <div class="flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-3">
               <span class="text-[12.5px] text-ink-muted tabular-nums">
@@ -1061,7 +1123,7 @@ onMounted(() => {
               </div>
             </div>
             <p v-if="pageNumber > 1" class="mt-2 mb-0 text-[11.5px] text-ink-muted">
-              游标只支持在同一查询快照内向后翻页；修改筛选条件后点击“开始检索”可建立新快照。
+              游标只支持在同一查询快照内向后翻页；修改筛选条件后会自动从第 1 页重新加载。
             </p>
           </template>
         </div>
