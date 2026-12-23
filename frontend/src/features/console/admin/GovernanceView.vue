@@ -13,7 +13,6 @@ import {
   Search,
   Sparkles,
 } from '@lucide/vue'
-import InfoTip from '../../../shared/ui/InfoTip.vue'
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation, useRequest } from '../console-api'
 import { type Schemas } from './admin-data'
@@ -564,8 +563,7 @@ onMounted(async () => {
     <header class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
       <div class="flex items-center gap-2">
         <GitMerge class="h-4 w-4 text-brand" />
-        <h1 class="m-0 text-[18px] font-semibold tracking-tight text-ink">数据治理与 AI 消歧</h1>
-        <InfoTip text="自动读取实体最新版本号与来源上下文，无需手填 UUID、版本号或 JSON。所有写入操作均留存完整审计轨迹。" />
+        <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">实体治理</h1>
       </div>
     </header>
 

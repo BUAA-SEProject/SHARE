@@ -4,7 +4,6 @@ import { RouterLink } from 'vue-router'
 import { ExternalLink, RefreshCw, Search, UserCheck, X } from '@lucide/vue'
 import CopyChip from '../../../shared/ui/CopyChip.vue'
 import EmptyState from '../../../shared/ui/EmptyState.vue'
-import InfoTip from '../../../shared/ui/InfoTip.vue'
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation, useRequest } from '../console-api'
 import { useConsoleSession } from '../session'
@@ -260,9 +259,8 @@ async function verifyManually() {
 
 <template>
   <section class="space-y-4">
-    <header class="flex items-center gap-2 border-b border-hairline pb-3">
-      <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">门户认领审核</h1>
-      <InfoTip text="核验申请人的公开材料、控制证明与门户归属状态，在右侧直接作出独立裁决。" label="认领审核说明" />
+    <header class="flex items-center justify-between gap-2 border-b border-hairline pb-3">
+      <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">认领审核</h1>
     </header>
 
     <form
@@ -432,7 +430,7 @@ async function verifyManually() {
           </p>
           <p v-if="claim.reason" class="console-notice m-0">已有审核理由 · {{ claim.reason }}</p>
           <p v-if="claim.multi_portal_reason" class="console-notice m-0">
-            多门户说明 · {{ claim.multi_portal_reason }}。如确认是同一公开身份的重复实体，应要求补充材料并走学者合并流程。
+            多门户说明：{{ claim.multi_portal_reason.replace(/。+$/, '') }}。
           </p>
           <p v-if="claim.ownership_conflict" class="console-error m-0" role="status">
             存在门户归属冲突，请先核对相关归属再处理批准。

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { Check, ExternalLink } from '@lucide/vue'
 import { apiClient, startOrcidNavigation } from '../../../api/client'
 import type { components } from '../../../api/generated/schema'
 import { expectData, mockEnabled, useMutation, useRequest } from '../console-api'
 import { useConsoleSession } from '../session'
 import ClaimMaterials from './ClaimMaterials.vue'
 import {
-  availableChannels, channelLabel, claimStatusLabel, claimStatuses, cleanedMaterials, controlStatuses,
+  availableChannels, channelLabel, claimStatusLabel, cleanedMaterials, controlStatuses,
   materialDraft, validMaterials, type Channel, type Claim, type Material,
 } from './claims'
 
@@ -20,6 +21,7 @@ const { pending: loading, error: loadError, run } = useRequest()
 const { pending, error, runWrite } = useMutation()
 const claimId = computed(() => String(route.params.claim_id ?? ''))
 const claim = ref<Claim | null>(null)
+const scholarName = ref('')
 const channels = computed(() => availableChannels(account.capabilities))
 const controlChannel = ref<Channel | ''>('')
 const email = ref('')
@@ -47,6 +49,33 @@ const retryIn = computed(() => Math.max(0, Math.ceil((retryAt.value - now.value)
 const usableChallenge = computed(() => challenge.value && Date.parse(challenge.value.expires_at) > now.value)
 const orcidReturned = computed(() => route.query.orcid === 'completed')
 
+// 4-stage milestone progress (never shows rejected/withdrawn after approved!)
+const milestoneSteps = computed(() => {
+  const status = claim.value?.claim_status ?? 'submitted'
+  const stageIndex =
+    status === 'submitted'
+      ? 0
+      : status === 'verifying' || status === 'needs_supplement'
+        ? 1
+        : status === 'pending_review'
+          ? 2
+          : 3
+  const terminalLabel =
+    status === 'approved'
+      ? '已通过'
+      : status === 'rejected'
+        ? '已驳回'
+        : status === 'withdrawn'
+          ? '已撤回'
+          : '审核结果'
+  return [
+    { label: '已提交', done: stageIndex > 0, active: stageIndex === 0 },
+    { label: status === 'needs_supplement' ? '待补充材料' : '身份验证', done: stageIndex > 1, active: stageIndex === 1 },
+    { label: '人工审核', done: stageIndex > 2, active: stageIndex === 2 },
+    { label: terminalLabel, done: status === 'approved', active: stageIndex === 3 },
+  ]
+})
+
 function setClaim(next: Claim) {
   if (next.id !== claimId.value) return
   if (claim.value && claim.value.evidence_version !== next.evidence_version) {
@@ -55,6 +84,20 @@ function setClaim(next: Claim) {
     code.value = ''
   }
   claim.value = next
+  void resolveScholarName(next.scholar_id)
+}
+
+async function resolveScholarName(id: string) {
+  try {
+    const detail = expectData(
+      await apiClient.GET('/scholars/{scholar_id}', {
+        params: { path: { scholar_id: id }, query: { data_scope: 'real' } },
+      }),
+    )
+    if (detail.scholar?.name) scholarName.value = detail.scholar.name
+  } catch {
+    // keep fallback
+  }
 }
 
 async function loadClaim() {
@@ -77,6 +120,7 @@ async function loadClaim() {
 watch([claimId, orcidReturned], ([id], old) => {
   if (id !== old?.[0]) {
     claim.value = null
+    scholarName.value = ''
     challenge.value = null
     retryAt.value = 0
     email.value = ''
@@ -110,7 +154,7 @@ async function sendCode(current: Claim) {
     challenge.value = result
     code.value = ''
     retryAt.value = Date.now() + result.retry_after_seconds * 1000
-    notice.value = `验证码已发送。有效期至 ${new Date(result.expires_at).toLocaleString('zh-CN')}。`
+    notice.value = `验证码已发送，有效期至 ${new Date(result.expires_at).toLocaleString('zh-CN')}。`
     await loadClaim()
   }
 }
@@ -128,7 +172,7 @@ async function verifyCode(current: Claim) {
   if (result && current.id === claimId.value) {
     challenge.value = null
     setClaim(result)
-    notice.value = '邮箱验证结果已更新。'
+    notice.value = '邮箱验证已完成。'
   }
 }
 
@@ -155,7 +199,7 @@ async function supplement(current: Claim) {
   const channel = controlChannel.value
   const links = cleanedMaterials(materials.value)
   if (!channel || !channels.value.some(({ value }) => value === channel) || !validMaterials(links)) {
-    formError.value = '请选择可用的验证方式，并检查材料的 HTTPS 链接和关系说明。'
+    formError.value = '请选择有效的验证方式，并检查证明链接与说明。'
     return
   }
   const result = await runWrite(async (key) => expectData(await apiClient.POST('/claims/{claim_id}/evidence', {
@@ -170,7 +214,7 @@ async function supplement(current: Claim) {
   if (result && current.id === claimId.value) {
     setClaim(result)
     supplementing.value = false
-    notice.value = '材料已保存，请查看当前验证状态。'
+    notice.value = '补充材料已保存。'
   }
 }
 
@@ -190,96 +234,146 @@ async function withdraw(current: Claim) {
 </script>
 
 <template>
-  <section class="console-stack max-w-4xl">
+  <section class="console-stack max-w-3xl">
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
-      <h1 class="m-0 text-[18px] font-semibold tracking-tight text-ink">门户认领详情</h1>
-      <div class="console-actions">
-        <button type="button" class="btn-secondary" :disabled="loading || pending" @click="loadClaim">刷新状态</button>
-        <RouterLink class="btn-secondary" to="/console/claims">我的认领</RouterLink>
-      </div>
+      <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">认领申请详情</h1>
+      <RouterLink class="btn-secondary btn-sm" to="/console/claims">返回认领列表</RouterLink>
     </div>
-    <p v-if="loading && !claim" class="console-muted" role="status">正在读取申请…</p>
+
+    <p v-if="loading && !claim" class="console-muted" role="status">加载中…</p>
     <p v-if="loadError || error || formError" class="console-error" role="alert">{{ formError || error || loadError }}</p>
     <p v-if="notice" class="console-notice" role="status">{{ notice }}</p>
+
     <template v-if="claim">
-      <div class="console-card console-stack">
-        <h2>申请进度</h2>
-        <ul class="claim-states" aria-label="申请状态">
-          <li v-for="(label, state) in claimStatuses" :key="state" class="console-badge" :class="{ current: claim.claim_status === state }"
-            :aria-current="claim.claim_status === state ? 'step' : undefined">{{ label }}</li>
-        </ul>
-        <dl class="claim-info">
-          <dt>当前申请状态</dt><dd>{{ claimStatusLabel(claim.claim_status) }}</dd>
-          <dt>学者门户</dt><dd><RouterLink :to="`/scholars/${claim.scholar_id}`">{{ claim.scholar_id }}</RouterLink></dd>
-          <dt>身份验证</dt><dd>{{ channelLabel(claim.control_channel) }} · {{ provedExpired ? '已过期' : (controlStatuses[claim.control_status] ?? claim.control_status) }}</dd>
-          <dt v-if="claim.proof_expires_at">证明有效期</dt><dd v-if="claim.proof_expires_at">{{ new Date(claim.proof_expires_at).toLocaleString('zh-CN') }}</dd>
-          <dt>版本</dt><dd>申请 {{ claim.version }} · 材料 {{ claim.evidence_version }}</dd>
-          <dt v-if="claim.multi_portal_reason">多门户认领原因</dt><dd v-if="claim.multi_portal_reason">{{ claim.multi_portal_reason }}</dd>
-          <dt v-if="claim.reason">处理意见</dt><dd v-if="claim.reason">{{ claim.reason }}</dd>
+      <div class="console-card space-y-5">
+        <!-- 4-Stage Milestone Stepper -->
+        <ol class="m-0 grid list-none grid-cols-2 gap-2 p-0 sm:grid-cols-4" aria-label="审核进度">
+          <li
+            v-for="(step, idx) in milestoneSteps"
+            :key="step.label"
+            :class="[
+              'flex items-center gap-2 rounded-[var(--radius-sm)] border px-3 py-2 text-[12.5px] font-medium',
+              step.active
+                ? 'border-brand bg-brand-soft text-brand-ink'
+                : step.done
+                  ? 'border-hairline bg-canvas text-ink'
+                  : 'border-hairline/70 bg-surface text-ink-muted',
+            ]"
+            :aria-current="step.active ? 'step' : undefined"
+          >
+            <span
+              :class="[
+                'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums',
+                step.done
+                  ? 'bg-brand text-white'
+                  : step.active
+                    ? 'border border-brand text-brand'
+                    : 'bg-subtle text-ink-muted',
+              ]"
+            >
+              <Check v-if="step.done" class="h-3 w-3" />
+              <span v-else>{{ idx + 1 }}</span>
+            </span>
+            <span class="truncate">{{ step.label }}</span>
+          </li>
+        </ol>
+
+        <dl class="claim-info border-t border-hairline pt-4 text-[13px]">
+          <dt class="text-ink-muted">当前状态</dt>
+          <dd class="font-medium text-ink">{{ claimStatusLabel(claim.claim_status) }}</dd>
+          <dt class="text-ink-muted">认领门户</dt>
+          <dd>
+            <RouterLink
+              :to="`/scholars/${claim.scholar_id}`"
+              class="inline-flex items-center gap-1 font-medium text-brand no-underline hover:underline"
+            >
+              <span>{{ scholarName || `学者门户 (${claim.scholar_id.slice(0, 8)}…)` }}</span>
+              <ExternalLink class="h-3 w-3" />
+            </RouterLink>
+          </dd>
+          <dt class="text-ink-muted">验证方式</dt>
+          <dd>{{ channelLabel(claim.control_channel) }} · {{ provedExpired ? '已过期' : (controlStatuses[claim.control_status] ?? claim.control_status) }}</dd>
+          <dt v-if="claim.proof_expires_at" class="text-ink-muted">验证有效期</dt>
+          <dd v-if="claim.proof_expires_at" class="tabular-nums">{{ new Date(claim.proof_expires_at).toLocaleString('zh-CN') }}</dd>
+          <dt v-if="claim.multi_portal_reason" class="text-ink-muted">多门户说明</dt>
+          <dd v-if="claim.multi_portal_reason">{{ claim.multi_portal_reason }}</dd>
+          <dt v-if="claim.reason" class="text-ink-muted">处理意见</dt>
+          <dd v-if="claim.reason">{{ claim.reason }}</dd>
         </dl>
-        <p v-if="claim.ownership_conflict" class="console-notice">该门户存在认领冲突。请核对处理意见。</p>
-        <p v-if="orcidReturned" class="console-notice" role="status">已返回 ORCID 授权页。验证结果以此处的身份验证状态为准。</p>
-        <p v-if="provedExpired" class="console-notice">身份验证证明已过期。请刷新状态并按当前提示重新验证。</p>
-        <p v-else-if="claim.claim_status === 'pending_review'" class="console-muted">材料已送审。请等待管理员决定。</p>
-        <RouterLink v-if="claim.claim_status === 'approved' && owned" to="/console/portal">维护已绑定门户</RouterLink>
-        <div v-if="claim.materials.length">
-          <h3>已提交的材料</h3>
-          <ul class="materials-list">
-            <li v-for="(material, index) in claim.materials" :key="index">
-              <a v-if="typeof material.url === 'string' && /^https:\/\//i.test(material.url)" :href="material.url" target="_blank" rel="noopener noreferrer">{{ material.url }}</a>
-              <span v-if="typeof material.explanation === 'string'">{{ material.explanation }}</span>
+
+        <p v-if="claim.ownership_conflict" class="console-notice m-0">该门户存在归属冲突，请留意处理意见。</p>
+        <p v-if="orcidReturned" class="console-notice m-0" role="status">已从 ORCID 返回，验证状态已同步。</p>
+        <p v-if="provedExpired" class="console-notice m-0">验证证明已过期，请重新验证。</p>
+
+        <div v-if="claim.claim_status === 'approved' && owned">
+          <RouterLink class="btn-primary btn-sm" to="/console/portal">前往维护门户</RouterLink>
+        </div>
+
+        <div v-if="claim.materials.length" class="border-t border-hairline pt-3">
+          <h3 class="m-0 mb-2 text-[13px] font-semibold text-ink">已提交材料</h3>
+          <ul class="materials-list m-0 list-none p-0 text-[13px]">
+            <li v-for="(material, index) in claim.materials" :key="index" class="rounded bg-canvas px-3 py-2">
+              <a v-if="typeof material.url === 'string' && /^https:\/\//i.test(material.url)" :href="material.url" target="_blank" rel="noopener noreferrer" class="text-brand hover:underline">{{ material.url }}</a>
+              <span v-if="typeof material.explanation === 'string'" class="mt-0.5 text-ink-secondary">{{ material.explanation }}</span>
             </li>
           </ul>
         </div>
       </div>
 
       <section v-if="canVerify && activeChannel && !supplementing" class="console-card console-stack">
-        <h2>身份验证</h2>
+        <h2 class="m-0 text-[15px] font-semibold text-ink">身份验证</h2>
         <template v-if="claim.control_channel === 'email'">
           <form class="console-form" @submit.prevent="sendCode(claim)">
-            <label>机构邮箱<input v-model.trim="email" type="email" required maxlength="254" autocomplete="email" /></label>
-            <div class="console-actions"><button type="submit" class="console-secondary" :disabled="pending || retryIn > 0">
-              {{ retryIn > 0 ? `${retryIn} 秒后可重发` : '发送验证码' }}
-            </button></div>
+            <label for="claim-verify-email">机构邮箱
+              <input id="claim-verify-email" v-model.trim="email" name="email" type="email" required maxlength="254" autocomplete="email" class="field-input" />
+            </label>
+            <div class="console-actions">
+              <button type="submit" class="btn-secondary" :disabled="pending || retryIn > 0">
+                {{ retryIn > 0 ? `${retryIn} 秒后可重发` : '发送验证码' }}
+              </button>
+            </div>
           </form>
           <form v-if="usableChallenge" class="console-form" @submit.prevent="verifyCode(claim)">
-            <label>邮箱验证码<input v-model.trim="code" required autocomplete="one-time-code" /></label>
-            <div class="console-actions"><button type="submit" :disabled="pending">验证邮箱</button></div>
+            <label for="claim-verify-code">邮箱验证码
+              <input id="claim-verify-code" v-model.trim="code" name="code" required autocomplete="one-time-code" class="field-input font-mono" />
+            </label>
+            <div class="console-actions"><button type="submit" class="btn-primary" :disabled="pending">完成验证</button></div>
           </form>
-          <p v-else-if="challenge" class="console-muted">验证码已过期。请重新发送。</p>
+          <p v-else-if="challenge" class="console-muted m-0">验证码已过期，请重新发送。</p>
         </template>
         <div v-else-if="claim.control_channel === 'orcid'" class="console-actions">
-          <button type="button" :disabled="pending" @click="navigateOrcid(claim)">前往 ORCID 授权</button>
+          <button type="button" class="btn-primary" :disabled="pending" @click="navigateOrcid(claim)">前往 ORCID 授权</button>
         </div>
-        <p v-else class="console-muted">管理员将按公开材料进行人工核实，你可以在本页查看结果。</p>
+        <p v-else class="console-muted m-0">已转入人工核实，请等待管理员审核。</p>
       </section>
-      <p v-if="canVerify && !activeChannel" class="console-notice">当前验证方式不可用。{{ canSupplement && channels.length ? '可通过补充材料切换验证方式。' : '请稍后重试。' }}</p>
 
       <form v-if="canSupplement && supplementing" class="console-card console-form" @submit.prevent="supplement(claim)">
-        <h2>补充认领材料</h2>
-        <p class="console-muted">更改验证方式或关联材料后，需要重新进行身份验证。</p>
-        <label>身份验证方式
-          <select v-model="controlChannel" class="field-select" aria-label="身份验证方式" required>
+        <h2 class="m-0 text-[15px] font-semibold text-ink">补充材料</h2>
+        <label for="claim-supp-channel">身份验证方式
+          <select id="claim-supp-channel" v-model="controlChannel" name="control_channel" class="field-select" required>
             <option v-for="channel in channels" :key="channel.value" :value="channel.value">{{ channel.label }}</option>
           </select>
         </label>
-        <label v-if="controlChannel === 'email'">机构邮箱<input v-model.trim="email" type="email" required maxlength="254" autocomplete="email" /></label>
+        <label v-if="controlChannel === 'email'" for="claim-supp-email">机构邮箱
+          <input id="claim-supp-email" v-model.trim="email" name="email" type="email" required maxlength="254" autocomplete="email" class="field-input" />
+        </label>
         <ClaimMaterials v-model="materials" />
         <div class="console-actions">
-          <button type="submit" :disabled="pending">保存材料</button>
-          <button type="button" class="console-secondary" :disabled="pending" @click="supplementing = false">取消</button>
+          <button type="submit" class="btn-primary" :disabled="pending">保存材料</button>
+          <button type="button" class="btn-secondary" :disabled="pending" @click="supplementing = false">取消</button>
         </div>
       </form>
 
       <div v-if="canSupplement || canWithdraw" class="console-actions">
-        <button v-if="canSupplement && !supplementing && channels.length" type="button" class="console-secondary" :disabled="pending" @click="editMaterials(claim)">补充材料</button>
-        <button v-if="canWithdraw && !confirmWithdrawal" type="button" class="console-secondary" :disabled="pending" @click="confirmWithdrawal = true">撤回申请</button>
+        <button v-if="canSupplement && !supplementing && channels.length" type="button" class="btn-secondary" :disabled="pending" @click="editMaterials(claim)">补充材料</button>
+        <button v-if="canWithdraw && !confirmWithdrawal" type="button" class="btn-danger-outline" :disabled="pending" @click="confirmWithdrawal = true">撤回申请</button>
       </div>
+
       <div v-if="canWithdraw && confirmWithdrawal" class="console-card console-stack">
-        <p>确认撤回当前申请？再次认领需要提交新的申请。</p>
+        <p class="m-0 text-[13.5px] text-ink">确认撤回当前认领申请？</p>
         <div class="console-actions">
-          <button type="button" :disabled="pending" @click="withdraw(claim)">确认撤回</button>
-          <button type="button" class="console-secondary" :disabled="pending" @click="confirmWithdrawal = false">取消</button>
+          <button type="button" class="btn-danger btn-sm" :disabled="pending" @click="withdraw(claim)">确认撤回</button>
+          <button type="button" class="btn-secondary btn-sm" :disabled="pending" @click="confirmWithdrawal = false">取消</button>
         </div>
       </div>
     </template>
@@ -287,10 +381,8 @@ async function withdraw(current: Claim) {
 </template>
 
 <style scoped>
-.claim-states { display: flex; gap: 0.4rem; flex-wrap: wrap; list-style: none; padding: 0; margin: 0; }
-.claim-states .current { background: #1d4ed8; color: white; }
-.claim-info { display: grid; grid-template-columns: max-content minmax(0, 1fr); margin: 0; gap: 0.65rem 1rem; }
-.claim-info dt { font-weight: 650; }
+.claim-info { display: grid; grid-template-columns: 92px minmax(0, 1fr); margin: 0; gap: 0.55rem 1rem; }
+.claim-info dt { font-weight: 500; }
 .claim-info dd { margin: 0; overflow-wrap: anywhere; }
 .materials-list { display: grid; gap: 0.5rem; }
 .materials-list li { overflow-wrap: anywhere; }

@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   ArrowLeft,
   Building2,
+  Check,
+  Copy,
   ExternalLink,
   FileEdit,
   GitMerge,
@@ -12,34 +14,28 @@ import {
   ShieldAlert,
   ShieldCheck,
   Tag,
-  UserCheck,
 } from '@lucide/vue'
+import { toast } from 'vue-sonner'
 import CopyChip from '../../shared/ui/CopyChip.vue'
 import EmptyState from '../../shared/ui/EmptyState.vue'
-import InfoTip from '../../shared/ui/InfoTip.vue'
 import { useScopeStore } from '../../shared/scope'
 import { useConsoleSession } from '../console/session'
 import { getAchievement, PublicApiError } from './public-api'
 import { isNotFoundError, userFacingError } from './public-errors'
 import {
   achievementTypeLabels,
-  awardIdentifierTypeLabels,
   awardReleaseStatusLabels,
-  datePrecisionLabels,
   fieldLabel,
   formatAmount,
   formatDate,
   formatDateTime,
   formatSourceName,
-  formatValue,
   formatYear,
   organizationRoleLabels,
   paperKindLabels,
   patentKindLabels,
   projectStatusLabels,
-  scholarRoleLabels,
   shortUuid,
-  topicSystemLabels,
 } from './public-format'
 import type {
   AchievementDetailResponse,
@@ -52,12 +48,14 @@ type DetailRow = { label: string; value: string; href?: string }
 type AchievementDetails = PublicAchievement['type_details']
 
 const route = useRoute()
+const router = useRouter()
 const scopeStore = useScopeStore()
 const consoleSession = useConsoleSession()
 
 const loading = ref(false)
 const error = ref<PublicApiError | null>(null)
 const result = ref<AchievementDetailResponse | null>(null)
+const copiedBibtex = ref(false)
 let requestSequence = 0
 
 function resolveScope(value: unknown): DataScope {
@@ -75,122 +73,130 @@ const kindLabel = computed(() => {
   return ''
 })
 
-function externalLink(
-  href: string | null | undefined,
-  fallback = '未提供',
-): Pick<DetailRow, 'value' | 'href'> {
-  return href ? { value: href, href } : { value: fallback }
+function goBack() {
+  if (window.history.length > 1) {
+    router.back()
+  } else {
+    void router.push({ name: 'public-home' })
+  }
+}
+
+const sectionTitle = computed(() => {
+  const t = achievement.value?.type
+  if (t === 'paper') return '发表信息'
+  if (t === 'patent') return '专利信息'
+  if (t === 'project') return '项目信息'
+  if (t === 'award') return '获奖信息'
+  return '成果信息'
+})
+
+function pushIfPresent(list: DetailRow[], label: string, raw: string | null | undefined, href?: string) {
+  const val = raw?.trim()
+  if (!val || val === '未提供' || val === '未知') return
+  list.push(href ? { label, value: val, href } : { label, value: val })
 }
 
 function detailRows(details: AchievementDetails): DetailRow[] {
+  const list: DetailRow[] = []
   switch (details.type) {
     case 'paper':
-      return [
-        {
-          label: fieldLabel('paper_kind'),
-          value: paperKindLabels[details.paper_kind] ?? details.paper_kind,
-        },
-        { label: fieldLabel('doi'), value: formatValue(details.doi) },
-        { label: fieldLabel('venue'), value: formatValue(details.venue) },
-        { label: fieldLabel('published_on'), value: formatDate(details.published_on) },
-        { label: fieldLabel('abstract'), value: formatValue(details.abstract) },
-        {
-          label: fieldLabel('open_access_url'),
-          ...externalLink(details.open_access_url),
-        },
-      ]
+      pushIfPresent(list, '类型', paperKindLabels[details.paper_kind] ?? details.paper_kind)
+      pushIfPresent(list, '发表载体', details.venue)
+      if (details.published_on) pushIfPresent(list, '发表日期', formatDate(details.published_on))
+      if (details.doi) {
+        const cleanDoi = details.doi.trim()
+        pushIfPresent(
+          list,
+          'DOI',
+          cleanDoi,
+          `https://doi.org/${encodeURIComponent(cleanDoi).replace(/%2F/gi, '/')}`,
+        )
+      }
+      if (details.open_access_url) {
+        pushIfPresent(list, '开放获取', details.open_access_url, details.open_access_url)
+      }
+      break
     case 'patent':
-      return [
-        { label: fieldLabel('office'), value: details.office },
-        { label: fieldLabel('application_number'), value: details.application_number },
-        { label: fieldLabel('publication_numbers'), value: details.publication_numbers.join('、') },
-        {
-          label: fieldLabel('patent_kind'),
-          value: patentKindLabels[details.patent_kind] ?? details.patent_kind,
-        },
-        { label: fieldLabel('applied_on'), value: formatDate(details.applied_on) },
-        { label: fieldLabel('granted_on'), value: formatDate(details.granted_on) },
-        ...(details.applied_on_precision && details.applied_on_precision !== 'unknown'
-          ? [
-              {
-                label: fieldLabel('applied_on_precision'),
-                value:
-                  datePrecisionLabels[details.applied_on_precision] ??
-                  details.applied_on_precision,
-              },
-            ]
-          : []),
-        ...(details.granted_on_precision && details.granted_on_precision !== 'unknown'
-          ? [
-              {
-                label: fieldLabel('granted_on_precision'),
-                value:
-                  datePrecisionLabels[details.granted_on_precision] ??
-                  details.granted_on_precision,
-              },
-            ]
-          : []),
-        { label: fieldLabel('legal_status'), value: formatValue(details.legal_status) },
-        { label: fieldLabel('grant_evidence_url'), ...externalLink(details.grant_evidence_url) },
-      ]
+      pushIfPresent(list, '受理局', details.office)
+      pushIfPresent(list, '专利类型', patentKindLabels[details.patent_kind] ?? details.patent_kind)
+      pushIfPresent(list, '申请号', details.application_number)
+      if (details.publication_numbers.length) {
+        pushIfPresent(list, '公开号', details.publication_numbers.join('、'))
+      }
+      if (details.applied_on) pushIfPresent(list, '申请日期', formatDate(details.applied_on))
+      if (details.granted_on) pushIfPresent(list, '授权日期', formatDate(details.granted_on))
+      pushIfPresent(list, '法律状态', details.legal_status)
+      if (details.grant_evidence_url) {
+        pushIfPresent(list, '授权依据', details.grant_evidence_url, details.grant_evidence_url)
+      }
+      break
     case 'project':
-      return [
-        { label: fieldLabel('funder'), value: details.funder },
-        { label: fieldLabel('approval_number'), value: details.approval_number },
-        { label: fieldLabel('program'), value: formatValue(details.program) },
-        { label: fieldLabel('start_on'), value: formatDate(details.start_on) },
-        { label: fieldLabel('end_on'), value: formatDate(details.end_on) },
-        {
-          label: fieldLabel('status'),
-          value: projectStatusLabels[details.status] ?? details.status,
-        },
-        ...(details.start_on_precision && details.start_on_precision !== 'unknown'
-          ? [
-              {
-                label: fieldLabel('start_on_precision'),
-                value:
-                  datePrecisionLabels[details.start_on_precision] ?? details.start_on_precision,
-              },
-            ]
-          : []),
-        ...(details.end_on_precision && details.end_on_precision !== 'unknown'
-          ? [
-              {
-                label: fieldLabel('end_on_precision'),
-                value: datePrecisionLabels[details.end_on_precision] ?? details.end_on_precision,
-              },
-            ]
-          : []),
-        { label: fieldLabel('amount'), value: formatAmount(details.amount, details.currency) },
-      ]
+      pushIfPresent(list, '资助方', details.funder)
+      pushIfPresent(list, '项目类别', details.program)
+      pushIfPresent(list, '立项编号', details.approval_number)
+      pushIfPresent(list, '状态', projectStatusLabels[details.status] ?? details.status)
+      if (details.start_on || details.end_on) {
+        const range = [
+          details.start_on ? formatDate(details.start_on) : '',
+          details.end_on ? formatDate(details.end_on) : '',
+        ]
+          .filter(Boolean)
+          .join(' — ')
+        pushIfPresent(list, '起止时间', range)
+      }
+      if (details.amount !== null && details.amount !== undefined) {
+        pushIfPresent(list, '资助经费', formatAmount(details.amount, details.currency))
+      }
+      break
     case 'award':
-      return [
-        { label: fieldLabel('award_system'), value: details.award_system },
-        { label: fieldLabel('award_year'), value: `${details.award_year} 年` },
-        { label: fieldLabel('category'), value: details.category },
-        { label: fieldLabel('grade'), value: formatValue(details.grade) },
-        { label: fieldLabel('official_entry_id'), value: formatValue(details.official_entry_id) },
-        { label: fieldLabel('issuer'), value: formatValue(details.issuer) },
-        { label: fieldLabel('announcement_date'), value: formatDate(details.announcement_date) },
-        {
-          label: fieldLabel('announcement_date_precision'),
-          value:
-            datePrecisionLabels[details.announcement_date_precision ?? 'unknown'] ??
-            '日期精度未知',
-        },
-        {
-          label: fieldLabel('release_status'),
-          value: awardReleaseStatusLabels[details.release_status ?? 'unknown'] ?? '状态未知',
-        },
-        {
-          label: fieldLabel('identifier_type'),
-          value: awardIdentifierTypeLabels[details.identifier_type ?? 'unknown'] ?? '编号类型未知',
-        },
-        { label: fieldLabel('local_sequence'), value: formatValue(details.local_sequence) },
-        { label: fieldLabel('announcement_url'), ...externalLink(details.announcement_url) },
-      ]
+      pushIfPresent(list, '奖项体系', details.award_system)
+      pushIfPresent(list, '获奖年份', `${details.award_year} 年`)
+      pushIfPresent(list, '奖励类别', details.category)
+      pushIfPresent(list, '等级', details.grade)
+      pushIfPresent(list, '授奖单位', details.issuer)
+      pushIfPresent(list, '官方编号', details.official_entry_id)
+      if (details.announcement_date) {
+        pushIfPresent(list, '公布日期', formatDate(details.announcement_date))
+      }
+      if (details.release_status && details.release_status !== 'unknown') {
+        pushIfPresent(list, '发布状态', awardReleaseStatusLabels[details.release_status])
+      }
+      if (details.announcement_url) {
+        pushIfPresent(list, '官方公告', details.announcement_url, details.announcement_url)
+      }
+      break
   }
+  return list
 }
+
+const abstractText = computed(() => {
+  const details = achievement.value?.type_details
+  if (details?.type === 'paper' && details.abstract?.trim()) return details.abstract.trim()
+  return ''
+})
+
+const primaryActionLink = computed<{ label: string; href: string } | null>(() => {
+  const details = achievement.value?.type_details
+  if (!details) return null
+  if (details.type === 'paper') {
+    if (details.open_access_url) return { label: '查看全文', href: details.open_access_url }
+    if (details.doi) {
+      return {
+        label: '查看原文 (DOI)',
+        href: `https://doi.org/${encodeURIComponent(details.doi.trim()).replace(/%2F/gi, '/')}`,
+      }
+    }
+  }
+  if (details.type === 'patent' && details.grant_evidence_url) {
+    return { label: '查看专利原文', href: details.grant_evidence_url }
+  }
+  if (details.type === 'award' && details.announcement_url) {
+    return { label: '查看官方公告', href: details.announcement_url }
+  }
+  const firstSrc = sourceRefs.value[0]?.public_url
+  if (firstSrc) return { label: '查看原始来源', href: firstSrc }
+  return null
+})
 
 const rows = computed<DetailRow[]>(() => {
   const details = result.value?.achievement?.type_details
@@ -206,6 +212,127 @@ const fundingEvents = computed(() => {
   const details = result.value?.achievement?.type_details
   return details?.type === 'project' ? (details.funding_events ?? []) : []
 })
+
+const sourceRefs = computed(() => result.value?.achievement?.source_refs ?? [])
+
+const bibtexCitation = computed(() => {
+  const a = achievement.value
+  if (!a) return ''
+  const key = `share_${a.statistical_year ?? 'nd'}_${a.id.slice(0, 6)}`
+  const authorStr = a.authors_display.join(' and ') || 'Unknown'
+  const details = (a.type_details ?? {}) as Record<string, unknown>
+  const venue =
+    typeof details.venue === 'string' && details.venue ? `\n  journal = {${details.venue}},` : ''
+  const doi =
+    typeof details.doi === 'string' && details.doi ? `\n  doi = {${details.doi}},` : ''
+  const entryType = a.type === 'paper' ? 'article' : 'misc'
+  return `@${entryType}{${key},\n  title = {${a.title}},\n  author = {${authorStr}},\n  year = {${a.statistical_year ?? ''}},${venue}${doi}\n}`
+})
+
+async function copyBibtex() {
+  if (!bibtexCitation.value) return
+  try {
+    await navigator.clipboard.writeText(bibtexCitation.value)
+    copiedBibtex.value = true
+    toast.success('已复制 BibTeX 引用')
+    window.setTimeout(() => {
+      copiedBibtex.value = false
+    }, 1800)
+  } catch {
+    toast.error('复制失败，请检查剪贴板权限')
+  }
+}
+
+type UnifiedAuthor = {
+  key: string
+  name: string
+  scholarId: string | null
+  affiliation: string
+}
+
+const confirmedScholars = computed(() =>
+  (result.value?.achievement?.confirmed_scholars ?? [])
+    .map((entry) => {
+      const rec = entry as Record<string, unknown>
+      const id = typeof rec.id === 'string' ? rec.id : ''
+      const rawName =
+        typeof rec.raw_name === 'string'
+          ? rec.raw_name
+          : typeof rec.name === 'string'
+            ? rec.name
+            : ''
+      const canonical = typeof rec.canonical_name === 'string' ? rec.canonical_name : rawName
+      const affiliation = typeof rec.affiliation_name === 'string' ? rec.affiliation_name : ''
+      return { id, name: canonical || rawName || shortUuid(id), rawName, affiliation }
+    })
+    .filter((entry) => entry.id),
+)
+
+// Unified single author list: merge confirmed scholar links with raw display order (no 3x repetition)
+const unifiedAuthors = computed<UnifiedAuthor[]>(() => {
+  const rawNames = result.value?.achievement?.authors_display ?? []
+  const confirmed = confirmedScholars.value
+  if (!rawNames.length) {
+    return confirmed.map((s, idx) => ({
+      key: `${s.id}-${idx}`,
+      name: s.name,
+      scholarId: s.id,
+      affiliation: s.affiliation,
+    }))
+  }
+  const byLower = new Map<string, (typeof confirmed)[number]>()
+  for (const s of confirmed) {
+    if (s.rawName) byLower.set(s.rawName.trim().toLowerCase(), s)
+    byLower.set(s.name.trim().toLowerCase(), s)
+  }
+  return rawNames.map((raw, idx) => {
+    const matched = byLower.get(raw.trim().toLowerCase())
+    return {
+      key: `${matched?.id ?? 'raw'}-${idx}`,
+      name: matched?.name || raw,
+      scholarId: matched?.id ?? null,
+      affiliation: matched?.affiliation ?? '',
+    }
+  })
+})
+
+const organizationRelations = computed(() => {
+  const rels = result.value?.achievement?.organization_relations ?? []
+  const seen = new Set<string>()
+  return rels.filter((r) => {
+    const k = `${r.role}|${r.id ?? r.name.toLowerCase()}`
+    if (seen.has(k)) return false
+    seen.add(k)
+    return true
+  })
+})
+
+const distinctOrgRoles = computed(() => new Set(organizationRelations.value.map((r) => r.role)))
+const classifications = computed(() => result.value?.achievement?.classifications ?? [])
+const keywords = computed(() => result.value?.achievement?.keywords ?? [])
+
+const authorsExpanded = ref(false)
+const orgsExpanded = ref(false)
+
+const visibleAuthors = computed(() =>
+  authorsExpanded.value ? unifiedAuthors.value : unifiedAuthors.value.slice(0, 12),
+)
+const visibleOrganizations = computed(() =>
+  orgsExpanded.value ? organizationRelations.value : organizationRelations.value.slice(0, 10),
+)
+
+watch(achievementId, () => {
+  authorsExpanded.value = false
+  orgsExpanded.value = false
+  copiedBibtex.value = false
+})
+
+function roleLabel(role: OrganizationRole): string {
+  return organizationRoleLabels[role] ?? role
+}
+
+const firstScholarId = computed(() => confirmedScholars.value[0]?.id ?? null)
+const firstScholarName = computed(() => confirmedScholars.value[0]?.name ?? '')
 
 function normalizeIdentifiers(
   raw: unknown,
@@ -260,65 +387,11 @@ function normalizeIdentifiers(
 }
 
 const identifierRows = computed(() => normalizeIdentifiers(result.value?.achievement?.identifiers))
-const sourceRefs = computed(() => result.value?.achievement?.source_refs ?? [])
-const bibtexCitation = computed(() => {
-  const a = achievement.value
-  if (!a) return ''
-  const key = `share_${a.statistical_year ?? 'nd'}_${a.id.slice(0, 6)}`
-  const authorStr = a.authors_display.join(' and ') || 'Unknown'
-  const details = (a.type_details ?? {}) as Record<string, unknown>
-  const venue = typeof details.venue === 'string' && details.venue ? `\n  journal = {${details.venue}},` : ''
-  const doi = typeof details.doi === 'string' && details.doi ? `\n  doi = {${details.doi}},` : ''
-  const entryType = a.type === 'paper' ? 'article' : 'misc'
-  return `@${entryType}{${key},\n  title = {${a.title}},\n  author = {${authorStr}},\n  year = {${a.statistical_year ?? ''}},${venue}${doi}\n}`
-})
-
-const confirmedScholars = computed(() =>
-  (result.value?.achievement?.confirmed_scholars ?? [])
-    .map((entry) => {
-      const rec = entry as Record<string, unknown>
-      const id = typeof rec.id === 'string' ? rec.id : ''
-      const rawName = typeof rec.raw_name === 'string' ? rec.raw_name : typeof rec.name === 'string' ? rec.name : ''
-      const canonical = typeof rec.canonical_name === 'string' ? rec.canonical_name : rawName
-      const affiliation = typeof rec.affiliation_name === 'string' ? rec.affiliation_name : ''
-      const role = typeof rec.role === 'string' ? rec.role : ''
-      return { id, name: canonical || rawName || shortUuid(id), rawName, affiliation, role }
-    })
-    .filter((entry) => entry.id),
-)
-const organizationRelations = computed(() => result.value?.achievement?.organization_relations ?? [])
-const classifications = computed(() => result.value?.achievement?.classifications ?? [])
-const keywords = computed(() => result.value?.achievement?.keywords ?? [])
-const authors = computed(() => result.value?.achievement?.authors_display ?? [])
-
-const authorsExpanded = ref(false)
-const scholarsExpanded = ref(false)
-const orgsExpanded = ref(false)
-
-const visibleAuthors = computed(() =>
-  authorsExpanded.value ? authors.value : authors.value.slice(0, 12),
-)
-const visibleConfirmedScholars = computed(() =>
-  scholarsExpanded.value ? confirmedScholars.value : confirmedScholars.value.slice(0, 12),
-)
-const visibleOrganizations = computed(() =>
-  orgsExpanded.value ? organizationRelations.value : organizationRelations.value.slice(0, 8),
-)
-
-watch(achievementId, () => {
-  authorsExpanded.value = false
-  scholarsExpanded.value = false
-  orgsExpanded.value = false
-})
-
-function roleLabel(role: OrganizationRole): string {
-  return organizationRoleLabels[role] ?? role
-}
 
 async function load() {
   if (!achievementId.value) {
     result.value = null
-    error.value = new PublicApiError('成果标识为空。', { code: 'INVALID_INPUT', status: 422 })
+    error.value = new PublicApiError('成果标识无效。', { code: 'INVALID_INPUT', status: 422 })
     return
   }
   const sequence = ++requestSequence
@@ -342,23 +415,24 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
 </script>
 
 <template>
-  <div class="mx-auto max-w-[1220px] space-y-5">
-    <!-- Breadcrumb -->
+  <div class="mx-auto max-w-[1180px] space-y-4">
+    <!-- Smart Back Breadcrumb -->
     <nav class="flex items-center gap-2 text-[12.5px] text-ink-muted" aria-label="面包屑">
-      <RouterLink
-        :to="{ name: 'public-home', query: { data_scope: dataScope } }"
-        class="inline-flex items-center gap-1 text-ink-secondary no-underline hover:text-brand"
+      <button
+        type="button"
+        class="inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[12.5px] text-ink-secondary hover:text-brand"
+        @click="goBack"
       >
         <ArrowLeft class="h-3.5 w-3.5" />
-        <span>返回公开检索</span>
-      </RouterLink>
+        <span>返回检索结果</span>
+      </button>
       <span aria-hidden="true">/</span>
       <span class="text-ink-muted">成果详情</span>
     </nav>
 
     <!-- Loading -->
     <div v-if="loading" class="space-y-4 rounded-[var(--radius-md)] border border-hairline bg-surface p-6" role="status">
-      <div class="h-4 w-32 animate-pulse rounded bg-subtle" />
+      <div class="h-4 w-28 animate-pulse rounded bg-subtle" />
       <div class="h-7 w-4/5 animate-pulse rounded bg-subtle" />
       <div class="h-4 w-2/3 animate-pulse rounded bg-subtle" />
     </div>
@@ -370,20 +444,18 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
       role="alert"
     >
       <template v-if="isNotFoundError(error)">
-        <h1 class="m-0 text-[20px] font-semibold text-ink">该成果已下架或不存在</h1>
-        <p class="mt-2 mb-0 text-[13.5px] text-ink-secondary">
-          公开页面不会返回已下架成果的题名、来源或治理原因。
-        </p>
+        <h1 class="m-0 text-[19px] font-semibold text-ink">未找到该成果</h1>
+        <p class="mt-2 mb-0 text-[13.5px] text-ink-secondary">该成果可能已下架或链接有误。</p>
         <div class="mt-5">
-          <RouterLink class="btn-secondary" :to="{ name: 'public-home' }">返回公开检索</RouterLink>
+          <RouterLink class="btn-secondary" :to="{ name: 'public-home' }">返回首页</RouterLink>
         </div>
       </template>
       <template v-else>
-        <h1 class="m-0 text-[18px] font-semibold text-sem-danger">成果详情暂不可用</h1>
+        <h1 class="m-0 text-[18px] font-semibold text-sem-danger">成果详情加载失败</h1>
         <p class="mt-2 mb-0 text-[13.5px] text-ink-secondary">{{ userFacingError(error) }}</p>
         <div class="mt-4 flex justify-center gap-2">
           <button class="btn-primary" type="button" @click="load">重试</button>
-          <RouterLink class="btn-secondary" :to="{ name: 'public-home' }">返回公开检索</RouterLink>
+          <RouterLink class="btn-secondary" :to="{ name: 'public-home' }">返回首页</RouterLink>
         </div>
       </template>
     </section>
@@ -396,55 +468,42 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
       >
         <div class="mb-2 flex items-center gap-2">
           <span class="tag tag-info">{{ kindLabel }}</span>
-          <CopyChip :value="achievementId" :display="shortUuid(achievementId)" compact />
         </div>
-        <h1 class="m-0 text-[20px] font-semibold text-ink">
-          该成果已发生{{ kind === 'merged' ? '合并' : '拆分' }}更正
+        <h1 class="m-0 text-[19px] font-semibold text-ink">
+          该成果已{{ kind === 'merged' ? '合并' : '拆分' }}
         </h1>
         <p class="mt-2 mb-4 text-[13.5px] text-ink-secondary" role="status">
-          {{ result.public_message || '该标识已不是当前规范成果，请查看更正后的成果。' }}
+          {{ result.public_message || '请前往更正后的成果页面查看。' }}
         </p>
-        <div class="space-y-2 border-t border-hairline pt-4">
-          <h2 class="m-0 text-[13px] font-semibold text-ink-muted">请前往以下规范成果</h2>
-          <ul class="m-0 list-none space-y-2 p-0">
-            <li
-              v-for="replacement in result.replacement_ids"
-              :key="replacement"
-              class="flex flex-wrap items-center gap-2"
-            >
-              <RouterLink
-                class="btn-primary btn-sm"
-                :to="{
-                  name: 'work-detail',
-                  params: { id: replacement },
-                  query: { data_scope: dataScope },
-                }"
-              >
-                查看规范成果 {{ shortUuid(replacement) }}
-              </RouterLink>
-              <CopyChip :value="replacement" compact />
-            </li>
-          </ul>
+        <div class="flex flex-wrap gap-2 border-t border-hairline pt-4">
+          <RouterLink
+            v-for="replacement in result.replacement_ids"
+            :key="replacement"
+            class="btn-primary btn-sm"
+            :to="{ name: 'work-detail', params: { id: replacement } }"
+          >
+            前往规范成果
+          </RouterLink>
         </div>
       </section>
 
-      <!-- Publication Detail 68 / 32 Layout -->
+      <!-- Publication Detail Layout -->
       <template v-else-if="achievement">
-        <div class="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-          <!-- Main Reading Canvas (68%) -->
+        <div class="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
+          <!-- Main Reading Canvas -->
           <article class="min-w-0 rounded-[var(--radius-md)] border border-hairline bg-surface">
-            <!-- Header Block -->
+            <!-- Hero Header -->
             <header class="border-b border-hairline px-6 py-5">
-              <div class="mb-2.5 flex flex-wrap items-center gap-1.5">
+              <div class="mb-2 flex flex-wrap items-center gap-2">
                 <span class="tag tag-brand">{{ achievementTypeLabels[achievement.type] }}</span>
-                <span class="tag tag-neutral tabular-nums">
+                <span class="font-mono text-[12.5px] font-medium text-ink-secondary tabular-nums">
                   {{ formatYear(achievement.statistical_year) }}
                 </span>
                 <span
-                  v-if="achievement.date_precision !== 'unknown'"
-                  class="tag tag-neutral"
+                  v-if="achievement.type_details.type === 'paper' && achievement.type_details.venue"
+                  class="text-[12.5px] text-ink-muted"
                 >
-                  {{ datePrecisionLabels[achievement.date_precision] ?? achievement.date_precision }}
+                  · {{ achievement.type_details.venue }}
                 </span>
               </div>
 
@@ -452,57 +511,77 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
                 {{ achievement.title }}
               </h1>
 
+              <!-- Unified Single Clickable Author List -->
               <div
-                v-if="achievement.authors_display.length"
-                class="mt-2.5 text-[14px] text-ink-secondary"
+                v-if="unifiedAuthors.length"
+                class="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1.5 text-[13.5px]"
               >
-                <span>{{ visibleAuthors.join('、') }}</span>
-                <span v-if="!authorsExpanded && achievement.authors_display.length > 12" class="text-ink-muted">
-                  等 {{ achievement.authors_display.length }} 位作者
-                </span>
+                <template v-for="(author, idx) in visibleAuthors" :key="author.key">
+                  <RouterLink
+                    v-if="author.scholarId"
+                    :to="{ name: 'scholar-detail', params: { id: author.scholarId } }"
+                    :title="author.affiliation || undefined"
+                    class="rounded px-1 py-0.5 font-medium text-ink no-underline transition-colors hover:bg-brand-soft hover:text-brand"
+                  >
+                    {{ author.name }}
+                  </RouterLink>
+                  <span v-else class="px-0.5 text-ink-secondary">{{ author.name }}</span>
+                  <span
+                    v-if="idx < visibleAuthors.length - 1"
+                    class="text-ink-muted/60"
+                    aria-hidden="true"
+                  >·</span>
+                </template>
                 <button
-                  v-if="achievement.authors_display.length > 12"
+                  v-if="unifiedAuthors.length > 12"
                   type="button"
-                  class="ml-2 text-[12.5px] font-medium text-brand hover:underline"
+                  class="ml-1 cursor-pointer border-0 bg-transparent p-0 text-[12.5px] font-medium text-brand hover:underline"
                   @click="authorsExpanded = !authorsExpanded"
                 >
-                  {{ authorsExpanded ? '收起' : `展开全部 ${achievement.authors_display.length} 位` }}
+                  {{ authorsExpanded ? '收起' : `展开全部 ${unifiedAuthors.length} 位` }}
                 </button>
               </div>
 
-              <div class="mt-3 flex flex-wrap items-center gap-3 text-[12px] text-ink-muted">
-                <span>
-                  最近更新：
-                  <time :datetime="achievement.updated_at" class="tabular-nums">
-                    {{ formatDateTime(achievement.updated_at) }}
-                  </time>
-                </span>
-                <CopyChip
+              <!-- Primary Action Row -->
+              <div class="mt-4 flex flex-wrap items-center gap-2">
+                <a
+                  v-if="primaryActionLink"
+                  :href="primaryActionLink.href"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn-primary btn-sm"
+                >
+                  <span>{{ primaryActionLink.label }}</span>
+                  <ExternalLink class="h-3.5 w-3.5" />
+                </a>
+
+                <button
                   v-if="bibtexCitation"
-                  :value="bibtexCitation"
-                  display="复制 BibTeX 引用"
-                  label="BibTeX 引用已复制"
-                  compact
-                />
-                <CopyChip
-                  :value="achievement.id"
-                  :display="`ID ${shortUuid(achievement.id)}`"
-                  label="成果标识已复制"
-                  compact
-                />
+                  type="button"
+                  class="btn-secondary btn-sm"
+                  @click="copyBibtex"
+                >
+                  <Check v-if="copiedBibtex" class="h-3.5 w-3.5 text-sem-success" />
+                  <Copy v-else class="h-3.5 w-3.5" />
+                  <span>{{ copiedBibtex ? '已复制 BibTeX' : '复制 BibTeX' }}</span>
+                </button>
               </div>
             </header>
 
-            <!-- Type-Specific Details -->
-            <section class="border-b border-hairline px-6 py-5">
-              <h2 class="m-0 mb-3 text-[14px] font-semibold text-ink">
-                {{ achievementTypeLabels[achievement.type] }}专属信息
-              </h2>
+            <!-- Abstract (only if present) -->
+            <section v-if="abstractText" class="border-b border-hairline px-6 py-5">
+              <h2 class="m-0 mb-2 text-[14px] font-semibold text-ink">摘要</h2>
+              <p class="m-0 text-[13.5px] leading-relaxed text-ink-secondary">{{ abstractText }}</p>
+            </section>
+
+            <!-- Structured Details (non-empty fields only) -->
+            <section v-if="rows.length" class="border-b border-hairline px-6 py-5">
+              <h2 class="m-0 mb-2.5 text-[14px] font-semibold text-ink">{{ sectionTitle }}</h2>
               <dl class="m-0 divide-y divide-hairline/70">
                 <div
                   v-for="row in rows"
                   :key="row.label"
-                  class="grid grid-cols-1 gap-1 py-2 text-[13.5px] sm:grid-cols-[140px_minmax(0,1fr)]"
+                  class="grid grid-cols-1 gap-1 py-2 text-[13.5px] sm:grid-cols-[120px_minmax(0,1fr)]"
                 >
                   <dt class="font-medium text-ink-muted">{{ row.label }}</dt>
                   <dd class="m-0 break-words text-ink">
@@ -513,7 +592,7 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
                       rel="noopener noreferrer"
                       class="inline-flex items-center gap-1 text-brand hover:underline"
                     >
-                      <span class="break-all">{{ row.href }}</span>
+                      <span class="break-all">{{ row.value }}</span>
                       <ExternalLink class="h-3.5 w-3.5 shrink-0" />
                     </a>
                     <span v-else>{{ row.value }}</span>
@@ -531,18 +610,18 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
                     <tr class="border-b border-hairline text-ink-muted">
                       <th class="py-2 pr-3 font-medium">公开号</th>
                       <th class="py-2 pr-3 font-medium">专利局</th>
-                      <th class="py-2 pr-3 font-medium">种类代码</th>
+                      <th class="py-2 pr-3 font-medium">种类</th>
                       <th class="py-2 pr-3 font-medium">公开日期</th>
-                      <th class="py-2 font-medium">是否授权</th>
+                      <th class="py-2 font-medium">状态</th>
                     </tr>
                   </thead>
                   <tbody class="divide-y divide-hairline/70">
                     <tr v-for="version in patentVersions" :key="version.publication_number">
                       <td class="py-2 pr-3 font-mono text-[12.5px]">{{ version.publication_number }}</td>
                       <td class="py-2 pr-3">{{ version.office }}</td>
-                      <td class="py-2 pr-3">{{ version.kind_code || '未提供' }}</td>
+                      <td class="py-2 pr-3">{{ version.kind_code || '—' }}</td>
                       <td class="py-2 pr-3 tabular-nums">{{ formatDate(version.published_on) }}</td>
-                      <td class="py-2">{{ version.is_grant ? '是' : '否' }}</td>
+                      <td class="py-2">{{ version.is_grant ? '已授权' : '公开' }}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -551,7 +630,7 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
 
             <!-- Project Funding Events -->
             <section v-if="fundingEvents.length" class="border-b border-hairline px-6 py-5">
-              <h2 class="m-0 mb-3 text-[14px] font-semibold text-ink">经费事件</h2>
+              <h2 class="m-0 mb-3 text-[14px] font-semibold text-ink">年度经费</h2>
               <div class="divide-y divide-hairline/70">
                 <div
                   v-for="event in fundingEvents"
@@ -565,87 +644,25 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
                     </span>
                     <span class="text-ink-secondary">{{ event.funder }}</span>
                   </div>
-                  <div
-                    v-for="evidence in event.evidence"
-                    :key="evidence.kind === 'public_url' ? evidence.url : evidence.source_record_id"
-                    class="mt-1 text-[12.5px] text-ink-muted"
-                  >
-                    <template v-if="evidence.kind === 'public_url'">
-                      <a
-                        :href="evidence.url"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class="text-brand hover:underline"
-                      >
-                        公开依据
-                      </a>
-                      ：{{ evidence.explanation }}
-                    </template>
-                    <template v-else>
-                      来源记录 {{ shortUuid(evidence.source_record_id) }}：{{ evidence.explanation }}
-                    </template>
-                  </div>
                 </div>
               </div>
             </section>
 
-            <!-- Confirmed Scholars -->
-            <section v-if="confirmedScholars.length" class="border-b border-hairline px-6 py-5">
-              <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <h2 class="m-0 flex items-center gap-1.5 text-[14px] font-semibold text-ink">
-                  <UserCheck class="h-4 w-4 text-brand" />
-                  <span>已确认人员</span>
-                  <span class="text-[12px] font-normal text-ink-muted tabular-nums">（{{ confirmedScholars.length }} 位）</span>
-                </h2>
-                <button
-                  v-if="confirmedScholars.length > 12"
-                  type="button"
-                  class="btn-ghost btn-sm text-brand"
-                  @click="scholarsExpanded = !scholarsExpanded"
-                >
-                  {{ scholarsExpanded ? '收起列表' : `展开全部 ${confirmedScholars.length} 位` }}
-                </button>
-              </div>
-              <div class="flex flex-wrap gap-2">
-                <RouterLink
-                  v-for="scholar in visibleConfirmedScholars"
-                  :key="`${scholar.id}-${scholar.role}`"
-                  :to="{
-                    name: 'scholar-detail',
-                    params: { id: scholar.id },
-                    query: { data_scope: dataScope },
-                  }"
-                  class="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-hairline bg-canvas px-2.5 py-1 text-[13px] font-medium text-ink no-underline transition-colors hover:border-brand/40 hover:bg-brand-soft hover:text-brand-ink"
-                >
-                  <span>{{ scholar.name }}</span>
-                  <span v-if="scholar.rawName && scholar.rawName !== scholar.name" class="text-[11.5px] text-ink-muted">
-                    ({{ scholar.rawName }})
-                  </span>
-                  <span v-if="scholar.affiliation" class="text-[11.5px] text-ink-secondary">
-                    · {{ scholar.affiliation }}
-                  </span>
-                  <span class="text-[11.5px] text-ink-muted">
-                    {{ scholarRoleLabels[scholar.role] ?? scholar.role }}
-                  </span>
-                </RouterLink>
-              </div>
-            </section>
-
-            <!-- Organization Relations -->
+            <!-- Affiliations / Organizations -->
             <section v-if="organizationRelations.length" class="border-b border-hairline px-6 py-5">
-              <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                 <h2 class="m-0 flex items-center gap-1.5 text-[14px] font-semibold text-ink">
                   <Building2 class="h-4 w-4 text-ink-muted" />
-                  <span>机构与角色</span>
-                  <span class="text-[12px] font-normal text-ink-muted tabular-nums">（{{ organizationRelations.length }} 家）</span>
+                  <span>相关机构</span>
+                  <span class="text-[12px] font-normal text-ink-muted tabular-nums">{{ organizationRelations.length }}</span>
                 </h2>
                 <button
-                  v-if="organizationRelations.length > 8"
+                  v-if="organizationRelations.length > 10"
                   type="button"
                   class="btn-ghost btn-sm text-brand"
                   @click="orgsExpanded = !orgsExpanded"
                 >
-                  {{ orgsExpanded ? '收起列表' : `展开全部 ${organizationRelations.length} 家` }}
+                  {{ orgsExpanded ? '收起' : `展开全部 ${organizationRelations.length} 家` }}
                 </button>
               </div>
               <div class="flex flex-wrap gap-2">
@@ -655,40 +672,36 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
                   :key="`${relation.role}-${relation.id ?? 'unknown'}-${relation.name}`"
                   v-bind="
                     relation.id
-                      ? {
-                          to: {
-                            name: 'public-home',
-                            query: { organization_id: relation.id, data_scope: dataScope },
-                          },
-                        }
+                      ? { to: { name: 'public-home', query: { organization_id: relation.id } } }
                       : {}
                   "
-                  class="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-hairline bg-subtle/60 px-2.5 py-1 text-[12.5px] text-ink-secondary no-underline hover:border-brand/40 hover:text-brand"
+                  class="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-hairline bg-canvas px-2.5 py-1 text-[12.5px] text-ink no-underline transition-colors hover:border-brand/40 hover:text-brand"
                 >
-                  <span class="text-ink-muted">{{ roleLabel(relation.role) }}：</span>
-                  <span class="font-medium text-ink">{{ relation.name }}</span>
+                  <span>{{ relation.name }}</span>
+                  <span v-if="distinctOrgRoles.size > 1" class="text-[11px] text-ink-muted">
+                    {{ roleLabel(relation.role) }}
+                  </span>
                 </component>
               </div>
             </section>
 
-            <!-- Classifications & Keywords -->
+            <!-- Topics & Keywords -->
             <section
               v-if="classifications.length || keywords.length"
-              class="border-b border-hairline px-6 py-5 space-y-4"
+              class="px-6 py-5 space-y-4"
             >
               <div v-if="classifications.length">
-                <h2 class="m-0 mb-2.5 flex items-center gap-1.5 text-[14px] font-semibold text-ink">
+                <h2 class="m-0 mb-2 flex items-center gap-1.5 text-[14px] font-semibold text-ink">
                   <Tag class="h-4 w-4 text-ink-muted" />
-                  <span>领域分类</span>
+                  <span>学科领域</span>
                 </h2>
                 <div class="flex flex-wrap gap-1.5">
                   <span
                     v-for="classification in classifications"
                     :key="`${classification.system}-${classification.version}-${classification.code}`"
                     class="tag tag-neutral"
-                    :title="`${topicSystemLabels[classification.system as keyof typeof topicSystemLabels] ?? classification.system} · ${classification.version}`"
                   >
-                    {{ classification.name }} · {{ classification.code }}
+                    {{ classification.name }}
                   </span>
                 </div>
               </div>
@@ -699,7 +712,7 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
                   <RouterLink
                     v-for="keyword in keywords"
                     :key="keyword"
-                    :to="{ name: 'public-home', query: { q: keyword, data_scope: dataScope } }"
+                    :to="{ name: 'public-home', query: { q: keyword } }"
                     class="rounded-[var(--radius-xs)] border border-hairline bg-canvas px-2 py-0.5 text-[12px] text-ink-secondary no-underline hover:border-brand/40 hover:text-brand"
                   >
                     {{ keyword }}
@@ -707,51 +720,40 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
                 </div>
               </div>
             </section>
-
-            <!-- Raw Authors Provenance -->
-            <section v-if="authors.length" class="px-6 py-4">
-              <div class="mb-1.5 flex items-center gap-1.5">
-                <h2 class="m-0 text-[13px] font-semibold text-ink-muted">原始署名</h2>
-                <InfoTip text="原始署名保留来源记录原貌用于溯源；规范学者关联以上方“已确认人员”为准。" label="原始署名说明" />
-              </div>
-              <p class="m-0 text-[13px] text-ink-secondary">{{ authors.join('、') }}</p>
-            </section>
           </article>
 
-          <!-- Sticky Right Sidebar (320px) -->
+          <!-- Sticky Right Sidebar (300px) -->
           <aside class="space-y-4 lg:sticky lg:top-[68px] lg:self-start">
             <!-- Provenance Sources -->
-            <section class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4">
-              <h2 class="m-0 mb-3 text-[13.5px] font-semibold text-ink">来源溯源</h2>
-              <ol v-if="sourceRefs.length" class="m-0 list-none space-y-2.5 p-0">
+            <section v-if="sourceRefs.length" class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4">
+              <h2 class="m-0 mb-2.5 text-[13.5px] font-semibold text-ink">数据来源</h2>
+              <ol class="m-0 list-none space-y-2 p-0">
                 <li
                   v-for="source in sourceRefs"
                   :key="`${source.public_url}-${source.source_name}`"
-                  class="border-b border-hairline/70 pb-2.5 last:border-0 last:pb-0"
+                  class="border-b border-hairline/70 pb-2 last:border-0 last:pb-0"
                 >
                   <a
                     :href="source.public_url"
                     target="_blank"
                     rel="noopener noreferrer"
-                    :title="source.source_name"
                     class="inline-flex items-center gap-1 text-[13px] font-medium text-brand no-underline hover:underline"
                   >
                     <span>{{ formatSourceName(source.source_name, source.public_url) }}</span>
                     <ExternalLink class="h-3 w-3 shrink-0" />
                   </a>
                   <p class="mt-0.5 mb-0 text-[11.5px] text-ink-muted tabular-nums">
-                    采集时间：{{ formatDateTime(source.captured_at) }}
+                    更新于 {{ formatDateTime(source.captured_at) }}
                   </p>
                 </li>
               </ol>
-              <p v-else class="m-0 text-[12.5px] text-ink-muted">未提供公开来源链接。</p>
             </section>
 
-            <!-- Identifiers -->
-            <section class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4">
-              <h2 class="m-0 mb-3 text-[13.5px] font-semibold text-ink">标识符</h2>
-              <dl v-if="identifierRows.length" class="m-0 space-y-2.5">
-                <div v-for="identifier in identifierRows" :key="identifier.key" class="space-y-1">
+            <!-- Identifiers (only if present) -->
+            <section v-if="identifierRows.length" class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4">
+              <h2 class="m-0 mb-2.5 text-[13.5px] font-semibold text-ink">标准标识</h2>
+              <dl class="m-0 space-y-2">
+                <div v-for="identifier in identifierRows" :key="identifier.key" class="space-y-0.5">
                   <dt class="text-[11.5px] font-medium text-ink-muted">{{ identifier.label }}</dt>
                   <dd class="m-0 flex items-center gap-1.5">
                     <a
@@ -767,13 +769,20 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
                   </dd>
                 </div>
               </dl>
-              <p v-else class="m-0 text-[12.5px] text-ink-muted">未提供额外标识符。</p>
             </section>
 
-            <!-- Contextual Actions (Act in Context) -->
+            <!-- Contextual Actions -->
             <section class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4">
-              <h2 class="m-0 mb-2.5 text-[13.5px] font-semibold text-ink">业务与探索</h2>
-              <div class="grid gap-2">
+              <h2 class="m-0 mb-2.5 text-[13.5px] font-semibold text-ink">反馈与探索</h2>
+              <div class="grid gap-1.5">
+                <RouterLink
+                  v-if="firstScholarId"
+                  class="btn-secondary w-full justify-start"
+                  :to="{ name: 'coauthor', query: { scholar_id: firstScholarId, scholar_name: firstScholarName } }"
+                >
+                  <Network class="h-3.5 w-3.5 text-brand" />
+                  <span>查看作者合作网络</span>
+                </RouterLink>
                 <RouterLink
                   class="btn-secondary w-full justify-start"
                   :to="{
@@ -781,34 +790,27 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
                     query: { tab: 'corrections', target_type: 'achievement', target_id: achievement.id },
                   }"
                 >
-                  <FileEdit class="h-3.5 w-3.5 text-brand" />
-                  <span>报告信息错误 / 申请更正</span>
+                  <FileEdit class="h-3.5 w-3.5 text-ink-muted" />
+                  <span>信息纠错</span>
                 </RouterLink>
                 <RouterLink
                   class="btn-secondary w-full justify-start"
                   :to="{ name: 'console-submissions', query: { tab: 'privacy' } }"
                 >
                   <ShieldAlert class="h-3.5 w-3.5 text-ink-muted" />
-                  <span>提交隐私异议</span>
-                </RouterLink>
-                <RouterLink
-                  class="btn-secondary w-full justify-start"
-                  :to="{ name: 'coauthor', query: { data_scope: dataScope } }"
-                >
-                  <Network class="h-3.5 w-3.5 text-ink-muted" />
-                  <span>探索合作网络</span>
+                  <span>隐私申诉</span>
                 </RouterLink>
               </div>
             </section>
 
-            <!-- Admin Inline Governance Bar (visible when logged in as Admin) -->
+            <!-- Admin Inline Governance Bar -->
             <section
               v-if="consoleSession.isAdmin"
               class="rounded-[var(--radius-md)] border border-brand/30 bg-brand-soft/45 p-4"
             >
               <h2 class="m-0 mb-2.5 flex items-center gap-1.5 text-[13px] font-semibold text-brand-ink">
                 <ShieldCheck class="h-4 w-4" />
-                <span>管理员就地治理</span>
+                <span>管理员操作</span>
               </h2>
               <div class="grid grid-cols-2 gap-1.5">
                 <RouterLink
@@ -819,7 +821,7 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
                   }"
                 >
                   <GitMerge class="h-3 w-3" />
-                  <span>合并重复项</span>
+                  <span>合并重复</span>
                 </RouterLink>
                 <RouterLink
                   class="btn-secondary btn-sm justify-start"
@@ -839,7 +841,7 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
                   }"
                 >
                   <Tag class="h-3 w-3" />
-                  <span>重新分类</span>
+                  <span>重分类</span>
                 </RouterLink>
                 <RouterLink
                   class="btn-secondary btn-sm justify-start"
@@ -854,7 +856,7 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
         </div>
       </template>
 
-      <EmptyState v-else title="详情不可用" description="服务端返回了空的成果详情。" />
+      <EmptyState v-else title="详情暂不可用" description="请稍后重试。" />
     </template>
   </div>
 </template>

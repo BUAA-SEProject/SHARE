@@ -3,10 +3,9 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { ArrowRight, CheckCircle2, Download, FileUp, Sparkles, Upload } from '@lucide/vue'
 import { apiClient, generateIdempotencyKey, uploadImportFile, type DeclaredImportFormat } from '../../../api/client'
-import { expectData, useMutation, useRequest } from '../console-api'
+import { expectData, mockEnabled, useMutation, useRequest } from '../console-api'
 import { useAdminPage, uuidPattern, type Schemas } from './admin-data'
 import { extractAwardsWithAi, type AiExtractAwardsResponse } from './admin-ai'
-import InfoTip from '../../../shared/ui/InfoTip.vue'
 
 type Source = Schemas['Resp_DataSource']
 type Preview = Schemas['Resp_ImportPreview']
@@ -300,15 +299,14 @@ async function createTask() {
     <header class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
       <div class="flex items-center gap-2">
         <FileUp class="h-4 w-4 text-brand" />
-        <h1 class="m-0 text-[18px] font-semibold tracking-tight text-ink">离线导入与 AI 解析</h1>
-        <InfoTip text="支持直接上传标准 JSONL / PDF 文件批量导入，或粘贴官方获奖公告原文由 AI 提取并校验后一键入库。" />
+        <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">离线导入</h1>
       </div>
       <div class="console-actions">
-        <button type="button" class="btn-secondary" @click="downloadJsonlTemplate">
+        <button v-if="activeTab === 'file'" type="button" class="btn-secondary btn-sm" @click="downloadJsonlTemplate">
           <Download class="h-3.5 w-3.5" />
           <span>下载 JSONL 模板</span>
         </button>
-        <RouterLink class="btn-secondary" :to="{ name: 'console-admin-tasks' }">查看采集任务</RouterLink>
+        <RouterLink class="btn-secondary btn-sm" :to="{ name: 'console-admin-tasks' }">查看采集任务</RouterLink>
       </div>
     </header>
 
@@ -449,11 +447,16 @@ async function createTask() {
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <Sparkles class="h-4 w-4 text-brand" />
-            <h2 class="m-0 text-[15px] font-semibold text-ink">AI 获奖公告智能提取</h2>
-            <InfoTip text="粘贴任意官方获奖名单原文，AI 提取后经系统规则逐条校验（缺失正式授奖状态或年份的记录不会直接放行），确认后一键入库。" />
+            <h2 class="m-0 text-[15px] font-semibold text-ink">AI 公告提取</h2>
           </div>
-          <button type="button" class="btn-secondary btn-sm" :disabled="extracting" @click="fillSampleAnnouncement">
-            填入演示样例
+          <button
+            v-if="mockEnabled"
+            type="button"
+            class="btn-secondary btn-sm"
+            :disabled="extracting"
+            @click="fillSampleAnnouncement"
+          >
+            填入示例
           </button>
         </div>
 

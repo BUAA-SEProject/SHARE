@@ -23,7 +23,6 @@ import {
   type CollectionEstimateResult,
   type CollectionLookupItem,
 } from './admin-ai'
-import InfoTip from '../../../shared/ui/InfoTip.vue'
 import SlideDrawer from '../../../shared/ui/SlideDrawer.vue'
 
 type Task = Schemas['Resp_CollectionTask']
@@ -603,8 +602,7 @@ onUnmounted(() => window.clearInterval(timer))
     <header class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
       <div class="flex items-center gap-2">
         <Activity class="h-4 w-4 text-brand" />
-        <h1 class="m-0 text-[18px] font-semibold tracking-tight text-ink">采集任务</h1>
-        <InfoTip text="支持按全球任意高校、学科、资助基金或主题关键词创建在线采集任务，发起前可实时测算数据规模。" />
+        <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">采集任务</h1>
       </div>
       <div class="console-actions">
         <button type="button" class="btn-secondary" :disabled="pending" @click="reload">
@@ -707,7 +705,7 @@ onUnmounted(() => window.clearInterval(timer))
     <SlideDrawer
       :open="createDrawerOpen"
       title="新建在线采集任务"
-      subtitle="支持全球任意高校/机构实时联想搜索、学科/基金过滤、关键词采集与发射前规模预估"
+      subtitle="按机构、学科、基金或关键词配置在线采集任务"
       width="xl"
       @close="createDrawerOpen = false"
     >
@@ -994,7 +992,7 @@ onUnmounted(() => window.clearInterval(timer))
           class="rounded-[var(--radius-sm)] border border-brand/25 bg-brand-soft/20 p-3 space-y-2"
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-[12.5px] font-semibold text-ink">发射前规模与配额预估</span>
+            <span class="text-[12.5px] font-semibold text-ink">规模预估</span>
             <button type="button" class="btn-secondary btn-sm" :disabled="estimating || !form.sourceId" @click="runEstimate">
               <Calculator class="h-3.5 w-3.5" />
               <span>{{ estimating ? '测算中…' : '测算命中规模' }}</span>

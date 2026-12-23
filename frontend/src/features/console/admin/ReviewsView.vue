@@ -4,7 +4,6 @@ import { RouterLink } from 'vue-router'
 import { AlertTriangle, ExternalLink, RefreshCw, Search, X } from '@lucide/vue'
 import CopyChip from '../../../shared/ui/CopyChip.vue'
 import EmptyState from '../../../shared/ui/EmptyState.vue'
-import InfoTip from '../../../shared/ui/InfoTip.vue'
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation, useRequest } from '../console-api'
 import { useConsoleSession } from '../session'
@@ -156,7 +155,7 @@ async function loadTargetPreview(item: Review) {
   try {
     if (item.target_type === 'achievement') {
       const resp = await apiClient.GET('/achievements/{achievement_id}', {
-        params: { path: { achievement_id: item.target_id }, query: { data_scope: 'mixed' } },
+        params: { path: { achievement_id: item.target_id }, query: { data_scope: 'real' } },
       })
       const a = resp.data?.achievement
       if (a && review.value?.id === item.id) {
@@ -197,7 +196,7 @@ async function loadTargetPreview(item: Review) {
             s.claim_state === 'claimed' ? '已认领门户' : '待认领门户',
             ...(s.biography ? [s.biography.slice(0, 80)] : []),
           ],
-          publicPath: `/scholars/${s.id}?data_scope=mixed`,
+          publicPath: `/scholars/${s.id}`,
         }
       }
     }
@@ -341,9 +340,8 @@ async function resolve() {
 
 <template>
   <section class="space-y-4">
-    <header class="flex items-center gap-2 border-b border-hairline pb-3">
-      <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">复核队列</h1>
-      <InfoTip text="左队列右裁决分屏：对照目标对象上下文、来源证据与候选冲突，连续完成裁决。" label="复核队列说明" />
+    <header class="flex items-center justify-between gap-2 border-b border-hairline pb-3">
+      <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">质量复核</h1>
     </header>
 
     <!-- Compact Filter Bar -->

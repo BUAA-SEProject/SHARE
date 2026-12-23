@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { FileCheck2, RefreshCw, Search, ShieldAlert, X } from '@lucide/vue'
+import { FileCheck2, RefreshCw, ShieldAlert, X } from '@lucide/vue'
 import CopyChip from '../../../shared/ui/CopyChip.vue'
 import EmptyState from '../../../shared/ui/EmptyState.vue'
-import InfoTip from '../../../shared/ui/InfoTip.vue'
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation, useRequest } from '../console-api'
 import { useConsoleSession } from '../session'
@@ -53,15 +52,73 @@ const ownPortal = computed(() =>
   session.session?.active_bindings.some((binding) => binding.scholar_id === privacy.value?.scholar_id),
 )
 
+const fieldDisplayLabels: Record<string, string> = {
+  type: '成果类型',
+  title: '成果题名',
+  statistical_year: '统计年份',
+  date_precision: '日期精度',
+  data_scope: '数据范围',
+  source_url: '来源链接',
+  source_explanation: '来源说明',
+  paper_kind: '论文类型',
+  doi: 'DOI',
+  venue: '发表载体',
+  published_on: '发表日期',
+  abstract: '摘要',
+  open_access_url: '开放获取链接',
+  office: '受理局',
+  application_number: '申请号',
+  patent_kind: '专利类型',
+  funder: '资助机构',
+  approval_number: '立项编号',
+  award_system: '奖项体系',
+  award_year: '获奖年份',
+  category: '奖励类别',
+  grade: '奖励等级',
+  keywords: '关键词',
+  people: '作者列表',
+  organizations: '机构列表',
+  topic_ids: '学科领域',
+  biography: '个人简介',
+  name: '姓名',
+}
+
 const structuredRows = computed(() => {
   const current = record.value
   if (!current) return []
   const obj = 'target_version' in current ? current.patch : current.achievement_spec
   if (!obj || typeof obj !== 'object') return []
-  return Object.entries(obj).map(([key, val]) => ({
-    key,
-    value: typeof val === 'string' ? val : JSON.stringify(val),
-  }))
+  const out: Array<{ key: string; label: string; value: string }> = []
+  const appendEntry = (k: string, v: unknown) => {
+    if (v === null || v === undefined || v === '') return
+    if (k === 'data_scope' || k === 'date_precision') return
+    if (Array.isArray(v)) {
+      if (!v.length) return
+      const formatted = v
+        .map((item) =>
+          typeof item === 'string'
+            ? item
+            : typeof item === 'object' && item !== null && 'name' in item
+              ? String((item as Record<string, unknown>).name)
+              : JSON.stringify(item),
+        )
+        .join('、')
+      out.push({ key: k, label: fieldDisplayLabels[k] ?? k, value: formatted })
+      return
+    }
+    if (typeof v === 'object') {
+      for (const [subK, subV] of Object.entries(v as Record<string, unknown>)) {
+        if (subK === 'type') continue
+        appendEntry(subK, subV)
+      }
+      return
+    }
+    out.push({ key: k, label: fieldDisplayLabels[k] ?? k, value: String(v) })
+  }
+  for (const [key, val] of Object.entries(obj)) {
+    appendEntry(key, val)
+  }
+  return out
 })
 
 const page = useAdminPage<ChangeItem, { record_type: RecordType; status?: string }>(
@@ -95,11 +152,14 @@ async function loadPrivacyQueue() {
   }
 }
 
-function reload() {
+async function reload() {
   void loadPrivacyQueue()
-  return page.reload({ record_type: recordType.value, status: status.value || undefined })
+  await page.reload({ record_type: recordType.value, status: status.value || undefined })
+  if (rows.value.length && (!record.value || !rows.value.some((r) => r.id === record.value?.id))) {
+    void openRecord(rows.value[0].id, activeRecordType.value)
+  }
 }
-onMounted(reload)
+onMounted(() => void reload())
 
 function recordTitle(item: ChangeItem) {
   if ('achievement_spec' in item) {
@@ -196,35 +256,27 @@ async function decidePrivacy() {
 
 <template>
   <section class="space-y-5">
-    <header class="flex items-center gap-2 border-b border-hairline pb-3">
-      <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">补录、更正与隐私</h1>
-      <InfoTip text="审核成果补录与信息更正申请；隐私异议按单号独立调阅处理。" label="审核说明" />
+    <header class="flex items-center justify-between gap-2 border-b border-hairline pb-3">
+      <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">变更与隐私</h1>
     </header>
 
-    <!-- Filter Bar -->
-    <form
-      class="flex flex-wrap items-end gap-3 rounded-[var(--radius-md)] border border-hairline bg-surface p-3"
-      @submit.prevent="reload"
-    >
-      <label class="min-w-[150px] space-y-1">
+    <!-- Auto-applied Filter Bar -->
+    <div class="flex flex-wrap items-end gap-3 rounded-[var(--radius-md)] border border-hairline bg-surface p-3">
+      <label for="changes-type" class="min-w-[150px] space-y-1">
         <span class="text-[12px] font-medium text-ink-secondary">申请类型</span>
-        <select v-model="recordType" class="field-select">
+        <select id="changes-type" v-model="recordType" name="record_type" class="field-select" @change="reload">
           <option value="submission">成果补录</option>
           <option value="correction">信息更正</option>
         </select>
       </label>
-      <label class="min-w-[140px] space-y-1">
+      <label for="changes-status" class="min-w-[140px] space-y-1">
         <span class="text-[12px] font-medium text-ink-secondary">状态</span>
-        <select v-model="status" class="field-select">
+        <select id="changes-status" v-model="status" name="status" class="field-select" @change="reload">
           <option value="">全部状态</option>
           <option v-for="(label, value) in states" :key="value" :value="value">{{ label }}</option>
         </select>
       </label>
-      <button class="btn-primary" :disabled="pending">
-        <Search class="h-3.5 w-3.5" />
-        <span>查询申请</span>
-      </button>
-    </form>
+    </div>
 
     <p v-if="error" class="console-error m-0" role="alert">{{ error }}</p>
     <p v-if="openError" class="console-error m-0" role="alert">{{ openError }}</p>
@@ -358,14 +410,14 @@ async function decidePrivacy() {
             <div class="border-b border-hairline bg-subtle/70 px-3 py-2 text-[12px] font-semibold text-ink-secondary">
               {{ 'target_version' in record ? '拟更正字段内容（Patch）' : '补录成果字段内容' }}
             </div>
-            <dl class="m-0 divide-y divide-hairline bg-surface text-[12.5px]">
+            <dl class="m-0 divide-y divide-hairline bg-surface text-[13px]">
               <div
                 v-for="row in structuredRows"
                 :key="row.key"
-                class="grid grid-cols-[120px_minmax(0,1fr)] gap-2 px-3 py-2"
+                class="grid grid-cols-[110px_minmax(0,1fr)] gap-3 px-3.5 py-2.5"
               >
-                <dt class="font-mono text-[12px] text-ink-muted">{{ row.key }}</dt>
-                <dd class="m-0 break-all text-ink">{{ row.value }}</dd>
+                <dt class="font-medium text-ink-muted">{{ row.label }}</dt>
+                <dd class="m-0 min-w-0 break-words text-ink">{{ row.value }}</dd>
               </div>
             </dl>
           </div>

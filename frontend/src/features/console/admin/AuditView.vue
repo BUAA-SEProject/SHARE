@@ -4,7 +4,6 @@ import { useRoute } from 'vue-router'
 import { Eye, RotateCcw, ScrollText, Search } from '@lucide/vue'
 import CopyChip from '../../../shared/ui/CopyChip.vue'
 import EmptyState from '../../../shared/ui/EmptyState.vue'
-import InfoTip from '../../../shared/ui/InfoTip.vue'
 import SlideDrawer from '../../../shared/ui/SlideDrawer.vue'
 import { apiClient } from '../../../api/client'
 import { expectData } from '../console-api'
@@ -49,11 +48,14 @@ const actionLabels: Record<string, string> = {
   claim_create: '发起门户认领',
   claim_decision: '门户认领审核',
   source_register: '登记数据来源',
+  save_source: '更新数据源',
   source_status_change: '调整来源状态',
   collection_task_create: '创建采集任务',
   review_case_resolve: '处理复核单',
   entity_merge: '合并实体',
   entity_split: '拆分实体',
+  set_admin_role: '变更管理员角色',
+  set_publication: '调整公开状态',
 }
 
 const form = reactive<Interval>({
@@ -138,9 +140,8 @@ onMounted(() => {
 
 <template>
   <section class="space-y-4">
-    <header class="flex items-center gap-2 border-b border-hairline pb-3">
-      <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">审计时间线</h1>
-      <InfoTip text="默认聚焦人工与治理变更事件；系统投影心跳（*_tick）可按需展开，点击查看详情滑出技术溯源抽屉。" label="审计时间线说明" />
+    <header class="flex items-center justify-between gap-2 border-b border-hairline pb-3">
+      <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">审计日志</h1>
     </header>
 
     <section class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4 space-y-3">
@@ -224,8 +225,8 @@ onMounted(() => {
           </div>
 
           <label class="inline-flex cursor-pointer items-center gap-1.5 text-[12.5px] text-ink-secondary">
-            <input v-model="hideSystemTicks" type="checkbox" class="accent-brand" />
-            <span>隐藏当前页系统投影心跳（<code class="font-mono text-[11.5px]">*_tick</code>）</span>
+            <input id="audit-hide-ticks" v-model="hideSystemTicks" name="hide_system_ticks" type="checkbox" class="accent-brand" />
+            <span>隐藏系统定时任务</span>
           </label>
         </div>
       </form>
@@ -335,8 +336,8 @@ onMounted(() => {
     <SlideDrawer
       :open="Boolean(selectedEntry)"
       :title="selectedEntry ? `${formatAction(selectedEntry.action)} · 审计详情` : '审计详情'"
-      :description="selectedEntry ? showDate(selectedEntry.occurred_at) : ''"
-      width-class="max-w-[520px]"
+      :subtitle="selectedEntry ? showDate(selectedEntry.occurred_at) : ''"
+      width="md"
       @close="selectedEntry = null"
     >
       <div v-if="selectedEntry" class="space-y-4 text-[13px]">

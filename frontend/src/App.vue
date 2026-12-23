@@ -10,7 +10,6 @@ import {
   LogIn,
   Network,
   Search,
-  ShieldCheck,
   User,
 } from '@lucide/vue'
 import { useConsoleSession } from './features/console/session'
@@ -23,12 +22,10 @@ const quickSearchInput = ref<HTMLInputElement | null>(null)
 const quickQuery = ref('')
 
 const inConsole = computed(() => route.path.startsWith('/console'))
-const inAdmin = computed(() => route.path.startsWith('/console/admin'))
 const isDiscoveryActive = computed(() =>
   ['public-home', 'work-detail', 'scholar-detail'].includes(String(route.name)),
 )
 
-// Keep topbar search box synchronized with home search query
 watch(
   () => route.query.q,
   (val) => {
@@ -48,7 +45,6 @@ function submitQuickSearch() {
   })
 }
 
-// Keyboard shortcut: press `/` outside inputs to focus global search
 const keys = useMagicKeys()
 whenever(
   () => Boolean(keys['/']?.value),
@@ -76,9 +72,9 @@ whenever(
     <header
       class="sticky top-0 z-40 h-[52px] border-b border-hairline bg-surface/95 backdrop-blur supports-[backdrop-filter]:bg-surface/85"
     >
-      <div class="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-3 px-4 lg:px-6">
+      <div class="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-2 px-3 sm:gap-3 sm:px-4 lg:px-6">
         <!-- Left: Brand + Primary Navigation -->
-        <div class="flex min-w-0 items-center gap-5">
+        <div class="flex min-w-0 items-center gap-2.5 sm:gap-5">
           <RouterLink
             :to="{ name: 'public-home' }"
             class="flex shrink-0 items-center gap-2 text-ink no-underline transition-opacity hover:opacity-85"
@@ -96,45 +92,45 @@ whenever(
             <RouterLink
               :to="{ name: 'public-home' }"
               :class="[
-                'inline-flex h-[52px] items-center gap-1.5 border-b-2 px-2 sm:px-2.5 text-[13px] sm:text-[13.5px] font-medium no-underline transition-colors',
+                'inline-flex h-[52px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2 sm:px-2.5 text-[13px] sm:text-[13.5px] font-medium no-underline transition-colors',
                 isDiscoveryActive
                   ? 'border-brand text-brand'
                   : 'border-transparent text-ink-secondary hover:text-ink',
               ]"
             >
-              <Compass class="h-3.5 w-3.5 shrink-0" />
+              <Compass class="hidden h-3.5 w-3.5 shrink-0 sm:inline-block" />
               <span>发现</span>
             </RouterLink>
 
             <RouterLink
               :to="{ name: 'stats' }"
               :class="[
-                'inline-flex h-[52px] items-center gap-1.5 border-b-2 px-2 sm:px-2.5 text-[13px] sm:text-[13.5px] font-medium no-underline transition-colors',
+                'inline-flex h-[52px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2 sm:px-2.5 text-[13px] sm:text-[13.5px] font-medium no-underline transition-colors',
                 route.name === 'stats'
                   ? 'border-brand text-brand'
                   : 'border-transparent text-ink-secondary hover:text-ink',
               ]"
             >
-              <BarChart3 class="h-3.5 w-3.5 shrink-0" />
+              <BarChart3 class="hidden h-3.5 w-3.5 shrink-0 sm:inline-block" />
               <span>统计</span>
             </RouterLink>
 
             <RouterLink
               :to="{ name: 'coauthor' }"
               :class="[
-                'inline-flex h-[52px] items-center gap-1.5 border-b-2 px-2 sm:px-2.5 text-[13px] sm:text-[13.5px] font-medium no-underline transition-colors',
+                'inline-flex h-[52px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2 sm:px-2.5 text-[13px] sm:text-[13.5px] font-medium no-underline transition-colors',
                 route.name === 'coauthor'
                   ? 'border-brand text-brand'
                   : 'border-transparent text-ink-secondary hover:text-ink',
               ]"
             >
-              <Network class="h-3.5 w-3.5 shrink-0" />
+              <Network class="hidden h-3.5 w-3.5 shrink-0 sm:inline-block" />
               <span>合作网络</span>
             </RouterLink>
           </nav>
         </div>
 
-        <!-- Center: Global Quick Search (visible when not on home or on wide screens) -->
+        <!-- Center: Global Quick Search -->
         <form
           v-if="route.name !== 'public-home'"
           class="hidden max-w-[340px] flex-1 md:block"
@@ -145,8 +141,10 @@ whenever(
           <div class="relative flex items-center">
             <Search class="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-ink-muted" />
             <input
+              id="global-quick-search"
               ref="quickSearchInput"
               v-model="quickQuery"
+              name="q"
               type="search"
               placeholder="快速检索成果、学者、DOI…"
               aria-label="快速检索成果或学者"
@@ -160,45 +158,33 @@ whenever(
           </div>
         </form>
 
-        <!-- Right: User / Console Area -->
-        <div class="flex shrink-0 items-center gap-2.5">
-
+        <!-- Right: Single Clean Workspace / Login Entry -->
+        <div class="flex shrink-0 items-center gap-2">
           <template v-if="consoleSession.session">
             <RouterLink
-              :to="{ name: 'console-home' }"
+              :to="consoleSession.isAdmin ? '/console/admin/overview' : { name: 'console-home' }"
               :class="[
-                'btn-ghost btn-sm gap-1.5',
-                inConsole && !inAdmin ? 'bg-brand-soft text-brand-ink' : '',
+                'btn-sm inline-flex items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border px-2.5 text-[12.5px] font-medium no-underline transition-colors',
+                inConsole
+                  ? 'border-brand/30 bg-brand-soft text-brand-ink'
+                  : 'border-hairline bg-surface text-ink hover:bg-subtle',
               ]"
             >
-              <User class="h-3.5 w-3.5" />
-              <span>{{ consoleSession.session.account.display_name }}</span>
-            </RouterLink>
-            <RouterLink
-              v-if="consoleSession.isAdmin"
-              to="/console/admin"
-              :class="[
-                'btn-sm inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border px-2.5 text-[12.5px] font-medium no-underline transition-colors',
-                inAdmin
-                  ? 'border-brand bg-brand text-white'
-                  : 'border-border-strong bg-surface text-ink hover:bg-subtle',
-              ]"
-            >
-              <ShieldCheck class="h-3.5 w-3.5" />
-              <span>治理台</span>
+              <User class="h-3.5 w-3.5 shrink-0 text-brand" />
+              <span class="max-w-[110px] truncate">{{ consoleSession.session.account.display_name }}</span>
             </RouterLink>
           </template>
-          <template v-else>
+          <template v-else-if="route.name !== 'console-login'">
             <RouterLink
               :to="{ name: 'console-login' }"
               :class="[
-                'btn-sm inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border px-3 text-[12.5px] font-medium no-underline transition-colors',
+                'btn-sm inline-flex items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border px-2.5 sm:px-3 text-[12.5px] font-medium no-underline transition-colors',
                 inConsole
                   ? 'border-hairline bg-subtle text-ink-secondary'
                   : 'border-border-strong bg-surface text-ink hover:bg-subtle',
               ]"
             >
-              <LogIn class="h-3.5 w-3.5" />
+              <LogIn class="h-3.5 w-3.5 shrink-0" />
               <span>登录</span>
             </RouterLink>
           </template>

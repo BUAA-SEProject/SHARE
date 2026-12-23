@@ -5,7 +5,6 @@ import { Database, Pencil, Play, Plus, RefreshCw, SlidersHorizontal, Upload } fr
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation } from '../console-api'
 import { showDate, splitEntries, useAdminPage, type Schemas } from './admin-data'
-import InfoTip from '../../../shared/ui/InfoTip.vue'
 import SlideDrawer from '../../../shared/ui/SlideDrawer.vue'
 
 type Source = Schemas['Resp_DataSource']
@@ -299,8 +298,7 @@ async function updateStatus() {
     <header class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
       <div class="flex items-center gap-2">
         <Database class="h-4 w-4 text-brand" />
-        <h1 class="m-0 text-[18px] font-semibold tracking-tight text-ink">数据源管理</h1>
-        <InfoTip text="统一登记与维护开放 API、公开网页与离线文件导入来源，配置请求预算并随时启停。" />
+        <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">数据源</h1>
       </div>
       <div class="console-actions">
         <button type="button" class="btn-secondary" :disabled="pending" @click="page.reload(undefined)">
@@ -389,7 +387,7 @@ async function updateStatus() {
                   </button>
                   <button type="button" class="btn-secondary btn-sm" :disabled="writing" @click="openStatusDrawer(source)">
                     <SlidersHorizontal class="h-3 w-3" />
-                    <span>启停</span>
+                    <span>{{ source.status === 'enabled' ? '停用' : '启用' }}</span>
                   </button>
                 </div>
               </td>

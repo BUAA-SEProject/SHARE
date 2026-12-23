@@ -17,11 +17,17 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   close: []
+  'update:open': [value: boolean]
 }>()
+
+function closeDrawer() {
+  emit('close')
+  emit('update:open', false)
+}
 
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && props.open) {
-    emit('close')
+    closeDrawer()
   }
 }
 
@@ -58,7 +64,7 @@ const widthClass = {
         role="dialog"
         aria-modal="true"
         :aria-label="title"
-        @click.self="emit('close')"
+        @click.self="closeDrawer"
       >
         <div
           class="flex h-full w-full flex-col border-l border-hairline bg-surface shadow-2xl"
@@ -73,7 +79,7 @@ const widthClass = {
               type="button"
               class="btn-ghost btn-sm h-8 w-8 shrink-0 p-0"
               aria-label="关闭抽屉"
-              @click="emit('close')"
+              @click="closeDrawer"
             >
               <X class="h-4 w-4" />
             </button>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Eye, EyeOff, KeyRound, ShieldCheck } from '@lucide/vue'
+import { ArrowLeft, Eye, EyeOff } from '@lucide/vue'
 import { apiClient, generateIdempotencyKey } from '../../api/client'
 import { expectData, mockEnabled, useRequest } from './console-api'
 import { useConsoleSession } from './session'
@@ -29,26 +29,22 @@ const showOldPassword = ref(false)
 const title = computed(
   () =>
     ({
-      login: '登录工作台',
-      register: '注册科研账号',
+      login: '登录 SHARE',
+      register: '注册账号',
       activate: '激活账号',
-      reset: token.value ? '重置密码' : '找回密码',
+      reset: token.value ? '设置新密码' : '找回密码',
       change: '修改密码',
     })[props.mode],
 )
 
-const helperText = computed(
+const subtitle = computed(
   () =>
     ({
-      login: '登录以认领学者门户、维护公开成果、提交更正或进入治理后台。',
-      register: '填写科研账号信息，提交后系统将向绑定邮箱发送激活链接。',
-      activate: token.value
-        ? '点击下方按钮完成账号激活。'
-        : '未收到激活邮件或链接已过期？输入注册邮箱重新发送。',
-      reset: token.value
-        ? '设置新的安全密码，完成后返回登录页。'
-        : '输入账号绑定邮箱，获取一次性密码重置链接。',
-      change: '修改密码后当前登录会话将失效，需使用新密码重新登录。',
+      login: '',
+      register: '提交后将向绑定邮箱发送激活链接',
+      activate: token.value ? '确认完成账号激活' : '输入注册邮箱重新获取激活邮件',
+      reset: token.value ? '设置新密码后返回登录' : '输入绑定邮箱获取密码重置链接',
+      change: '修改后需使用新密码重新登录',
     })[props.mode],
 )
 
@@ -58,6 +54,11 @@ const setsPassword = computed(
     props.mode === 'change' ||
     (props.mode === 'reset' && !!token.value),
 )
+
+const passwordLabel = computed(() =>
+  props.mode === 'login' || props.mode === 'register' ? '密码' : '新密码',
+)
+const confirmLabel = computed(() => (props.mode === 'register' ? '确认密码' : '确认新密码'))
 
 watch(
   () => route.query.token,
@@ -79,7 +80,7 @@ function validatePassword() {
   if (length < 12 || length > 128) throw new Error('密码长度须为 12 至 128 个字符。')
   const accountName = props.mode === 'register' ? username.value : session.session?.account.username
   if (accountName && password.value.toLowerCase() === accountName.toLowerCase()) {
-    throw new Error('密码须与用户名不同。')
+    throw new Error('密码不能与用户名相同。')
   }
   if (password.value !== confirmation.value) throw new Error('两次输入的密码不一致。')
 }
@@ -116,7 +117,7 @@ async function submit() {
         )
         password.value = ''
         confirmation.value = ''
-        message.value = `注册申请已提交。请在 ${new Date(result.activation_expires_at).toLocaleString('zh-CN')} 前打开激活邮件。`
+        message.value = `注册申请已提交，请在 ${new Date(result.activation_expires_at).toLocaleString('zh-CN')} 前查收激活邮件。`
         break
       }
       case 'activate': {
@@ -133,7 +134,7 @@ async function submit() {
           await apiClient.POST('/auth/activate', { body: { activation_token: token.value } }),
         )
         token.value = ''
-        message.value = `${result.display_name}，账号已激活，可以登录。`
+        message.value = `${result.display_name}，账号已激活，请登录。`
         break
       }
       case 'reset': {
@@ -172,19 +173,14 @@ async function submit() {
 </script>
 
 <template>
-  <div class="mx-auto max-w-[440px] py-6">
+  <div :class="mode === 'change' ? 'max-w-lg' : 'mx-auto max-w-[420px] py-8'">
     <section
       class="rounded-[var(--radius-lg)] border border-hairline bg-surface p-6 shadow-xs sm:p-7"
       :aria-label="title"
     >
-      <div class="mb-5 space-y-1.5">
-        <div class="flex items-center gap-2 text-[12px] font-medium text-brand">
-          <KeyRound v-if="mode === 'change'" class="h-4 w-4" />
-          <ShieldCheck v-else class="h-4 w-4" />
-          <span>SHARE 科研工作台</span>
-        </div>
-        <h2 class="m-0 text-[20px] font-semibold tracking-tight text-ink">{{ title }}</h2>
-        <p class="m-0 text-[13px] leading-relaxed text-ink-secondary">{{ helperText }}</p>
+      <div class="mb-5 space-y-1">
+        <h1 class="m-0 text-[20px] font-semibold tracking-tight text-ink">{{ title }}</h1>
+        <p v-if="subtitle" class="m-0 text-[13px] text-ink-secondary">{{ subtitle }}</p>
       </div>
 
       <p
@@ -200,6 +196,13 @@ async function submit() {
         role="alert"
       >
         {{ error }}
+        <RouterLink
+          v-if="mode === 'login' && error.includes('激活')"
+          class="ml-1.5 font-medium underline"
+          :to="{ name: 'console-activate' }"
+        >
+          重发激活邮件
+        </RouterLink>
       </p>
       <p
         v-if="message"
@@ -228,43 +231,49 @@ async function submit() {
         class="space-y-4"
         @submit.prevent="submit"
       >
-        <label v-if="mode === 'login' || mode === 'register'" class="block space-y-1">
-          <span class="text-[12.5px] font-medium text-ink">用户名</span>
+        <div v-if="mode === 'login' || mode === 'register'" class="space-y-1">
+          <label for="auth-username" class="block text-[12.5px] font-medium text-ink">用户名</label>
           <input
+            id="auth-username"
             v-model="username"
+            name="username"
             autocomplete="username"
             required
             minlength="3"
             maxlength="32"
             pattern="[A-Za-z][A-Za-z0-9_]{2,31}"
-            placeholder="字母开头，3–32 位字母/数字/下划线"
+            placeholder="3–32 位字母、数字或下划线"
             class="field-input"
           />
-        </label>
+        </div>
 
-        <label v-if="mode === 'register'" class="block space-y-1">
-          <span class="text-[12.5px] font-medium text-ink">显示名</span>
+        <div v-if="mode === 'register'" class="space-y-1">
+          <label for="auth-display-name" class="block text-[12.5px] font-medium text-ink">姓名 / 显示名</label>
           <input
+            id="auth-display-name"
             v-model="displayName"
+            name="display_name"
             autocomplete="name"
             required
             maxlength="80"
             placeholder="例如：张明远"
             class="field-input"
           />
-        </label>
+        </div>
 
-        <label
+        <div
           v-if="
             mode === 'register' ||
             (mode === 'activate' && (resend || !token)) ||
             (mode === 'reset' && !token)
           "
-          class="block space-y-1"
+          class="space-y-1"
         >
-          <span class="text-[12.5px] font-medium text-ink">邮箱</span>
+          <label for="auth-email" class="block text-[12.5px] font-medium text-ink">邮箱</label>
           <input
+            id="auth-email"
             v-model="email"
+            name="email"
             type="email"
             autocomplete="email"
             required
@@ -272,98 +281,101 @@ async function submit() {
             placeholder="name@institution.edu.cn"
             class="field-input"
           />
-        </label>
+        </div>
 
         <div v-if="mode === 'change'" class="space-y-1">
-          <div class="flex items-end gap-2">
-            <label class="flex-1 space-y-1">
-              <span class="text-[12.5px] font-medium text-ink">当前密码</span>
-              <input
-                v-model="oldPassword"
-                :type="showOldPassword ? 'text' : 'password'"
-                autocomplete="current-password"
-                required
-                class="field-input"
-              />
-            </label>
+          <label for="auth-old-password" class="block text-[12.5px] font-medium text-ink">当前密码</label>
+          <div class="relative">
+            <input
+              id="auth-old-password"
+              v-model="oldPassword"
+              name="old_password"
+              :type="showOldPassword ? 'text' : 'password'"
+              autocomplete="current-password"
+              required
+              class="field-input pr-9"
+            />
             <button
               type="button"
-              class="btn-secondary h-[34px] px-2.5"
+              class="absolute inset-y-0 right-0 flex w-9 cursor-pointer items-center justify-center border-0 bg-transparent text-ink-muted hover:text-ink"
               :aria-label="showOldPassword ? '隐藏当前密码' : '显示当前密码'"
               @click="showOldPassword = !showOldPassword"
             >
-              <EyeOff v-if="showOldPassword" class="h-3.5 w-3.5" />
-              <Eye v-else class="h-3.5 w-3.5" />
+              <EyeOff v-if="showOldPassword" class="h-4 w-4" />
+              <Eye v-else class="h-4 w-4" />
             </button>
           </div>
         </div>
 
         <div v-if="mode === 'login' || setsPassword" class="space-y-1">
-          <div class="flex items-end gap-2">
-            <label class="flex-1 space-y-1">
-              <span class="text-[12.5px] font-medium text-ink">
-                {{ mode === 'login' ? '密码' : '新密码' }}
-              </span>
-              <input
-                v-model="password"
-                :type="showPassword ? 'text' : 'password'"
-                :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
-                required
-                class="field-input"
-              />
-            </label>
+          <label for="auth-password" class="block text-[12.5px] font-medium text-ink">
+            {{ passwordLabel }}
+          </label>
+          <div class="relative">
+            <input
+              id="auth-password"
+              v-model="password"
+              name="password"
+              :type="showPassword ? 'text' : 'password'"
+              :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
+              required
+              class="field-input pr-9"
+            />
             <button
               type="button"
-              class="btn-secondary h-[34px] px-2.5"
+              class="absolute inset-y-0 right-0 flex w-9 cursor-pointer items-center justify-center border-0 bg-transparent text-ink-muted hover:text-ink"
               :aria-label="showPassword ? '隐藏密码' : '显示密码'"
               @click="showPassword = !showPassword"
             >
-              <EyeOff v-if="showPassword" class="h-3.5 w-3.5" />
-              <Eye v-else class="h-3.5 w-3.5" />
+              <EyeOff v-if="showPassword" class="h-4 w-4" />
+              <Eye v-else class="h-4 w-4" />
             </button>
           </div>
           <p v-if="setsPassword" class="m-0 text-[11.5px] text-ink-muted">
-            使用 12 至 128 个字符，保留输入的空格。
+            需 12–128 位字符，且不能与用户名相同
           </p>
         </div>
 
-        <div v-if="setsPassword" class="flex items-end gap-2">
-          <label class="flex-1 space-y-1">
-            <span class="text-[12.5px] font-medium text-ink">确认新密码</span>
+        <div v-if="setsPassword" class="space-y-1">
+          <label for="auth-confirm-password" class="block text-[12.5px] font-medium text-ink">
+            {{ confirmLabel }}
+          </label>
+          <div class="relative">
             <input
+              id="auth-confirm-password"
               v-model="confirmation"
+              name="confirm_password"
               :type="showConfirmPassword ? 'text' : 'password'"
               autocomplete="new-password"
               required
-              class="field-input"
+              class="field-input pr-9"
             />
-          </label>
-          <button
-            type="button"
-            class="btn-secondary h-[34px] px-2.5"
-            :aria-label="showConfirmPassword ? '隐藏确认密码' : '显示确认密码'"
-            @click="showConfirmPassword = !showConfirmPassword"
-          >
-            <EyeOff v-if="showConfirmPassword" class="h-3.5 w-3.5" />
-            <Eye v-else class="h-3.5 w-3.5" />
-          </button>
+            <button
+              type="button"
+              class="absolute inset-y-0 right-0 flex w-9 cursor-pointer items-center justify-center border-0 bg-transparent text-ink-muted hover:text-ink"
+              :aria-label="showConfirmPassword ? '隐藏确认密码' : '显示确认密码'"
+              @click="showConfirmPassword = !showConfirmPassword"
+            >
+              <EyeOff v-if="showConfirmPassword" class="h-4 w-4" />
+              <Eye v-else class="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2 pt-1">
-          <button type="submit" class="btn-primary flex-1" :disabled="pending">
+        <div class="pt-1">
+          <button type="submit" class="btn-primary w-full" :disabled="pending">
             {{
               pending
                 ? '提交中…'
                 : mode === 'activate' && (resend || !token)
-                  ? '重发激活邮件'
+                  ? '发送激活邮件'
                   : mode === 'reset' && !token
                     ? '发送重置邮件'
-                    : title
+                    : mode === 'login'
+                      ? '登录'
+                      : title
             }}
           </button>
-          <RouterLink v-if="mode === 'change'" class="btn-secondary" :to="{ name: 'console-home' }">
-            返回工作台
-          </RouterLink>
         </div>
       </form>
 
@@ -385,20 +397,13 @@ async function submit() {
               class="font-medium text-brand no-underline hover:underline"
               :to="{ name: 'console-register' }"
             >
-              注册
+              注册账号
             </RouterLink>
             <RouterLink
               class="text-ink-secondary no-underline hover:text-brand hover:underline"
               :to="{ name: 'console-reset' }"
             >
               忘记密码
-            </RouterLink>
-            <RouterLink
-              v-if="session.capabilities?.registration"
-              class="text-ink-secondary no-underline hover:text-brand hover:underline"
-              :to="{ name: 'console-activate' }"
-            >
-              重发激活邮件
             </RouterLink>
           </template>
           <button
@@ -407,7 +412,7 @@ async function submit() {
             type="button"
             @click="resend = true"
           >
-            重新获取激活邮件
+            重新发送激活邮件
           </button>
         </div>
 
@@ -416,21 +421,21 @@ async function submit() {
           :to="{ name: 'public-home' }"
         >
           <ArrowLeft class="h-3.5 w-3.5" />
-          <span>返回发现</span>
+          <span>返回首页</span>
         </RouterLink>
       </div>
     </section>
 
     <div
       v-if="mode === 'login'"
-      class="mt-4 flex items-center justify-between gap-2 rounded-[var(--radius-md)] border border-hairline bg-surface/70 px-4 py-2.5 text-[12.5px] text-ink-secondary"
+      class="mt-3.5 flex items-center justify-between gap-2 px-1 text-[12.5px] text-ink-muted"
     >
-      <span>仅需撤回或更正个人公开信息？</span>
+      <span>对公开信息有异议？</span>
       <RouterLink
         class="shrink-0 font-medium text-brand no-underline hover:underline"
         :to="{ name: 'console-submissions', query: { tab: 'privacy' } }"
       >
-        免登录隐私异议 →
+        免登录隐私申诉 →
       </RouterLink>
     </div>
   </div>

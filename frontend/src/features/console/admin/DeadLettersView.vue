@@ -4,7 +4,6 @@ import { MailWarning, RefreshCw, Send } from '@lucide/vue'
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation } from '../console-api'
 import { showDate, useAdminPage, type Schemas } from './admin-data'
-import InfoTip from '../../../shared/ui/InfoTip.vue'
 import SlideDrawer from '../../../shared/ui/SlideDrawer.vue'
 
 type Attempt = Schemas['Resp_DeliveryAttempt']
@@ -53,8 +52,7 @@ async function retry() {
     <header class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
       <div class="flex items-center gap-2">
         <MailWarning class="h-4 w-4 text-brand" />
-        <h1 class="m-0 text-[18px] font-semibold tracking-tight text-ink">邮件投递死信</h1>
-        <InfoTip text="查看异步邮件投递失败原因，并在邮件服务恢复后为同一事件与收件人重新排队。" />
+        <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">邮件死信</h1>
       </div>
       <div class="console-actions">
         <button class="btn-secondary" :disabled="pending || writing" @click="page.reload(undefined)">

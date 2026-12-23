@@ -110,6 +110,46 @@ export function handleAdmin({ path, method, body, url, role }: MockContext): Res
   if (prefix !== 'admin') return
   const read = method === 'GET'
   switch (collection) {
+    case 'overview': {
+      return reply({
+        catalog: {
+          total_achievements: 93282,
+          papers: 50475,
+          patents: 41304,
+          projects: 1117,
+          awards: 386,
+          total_scholars: 214345,
+          total_organizations: 30,
+        },
+        pending_queues: {
+          claims: 1,
+          reviews: reviews.size,
+          submissions: 1,
+          corrections: 0,
+          privacy_requests: 0,
+          dead_letters: deadLetters.size,
+        },
+        pipeline: {
+          active_tasks: 1,
+          enabled_sources: 2,
+          total_sources: sources.size,
+          pending_search_events: 0,
+          pending_stats_events: 0,
+          failed_tasks_24h: 0,
+        },
+        recent_tasks: [...tasks.values()].slice(0, 5),
+        generated_at: iso(),
+      })
+    }
+    case 'governance': {
+      if (id === 'ai-disambiguation' && read) {
+        return reply({ items: [], total: 0, next_cursor: null })
+      }
+      return reply({ items: [], total: 0, next_cursor: null })
+    }
+    case 'claim-disputes': {
+      return reply({ items: [], total: 0, next_cursor: null })
+    }
     case 'sources': {
       if (read) return reply(page([...sources.values()], url))
       const current = sources.get(id ?? String(body.source_id))

@@ -73,18 +73,13 @@ onMounted(load)
 <template>
   <section class="console-stack">
     <header class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
-      <div>
-        <h1 class="m-0 text-[18px] font-semibold tracking-tight text-ink">运行总览</h1>
-        <p class="mt-0.5 mb-0 text-[12.5px] text-ink-muted">
-          全局学术资产规模、待审工作流积压、采集任务与异步投影实时健康状态
-        </p>
-      </div>
+      <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">运行总览</h1>
       <div class="console-actions">
-        <button type="button" class="btn-secondary" :disabled="pending" @click="load">
+        <button type="button" class="btn-secondary btn-sm" :disabled="pending" @click="load">
           <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': pending }" />
           <span>刷新</span>
         </button>
-        <RouterLink class="btn-primary" :to="{ name: 'console-admin-tasks', query: { create: '1' } }">
+        <RouterLink class="btn-primary btn-sm" :to="{ name: 'console-admin-tasks', query: { create: '1' } }">
           <Play class="h-3.5 w-3.5" />
           <span>新建采集任务</span>
         </RouterLink>

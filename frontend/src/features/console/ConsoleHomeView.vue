@@ -1,44 +1,91 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import {
-  Activity,
-  AlertTriangle,
   ArrowRight,
   Bell,
+  ExternalLink,
   FileEdit,
-  GitMerge,
   ShieldAlert,
-  ShieldCheck,
   UserCheck,
   UserCircle2,
 } from '@lucide/vue'
 import { apiClient } from '../../api/client'
+import type { components } from '../../api/generated/schema'
 import { expectData } from './console-api'
 import { useConsoleSession } from './session'
-import InfoTip from '../../shared/ui/InfoTip.vue'
+import { displayTime } from './submissions/records'
+
+type Notification = components['schemas']['Resp_Notification']
+type BoundScholar = { id: string; name: string; affiliation: string }
 
 const route = useRoute()
 const state = useConsoleSession()
-const unreadCount = ref<number | null>(null)
+const notifications = ref<Notification[]>([])
+const unreadCount = ref(0)
+const boundScholars = ref<BoundScholar[]>([])
+const pendingClaimsCount = ref(0)
+
+const hasBoundPortals = computed(() => (state.session?.active_bindings.length ?? 0) > 0)
 
 watch(
   () => state.session?.account.id,
   async (id) => {
-    if (!id) {
-      unreadCount.value = null
+    if (!id || !state.session) {
+      notifications.value = []
+      unreadCount.value = 0
+      boundScholars.value = []
+      pendingClaimsCount.value = 0
       return
     }
-    try {
-      const page = expectData(
-        await apiClient.GET('/notifications', {
-          params: { query: { unread_only: true, page_size: 1 } },
-        }),
-      )
-      unreadCount.value = page.total ?? 0
-    } catch {
-      unreadCount.value = null
-    }
+    const bindings = state.session.active_bindings
+    void Promise.all([
+      (async () => {
+        try {
+          const page = expectData(
+            await apiClient.GET('/notifications', { params: { query: { page_size: 5 } } }),
+          )
+          notifications.value = page.items
+          unreadCount.value = page.items.filter((n) => !n.read_at).length
+        } catch {
+          notifications.value = []
+        }
+      })(),
+      (async () => {
+        try {
+          const claims = expectData(
+            await apiClient.GET('/claims', { params: { query: { page_size: 20 } } }),
+          )
+          pendingClaimsCount.value = claims.items.filter((c) =>
+            ['submitted', 'verifying', 'needs_supplement', 'pending_review'].includes(c.claim_status),
+          ).length
+        } catch {
+          pendingClaimsCount.value = 0
+        }
+      })(),
+      (async () => {
+        const resolved: BoundScholar[] = []
+        for (const b of bindings.slice(0, 3)) {
+          try {
+            const detail = expectData(
+              await apiClient.GET('/scholars/{scholar_id}', {
+                params: { path: { scholar_id: b.scholar_id }, query: { data_scope: 'real' } },
+              }),
+            )
+            if (detail.scholar) {
+              resolved.push({
+                id: b.scholar_id,
+                name: detail.scholar.name,
+                affiliation: detail.scholar.affiliations?.[0]?.name ?? '',
+              })
+            }
+          } catch {
+            // fallback
+          }
+        }
+        boundScholars.value = resolved
+      })(),
+    ])
   },
   { immediate: true },
 )
@@ -46,48 +93,46 @@ watch(
 
 <template>
   <div class="space-y-5">
-    <!-- Clean Editorial Header Row -->
-    <div class="flex flex-wrap items-center justify-between gap-4 border-b border-hairline pb-3.5">
-      <div class="flex items-center gap-2.5">
-        <h1 class="m-0 text-[20px] font-semibold tracking-tight text-ink">
-          {{ state.session ? `${state.session.account.display_name}的工作台` : '科研人员工作台' }}
-        </h1>
-        <span class="tag tag-brand">
-          {{ state.session ? (state.isAdmin ? '治理与科研' : '科研人员') : '访客入口' }}
-        </span>
-        <InfoTip
-          :text="
-            state.session
-              ? state.isAdmin
-                ? '统一处理数据裁决、实体治理、采集流水线以及个人学者门户事务。'
-                : '管理已认领的学者门户，办理成果补录与更正，并跟踪站内审核进度。'
-              : '登录后可认领学者门户、维护公开资料与成果条目，或直接免登录提交隐私异议。'
-          "
-        />
-      </div>
+    <!-- Clean Header -->
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3.5">
+      <h1 class="m-0 text-[20px] font-semibold tracking-tight text-ink">
+        {{ state.session ? `你好，${state.session.account.display_name}` : '科研工作台' }}
+      </h1>
 
       <div class="flex flex-wrap items-center gap-2">
         <template v-if="state.session">
-          <RouterLink v-if="state.isAdmin" class="btn-primary" to="/console/admin/overview">
-            <ShieldCheck class="h-4 w-4" />
-            <span>进入管理后台</span>
-          </RouterLink>
           <RouterLink
-            :class="state.isAdmin ? 'btn-secondary' : 'btn-primary'"
+            v-if="!hasBoundPortals"
+            class="btn-primary btn-sm"
             :to="{ name: 'console-claim-new' }"
           >
-            <UserCheck class="h-4 w-4" />
-            <span>发起门户认领</span>
+            <UserCheck class="h-3.5 w-3.5" />
+            <span>认领学者门户</span>
+          </RouterLink>
+          <RouterLink
+            v-else
+            class="btn-primary btn-sm"
+            :to="{ name: 'console-portal' }"
+          >
+            <UserCircle2 class="h-3.5 w-3.5" />
+            <span>维护我的门户</span>
+          </RouterLink>
+          <RouterLink
+            class="btn-secondary btn-sm"
+            :to="{ name: 'console-submissions' }"
+          >
+            <FileEdit class="h-3.5 w-3.5" />
+            <span>补录 / 纠错</span>
           </RouterLink>
         </template>
         <template v-else>
-          <RouterLink class="btn-primary" :to="{ name: 'console-login' }">登录工作台</RouterLink>
+          <RouterLink class="btn-primary btn-sm" :to="{ name: 'console-login' }">登录</RouterLink>
           <RouterLink
             v-if="state.capabilities?.registration"
-            class="btn-secondary"
+            class="btn-secondary btn-sm"
             :to="{ name: 'console-register' }"
           >
-            创建账号
+            注册账号
           </RouterLink>
         </template>
       </div>
@@ -101,174 +146,167 @@ watch(
       此功能需要管理员权限。
     </p>
 
-    <!-- Authenticated Workspace Grid -->
+    <!-- Authenticated Actionable Dashboard -->
     <template v-if="state.session">
-      <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+      <!-- Compact Status KPI Strip -->
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <RouterLink
           :to="{ name: 'console-portal' }"
-          class="group flex flex-col justify-between rounded-[var(--radius-md)] border border-hairline bg-surface p-5 no-underline transition-colors hover:border-brand/40"
+          class="rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3.5 no-underline transition-colors hover:border-brand/40"
         >
-          <div>
-            <div class="flex items-center justify-between gap-2">
-              <span class="flex h-8 w-8 items-center justify-center rounded-[var(--radius-sm)] bg-brand-soft text-brand">
-                <UserCircle2 class="h-4 w-4" />
-              </span>
-              <span
-                :class="[
-                  'tag tabular-nums',
-                  state.session.active_bindings.length ? 'tag-success' : 'tag-neutral',
-                ]"
-              >
-                已绑定 {{ state.session.active_bindings.length }} 个
-              </span>
-            </div>
-            <h2 class="mt-3 mb-1 text-[15px] font-semibold text-ink">我的学术档案</h2>
-            <p class="m-0 text-[12.5px] leading-relaxed text-ink-secondary">
-              维护已绑定门户的公开简介、研究主题及代表成果展示排序。
-            </p>
+          <div class="text-[12px] text-ink-muted">已绑定门户</div>
+          <div class="mt-1 text-[22px] font-semibold text-brand tabular-nums">
+            {{ state.session.active_bindings.length }}
           </div>
-          <span class="mt-4 inline-flex items-center gap-1 text-[12.5px] font-medium text-brand">
-            <span>管理门户</span>
-            <ArrowRight class="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-          </span>
         </RouterLink>
-
         <RouterLink
-          :to="{ name: 'console-submissions' }"
-          class="group flex flex-col justify-between rounded-[var(--radius-md)] border border-hairline bg-surface p-5 no-underline transition-colors hover:border-brand/40"
+          :to="{ name: 'console-claims' }"
+          class="rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3.5 no-underline transition-colors hover:border-brand/40"
         >
-          <div>
-            <div class="flex items-center justify-between gap-2">
-              <span class="flex h-8 w-8 items-center justify-center rounded-[var(--radius-sm)] bg-subtle text-ink-secondary">
-                <FileEdit class="h-4 w-4" />
-              </span>
-              <span class="tag tag-neutral">补录 · 更正 · 隐私</span>
-            </div>
-            <h2 class="mt-3 mb-1 text-[15px] font-semibold text-ink">业务办理</h2>
-            <p class="m-0 text-[12.5px] leading-relaxed text-ink-secondary">
-              提交成果补录草稿、字段信息更正或个人信息隐私异议，实时跟进审核结果。
-            </p>
+          <div class="text-[12px] text-ink-muted">进行中的认领</div>
+          <div class="mt-1 text-[22px] font-semibold text-ink tabular-nums">
+            {{ pendingClaimsCount }}
           </div>
-          <span class="mt-4 inline-flex items-center gap-1 text-[12.5px] font-medium text-brand">
-            <span>前往办理</span>
-            <ArrowRight class="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-          </span>
         </RouterLink>
-
         <RouterLink
           :to="{ name: 'console-submissions', query: { tab: 'notifications' } }"
-          class="group flex flex-col justify-between rounded-[var(--radius-md)] border border-hairline bg-surface p-5 no-underline transition-colors hover:border-brand/40"
+          class="rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3.5 no-underline transition-colors hover:border-brand/40"
         >
-          <div>
-            <div class="flex items-center justify-between gap-2">
-              <span class="flex h-8 w-8 items-center justify-center rounded-[var(--radius-sm)] bg-subtle text-ink-secondary">
-                <Bell class="h-4 w-4" />
-              </span>
-              <span
-                v-if="unreadCount !== null"
-                :class="['tag tabular-nums', unreadCount > 0 ? 'tag-warn' : 'tag-neutral']"
-              >
-                {{ unreadCount }} 条未读
-              </span>
-            </div>
-            <h2 class="mt-3 mb-1 text-[15px] font-semibold text-ink">站内通知</h2>
-            <p class="m-0 text-[12.5px] leading-relaxed text-ink-secondary">
-              接收门户认领、成果补录更正审核反馈与平台系统状态提醒。
-            </p>
+          <div class="text-[12px] text-ink-muted">未读通知</div>
+          <div
+            :class="[
+              'mt-1 text-[22px] font-semibold tabular-nums',
+              unreadCount > 0 ? 'text-sem-warn' : 'text-ink',
+            ]"
+          >
+            {{ unreadCount }}
           </div>
-          <span class="mt-4 inline-flex items-center gap-1 text-[12.5px] font-medium text-brand">
-            <span>查看通知</span>
-            <ArrowRight class="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-          </span>
         </RouterLink>
       </div>
 
-      <!-- Admin Quick Launch Strip -->
-      <section
-        v-if="state.isAdmin"
-        class="rounded-[var(--radius-md)] border border-hairline bg-surface p-5"
-      >
-        <div class="mb-3 flex items-center justify-between gap-2">
-          <div>
-            <h2 class="m-0 text-[15px] font-semibold text-ink">治理台高频入口</h2>
-            <p class="mt-0.5 mb-0 text-[12.5px] text-ink-secondary">
-              直达人工裁决队列、对象化治理与数据流水线运维。
-            </p>
+      <!-- Two-Column Actionable Panels -->
+      <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <!-- Bound Scholar Portal Panel -->
+        <section class="rounded-[var(--radius-md)] border border-hairline bg-surface p-5">
+          <div class="mb-3 flex items-center justify-between gap-2">
+            <h2 class="m-0 text-[15px] font-semibold text-ink">我的学者门户</h2>
+            <RouterLink
+              :to="{ name: 'console-portal' }"
+              class="inline-flex items-center gap-1 text-[12.5px] font-medium text-brand no-underline hover:underline"
+            >
+              <span>管理</span>
+              <ArrowRight class="h-3.5 w-3.5" />
+            </RouterLink>
           </div>
-          <RouterLink class="btn-secondary btn-sm" to="/console/admin">全部治理模块</RouterLink>
-        </div>
 
-        <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-          <RouterLink
-            to="/console/admin/claims"
-            class="flex items-center gap-2.5 rounded-[var(--radius-sm)] border border-hairline bg-canvas/70 px-3.5 py-2.5 text-[13px] font-medium text-ink no-underline hover:border-brand/40 hover:bg-brand-soft/40"
-          >
-            <UserCheck class="h-4 w-4 text-brand" />
-            <span>门户认领审核</span>
-          </RouterLink>
-          <RouterLink
-            to="/console/admin/reviews"
-            class="flex items-center gap-2.5 rounded-[var(--radius-sm)] border border-hairline bg-canvas/70 px-3.5 py-2.5 text-[13px] font-medium text-ink no-underline hover:border-brand/40 hover:bg-brand-soft/40"
-          >
-            <AlertTriangle class="h-4 w-4 text-sem-warn" />
-            <span>质量复核队列</span>
-          </RouterLink>
-          <RouterLink
-            to="/console/admin/governance"
-            class="flex items-center gap-2.5 rounded-[var(--radius-sm)] border border-hairline bg-canvas/70 px-3.5 py-2.5 text-[13px] font-medium text-ink no-underline hover:border-brand/40 hover:bg-brand-soft/40"
-          >
-            <GitMerge class="h-4 w-4 text-brand" />
-            <span>对象合并与覆写</span>
-          </RouterLink>
-          <RouterLink
-            to="/console/admin/tasks"
-            class="flex items-center gap-2.5 rounded-[var(--radius-sm)] border border-hairline bg-canvas/70 px-3.5 py-2.5 text-[13px] font-medium text-ink no-underline hover:border-brand/40 hover:bg-brand-soft/40"
-          >
-            <Activity class="h-4 w-4 text-ink-secondary" />
-            <span>采集任务与进度</span>
-          </RouterLink>
-        </div>
-      </section>
+          <div v-if="boundScholars.length" class="divide-y divide-hairline">
+            <div
+              v-for="s in boundScholars"
+              :key="s.id"
+              class="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+            >
+              <div class="min-w-0">
+                <div class="truncate text-[14px] font-semibold text-ink">{{ s.name }}</div>
+                <div v-if="s.affiliation" class="truncate text-[12px] text-ink-muted">
+                  {{ s.affiliation }}
+                </div>
+              </div>
+              <div class="flex shrink-0 items-center gap-2">
+                <RouterLink :to="`/scholars/${s.id}`" class="btn-ghost btn-sm">
+                  <span>公开主页</span>
+                  <ExternalLink class="h-3 w-3" />
+                </RouterLink>
+                <RouterLink :to="{ name: 'console-portal' }" class="btn-secondary btn-sm">
+                  编辑
+                </RouterLink>
+              </div>
+            </div>
+          </div>
+
+          <div v-else class="py-4 text-center">
+            <p class="m-0 text-[13px] text-ink-muted">尚未绑定学者门户</p>
+            <RouterLink class="btn-primary btn-sm mt-3" :to="{ name: 'console-claim-new' }">
+              <UserCheck class="h-3.5 w-3.5" />
+              <span>立即认领</span>
+            </RouterLink>
+          </div>
+        </section>
+
+        <!-- Recent Notifications Panel -->
+        <section class="rounded-[var(--radius-md)] border border-hairline bg-surface p-5">
+          <div class="mb-3 flex items-center justify-between gap-2">
+            <h2 class="m-0 flex items-center gap-1.5 text-[15px] font-semibold text-ink">
+              <Bell class="h-4 w-4 text-ink-muted" />
+              <span>最新通知</span>
+            </h2>
+            <RouterLink
+              :to="{ name: 'console-submissions', query: { tab: 'notifications' } }"
+              class="inline-flex items-center gap-1 text-[12.5px] font-medium text-brand no-underline hover:underline"
+            >
+              <span>全部</span>
+              <ArrowRight class="h-3.5 w-3.5" />
+            </RouterLink>
+          </div>
+
+          <div v-if="notifications.length" class="divide-y divide-hairline">
+            <div
+              v-for="item in notifications"
+              :key="item.id"
+              class="flex items-start justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+            >
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span
+                    v-if="!item.read_at"
+                    class="h-1.5 w-1.5 shrink-0 rounded-full bg-brand"
+                    aria-hidden="true"
+                  />
+                  <span class="truncate text-[13px] font-medium text-ink">{{ item.summary }}</span>
+                </div>
+              </div>
+              <span class="shrink-0 font-mono text-[11px] text-ink-muted tabular-nums">
+                {{ displayTime(item.created_at) }}
+              </span>
+            </div>
+          </div>
+          <p v-else class="m-0 py-4 text-center text-[13px] text-ink-muted">暂无新通知</p>
+        </section>
+      </div>
     </template>
 
     <!-- Unauthenticated Entry Cards -->
-    <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-2">
+    <div v-else class="grid max-w-3xl grid-cols-1 gap-4 md:grid-cols-2">
       <div class="rounded-[var(--radius-md)] border border-hairline bg-surface p-5">
-        <div class="flex h-8 w-8 items-center justify-center rounded-[var(--radius-sm)] bg-brand-soft text-brand">
-          <UserCircle2 class="h-4 w-4" />
-        </div>
-        <h2 class="mt-3 mb-1 text-[15px] font-semibold text-ink">学者门户与成果维护</h2>
-        <p class="m-0 text-[13px] leading-relaxed text-ink-secondary">
-          注册并登录科研账号后，可认领本人公开学者门户、补录成果、提交更正与维护展示顺序。
+        <h2 class="m-0 text-[15px] font-semibold text-ink">科研账号登录</h2>
+        <p class="mt-1.5 mb-4 text-[13px] text-ink-secondary">
+          认领学者主页、维护个人资料与成果补录。
         </p>
-        <div class="mt-4 flex flex-wrap gap-2">
-          <RouterLink class="btn-primary btn-sm" :to="{ name: 'console-login' }">已有账号登录</RouterLink>
+        <div class="flex flex-wrap gap-2">
+          <RouterLink class="btn-primary btn-sm" :to="{ name: 'console-login' }">登录</RouterLink>
           <RouterLink
             v-if="state.capabilities?.registration"
             class="btn-secondary btn-sm"
             :to="{ name: 'console-register' }"
           >
-            创建账号
+            注册
           </RouterLink>
         </div>
       </div>
 
       <div class="rounded-[var(--radius-md)] border border-hairline bg-surface p-5">
-        <div class="flex h-8 w-8 items-center justify-center rounded-[var(--radius-sm)] bg-subtle text-ink-secondary">
-          <ShieldAlert class="h-4 w-4" />
+        <div class="flex items-center gap-1.5">
+          <ShieldAlert class="h-4 w-4 text-ink-muted" />
+          <h2 class="m-0 text-[15px] font-semibold text-ink">隐私与信息异议</h2>
         </div>
-        <h2 class="mt-3 mb-1 text-[15px] font-semibold text-ink">免登录隐私异议通道</h2>
-        <p class="m-0 text-[13px] leading-relaxed text-ink-secondary">
-          若对公开学者门户的展示或个人信息有异议，无需登录即可直接提交或凭一次性令牌撤回。
+        <p class="mt-1.5 mb-4 text-[13px] text-ink-secondary">
+          免登录提交公开门户隐藏或个人信息更正申请。
         </p>
-        <div class="mt-4">
-          <RouterLink
-            class="btn-secondary btn-sm"
-            :to="{ name: 'console-submissions', query: { tab: 'privacy' } }"
-          >
-            提交隐私异议
-          </RouterLink>
-        </div>
+        <RouterLink
+          class="btn-secondary btn-sm"
+          :to="{ name: 'console-submissions', query: { tab: 'privacy' } }"
+        >
+          前往提交
+        </RouterLink>
       </div>
     </div>
   </div>

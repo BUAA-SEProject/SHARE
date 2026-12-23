@@ -5,13 +5,11 @@ import {
   ArrowDown,
   ArrowUp,
   ExternalLink,
-  RefreshCw,
   Trash2,
   UserCheck,
   UserCircle2,
 } from '@lucide/vue'
 import EmptyState from '../../../shared/ui/EmptyState.vue'
-import InfoTip from '../../../shared/ui/InfoTip.vue'
 import { API_BASE_URL, apiClient } from '../../../api/client'
 import type { components } from '../../../api/generated/schema'
 import { expectData, mockEnabled, useMutation, useRequest } from '../console-api'
@@ -110,7 +108,7 @@ async function getAchievements(id: string, append = false) {
           search_query: {
             mode: 'achievement',
             q: '',
-            data_scope: 'mixed',
+            data_scope: 'real',
             page_size: 50,
             cursor: append ? (cursor.value ?? undefined) : undefined,
           },
@@ -151,7 +149,7 @@ async function loadPortal(id: string) {
   const result = await run(async () =>
     expectData(
       await apiClient.GET('/scholars/{scholar_id}', {
-        params: { path: { scholar_id: id }, query: { data_scope: 'mixed' } },
+        params: { path: { scholar_id: id }, query: { data_scope: 'real' } },
       }),
     ),
   )
@@ -264,17 +262,20 @@ async function release() {
 <template>
   <section class="space-y-5">
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
-      <div class="flex items-center gap-2">
-        <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">我的学者门户</h1>
-        <InfoTip text="维护已绑定门户的公开简介、研究主题与代表成果展示顺序。" label="门户维护说明" />
+      <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">我的门户</h1>
+      <div class="flex flex-wrap items-center gap-2">
+        <RouterLink v-if="scholarId" class="btn-secondary btn-sm" :to="`/scholars/${scholarId}`">
+          <ExternalLink class="h-3.5 w-3.5" />
+          <span>查看公开主页</span>
+        </RouterLink>
+        <RouterLink
+          :class="bindings.length ? 'btn-secondary btn-sm' : 'btn-primary btn-sm'"
+          to="/console/claims/new"
+        >
+          <UserCheck class="h-3.5 w-3.5" />
+          <span>{{ bindings.length ? '认领其他门户' : '认领门户' }}</span>
+        </RouterLink>
       </div>
-      <RouterLink
-        :class="bindings.length ? 'btn-secondary' : 'btn-primary'"
-        to="/console/claims/new"
-      >
-        <UserCheck class="h-4 w-4" />
-        <span>{{ bindings.length ? '认领其他门户' : '发起门户认领' }}</span>
-      </RouterLink>
     </div>
 
     <p
@@ -282,54 +283,41 @@ async function release() {
       class="m-0 rounded-[var(--radius-sm)] border border-sem-success/25 bg-sem-success-bg px-3.5 py-2 text-[13px] text-sem-success"
       role="status"
     >
-      已解除绑定。公开门户仍可访问。
+      已解除绑定。
     </p>
 
     <EmptyState
       v-if="!bindings.length"
       :icon="UserCircle2"
       title="尚未绑定学者门户"
-      description="完成门户认领（查找公开门户 → 通过 ORCID / 邮箱 / 证明材料核验 → 审核通过）后，即可在此维护个人公开简介与代表成果排序。"
+      description="认领您的公开学者门户后，可编辑个人简介、研究领域与代表成果排序。"
     >
       <template #actions>
-        <RouterLink class="btn-primary" to="/console/claims/new">立即发起门户认领</RouterLink>
-        <RouterLink class="btn-secondary" to="/console/claims">查看认领进度</RouterLink>
+        <RouterLink class="btn-primary btn-sm" to="/console/claims/new">发起认领</RouterLink>
+        <RouterLink class="btn-secondary btn-sm" to="/console/claims">查看认领进度</RouterLink>
       </template>
     </EmptyState>
 
     <template v-else>
-      <!-- Bound Portal Switcher -->
-      <div class="flex flex-wrap items-end justify-between gap-3 rounded-[var(--radius-md)] border border-hairline bg-surface p-4">
-        <label class="min-w-[260px] flex-1 space-y-1">
-          <span class="text-[12.5px] font-medium text-ink">选择已绑定门户</span>
+      <!-- Bound Portal Switcher (only shown when > 1 bound portal) -->
+      <div
+        v-if="bindings.length > 1 || redirect"
+        class="flex flex-wrap items-end justify-between gap-3 rounded-[var(--radius-md)] border border-hairline bg-surface p-4"
+      >
+        <label v-if="bindings.length > 1" for="portal-select" class="min-w-[240px] flex-1 space-y-1">
+          <span class="text-[12.5px] font-medium text-ink">切换已绑定门户</span>
           <select
+            id="portal-select"
             v-model="scholarId"
-            class="field-select font-mono text-[12.5px]"
+            name="scholar_id"
+            class="field-select text-[13px]"
             :disabled="pending || loading || findingWorks || findingTopics"
           >
-            <option v-for="item in bindings" :key="item.id" :value="item.scholar_id">
-              {{ item.scholar_id }}
+            <option v-for="(item, idx) in bindings" :key="item.id" :value="item.scholar_id">
+              {{ scholar?.id === item.scholar_id ? scholar.name : `学者门户 #${idx + 1} (${item.scholar_id.slice(0, 8)})` }}
             </option>
           </select>
         </label>
-        <div class="flex flex-wrap items-center gap-2">
-          <RouterLink v-if="scholarId" class="btn-secondary" :to="`/scholars/${scholarId}`">
-            <ExternalLink class="h-3.5 w-3.5" />
-            <span>查看公开门户</span>
-          </RouterLink>
-          <button
-            type="button"
-            class="btn-secondary"
-            :disabled="!scholarId || pending || loading || findingWorks || findingTopics"
-            @click="loadPortal(scholarId)"
-          >
-            <RefreshCw class="h-3.5 w-3.5" />
-            <span>重新读取门户</span>
-          </button>
-        </div>
-        <p v-if="loading" class="m-0 w-full text-[12.5px] text-ink-muted" role="status">
-          正在读取门户…
-        </p>
         <p v-if="redirect" class="m-0 w-full text-[12.5px] text-sem-info">{{ redirect }}</p>
       </div>
 
@@ -367,13 +355,12 @@ async function release() {
         @submit.prevent="save"
       >
         <div class="flex items-center justify-between border-b border-hairline pb-3">
-          <h2 class="m-0 text-[16px] font-semibold text-ink">编辑 {{ scholar.name }} 的门户</h2>
-          <span class="font-mono text-[12px] text-ink-muted">版本 v{{ portalVersion }}</span>
+          <h2 class="m-0 text-[16px] font-semibold text-ink">{{ scholar.name }}</h2>
         </div>
 
-        <label class="block space-y-1">
-          <span class="text-[12.5px] font-medium text-ink">公开简介</span>
-          <textarea v-model="biography" maxlength="2000" rows="5" class="field-textarea" />
+        <label for="portal-bio" class="block space-y-1">
+          <span class="text-[12.5px] font-medium text-ink">个人简介</span>
+          <textarea id="portal-bio" v-model="biography" name="biography" maxlength="2000" rows="4" class="field-textarea" placeholder="介绍研究方向、任职经历或学术头衔…" />
         </label>
 
         <fieldset class="m-0 border-0 border-t border-hairline p-0 pt-4 space-y-2.5">
@@ -415,9 +402,9 @@ async function release() {
 
         <fieldset class="m-0 border-0 border-t border-hairline p-0 pt-4 space-y-3">
           <div>
-            <legend class="text-[13.5px] font-semibold text-ink">展示顺序</legend>
+            <legend class="text-[13.5px] font-semibold text-ink">代表成果置顶</legend>
             <p class="mt-0.5 mb-0 text-[12.5px] text-ink-muted">
-              优先展示以下代表成果；其余成果按统计年份降序、ID 升序展示。
+              置顶成果优先展示，其余成果按年份倒序排列。
             </p>
           </div>
 

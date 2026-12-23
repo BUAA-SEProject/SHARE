@@ -33,7 +33,7 @@ let chart: echarts.ECharts | null = null
 
 function render() {
   if (!chart) return
-  if (!props.option) {
+  if (props.empty || !props.option) {
     chart.clear()
     return
   }
@@ -41,7 +41,7 @@ function render() {
 }
 
 function zoomBy(factor: number) {
-  if (!chart || !props.option) return
+  if (!chart || !props.option || props.empty) return
   const current = chart.getOption() as { series?: Array<{ zoom?: number }> }
   const currentZoom = current.series?.[0]?.zoom ?? 1
   const nextZoom = Math.min(5, Math.max(0.35, Number((currentZoom * factor).toFixed(2))))
@@ -49,7 +49,7 @@ function zoomBy(factor: number) {
 }
 
 function resetView() {
-  if (!chart || !props.option) return
+  if (!chart || !props.option || props.empty) return
   chart.setOption(props.option, { notMerge: true })
 }
 
@@ -64,7 +64,7 @@ onMounted(() => {
   render()
 })
 
-watch(() => props.option, render, { flush: 'post' })
+watch(() => [props.option, props.empty], render, { flush: 'post' })
 
 onBeforeUnmount(() => {
   chart?.dispose()
@@ -117,11 +117,16 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <div ref="chartEl" class="h-full w-full" role="img" :aria-label="ariaLabel" />
+    <div
+      ref="chartEl"
+      :class="['h-full w-full', empty ? 'invisible' : 'visible']"
+      role="img"
+      :aria-label="ariaLabel"
+    />
 
     <div
       v-if="loading || empty"
-      class="absolute inset-0 flex items-center justify-center bg-canvas/85 px-6 text-center text-[13.5px] text-ink-secondary"
+      class="absolute inset-0 flex items-center justify-center bg-canvas/90 px-6 text-center text-[13.5px] text-ink-secondary"
       :role="loading ? 'status' : undefined"
     >
       {{ loading ? '正在加载图表…' : emptyText }}

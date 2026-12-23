@@ -4,7 +4,6 @@ import { Building2, Plus, RefreshCw, Search, ShieldCheck } from '@lucide/vue'
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation, useRequest } from '../console-api'
 import { showDate, splitEntries, type Schemas } from './admin-data'
-import InfoTip from '../../../shared/ui/InfoTip.vue'
 import SlideDrawer from '../../../shared/ui/SlideDrawer.vue'
 
 type OrgItem = Schemas['Resp_Organization']
@@ -111,8 +110,7 @@ onMounted(search)
     <header class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
       <div class="flex items-center gap-2">
         <Building2 class="h-4 w-4 text-brand" />
-        <h1 class="m-0 text-[18px] font-semibold tracking-tight text-ink">标准机构字典</h1>
-        <InfoTip text="统一管理全球高校与科研机构的标准名称、中英文别名、认证邮箱域名与上游数据源 ID 映射。" />
+        <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">机构字典</h1>
       </div>
       <div class="console-actions">
         <button type="button" class="btn-secondary" :disabled="pending" @click="search">

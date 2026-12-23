@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import type { EChartsOption } from 'echarts'
 import {
   ArrowRight,
@@ -9,20 +9,20 @@ import {
   FileText,
   GitBranch,
   Network,
-  RefreshCw,
   SlidersHorizontal,
-  User,
   Users,
 } from '@lucide/vue'
 import EChartPanel from './components/EChartPanel.vue'
 import EntityPicker from './components/EntityPicker.vue'
 import ScholarPicker from './components/ScholarPicker.vue'
-import InfoTip from '../../shared/ui/InfoTip.vue'
+import SlideDrawer from '../../shared/ui/SlideDrawer.vue'
 import {
   PublicApiError,
   findDirectCollaborationPath,
   getCollaborationGraph,
   getScholarCollaboration,
+  searchOrganizations,
+  searchScholars,
 } from './public-api'
 import { isViewRebuildingError, userFacingError } from './public-errors'
 import { formatNumber } from './public-format'
@@ -34,6 +34,7 @@ import type {
 } from './public-types'
 
 const route = useRoute()
+const router = useRouter()
 
 type ViewMode = 'scholar' | 'path' | 'overview'
 const activeMode = ref<ViewMode>('scholar')
@@ -47,27 +48,51 @@ const filters = reactive({
 })
 const filtersOpen = ref(false)
 
-// Mode 1: Scholar-Centric Ego Network
+// Mode 1: Scholar Ego Network
 const centerSelection = ref<ScholarSelection | null>(null)
 const egoGraph = ref<ScholarCollaborationGraph | null>(null)
 const egoLoading = ref(false)
 const egoError = ref<PublicApiError | null>(null)
+const featuredScholars = ref<ScholarSelection[]>([])
 
-// Mode 2: Direct Two-Scholar Path Finder (never blocked by global graph limits)
+// Slide-over Evidence Drawer (preserves ego-network without switching modes!)
+const evidenceOpen = ref(false)
+const evidenceTargetName = ref('')
+const evidenceLoading = ref(false)
+const evidenceError = ref('')
+const evidenceItems = ref<
+  Array<{ achievement_id: string; title: string; statistical_year?: number | null }>
+>([])
+const evidenceTotalCount = ref(0)
+
+// Mode 2: Two-Scholar Shortest Path
 const fromSelection = ref<ScholarSelection | null>(null)
 const toSelection = ref<ScholarSelection | null>(null)
 const directPath = ref<DirectCollaborationPath | null>(null)
 const pathLoading = ref(false)
 const pathError = ref<PublicApiError | null>(null)
 
-// Mode 3: Optional Filtered Overview Graph
+// Mode 3: Scoped Overview Graph (always scoped to an org/year to prevent 422 overflow)
+const overviewOrgs = ref<Array<{ id: string; name: string }>>([])
+const overviewSelectedOrgId = ref<string>('')
+const overviewYear = ref<number>(2025)
 const overviewGraph = ref<GraphResult | null>(null)
 const overviewLoading = ref(false)
-const overviewError = ref<PublicApiError | null>(null)
+const overviewError = ref<string>('')
 
 function setYear(field: 'yearFrom' | 'yearTo', event: Event) {
   const raw = (event.target as HTMLInputElement).value.trim()
   filters[field] = raw === '' ? null : Number(raw)
+}
+
+function syncUrl() {
+  const query: Record<string, string> = {}
+  if (activeMode.value !== 'scholar') query.mode = activeMode.value
+  if (centerSelection.value) {
+    query.scholar_id = centerSelection.value.id
+    query.scholar_name = centerSelection.value.name
+  }
+  void router.replace({ name: 'coauthor', query })
 }
 
 async function loadScholarNetwork(scholarId?: string) {
@@ -85,10 +110,40 @@ async function loadScholarNetwork(scholarId?: string) {
     })
     egoGraph.value = res
     centerSelection.value = { id: res.center_scholar.scholar_id, name: res.center_scholar.name }
+    if (!fromSelection.value) {
+      fromSelection.value = { ...centerSelection.value }
+    }
+    syncUrl()
   } catch (err) {
     egoError.value = err instanceof PublicApiError ? err : new PublicApiError(userFacingError(err))
   } finally {
     egoLoading.value = false
+  }
+}
+
+async function openEvidenceDrawer(targetId: string, targetName: string, count: number) {
+  if (!centerSelection.value) return
+  evidenceOpen.value = true
+  evidenceTargetName.value = targetName
+  evidenceTotalCount.value = count
+  evidenceLoading.value = true
+  evidenceError.value = ''
+  evidenceItems.value = []
+  try {
+    const res = await findDirectCollaborationPath({
+      from_scholar_id: centerSelection.value.id,
+      to_scholar_id: targetId,
+      year_from: filters.yearFrom,
+      year_to: filters.yearTo,
+      topic_id: filters.topicIds[0] || null,
+      org_id: filters.orgIds[0] || null,
+      max_hops: 1,
+    })
+    evidenceItems.value = res.path_edges[0]?.evidence ?? []
+  } catch (err) {
+    evidenceError.value = userFacingError(err)
+  } finally {
+    evidenceLoading.value = false
   }
 }
 
@@ -121,21 +176,53 @@ function swapPathEndpoints() {
   directPath.value = null
 }
 
-async function loadOverviewGraph() {
+function formatOverviewError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err)
+  if (msg.toLowerCase().includes('narrow the filters') || msg.includes('5000')) {
+    return '该机构与年份组合的合作节点较多，请改选更小的时间区间或切换特定学科。'
+  }
+  return userFacingError(err)
+}
+
+async function ensureOverviewOrgs() {
+  if (overviewOrgs.value.length) return
+  try {
+    const page = await searchOrganizations('', 8)
+    overviewOrgs.value = page.items.map((o) => ({ id: o.id, name: o.name }))
+    if (!overviewSelectedOrgId.value && overviewOrgs.value.length) {
+      overviewSelectedOrgId.value = overviewOrgs.value[0].id
+    }
+  } catch {
+    // Non-blocking
+  }
+}
+
+async function loadOverviewGraph(orgIdOverride?: string) {
+  await ensureOverviewOrgs()
+  const chosenOrg = orgIdOverride ?? filters.orgIds[0] ?? overviewSelectedOrgId.value
   overviewLoading.value = true
-  overviewError.value = null
+  overviewError.value = ''
   try {
     overviewGraph.value = await getCollaborationGraph({
       data_scope: 'real',
-      year_from: filters.yearFrom ?? 2025,
-      year_to: filters.yearTo ?? 2026,
+      year_from: filters.yearFrom ?? overviewYear.value,
+      year_to: filters.yearTo ?? overviewYear.value,
       ...(filters.topicIds[0] ? { topic_id: filters.topicIds[0] } : {}),
-      ...(filters.orgIds[0] ? { organization_id: filters.orgIds[0] } : {}),
+      ...(chosenOrg ? { organization_id: chosenOrg } : {}),
     })
   } catch (err) {
-    overviewError.value = err instanceof PublicApiError ? err : new PublicApiError(userFacingError(err))
+    overviewGraph.value = null
+    overviewError.value = formatOverviewError(err)
   } finally {
     overviewLoading.value = false
+  }
+}
+
+function switchMode(mode: ViewMode) {
+  activeMode.value = mode
+  syncUrl()
+  if (mode === 'overview' && !overviewGraph.value && !overviewLoading.value) {
+    void loadOverviewGraph()
   }
 }
 
@@ -145,27 +232,27 @@ function focusCollaborator(scholarId: string, name: string) {
   void loadScholarNetwork(scholarId)
 }
 
-function queryPathWith(targetId: string, targetName: string) {
-  if (centerSelection.value) {
-    fromSelection.value = { ...centerSelection.value }
-  }
-  toSelection.value = { id: targetId, name: targetName }
-  activeMode.value = 'path'
-  if (fromSelection.value && toSelection.value) {
-    void runDirectPath()
-  }
-}
+watch(
+  () => [filters.yearFrom, filters.yearTo, filters.topicIds.join(','), filters.orgIds.join(',')],
+  () => {
+    if (activeMode.value === 'scholar' && centerSelection.value) {
+      void loadScholarNetwork()
+    } else if (activeMode.value === 'overview') {
+      void loadOverviewGraph()
+    }
+  },
+)
 
 const egoChartOption = computed<EChartsOption | null>(() => {
   const g = egoGraph.value
   if (!g || !g.nodes.length) return null
   const centerId = g.center_scholar.scholar_id
-  const weightByNode = new Map<string, number>()
-  for (const c of g.collaborators) weightByNode.set(c.scholar_id, c.collaboration_count)
+  const centerAff = g.center_scholar.affiliation?.trim() ?? ''
+  const colById = new Map(g.collaborators.map((c) => [c.scholar_id, c]))
 
   const nodeCount = g.nodes.length
-  const dynamicRepulsion = nodeCount <= 12 ? 680 : nodeCount <= 25 ? 480 : 340
-  const dynamicEdgeLength: [number, number] = nodeCount <= 12 ? [130, 220] : [95, 175]
+  const dynamicRepulsion = nodeCount <= 12 ? 780 : nodeCount <= 25 ? 560 : 420
+  const dynamicEdgeLength: [number, number] = nodeCount <= 12 ? [140, 230] : [105, 190]
 
   return {
     tooltip: {
@@ -173,6 +260,19 @@ const egoChartOption = computed<EChartsOption | null>(() => {
       backgroundColor: '#ffffff',
       borderColor: '#e4e8e6',
       textStyle: { color: '#111816', fontSize: 12 },
+      formatter: (params: unknown) => {
+        const p = params as { dataType?: string; data?: { id?: string; name?: string; value?: number } }
+        if (p.dataType === 'edge') {
+          return `合作成果：<strong>${p.data?.value ?? 1}</strong> 篇`
+        }
+        const id = p.data?.id ?? ''
+        if (id === centerId) {
+          return `<strong>${g.center_scholar.name}</strong>${centerAff ? `<br/>${centerAff}` : ''}`
+        }
+        const col = colById.get(id)
+        if (!col) return p.data?.name ?? ''
+        return `<strong>${col.name}</strong>${col.affiliation ? `<br/>${col.affiliation}` : ''}<br/>合作 ${col.collaboration_count} 篇`
+      },
     },
     series: [
       {
@@ -180,7 +280,7 @@ const egoChartOption = computed<EChartsOption | null>(() => {
         layout: 'force',
         roam: true,
         draggable: true,
-        zoom: nodeCount <= 15 ? 1.2 : 1.0,
+        zoom: nodeCount <= 15 ? 1.15 : 0.96,
         scaleLimit: { min: 0.35, max: 5 },
         force: {
           repulsion: dynamicRepulsion,
@@ -194,30 +294,38 @@ const egoChartOption = computed<EChartsOption | null>(() => {
         },
         label: {
           show: true,
-          position: 'right',
-          distance: 6,
-          fontSize: 12.5,
+          position: 'top',
+          distance: 5,
+          fontSize: 12,
           color: '#111816',
+          textBorderColor: '#ffffff',
+          textBorderWidth: 3,
         },
-        lineStyle: { color: '#cbd5d1', curveness: 0.08, opacity: 0.8 },
+        lineStyle: { color: '#cbd5d1', curveness: 0.08, opacity: 0.72 },
         data: g.nodes.map((n) => {
           const isCenter = n.id === centerId
-          const count = weightByNode.get(n.id) ?? 1
+          const col = colById.get(n.id)
+          const count = col?.collaboration_count ?? 1
+          const sameOrg = Boolean(
+            centerAff && col?.affiliation && col.affiliation.trim() === centerAff,
+          )
           return {
             id: n.id,
             name: n.name,
-            symbolSize: isCenter ? 44 : Math.min(34, 20 + count * 3),
+            symbolSize: isCenter ? 42 : Math.min(32, 18 + count * 2.6),
             itemStyle: {
-              color: isCenter ? '#0f5142' : '#3d7a68',
+              color: isCenter ? '#0f5142' : sameOrg ? '#2f7a67' : '#c27803',
               borderColor: '#ffffff',
               borderWidth: isCenter ? 3 : 2,
               shadowBlur: isCenter ? 12 : 4,
-              shadowColor: 'rgba(15, 81, 66, 0.22)',
+              shadowColor: 'rgba(15, 81, 66, 0.18)',
             },
             label: {
               show: isCenter || g.nodes.length <= 32,
               fontWeight: isCenter ? 700 : 500,
-              fontSize: isCenter ? 13.5 : 12,
+              fontSize: isCenter ? 13.5 : 11.5,
+              textBorderColor: '#ffffff',
+              textBorderWidth: 3.5,
             },
           }
         }),
@@ -226,8 +334,9 @@ const egoChartOption = computed<EChartsOption | null>(() => {
           target: e.target_id,
           value: e.weight,
           lineStyle: {
-            width: Math.min(5.5, 1.5 + e.weight * 0.7),
+            width: Math.min(5, 1.4 + e.weight * 0.6),
             color: e.source_id === centerId || e.target_id === centerId ? '#0f5142' : '#cbd5d1',
+            opacity: e.source_id === centerId || e.target_id === centerId ? 0.65 : 0.4,
           },
         })),
       },
@@ -252,7 +361,7 @@ const overviewChartOption = computed<EChartsOption | null>(() => {
         layout: 'force',
         roam: true,
         draggable: true,
-        zoom: nodeCount <= 25 ? 1.15 : 1.0,
+        zoom: nodeCount <= 25 ? 1.1 : 0.95,
         scaleLimit: { min: 0.35, max: 5 },
         force: {
           repulsion: nodeCount <= 30 ? 480 : 280,
@@ -260,12 +369,20 @@ const overviewChartOption = computed<EChartsOption | null>(() => {
           gravity: 0.06,
         },
         emphasis: { focus: 'adjacency' },
-        label: { show: g.nodes.length <= 36, position: 'right', distance: 5, fontSize: 12, color: '#111816' },
-        lineStyle: { color: '#cbd5d1', opacity: 0.7 },
+        label: {
+          show: g.nodes.length <= 40,
+          position: 'top',
+          distance: 4,
+          fontSize: 11.5,
+          color: '#111816',
+          textBorderColor: '#ffffff',
+          textBorderWidth: 3,
+        },
+        lineStyle: { color: '#cbd5d1', opacity: 0.65 },
         data: g.nodes.map((n) => ({
           id: n.id,
           name: n.name,
-          symbolSize: Math.min(34, 16 + Math.sqrt(n.degree) * 4),
+          symbolSize: Math.min(34, 15 + Math.sqrt(n.degree) * 3.8),
           itemStyle: { color: '#0f5142', borderColor: '#ffffff', borderWidth: 2 },
         })),
         links: g.edges.map((e) => ({
@@ -286,127 +403,221 @@ function onEgoNodeClick(payload: unknown) {
   }
 }
 
+async function bootstrapDefaultScholar() {
+  try {
+    const res = await searchScholars({
+      mode: 'scholar',
+      q: '',
+      page_size: 8,
+      data_scope: 'real',
+      sort: 'time',
+    })
+    const candidates = res.results.slice(0, 6).map((s) => ({ id: s.id, name: s.name }))
+    featuredScholars.value = candidates
+    if (!centerSelection.value && candidates.length) {
+      // Pick first scholar that has collaborators
+      for (const c of candidates.slice(0, 4)) {
+        try {
+          const g = await getScholarCollaboration(c.id, { limit: 30 })
+          if (g.collaborators.length >= 2) {
+            egoGraph.value = g
+            centerSelection.value = { id: g.center_scholar.scholar_id, name: g.center_scholar.name }
+            fromSelection.value = { ...centerSelection.value }
+            return
+          }
+        } catch {
+          // try next
+        }
+      }
+      await loadScholarNetwork(candidates[0].id)
+    }
+  } catch {
+    // Non-blocking
+  }
+}
+
 onMounted(() => {
+  const qMode = typeof route.query.mode === 'string' ? route.query.mode : ''
   const qId = typeof route.query.scholar_id === 'string' ? route.query.scholar_id : ''
   const qName = typeof route.query.scholar_name === 'string' ? route.query.scholar_name : ''
+  if (qMode === 'path' || qMode === 'overview') {
+    activeMode.value = qMode
+  }
   if (qId) {
     centerSelection.value = { id: qId, name: qName || '已选学者' }
     fromSelection.value = { id: qId, name: qName || '已选学者' }
-    activeMode.value = 'scholar'
     void loadScholarNetwork(qId)
+  } else {
+    void bootstrapDefaultScholar()
+  }
+  if (activeMode.value === 'overview') {
+    void loadOverviewGraph()
   }
 })
 </script>
 
 <template>
-  <section class="mx-auto max-w-[1440px] space-y-4 px-4 py-5 lg:px-6">
-    <!-- Top Header & Mode Switcher -->
+  <section class="mx-auto max-w-[1440px] space-y-4 px-4 py-4 lg:px-6">
+    <!-- Clean Header & Mode Switch -->
     <header class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
       <div class="flex items-center gap-2">
         <Network class="h-5 w-5 text-brand" />
-        <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">学术合作网络</h1>
-        <InfoTip text="以学者为中心直接展开合作关系，或无需加载全图即可实时计算任意两位学者的最短合著路径与论文证据。" />
+        <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">合作网络</h1>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
-        <div class="inline-flex rounded-[var(--radius-md)] border border-hairline bg-surface p-1">
+        <div class="inline-flex rounded-[var(--radius-sm)] border border-hairline bg-subtle p-0.5">
           <button
             type="button"
-            :class="['inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-3 py-1.5 text-[13px] font-medium transition-colors', activeMode === 'scholar' ? 'bg-brand text-white' : 'text-ink-secondary hover:text-ink']"
-            @click="activeMode = 'scholar'"
+            :class="[
+              'inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-[4px] px-3 text-[13px] font-medium transition-colors',
+              activeMode === 'scholar' ? 'bg-surface text-brand shadow-xs' : 'text-ink-secondary hover:text-ink',
+            ]"
+            @click="switchMode('scholar')"
           >
             <Users class="h-3.5 w-3.5" />
             <span>学者合作圈</span>
           </button>
           <button
             type="button"
-            :class="['inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-3 py-1.5 text-[13px] font-medium transition-colors', activeMode === 'path' ? 'bg-brand text-white' : 'text-ink-secondary hover:text-ink']"
-            @click="activeMode = 'path'"
+            :class="[
+              'inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-[4px] px-3 text-[13px] font-medium transition-colors',
+              activeMode === 'path' ? 'bg-surface text-brand shadow-xs' : 'text-ink-secondary hover:text-ink',
+            ]"
+            @click="switchMode('path')"
           >
             <GitBranch class="h-3.5 w-3.5" />
-            <span>双人最短路径</span>
+            <span>合作路径</span>
           </button>
           <button
             type="button"
-            :class="['inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-3 py-1.5 text-[13px] font-medium transition-colors', activeMode === 'overview' ? 'bg-brand text-white' : 'text-ink-secondary hover:text-ink']"
-            @click="activeMode = 'overview'; if (!overviewGraph && !overviewLoading) loadOverviewGraph()"
+            :class="[
+              'inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-[4px] px-3 text-[13px] font-medium transition-colors',
+              activeMode === 'overview' ? 'bg-surface text-brand shadow-xs' : 'text-ink-secondary hover:text-ink',
+            ]"
+            @click="switchMode('overview')"
           >
             <Network class="h-3.5 w-3.5" />
-            <span>范围总览图</span>
+            <span>机构总览</span>
           </button>
         </div>
 
         <button type="button" class="btn-secondary btn-sm" @click="filtersOpen = !filtersOpen">
           <SlidersHorizontal class="h-3.5 w-3.5" />
-          <span>{{ filtersOpen ? '收起条件' : '年份/学科筛选' }}</span>
+          <span>{{ filtersOpen ? '收起筛选' : '年份与学科' }}</span>
         </button>
       </div>
     </header>
 
-    <!-- Optional Shared Scope Filter Strip -->
-    <div v-if="filtersOpen" class="grid grid-cols-1 gap-3 rounded-[var(--radius-md)] border border-hairline bg-surface p-4 sm:grid-cols-2 lg:grid-cols-4">
-      <label class="block space-y-1 text-[12.5px] font-medium text-ink-secondary">
-        <span>起始年份（选填）</span>
-        <input :value="filters.yearFrom ?? ''" type="number" min="1950" max="2030" placeholder="不限" class="field-input tabular-nums" @input="setYear('yearFrom', $event)" />
+    <!-- Collapsible Filter Strip -->
+    <div
+      v-if="filtersOpen"
+      class="grid grid-cols-1 gap-3 rounded-[var(--radius-md)] border border-hairline bg-surface p-4 sm:grid-cols-2 lg:grid-cols-4"
+    >
+      <label class="block space-y-1 text-[12px] font-medium text-ink-secondary">
+        <span>起始年份</span>
+        <input
+          id="coauthor-year-from"
+          name="year_from"
+          :value="filters.yearFrom ?? ''"
+          type="number"
+          min="1950"
+          max="2030"
+          placeholder="不限"
+          class="field-input tabular-nums"
+          @input="setYear('yearFrom', $event)"
+        />
       </label>
-      <label class="block space-y-1 text-[12.5px] font-medium text-ink-secondary">
-        <span>结束年份（选填）</span>
-        <input :value="filters.yearTo ?? ''" type="number" min="1950" max="2030" placeholder="不限" class="field-input tabular-nums" @input="setYear('yearTo', $event)" />
+      <label class="block space-y-1 text-[12px] font-medium text-ink-secondary">
+        <span>结束年份</span>
+        <input
+          id="coauthor-year-to"
+          name="year_to"
+          :value="filters.yearTo ?? ''"
+          type="number"
+          min="1950"
+          max="2030"
+          placeholder="不限"
+          class="field-input tabular-nums"
+          @input="setYear('yearTo', $event)"
+        />
       </label>
       <div>
-        <EntityPicker v-model="filters.orgIds" kind="organizations" :max="1" label="限定机构（选填）" />
+        <EntityPicker v-model="filters.orgIds" kind="organizations" :max="1" label="限定机构" />
       </div>
       <div>
-        <EntityPicker v-model="filters.topicIds" kind="topics" :max="1" label="限定领域（选填）" />
+        <EntityPicker v-model="filters.topicIds" kind="topics" :max="1" label="限定学科" />
       </div>
     </div>
 
-    <!-- MODE 1: Scholar-Centric Collaboration Network -->
+    <!-- MODE 1: Scholar Ego Network -->
     <template v-if="activeMode === 'scholar'">
       <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <!-- Left Control + Collaborator Ranking List -->
-        <aside class="space-y-4 lg:col-span-4">
+        <aside class="space-y-3.5 lg:col-span-4">
           <div class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4 space-y-3">
             <ScholarPicker
               v-model="centerSelection"
               scope="real"
-              label="选择中心学者"
-              placeholder="输入学者中英文姓名检索…"
+              label="搜索中心学者"
+              placeholder="输入学者姓名…"
               @update:model-value="(val) => { if (val) loadScholarNetwork(val.id) }"
             />
-            <button
-              v-if="centerSelection"
-              type="button"
-              class="btn-primary w-full"
-              :disabled="egoLoading"
-              @click="loadScholarNetwork()"
-            >
-              <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': egoLoading }" />
-              <span>{{ egoLoading ? '加载合作关系…' : '刷新该学者合作圈' }}</span>
-            </button>
+            <div v-if="featuredScholars.length" class="flex flex-wrap items-center gap-1.5">
+              <span class="text-[11.5px] text-ink-muted">推荐：</span>
+              <button
+                v-for="s in featuredScholars.slice(0, 4)"
+                :key="s.id"
+                type="button"
+                :class="[
+                  'cursor-pointer rounded border px-2 py-0.5 text-[11.5px] transition-colors',
+                  centerSelection?.id === s.id
+                    ? 'border-brand/40 bg-brand-soft font-medium text-brand-ink'
+                    : 'border-hairline bg-canvas text-ink-secondary hover:border-brand/40 hover:text-brand',
+                ]"
+                @click="focusCollaborator(s.id, s.name)"
+              >
+                {{ s.name }}
+              </button>
+            </div>
           </div>
 
-          <p v-if="egoError" class="rounded-[var(--radius-sm)] border border-sem-danger/30 bg-sem-danger/5 p-3 text-[13px] text-sem-danger" role="alert">
-            {{ isViewRebuildingError(egoError) ? '合著统计正在同步更新，请稍后重试。' : egoError.message }}
+          <p
+            v-if="egoError"
+            class="rounded-[var(--radius-sm)] border border-sem-danger/30 bg-sem-danger-bg p-3 text-[13px] text-sem-danger"
+            role="alert"
+          >
+            {{ isViewRebuildingError(egoError) ? '合著关系正在同步，请稍后重试。' : egoError.message }}
           </p>
 
           <div v-if="egoGraph" class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4 space-y-3">
             <div class="flex items-start justify-between gap-2 border-b border-hairline pb-3">
-              <div>
-                <div class="text-[15px] font-semibold text-ink">{{ egoGraph.center_scholar.name }}</div>
-                <div v-if="egoGraph.center_scholar.affiliation" class="text-[12px] text-ink-secondary">
+              <div class="min-w-0">
+                <div class="truncate text-[15px] font-semibold text-ink">
+                  {{ egoGraph.center_scholar.name }}
+                </div>
+                <div v-if="egoGraph.center_scholar.affiliation" class="truncate text-[12px] text-ink-secondary">
                   {{ egoGraph.center_scholar.affiliation }}
                 </div>
               </div>
-              <RouterLink class="btn-secondary btn-sm shrink-0" :to="`/scholars/${egoGraph.center_scholar.scholar_id}`">
+              <RouterLink
+                class="btn-secondary btn-sm shrink-0"
+                :to="`/scholars/${egoGraph.center_scholar.scholar_id}`"
+              >
+                <span>主页</span>
                 <ExternalLink class="h-3 w-3" />
-                <span>门户</span>
               </RouterLink>
             </div>
 
-            <div class="flex items-center justify-between text-[12px] text-ink-secondary">
-              <span>主要直接合作者（前 {{ egoGraph.collaborators.length }} 位）</span>
-              <span class="tabular-nums">共 {{ egoGraph.edges.length }} 条合作边</span>
+            <div class="flex items-center justify-between text-[12px] text-ink-muted">
+              <span>主要合作者（{{ egoGraph.collaborators.length }} 位）</span>
+              <span class="flex items-center gap-2 text-[11px]">
+                <span class="inline-flex items-center gap-1">
+                  <span class="h-2 w-2 rounded-full bg-[#2f7a67]" />同机构
+                </span>
+                <span class="inline-flex items-center gap-1">
+                  <span class="h-2 w-2 rounded-full bg-[#c27803]" />跨机构
+                </span>
+              </span>
             </div>
 
             <div v-if="egoGraph.collaborators.length" class="max-h-[460px] divide-y divide-hairline overflow-y-auto">
@@ -418,91 +629,92 @@ onMounted(() => {
                 <div class="min-w-0">
                   <button
                     type="button"
-                    class="truncate text-left text-[13.5px] font-semibold text-ink hover:text-brand"
+                    class="cursor-pointer truncate border-0 bg-transparent p-0 text-left text-[13.5px] font-semibold text-ink hover:text-brand"
                     @click="focusCollaborator(col.scholar_id, col.name)"
                   >
                     {{ col.name }}
                   </button>
                   <div class="truncate text-[11.5px] text-ink-muted">
-                    {{ col.affiliation || '机构待确认' }}
-                    <template v-if="col.latest_year"> · 最近合作 {{ col.latest_year }}</template>
+                    <template v-if="col.affiliation">{{ col.affiliation }}</template>
+                    <template v-if="col.affiliation && col.latest_year"> · </template>
+                    <template v-if="col.latest_year">{{ col.latest_year }} 年</template>
                   </div>
                 </div>
                 <div class="flex shrink-0 items-center gap-1.5">
-                  <span class="tag tag-brand tabular-nums">{{ col.collaboration_count }} 篇</span>
                   <button
                     type="button"
-                    class="btn-ghost btn-sm text-[11.5px]"
-                    title="查看与该学者的合作证据"
-                    @click="queryPathWith(col.scholar_id, col.name)"
+                    class="tag tag-brand cursor-pointer border-0 tabular-nums hover:opacity-85"
+                    title="查看共同署名成果"
+                    @click="openEvidenceDrawer(col.scholar_id, col.name, col.collaboration_count)"
                   >
-                    证据
+                    {{ col.collaboration_count }} 篇
                   </button>
                 </div>
               </div>
             </div>
             <p v-else class="m-0 py-4 text-center text-[13px] text-ink-muted">
-              当前筛选条件下暂无已确认的合作学者记录。
+              当前条件下暂无合作记录。
             </p>
           </div>
         </aside>
 
-        <!-- Right Interactive Ego Graph -->
+        <!-- Right Interactive Graph -->
         <div class="rounded-[var(--radius-md)] border border-hairline bg-surface p-2 lg:col-span-8">
-          <div v-if="egoChartOption" class="h-[calc(100dvh-185px)] min-h-[580px] w-full">
+          <div class="h-[calc(100dvh-170px)] min-h-[560px] w-full">
             <EChartPanel
               :option="egoChartOption"
+              :loading="egoLoading"
+              :empty="!egoLoading && !egoChartOption"
+              empty-text="在左侧搜索学者查看合作关系图"
               height="100%"
               show-zoom-controls
               aria-label="学者合作关系网络图"
               @chart-click="onEgoNodeClick"
             />
           </div>
-          <div v-else class="flex h-[calc(100dvh-185px)] min-h-[520px] flex-col items-center justify-center gap-2 text-center">
-            <User class="h-9 w-9 text-ink-muted/60" />
-            <strong class="text-[14.5px] text-ink">在左侧搜索任意学者，秒级展开其学术合作圈</strong>
-            <p class="m-0 max-w-md text-[13px] text-ink-muted">
-              按指定学者直接查询 1 跳合作网络与合作频次，在 5 万–100 万级真实数据下依然稳定秒开；点击任意节点即可切换中心学者。
-            </p>
-          </div>
         </div>
       </div>
     </template>
 
-    <!-- MODE 2: Direct Two-Scholar Shortest Path -->
+    <!-- MODE 2: Two-Scholar Shortest Path -->
     <template v-else-if="activeMode === 'path'">
       <div class="rounded-[var(--radius-md)] border border-hairline bg-surface p-5 space-y-4">
-        <div class="grid grid-cols-1 gap-3 md:grid-cols-[1fr_auto_1fr_auto] items-end">
-          <ScholarPicker v-model="fromSelection" scope="real" label="起点学者" placeholder="搜索起点学者姓名…" />
-          <button type="button" class="btn-secondary h-9 px-2.5" title="互换起终点" @click="swapPathEndpoints">
+        <div class="grid grid-cols-1 items-end gap-3 md:grid-cols-[1fr_auto_1fr_auto]">
+          <ScholarPicker v-model="fromSelection" scope="real" label="起点学者" placeholder="搜索学者姓名…" />
+          <button type="button" class="btn-secondary h-[34px] px-2.5" title="互换" @click="swapPathEndpoints">
             <ArrowUpDown class="h-4 w-4" />
           </button>
-          <ScholarPicker v-model="toSelection" scope="real" label="终点学者" placeholder="搜索终点学者姓名…" />
+          <ScholarPicker v-model="toSelection" scope="real" label="终点学者" placeholder="搜索学者姓名…" />
           <button
             type="button"
-            class="btn-primary h-9"
+            class="btn-primary h-[34px]"
             :disabled="pathLoading || !fromSelection || !toSelection"
             @click="runDirectPath"
           >
             <GitBranch class="h-4 w-4" />
-            <span>{{ pathLoading ? '计算中…' : '查找最短合作路径' }}</span>
+            <span>{{ pathLoading ? '查找中…' : '查找路径' }}</span>
           </button>
         </div>
 
-        <p v-if="pathError" class="rounded-[var(--radius-sm)] border border-sem-danger/30 bg-sem-danger/5 p-3 text-[13px] text-sem-danger" role="alert">
-          {{ isViewRebuildingError(pathError) ? '合著索引正在重建，请稍后再试。' : pathError.message }}
+        <p
+          v-if="pathError"
+          class="rounded-[var(--radius-sm)] border border-sem-danger/30 bg-sem-danger-bg p-3 text-[13px] text-sem-danger"
+          role="alert"
+        >
+          {{ isViewRebuildingError(pathError) ? '合著索引正在同步，请稍后重试。' : pathError.message }}
         </p>
 
         <div v-if="directPath" class="space-y-4 border-t border-hairline pt-4">
           <div v-if="directPath.found" class="space-y-4">
             <div class="flex flex-wrap items-center gap-2">
-              <span class="tag tag-success">已找到最短合著路径</span>
-              <span class="text-[13.5px] font-semibold text-ink tabular-nums">
-                共 {{ directPath.hops ?? 0 }} 跳（{{ directPath.path_nodes.length }} 位学者）
+              <span class="tag tag-success">
+                {{ directPath.hops === 1 ? '直接合作' : `${directPath.hops} 步关联` }}
+              </span>
+              <span class="text-[13px] text-ink-secondary tabular-nums">
+                经过 {{ directPath.path_nodes.length }} 位学者
               </span>
             </div>
 
-            <!-- Visual Scholar Chain -->
             <div class="flex flex-wrap items-center gap-2 rounded-[var(--radius-sm)] border border-hairline bg-canvas p-3.5">
               <template v-for="(node, idx) in directPath.path_nodes" :key="node.scholar_id">
                 <RouterLink
@@ -510,25 +722,26 @@ onMounted(() => {
                   class="rounded-[var(--radius-sm)] border border-brand/30 bg-surface px-3 py-1.5 text-[13px] font-semibold text-ink no-underline hover:border-brand hover:text-brand"
                 >
                   <div>{{ node.name }}</div>
-                  <div v-if="node.affiliation" class="text-[11px] font-normal text-ink-muted">{{ node.affiliation }}</div>
+                  <div v-if="node.affiliation" class="text-[11px] font-normal text-ink-muted">
+                    {{ node.affiliation }}
+                  </div>
                 </RouterLink>
-                <ArrowRight v-if="idx < directPath.path_nodes.length - 1" class="h-4 w-4 text-brand shrink-0" />
+                <ArrowRight v-if="idx < directPath.path_nodes.length - 1" class="h-4 w-4 shrink-0 text-brand" />
               </template>
             </div>
 
-            <!-- Per-Edge Co-Authored Paper Evidence -->
             <div v-if="directPath.path_edges.length" class="space-y-3">
-              <h3 class="m-0 text-[14px] font-semibold text-ink">逐边合著论文证据</h3>
+              <h3 class="m-0 text-[14px] font-semibold text-ink">合作论文</h3>
               <div
                 v-for="(edge, idx) in directPath.path_edges"
                 :key="`${edge.source_id}-${edge.target_id}`"
-                class="rounded-[var(--radius-sm)] border border-hairline bg-canvas p-3.5 space-y-2"
+                class="space-y-2 rounded-[var(--radius-sm)] border border-hairline bg-canvas p-3.5"
               >
                 <div class="flex items-center justify-between gap-2 text-[13px]">
                   <strong class="text-ink">
-                    第 {{ idx + 1 }} 跳：{{ directPath.path_nodes[idx]?.name }} ↔ {{ directPath.path_nodes[idx + 1]?.name }}
+                    {{ directPath.path_nodes[idx]?.name }} ↔ {{ directPath.path_nodes[idx + 1]?.name }}
                   </strong>
-                  <span class="tag tag-brand tabular-nums">共合著 {{ formatNumber(edge.weight) }} 篇</span>
+                  <span class="tag tag-brand tabular-nums">{{ formatNumber(edge.weight) }} 篇</span>
                 </div>
                 <div class="divide-y divide-hairline rounded border border-hairline bg-surface">
                   <RouterLink
@@ -537,11 +750,13 @@ onMounted(() => {
                     :to="`/works/${ev.achievement_id}`"
                     class="flex items-center justify-between gap-3 px-3 py-2 text-[12.5px] no-underline hover:bg-canvas"
                   >
-                    <span class="flex items-center gap-2 min-w-0">
+                    <span class="flex min-w-0 items-center gap-2">
                       <FileText class="h-3.5 w-3.5 shrink-0 text-ink-muted" />
                       <span class="truncate text-ink">{{ ev.title }}</span>
                     </span>
-                    <span class="shrink-0 text-[11.5px] text-ink-muted tabular-nums">{{ ev.statistical_year ?? '—' }}</span>
+                    <span class="shrink-0 text-[11.5px] text-ink-muted tabular-nums">
+                      {{ ev.statistical_year ?? '—' }}
+                    </span>
                   </RouterLink>
                 </div>
               </div>
@@ -549,48 +764,103 @@ onMounted(() => {
           </div>
 
           <div v-else class="rounded-[var(--radius-sm)] border border-hairline bg-canvas p-5 text-center">
-            <strong class="text-[14px] text-ink">在 {{ filters.maxHops }} 跳范围内未发现直接或间接合著路径</strong>
+            <strong class="text-[14px] text-ink">未找到合作路径</strong>
             <p class="mt-1 mb-0 text-[12.5px] text-ink-muted">
-              两位学者在当前筛选范围内尚无共同署名链条，可放宽年份/机构条件后重试。
+              两位学者在当前筛选范围内暂未形成合著关联。
             </p>
           </div>
         </div>
       </div>
     </template>
 
-    <!-- MODE 3: Optional Filtered Overview Graph -->
+    <!-- MODE 3: Scoped Institution Overview -->
     <template v-else>
       <div class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="text-[13px] text-ink-secondary">
-            范围总览图适用于特定年份/机构/学科下的中小型子集（默认展示 2025–2026 核心合作骨干，最多渲染 800 条强连接边）。
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              v-for="org in overviewOrgs"
+              :key="org.id"
+              type="button"
+              :class="[
+                'cursor-pointer rounded-[var(--radius-sm)] border px-2.5 py-1 text-[12.5px] font-medium transition-colors',
+                overviewSelectedOrgId === org.id
+                  ? 'border-brand bg-brand-soft text-brand-ink'
+                  : 'border-hairline bg-canvas text-ink-secondary hover:border-brand/40 hover:text-ink',
+              ]"
+              @click="overviewSelectedOrgId = org.id; loadOverviewGraph(org.id)"
+            >
+              {{ org.name }}
+            </button>
           </div>
-          <button type="button" class="btn-primary btn-sm" :disabled="overviewLoading" @click="loadOverviewGraph">
-            <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': overviewLoading }" />
-            <span>{{ overviewLoading ? '加载中…' : '按当前条件刷新总览图' }}</span>
+
+          <div class="flex items-center gap-2">
+            <label for="overview-year" class="text-[12px] text-ink-muted">年份</label>
+            <select
+              id="overview-year"
+              v-model.number="overviewYear"
+              name="overview_year"
+              class="field-select h-[30px] w-auto py-0 text-[12.5px] tabular-nums"
+              @change="loadOverviewGraph()"
+            >
+              <option :value="2025">2025</option>
+              <option :value="2024">2024</option>
+              <option :value="2023">2023</option>
+              <option :value="2022">2022</option>
+            </select>
+          </div>
+        </div>
+
+        <div
+          v-if="overviewError"
+          class="rounded-[var(--radius-sm)] border border-sem-warn/30 bg-sem-warn-bg p-4 space-y-2 text-[13px]"
+        >
+          <div class="font-medium text-sem-warn">{{ overviewError }}</div>
+          <button type="button" class="btn-secondary btn-sm" @click="switchMode('scholar')">
+            切换到学者合作圈
           </button>
         </div>
 
-        <div v-if="overviewError" class="rounded-[var(--radius-sm)] border border-sem-warn/30 bg-sem-warn/5 p-4 space-y-2 text-[13px]">
-          <div class="font-semibold text-ink">{{ overviewError.message }}</div>
-          <div class="flex flex-wrap gap-2">
-            <button type="button" class="btn-primary btn-sm" @click="activeMode = 'scholar'">切换到「学者合作圈」（大库无上限）</button>
-            <button type="button" class="btn-secondary btn-sm" @click="filtersOpen = true">展开年份/机构筛选缩小范围</button>
-          </div>
-        </div>
-
-        <div v-else-if="overviewChartOption" class="h-[calc(100dvh-225px)] min-h-[580px] w-full">
+        <div v-else class="h-[calc(100dvh-220px)] min-h-[540px] w-full">
           <EChartPanel
             :option="overviewChartOption"
+            :loading="overviewLoading"
+            :empty="!overviewLoading && !overviewChartOption"
+            empty-text="当前机构与年份下暂无合作网络"
             height="100%"
             show-zoom-controls
-            aria-label="范围合作网络总览图"
+            aria-label="机构合作网络总览"
           />
-        </div>
-        <div v-else-if="!overviewLoading" class="py-12 text-center text-[13px] text-ink-muted">
-          当前筛选条件下暂无合作网络数据。
         </div>
       </div>
     </template>
+
+    <!-- Slide-over Coauthor Evidence Drawer (keeps Ego Graph intact!) -->
+    <SlideDrawer
+      v-model:open="evidenceOpen"
+      :title="`${centerSelection?.name ?? ''} ↔ ${evidenceTargetName}`"
+      :subtitle="`共同合作 ${evidenceTotalCount} 篇`"
+    >
+      <div v-if="evidenceLoading" class="space-y-2.5" role="status">
+        <div v-for="n in 4" :key="n" class="h-12 animate-pulse rounded bg-subtle" />
+      </div>
+      <p v-else-if="evidenceError" class="text-[13px] text-sem-danger">{{ evidenceError }}</p>
+      <div v-else-if="evidenceItems.length" class="divide-y divide-hairline">
+        <RouterLink
+          v-for="ev in evidenceItems"
+          :key="ev.achievement_id"
+          :to="`/works/${ev.achievement_id}`"
+          class="flex items-start justify-between gap-3 py-3 no-underline hover:text-brand"
+        >
+          <span class="text-[13px] font-medium leading-snug text-ink hover:text-brand">
+            {{ ev.title }}
+          </span>
+          <span class="shrink-0 font-mono text-[12px] text-ink-muted tabular-nums">
+            {{ ev.statistical_year ?? '—' }}
+          </span>
+        </RouterLink>
+      </div>
+      <p v-else class="text-[13px] text-ink-muted">暂无可展示的合作成果记录。</p>
+    </SlideDrawer>
   </section>
 </template>

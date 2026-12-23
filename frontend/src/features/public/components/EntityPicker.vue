@@ -3,11 +3,34 @@ import { computed, ref, useId, watch } from 'vue'
 import { onClickOutside, useDebounceFn } from '@vueuse/core'
 import { Check, Plus, X } from '@lucide/vue'
 import { loadTopicCatalog, searchOrganizations } from '../public-api'
-import { shortUuid, topicSystemLabels } from '../public-format'
+import { shortUuid } from '../public-format'
 import type { TopicOption } from '../public-types'
 
 type PickerKind = 'topics' | 'organizations'
-type PickerOption = { id: string; label: string; meta: string }
+type PickerOption = { id: string; label: string; searchTerms?: string }
+
+const TOPIC_EN_ALIASES: Record<string, string> = {
+  计算机科学: 'computer science cs ai artificial intelligence software',
+  工程学: 'engineering mechanical aerospace electrical civil',
+  材料科学: 'materials science polymer nano',
+  物理学: 'physics optics quantum mechanics',
+  化学: 'chemistry chemical catalysis',
+  数学: 'mathematics math statistics',
+  医学: 'medicine clinical health biomedical',
+  生物学: 'biology biological genetics bio',
+  能源科学: 'energy battery solar power',
+  环境科学: 'environment environmental ecology climate',
+  地球科学: 'earth geology geoscience planetary',
+  神经科学: 'neuroscience brain cognitive',
+  农学: 'agriculture agricultural food',
+  经济学: 'economics finance business',
+  管理学: 'management business operations',
+  社会科学: 'social science sociology education',
+  心理学: 'psychology mental',
+  药学: 'pharmacology pharmacy drug',
+  化学工程: 'chemical engineering',
+  交叉学科: 'multidisciplinary interdisciplinary',
+}
 
 const props = withDefaults(
   defineProps<{
@@ -27,7 +50,10 @@ const props = withDefaults(
   },
 )
 
-const emit = defineEmits<{ 'update:modelValue': [value: string[]] }>()
+const emit = defineEmits<{
+  'update:modelValue': [value: string[]]
+  'labels-change': [labels: Record<string, string>]
+}>()
 
 const inputId = useId()
 const listboxId = `${inputId}-options`
@@ -51,11 +77,14 @@ const selectedChips = computed(() =>
 )
 
 const topicPickerOptions = computed<PickerOption[]>(() =>
-  topicOptions.value.map((topic) => ({
-    id: topic.id,
-    label: topic.name,
-    meta: `${topicSystemLabels[topic.system]} · ${topic.code}`,
-  })),
+  topicOptions.value.map((topic) => {
+    const enAlias = TOPIC_EN_ALIASES[topic.name] ?? ''
+    return {
+      id: topic.id,
+      label: topic.name,
+      searchTerms: `${topic.name} ${enAlias}`.toLowerCase(),
+    }
+  }),
 )
 
 const visibleOptions = computed(() => {
@@ -65,15 +94,24 @@ const visibleOptions = computed(() => {
   return topicPickerOptions.value.filter(
     (option) =>
       option.label.toLocaleLowerCase('zh-CN').includes(needle) ||
-      option.meta.toLocaleLowerCase('zh-CN').includes(needle),
+      (option.searchTerms?.includes(needle) ?? false),
   )
 })
 
 function remember(options: PickerOption[]) {
   if (!options.length) return
   const next = { ...knownLabels.value }
-  for (const option of options) next[option.id] = option.label
-  knownLabels.value = next
+  let changed = false
+  for (const option of options) {
+    if (next[option.id] !== option.label) {
+      next[option.id] = option.label
+      changed = true
+    }
+  }
+  if (changed) {
+    knownLabels.value = next
+    emit('labels-change', next)
+  }
 }
 
 async function loadTopics() {
@@ -86,7 +124,7 @@ async function loadTopics() {
     remember(topicPickerOptions.value)
   } catch (cause) {
     error.value =
-      cause instanceof Error ? `领域字典暂不可用：${cause.message}` : '领域字典暂不可用。'
+      cause instanceof Error ? `领域列表暂不可用：${cause.message}` : '领域列表暂不可用。'
   } finally {
     loading.value = false
   }
@@ -102,13 +140,12 @@ async function loadOrganizations(keyword: string) {
     organizationOptions.value = page.items.map((organization) => ({
       id: organization.id,
       label: organization.name,
-      meta: '已确认机构字典',
     }))
     remember(organizationOptions.value)
   } catch (cause) {
     if (request !== organizationRequest) return
     error.value =
-      cause instanceof Error ? `机构检索暂不可用：${cause.message}` : '机构检索暂不可用。'
+      cause instanceof Error ? `机构列表暂不可用：${cause.message}` : '机构列表暂不可用。'
   } finally {
     if (request === organizationRequest) loading.value = false
   }
@@ -118,7 +155,7 @@ const scheduleOrganizations = useDebounceFn(() => {
   if (open.value && props.kind === 'organizations') {
     void loadOrganizations(query.value)
   }
-}, 260)
+}, 240)
 
 async function openPicker() {
   open.value = true
@@ -131,6 +168,7 @@ async function openPicker() {
 
 function handleInput() {
   error.value = ''
+  if (!open.value) open.value = true
   if (props.kind === 'organizations') scheduleOrganizations()
 }
 
@@ -140,15 +178,19 @@ function toggle(option: PickerOption) {
       'update:modelValue',
       props.modelValue.filter((id) => id !== option.id),
     )
+    open.value = false
     return
   }
   if (props.modelValue.length >= props.max) {
     error.value = `最多选择 ${props.max} 项。`
     return
   }
-  knownLabels.value = { ...knownLabels.value, [option.id]: option.label }
+  const next = { ...knownLabels.value, [option.id]: option.label }
+  knownLabels.value = next
+  emit('labels-change', next)
   emit('update:modelValue', [...props.modelValue, option.id])
   query.value = ''
+  open.value = false
 }
 
 function remove(id: string) {
@@ -160,8 +202,12 @@ function remove(id: string) {
 
 function onEscape() {
   open.value = false
-  const input = document.getElementById(inputId)
-  if (input instanceof HTMLInputElement) input.focus()
+}
+
+function onFocusOut(event: FocusEvent) {
+  const nextTarget = event.relatedTarget as Node | null
+  if (nextTarget && root.value?.contains(nextTarget)) return
+  open.value = false
 }
 
 onClickOutside(root, () => {
@@ -180,7 +226,7 @@ watch(
 </script>
 
 <template>
-  <div ref="root" class="relative grid min-w-0 gap-1.5">
+  <div ref="root" class="relative grid min-w-0 gap-1.5" @focusout="onFocusOut">
     <div class="flex items-center justify-between gap-2">
       <label class="text-[12.5px] font-medium text-ink" :for="inputId">
         {{ label }}
@@ -213,14 +259,15 @@ watch(
         <input
           :id="inputId"
           v-model="query"
+          :name="inputId"
           type="search"
           role="combobox"
           aria-autocomplete="list"
           :aria-controls="listboxId"
           :aria-expanded="open"
-          :placeholder="selectedChips.length ? '继续搜索…' : placeholder"
+          :placeholder="selectedChips.length ? '继续添加…' : placeholder"
           autocomplete="off"
-          class="min-w-[96px] flex-1 border-0 bg-transparent px-1 py-0.5 text-[12.5px] leading-normal text-ink placeholder:text-ink-muted focus:outline-none"
+          class="min-w-[84px] flex-1 border-0 bg-transparent px-1 py-0.5 text-[12.5px] leading-normal text-ink placeholder:text-ink-muted focus:outline-none"
           @focus="openPicker"
           @input="handleInput"
           @keydown.esc.stop="onEscape"
@@ -230,18 +277,18 @@ watch(
       <div
         v-if="open"
         :id="listboxId"
-        class="absolute top-[calc(100%+4px)] right-0 left-0 z-30 max-h-64 overflow-y-auto rounded-[var(--radius-md)] border border-border-strong bg-surface p-1 shadow-[var(--shadow-float)]"
+        class="absolute top-[calc(100%+4px)] right-0 left-0 z-30 max-h-60 overflow-y-auto rounded-[var(--radius-md)] border border-border-strong bg-surface p-1 shadow-[var(--shadow-float)]"
         role="listbox"
         multiple
       >
         <div v-if="loading" class="px-2.5 py-2 text-[12px] text-ink-muted" role="status">
-          正在加载选项…
+          加载中…
         </div>
         <div v-else-if="error" class="px-2.5 py-2 text-[12px] text-sem-danger" role="alert">
           {{ error }}
         </div>
         <div v-else-if="!visibleOptions.length" class="px-2.5 py-2 text-[12px] text-ink-muted">
-          没有匹配的选项。
+          未找到匹配项
         </div>
         <template v-else>
           <button
@@ -257,7 +304,7 @@ watch(
                 ? 'bg-brand-soft text-brand-ink'
                 : 'text-ink hover:bg-subtle',
             ]"
-            @click="toggle(option)"
+            @mousedown.prevent="toggle(option)"
           >
             <span
               :class="[
@@ -271,10 +318,7 @@ watch(
               <Check v-if="selectedIds.has(option.id)" class="h-2.5 w-2.5" />
               <Plus v-else class="h-2.5 w-2.5" />
             </span>
-            <span class="min-w-0 flex-1">
-              <span class="block truncate text-[12.5px] font-medium">{{ option.label }}</span>
-              <span class="block truncate text-[11px] text-ink-muted">{{ option.meta }}</span>
-            </span>
+            <span class="min-w-0 flex-1 truncate text-[12.5px] font-medium">{{ option.label }}</span>
           </button>
         </template>
       </div>
