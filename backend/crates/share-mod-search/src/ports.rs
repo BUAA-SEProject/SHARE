@@ -35,7 +35,7 @@ pub struct IndexedScholarHit {
 }
 
 /// 与命中列表共用同一个 PIT 的统计量。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SnapshotStats {
     pub simulated_count: u64,
     pub data_version: i64,

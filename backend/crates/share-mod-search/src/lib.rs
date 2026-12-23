@@ -61,7 +61,7 @@ use std::sync::Arc;
 
 pub const MODULE_ID: &str = "04-search-projection";
 
-/// 挂载至 `/api/v1` 下的模块子路由（生产从 `AppState` 装配 PG/OS；测试用 `router_with_services`）。
+/// 挂载至 `/api/v1` 下的模块子路由（独立挂载时从 `AppState` 装配服务）。
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/search/achievements", post(handlers::search_achievements))
@@ -77,7 +77,7 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// 可注入 mock / 未实现端口的路由装配（单测使用）。
+/// 所有检索路由共用同一组服务，测试时可注入模拟实现。
 pub fn router_with_services(services: SearchServices) -> Router<AppState> {
     router().layer(Extension(Arc::new(services)))
 }
@@ -338,6 +338,14 @@ mod tests {
         assert_eq!(page1["results"].as_array().unwrap().len(), 5);
         let snapshot = page1["snapshot_id"].as_str().unwrap().to_string();
         let cursor = page1["next_cursor"].as_str().unwrap().to_string();
+        let query: SearchQuery = serde_json::from_value(json!({
+            "mode": "achievement", "page_size": 5
+        })).unwrap();
+        let payload = decode_cursor(
+            &test_config().app_secret, &cursor, &query.fingerprint(), chrono::Utc::now(),
+        ).unwrap();
+        assert_eq!(payload.total, Some(10));
+        assert!(payload.stats.is_some());
         let order1: Vec<String> = page1["results"]
             .as_array()
             .unwrap()

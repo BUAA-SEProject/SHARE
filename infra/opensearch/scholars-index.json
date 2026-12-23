@@ -36,6 +36,10 @@
       "name": { "type": "text", "analyzer": "share_cjk" },
       "aliases_exact": { "type": "keyword", "normalizer": "share_lower", "ignore_above": 256 },
       "aliases": { "type": "text", "analyzer": "share_cjk" },
+      "research_directions": { "type": "text", "analyzer": "share_cjk" },
+      "affiliation_names": { "type": "text", "analyzer": "share_cjk" },
+      "latest_year": { "type": "short" },
+      "achievement_count": { "type": "integer" },
       "source_affiliation_and_years": { "type": "keyword", "index": false, "doc_values": false },
       "confirmed_works": {
         "type": "nested",

@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use share_core::AppError;
 use share_domain::{AchievementId, AchievementStatus, DataScope, ScholarId, ScholarStatus};
 use sqlx::{PgPool, Row};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::error::{not_found, search_backend_unavailable};
@@ -108,15 +109,13 @@ impl AuthorityStore for PgAuthorityStore {
         .await
         .map_err(map_db)?;
 
+        let by_id: HashMap<_, _> = rows
+            .into_iter()
+            .map(|row| (row.get::<Uuid, _>("public_id"), row))
+            .collect();
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
-            let row = rows.iter().find(|r| {
-                r.try_get::<Uuid, _>("public_id")
-                    .ok()
-                    .map(|u| u == id.0)
-                    .unwrap_or(false)
-            });
-            let status = match row {
+            let status = match by_id.get(&id.0) {
                 Some(r) => {
                     let st: String = r.get("publication_status");
                     let rep: Option<Uuid> = r.try_get("replacement_public_id").ok().flatten();
@@ -153,15 +152,13 @@ impl AuthorityStore for PgAuthorityStore {
         .await
         .map_err(map_db)?;
 
+        let by_id: HashMap<_, _> = rows
+            .into_iter()
+            .map(|row| (row.get::<Uuid, _>("public_id"), row))
+            .collect();
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
-            let row = rows.iter().find(|r| {
-                r.try_get::<Uuid, _>("public_id")
-                    .ok()
-                    .map(|u| u == id.0)
-                    .unwrap_or(false)
-            });
-            let status = match row {
+            let status = match by_id.get(&id.0) {
                 Some(r) => {
                     let st: String = r.get("publication_status");
                     let rep: Option<Uuid> = r.try_get("replacement_public_id").ok().flatten();

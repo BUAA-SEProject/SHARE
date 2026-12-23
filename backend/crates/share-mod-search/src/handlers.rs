@@ -1,4 +1,4 @@
-//! HTTP 处理器（4.1–4.6）：校验真实；无 Extension 时从 `AppState` 装配真 PG/OS 客户端。
+//! HTTP 处理器优先使用路由注入的共享检索服务，独立挂载时从 `AppState` 装配。
 
 use axum::{
     Extension, Json,

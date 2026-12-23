@@ -34,6 +34,11 @@
       "statistical_year": { "type": "short" },
       "has_year": { "type": "boolean" },
       "doi": { "type": "keyword", "normalizer": "share_lower" },
+      "primary_identifier": {
+        "type": "keyword",
+        "normalizer": "share_lower",
+        "fields": { "text": { "type": "text", "analyzer": "share_cjk" } }
+      },
       "normalized_title": { "type": "keyword", "normalizer": "share_lower", "ignore_above": 1000 },
       "title": { "type": "text", "analyzer": "share_cjk" },
       "keywords": {

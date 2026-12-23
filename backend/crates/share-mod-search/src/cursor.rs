@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use share_core::AppError;
 
+use crate::ports::SnapshotStats;
 use crate::query::{SearchMode, SearchQuery};
 
 pub(crate) const CURSOR_TTL: Duration = Duration::minutes(10);
@@ -19,6 +20,10 @@ pub struct SearchCursorPayload {
     pub expires_at: DateTime<Utc>,
     /// OpenSearch `search_after` 等位置凭据；首屏可为空数组。
     pub search_after: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats: Option<SnapshotStats>,
 }
 
 impl SearchCursorPayload {
@@ -34,6 +39,8 @@ impl SearchCursorPayload {
             query_fingerprint: query_fingerprint.into(),
             expires_at: now + CURSOR_TTL,
             search_after: Vec::new(),
+            total: None,
+            stats: None,
         }
     }
 }

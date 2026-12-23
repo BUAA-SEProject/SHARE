@@ -75,12 +75,13 @@ pub fn build_app(state: AppState) -> Router {
                 }
             }
         });
+    let search = share_mod_search::SearchServices::from_app_state(&state);
     let api_v1 = Router::new()
         .route("/health", get(health_handler))
         .merge(share_mod_auth::router())
         .merge(share_mod_collection::router())
         .merge(share_mod_etl::router())
-        .merge(share_mod_search::router())
+        .merge(share_mod_search::router_with_services(search))
         .merge(share_mod_claim::router())
         .merge(share_mod_governance::router().layer(axum::Extension(mailer)))
         .merge(share_mod_stats::router())

@@ -31,8 +31,8 @@ WITH RECURSIVE organization_path(original_id, current_id, next_id, seen) AS (
       AND NOT EXISTS (
           SELECT 1 FROM stat_summary_meta receipt WHERE receipt.summary_key = 'stats:event:' || e.id
       )
-), candidates AS MATERIALIZED (
-    SELECT a.id, a.public_id, a.data_scope, a.publication_status, a.statistical_year, a.keywords
+), candidates AS NOT MATERIALIZED (
+    SELECT a.id, a.public_id, a.data_scope, a.publication_status, a.statistical_year, a.keywords, a.updated_at
     FROM achievements a
     WHERE a.type = $2 AND ($1 = 'mixed' OR a.data_scope = $1)
       AND (a.statistical_year IS NULL OR a.statistical_year <= EXTRACT(YEAR FROM CURRENT_DATE))
@@ -54,14 +54,24 @@ WITH RECURSIVE organization_path(original_id, current_id, next_id, seen) AS (
           WHERE ao.achievement_id = a.id AND ao.confirmed AND ao.role_code = $7
       ))
 ), published AS MATERIALIZED (
-    SELECT * FROM candidates WHERE publication_status = 'published'
+    -- 词频之和无法还原有有效关键词的成果数。首词有效时无需展开数组。
+    SELECT id, data_scope, statistical_year, updated_at,
+           CASE WHEN $8 = 'keyword_trend' THEN keywords END AS keywords,
+           CASE WHEN cardinality(keywords) = 0 THEN false
+                WHEN char_length(btrim(keywords[1])) BETWEEN 1 AND 100 THEN true
+                ELSE EXISTS (
+                    SELECT 1 FROM unnest(keywords) words(word)
+                    WHERE char_length(btrim(word)) BETWEEN 1 AND 100
+                )
+           END AS has_keyword
+    FROM candidates WHERE publication_status = 'published'
 ), projection_ready AS (
     SELECT cardinality($5::uuid[]) = 0 AND cardinality($6::uuid[]) = 0
        AND EXISTS (
            SELECT 1 FROM metadata m
            WHERE m.status = 'ready' AND EXTRACT(YEAR FROM m.cutoff_at) = EXTRACT(YEAR FROM CURRENT_DATE)
              AND NOT EXISTS (
-                 SELECT 1 FROM published p JOIN achievements a ON a.id = p.id WHERE a.updated_at > m.cutoff_at
+                 SELECT 1 FROM published p WHERE p.updated_at > m.cutoff_at
              )
        )
        AND NOT EXISTS (
@@ -84,6 +94,13 @@ WITH RECURSIVE organization_path(original_id, current_id, next_id, seen) AS (
     FROM published p JOIN achievement_organizations ao ON ao.achievement_id = p.id
     JOIN organization_resolution r ON r.original_id = ao.organization_id
     WHERE ao.confirmed AND ao.role_code = $7
+), projected_organizations AS (
+    SELECT y.organization_id, sum(y.achievement_count)::bigint AS n
+    FROM stat_org_yearly y
+    WHERE (SELECT institutions FROM projection_modes)
+      AND ($1 = 'mixed' OR y.data_scope = $1) AND y.achievement_type = $2 AND y.organization_role = $7
+      AND ($3 IS NULL OR y.stat_year >= $3) AND ($4 IS NULL OR y.stat_year BETWEEN 1000 AND $4)
+    GROUP BY y.organization_id
 ), institution_counts AS (
     SELECT o.public_id, o.canonical_name, count(*) AS n
     FROM organization_memberships m JOIN organizations o ON o.id = m.organization_id
@@ -91,12 +108,9 @@ WITH RECURSIVE organization_path(original_id, current_id, next_id, seen) AS (
           (cardinality($6::uuid[]) = 0 OR o.id IN (SELECT current_id FROM selected_organizations))
     GROUP BY o.public_id, o.canonical_name
     UNION ALL
-    SELECT o.public_id, o.canonical_name, sum(y.achievement_count)::bigint
-    FROM stat_org_yearly y JOIN organizations o ON o.id = y.organization_id
-    WHERE $8 = 'institution_ranking' AND (SELECT institutions FROM projection_modes)
-      AND ($1 = 'mixed' OR y.data_scope = $1) AND y.achievement_type = $2 AND y.organization_role = $7
-      AND ($3 IS NULL OR y.stat_year >= $3) AND ($4 IS NULL OR y.stat_year BETWEEN 1000 AND $4)
-    GROUP BY o.public_id, o.canonical_name
+    SELECT o.public_id, o.canonical_name, y.n
+    FROM projected_organizations y JOIN organizations o ON o.id = y.organization_id
+    WHERE $8 = 'institution_ranking'
 ), institutions AS (
     SELECT *, rank() OVER (ORDER BY n DESC) AS standing,
            row_number() OVER (ORDER BY n DESC, public_id) AS position
@@ -134,20 +148,19 @@ WITH RECURSIVE organization_path(original_id, current_id, next_id, seen) AS (
         SELECT 1 FROM topics parent WHERE parent.id = t.parent_id AND parent.active
         AND parent.system = t.system AND parent.system_version = t.system_version
     )
-), keyword_input AS MATERIALIZED (
-    SELECT DISTINCT p.id, p.statistical_year AS year, btrim(word) AS keyword
-    FROM published p CROSS JOIN LATERAL unnest(p.keywords) words(word)
-    WHERE char_length(btrim(word)) BETWEEN 1 AND 100 -- as in rebuild_projection.sql
 ), yearly_totals AS (
-    SELECT p.statistical_year AS year, count(*) AS year_total,
-           count(*) FILTER (WHERE EXISTS (SELECT 1 FROM unnest(p.keywords) words(word)
-                                          WHERE char_length(btrim(word)) BETWEEN 1 AND 100)) AS covered
-    FROM published p WHERE $8 = 'keyword_trend' AND p.statistical_year IS NOT NULL
-    GROUP BY p.statistical_year
+    SELECT statistical_year AS year, count(*) AS year_total,
+           count(*) FILTER (WHERE has_keyword) AS covered
+    FROM published WHERE $8 = 'keyword_trend' AND statistical_year IS NOT NULL
+    GROUP BY statistical_year
 ), keyword_counts AS (
-    SELECT year, keyword, count(*) AS n FROM keyword_input
-    WHERE $8 = 'keyword_trend' AND NOT (SELECT keywords FROM projection_modes) AND year IS NOT NULL
-    GROUP BY year, keyword
+    -- 仅在热词投影不可用时按成果去重计算词频。
+    SELECT p.statistical_year AS year, btrim(word) AS keyword, count(DISTINCT p.id) AS n
+    FROM published p CROSS JOIN LATERAL unnest(p.keywords) words(word)
+    WHERE $8 = 'keyword_trend' AND NOT (SELECT keywords FROM projection_modes)
+      AND p.statistical_year IS NOT NULL AND p.has_keyword
+      AND char_length(btrim(word)) BETWEEN 1 AND 100
+    GROUP BY p.statistical_year, btrim(word)
     UNION ALL
     SELECT stat_year, normalized_keyword, sum(achievement_count)::bigint
     FROM stat_keyword_yearly y
@@ -194,10 +207,11 @@ SELECT
         'real_count', count(*) FILTER (WHERE data_scope = 'real'),
         'simulated_count', count(*) FILTER (WHERE data_scope = 'simulated'),
         'unknown_year_count', count(*) FILTER (WHERE statistical_year IS NULL),
-        -- Counted as a set: a per-row lookup into the materialized CTE is quadratic.
-        'unknown_organization_count', count(*) - (SELECT count(DISTINCT achievement_id) FROM organization_memberships),
-        'keyword_coverage', (SELECT count(DISTINCT id) FROM keyword_input)::double precision /
-                            NULLIF(count(*), 0),
+        'unknown_organization_count', CASE WHEN (SELECT institutions FROM projection_modes)
+            THEN COALESCE((SELECT n FROM projected_organizations WHERE organization_id = 0), 0)
+            ELSE count(*) - (SELECT count(DISTINCT achievement_id) FROM organization_memberships)
+        END,
+        'keyword_coverage', (count(*) FILTER (WHERE has_keyword))::double precision / NULLIF(count(*), 0),
         'has_more', EXISTS (SELECT 1 FROM institutions WHERE position > $9)
                  OR EXISTS (SELECT 1 FROM ranked_topics WHERE position > $9)
                  OR EXISTS (SELECT 1 FROM keywords WHERE position > $9),

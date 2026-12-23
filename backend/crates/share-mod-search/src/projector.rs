@@ -22,7 +22,6 @@ use crate::policy::SEARCH_PROJECTOR_CONSUMER;
 const BATCH_LIMIT: i64 = 512;
 
 pub async fn run_projector_tick(state: &AppState) -> Result<usize, AppError> {
-    let index = OpenSearchIndex::from_config(&state.config);
     let urgent_types = &[
         event_type::ACHIEVEMENT_HIDDEN,
         event_type::ACHIEVEMENT_MERGED,
@@ -81,8 +80,9 @@ pub async fn run_projector_tick(state: &AppState) -> Result<usize, AppError> {
     .await
     .map_err(db_error)?;
 
-    if claimed.is_empty() {
-        claimed = sqlx::query(
+    if (claimed.len() as i64) < BATCH_LIMIT {
+        let remaining = BATCH_LIMIT - claimed.len() as i64;
+        let normal = sqlx::query(
             r#"
             WITH next AS (
                 SELECT d.id, d.available_at
@@ -109,18 +109,20 @@ pub async fn run_projector_tick(state: &AppState) -> Result<usize, AppError> {
             "#,
         )
         .bind(SEARCH_PROJECTOR_CONSUMER)
-        .bind(BATCH_LIMIT)
+        .bind(remaining)
         .bind(urgent_types)
         .bind(event_type::SCHOLAR_UPSERTED)
         .fetch_all(&state.pool)
         .await
         .map_err(db_error)?;
+        claimed.extend(normal);
     }
 
     if claimed.is_empty() {
         return Ok(0);
     }
 
+    let index = OpenSearchIndex::from_config(&state.config);
     let mut targets = Targets::default();
     for event in &claimed {
         targets.add(

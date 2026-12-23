@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use uuid::Uuid;
 
 use share_core::AppError;
@@ -119,62 +119,79 @@ pub(crate) fn range_too_large() -> AppError {
     }
 }
 
-/// 两端交替扩展整层。每端只保留到各学者的最短路径，同长时按起点到终点的 UUID 顺序决胜。
+/// 两端交替扩展整层，每个学者只记录通往本侧起点的父节点。
 pub(crate) struct DirectSearch {
-    paths: [HashMap<Uuid, Vec<Uuid>>; 2],
-    frontiers: [HashSet<Uuid>; 2],
+    parents: [HashMap<Uuid, Uuid>; 2],
+    frontiers: [Vec<Uuid>; 2],
     side: usize,
 }
 
 impl DirectSearch {
     pub fn new(from: Uuid, to: Uuid) -> Self {
         Self {
-            paths: [from, to].map(|id| HashMap::from([(id, vec![id])])),
-            frontiers: [from, to].map(|id| HashSet::from([id])),
+            parents: [from, to].map(|id| HashMap::from([(id, id)])),
+            frontiers: [from, to].map(|id| vec![id]),
             side: 0,
         }
     }
 
-    pub fn frontier(&self) -> Vec<Uuid> {
-        self.frontiers[self.side].iter().copied().collect()
+    pub fn frontier(&self) -> &[Uuid] {
+        &self.frontiers[self.side]
+    }
+
+    // 同层节点沿父链同步回溯，共同祖先下的两个子节点决定完整路径的字典序。
+    fn compare_prefixes(&self, mut a: Uuid, mut b: Uuid) -> std::cmp::Ordering {
+        while self.parents[0][&a] != self.parents[0][&b] {
+            a = self.parents[0][&a];
+            b = self.parents[0][&b];
+        }
+        a.cmp(&b)
     }
 
     pub fn advance(&mut self, edges: Vec<(Uuid, Uuid)>) -> Option<Vec<Uuid>> {
         let side = self.side;
-        let mut next = HashMap::<Uuid, Vec<Uuid>>::new();
+        let mut next = HashMap::new();
         for (source, target) in edges {
-            if self.paths[side].contains_key(&target) {
+            if self.parents[side].contains_key(&target) {
                 continue;
             }
-            let mut path = self.paths[side][&source].clone();
-            if side == 0 {
-                path.push(target);
-            } else {
-                path.insert(0, target);
-            }
-            let best = next.entry(target).or_default();
-            if best.is_empty() || path < *best {
-                *best = path;
-            }
+            // 正向比较完整前缀，反向只需比较走向终点的下一位学者。
+            next.entry(target)
+                .and_modify(|parent| {
+                    if (side == 0 && self.compare_prefixes(source, *parent).is_lt())
+                        || (side == 1 && source < *parent)
+                    {
+                        *parent = source;
+                    }
+                })
+                .or_insert(source);
         }
-        let found = next
-            .iter()
-            .filter_map(|(id, path)| {
-                let other = self.paths[1 - side].get(id)?;
-                let (left, right) = if side == 0 {
-                    (path, other)
-                } else {
-                    (other, path)
-                };
-                Some([left.as_slice(), &right[1..]].concat())
-            })
-            .min_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
         self.frontiers[side] = next.keys().copied().collect();
-        self.paths[side].extend(next);
-        if !self.frontiers[side].is_empty() {
-            self.side = 1 - side;
+        self.parents[side].extend(next);
+        if self.frontiers[side].is_empty() {
+            return None;
         }
-        found
+        self.side = 1 - side;
+
+        // 无向图首次相遇时，所有交点都在两侧最外层，按正向前缀决胜。
+        let meeting = self.frontiers[side]
+            .iter()
+            .copied()
+            .filter(|id| self.parents[1 - side].contains_key(id))
+            .min_by(|&a, &b| self.compare_prefixes(a, b))?;
+        let mut path = vec![meeting];
+        let mut current = meeting;
+        while self.parents[0][&current] != current {
+            current = self.parents[0][&current];
+            path.push(current);
+        }
+        path.reverse();
+        current = meeting;
+        while self.parents[1][&current] != current {
+            current = self.parents[1][&current];
+            path.push(current);
+        }
+        Some(path)
     }
 }
 
@@ -193,6 +210,33 @@ mod direct_tests {
         assert_eq!(
             search.advance(vec![(c, d), (b, e), (b, a)]),
             Some(vec![a, b, e, f])
+        );
+    }
+
+    #[test]
+    fn direct_path_compares_prefixes_before_parent_ids_and_suffixes() {
+        let [a, b, c, d, e, f, g, h, i] = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(Uuid::from_u128);
+        let mut search = DirectSearch::new(a, i);
+        assert_eq!(search.advance(vec![(a, c), (a, b)]), None);
+        assert_eq!(search.advance(vec![(i, h), (i, g)]), None);
+        assert_eq!(search.advance(vec![(c, d), (b, e)]), None);
+        assert_eq!(search.advance(vec![(h, f), (g, f)]), None);
+        assert_eq!(
+            search.advance(vec![(d, f), (e, f)]),
+            Some(vec![a, b, e, f, g, i])
+        );
+    }
+
+    #[test]
+    fn backward_intersections_use_forward_path_order() {
+        let [a, b, c, d, e, f, g] = [1, 2, 3, 4, 5, 6, 7].map(Uuid::from_u128);
+        let mut search = DirectSearch::new(a, g);
+        assert_eq!(search.advance(vec![(a, c), (a, b)]), None);
+        assert_eq!(search.advance(vec![(g, f)]), None);
+        assert_eq!(search.advance(vec![(c, d), (b, e)]), None);
+        assert_eq!(
+            search.advance(vec![(f, d), (f, e)]),
+            Some(vec![a, b, e, f, g])
         );
     }
 

@@ -429,13 +429,26 @@ impl LocalGraph {
     }
 
     pub async fn partners(&mut self, center: Uuid, limit: u16) -> Result<Vec<Partner>, AppError> {
-        self.edges(&[center], None, &format!(
-            "SELECT target_id AS scholar_id, count(*) AS collaboration_count, max(statistical_year) AS latest_year,
-                    (array_agg(achievement_id ORDER BY statistical_year DESC NULLS LAST, achievement_id))[1:3]
-                        AS sample_achievement_ids
-             FROM (SELECT DISTINCT target_id, achievement_id, statistical_year FROM local_edges) papers
-             GROUP BY target_id ORDER BY collaboration_count DESC, target_id LIMIT {limit}"
-        )).await
+        self.edges(
+            &[center],
+            None,
+            &format!(
+                ", papers AS MATERIALIZED (
+                    SELECT DISTINCT target_id, achievement_id, statistical_year FROM local_edges
+                 ), top_partners AS (
+                    SELECT target_id, count(*) AS collaboration_count, max(statistical_year) AS latest_year
+                    FROM papers GROUP BY target_id
+                    ORDER BY collaboration_count DESC, target_id LIMIT {limit}
+                 )
+                 SELECT target_id AS scholar_id, collaboration_count, latest_year,
+                        (array_agg(achievement_id ORDER BY statistical_year DESC NULLS LAST, achievement_id))[1:3]
+                            AS sample_achievement_ids
+                 FROM top_partners JOIN papers USING (target_id)
+                 GROUP BY target_id, collaboration_count, latest_year
+                 ORDER BY collaboration_count DESC, target_id"
+            ),
+        )
+        .await
     }
 
     pub async fn path(
@@ -467,7 +480,7 @@ impl LocalGraph {
             }
             let edges = self
                 .edges(
-                    &frontier,
+                    frontier,
                     None,
                     "SELECT DISTINCT source_id, target_id FROM local_edges",
                 )

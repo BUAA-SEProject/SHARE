@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use share_core::AppError;
 use share_domain::{DataScope, ScholarId};
 use share_storage::AppConfig;
+use std::{sync::LazyLock, time::Duration};
 use uuid::Uuid;
 
 use crate::cursor::SearchCursorPayload;
@@ -79,11 +80,20 @@ impl OpenSearchIndex {
         works_index: impl Into<String>,
         scholars_index: impl Into<String>,
     ) -> Self {
+        // 只复用连接池，索引名和地址仍取自各自的应用配置。
+        static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .connect_timeout(Duration::from_secs(5))
+                .pool_max_idle_per_host(32)
+                .build()
+                .expect("无法初始化 OpenSearch HTTP 客户端")
+        });
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             works_index: works_index.into(),
             scholars_index: scholars_index.into(),
-            client: reqwest::Client::new(),
+            client: CLIENT.clone(),
         }
     }
 
@@ -114,6 +124,25 @@ impl OpenSearchIndex {
             .and_then(|x| x.as_str())
             .map(str::to_string)
             .ok_or_else(|| search_backend_unavailable("opensearch PIT response missing pit_id"))
+    }
+
+    async fn close_pit(&self, pit_id: &str) {
+        let result = self
+            .client
+            .delete(format!("{}/_search/point_in_time", self.base_url))
+            .json(&json!({"id": pit_id}))
+            .send()
+            .await;
+        match result {
+            Ok(response) => {
+                let status = response.status();
+                // 读完回执以复用连接。
+                if response.bytes().await.is_err() || !status.is_success() {
+                    eprintln!("警告：关闭 OpenSearch PIT 失败，HTTP {status}");
+                }
+            }
+            Err(error) => eprintln!("警告：关闭 OpenSearch PIT 失败，{}", error.without_url()),
+        }
     }
 
     async fn search_raw(&self, body: Value) -> Result<Value, AppError> {
@@ -291,6 +320,34 @@ impl OpenSearchIndex {
         (json!({"bool": { "filter": filters, "must": [must] }}), sort)
     }
 
+    fn page_request(
+        pit_id: &str,
+        query_body: Value,
+        sort: Value,
+        page_size: i32,
+        cursor: Option<&SearchCursorPayload>,
+    ) -> (Value, Option<(u64, SnapshotStats)>) {
+        let cached = cursor.and_then(|c| c.total.zip(c.stats));
+        let mut body = json!({
+            "size": page_size + 1,
+            "track_total_hits": cached.is_none(),
+            "query": query_body,
+            "sort": sort,
+            "pit": {"id": pit_id}
+        });
+        if cached.is_none() {
+            body["aggs"] = json!({
+                "simulated": {"filter": {"term": {"data_scope": "simulated"}}},
+                "version": {"max": {"field": "source_version"}},
+                "cutoff": {"max": {"field": "updated_at"}}
+            });
+        }
+        if let Some(c) = cursor {
+            body["search_after"] = Value::Array(c.search_after.clone());
+        }
+        (body, cached)
+    }
+
     async fn run_paged(
         &self,
         index: &str,
@@ -310,55 +367,49 @@ impl OpenSearchIndex {
         AppError,
     > {
         let expires_at = cursor.map_or_else(|| Utc::now() + CURSOR_TTL, |c| c.expires_at);
-        let (pit_id, search_after) = if let Some(c) = cursor {
-            (c.snapshot_id.clone(), Some(c.search_after.clone()))
-        } else {
-            (self.open_pit(index).await?, None)
+        let pit_id = match cursor {
+            Some(c) => c.snapshot_id.clone(),
+            None => self.open_pit(index).await?,
         };
-
-        let mut body = json!({
-            "size": page_size + 1,
-            "track_total_hits": true,
-            "query": query_body,
-            "sort": sort,
-            "pit": {"id": pit_id},
-            "aggs": {
-                "simulated": {"filter": {"term": {"data_scope": "simulated"}}},
-                "version": {"max": {"field": "source_version"}},
-                "cutoff": {"max": {"field": "updated_at"}}
+        let (body, cached) = Self::page_request(&pit_id, query_body, sort, page_size, cursor);
+        let page = self.search_raw(body).await.and_then(|mut raw| {
+            let (total, stats) = match cached {
+                Some(snapshot) => snapshot,
+                None => (
+                    raw.pointer("/hits/total/value")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0),
+                    snapshot_stats(&raw, expires_at - CURSOR_TTL)?,
+                ),
+            };
+            let hits = raw["hits"]["hits"]
+                .as_array_mut()
+                .ok_or_else(|| search_backend_unavailable("缺少检索结果列表"))?;
+            let mut out = Vec::with_capacity(hits.len());
+            for h in hits {
+                let id = h
+                    .pointer("/_source/public_id")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                    .ok_or_else(|| search_backend_unavailable("hit missing public_id"))?;
+                let score = h.get("_score").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let sort_vals = h
+                    .get("sort")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                out.push((id, score, sort_vals, h["_source"].take()));
             }
+
+            let next = page_boundary(&mut out, page_size as usize).map(|hit| hit.2.clone());
+
+            Ok((total, stats, out, next))
         });
-        if let Some(sa) = search_after {
-            body["search_after"] = Value::Array(sa);
+        // 旧游标在有效期内可以重放，只释放本次新建且没有后续页的 PIT。
+        if cursor.is_none() && !matches!(page, Ok((_, _, _, Some(_)))) {
+            self.close_pit(&pit_id).await;
         }
-
-        let mut raw = self.search_raw(body).await?;
-        let stats = snapshot_stats(&raw, expires_at - CURSOR_TTL)?;
-        let total = raw
-            .pointer("/hits/total/value")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0);
-        let hits = raw["hits"]["hits"]
-            .as_array_mut()
-            .ok_or_else(|| search_backend_unavailable("缺少检索结果列表"))?;
-        let mut out = Vec::with_capacity(hits.len());
-        for h in hits {
-            let id = h
-                .pointer("/_source/public_id")
-                .and_then(|v| v.as_str())
-                .and_then(|s| Uuid::parse_str(s).ok())
-                .ok_or_else(|| search_backend_unavailable("hit missing public_id"))?;
-            let score = h.get("_score").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            let sort_vals = h
-                .get("sort")
-                .and_then(|v| v.as_array())
-                .cloned()
-                .unwrap_or_default();
-            out.push((id, score, sort_vals, h["_source"].take()));
-        }
-
-        let next = page_boundary(&mut out, page_size as usize).map(|hit| hit.2.clone());
-
+        let (total, stats, out, next) = page?;
         Ok((pit_id, total, stats, out, next, expires_at))
     }
 
@@ -1094,6 +1145,40 @@ mod tests {
             .await;
     }
 
+    #[test]
+    fn paging_skips_aggregations_only_with_complete_snapshot() {
+        let request = |cursor: Option<&SearchCursorPayload>| {
+            OpenSearchIndex::page_request("pit", json!({}), json!([]), 2, cursor)
+        };
+        let now = Utc::now();
+        let stats = SnapshotStats {
+            simulated_count: 2,
+            data_version: 12,
+            cutoff_at: now,
+        };
+        let mut cursor = SearchCursorPayload::new_first_page(SearchMode::Achievement, "pit", "q", now);
+        cursor.search_after = vec![json!(7)];
+        for (total, snapshot) in [(None, None), (Some(5), None), (None, Some(stats))] {
+            cursor.total = total;
+            cursor.stats = snapshot;
+            let (body, cached) = request(Some(&cursor));
+            assert!(cached.is_none());
+            assert_eq!(body["track_total_hits"], true);
+            assert!(body["aggs"].is_object());
+        }
+        cursor.total = Some(5);
+        cursor.stats = Some(stats);
+        let (body, cached) = request(Some(&cursor));
+        assert_eq!(cached, Some((5, stats)));
+        assert_eq!(body["track_total_hits"], false);
+        assert!(body.get("aggs").is_none());
+        assert_eq!(body["search_after"], json!([7]));
+        let (first, _) = request(None);
+        assert_eq!(first["track_total_hits"], true);
+        assert!(first["aggs"].is_object());
+        assert!(first.get("search_after").is_none());
+    }
+
     #[tokio::test]
     async fn search_achievements_first_page_and_cursor_page() {
         let server = MockServer::start().await;
@@ -1122,18 +1207,27 @@ mod tests {
         assert_eq!(page.hits.len(), 2);
         assert_eq!(page.next_search_after, Some(vec![json!(8.0), json!(id2)]));
         let requests = server.received_requests().await.unwrap();
-        assert_eq!(
-            requests.last().unwrap().body_json::<Value>().unwrap()["size"],
-            3
-        );
+        assert_eq!(requests.len(), 2);
+        let first = requests[1].body_json::<Value>().unwrap();
+        assert_eq!(first["size"], 3);
+        assert_eq!(first["track_total_hits"], true);
+        assert!(first["aggs"].is_object());
 
-        // 翻页复用 PIT，不再 open_pit
+        // 后续页只返回命中列表，统计量来自同一个快照的游标。
+        server.reset().await;
+        Mock::given(method("POST"))
+            .and(path_regex(r"^/_search$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"hits":{"hits":[]}})))
+            .mount(&server)
+            .await;
         let cursor = SearchCursorPayload {
             mode: SearchMode::Achievement,
-            snapshot_id: "pit-abc".into(),
+            snapshot_id: page.snapshot_id,
             query_fingerprint: q.fingerprint(),
-            expires_at: Utc::now() + Duration::minutes(5),
-            search_after: vec![json!(8.0), json!(id2.to_string())],
+            expires_at: page.expires_at,
+            search_after: page.next_search_after.unwrap(),
+            total: Some(page.total),
+            stats: Some(page.stats),
         };
         let page2 = idx
             .search_achievements(&q, &parsed, Some(&cursor))
@@ -1141,6 +1235,14 @@ mod tests {
             .expect("cursor page");
         assert_eq!(page2.snapshot_id, "pit-abc");
         assert_eq!(page2.expires_at, cursor.expires_at);
+        assert_eq!(page2.total, page.total);
+        assert_eq!(page2.stats, page.stats);
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        let second = requests[0].body_json::<Value>().unwrap();
+        assert_eq!(second["track_total_hits"], false);
+        assert!(second.get("aggs").is_none());
+        assert_eq!(second["search_after"], json!(cursor.search_after));
     }
 
     #[tokio::test]
@@ -1154,6 +1256,13 @@ mod tests {
         )
         .await;
         let idx = OpenSearchIndex::new(server.uri(), "share_works", "share_scholars");
+        Mock::given(method("DELETE"))
+            .and(path_regex(r"^/_search/point_in_time$"))
+            .and(wiremock::matchers::body_json(json!({"id":"pit-abc"})))
+            .respond_with(ResponseTemplate::new(503))
+            .expect(2)
+            .mount(&server)
+            .await;
         let mut q = sample_query("scholar", "Ada");
         q.page_size = 1;
         let parsed = parse_query_text(&q.q);
@@ -1192,6 +1301,8 @@ mod tests {
             query_fingerprint: "y".into(),
             expires_at: Utc::now() + Duration::minutes(5),
             search_after: vec![],
+            total: None,
+            stats: None,
         };
         assert!(
             idx.search_achievements(&q, &parsed, Some(&bad_cursor))
@@ -1208,6 +1319,8 @@ mod tests {
                     query_fingerprint: "y".into(),
                     expires_at: Utc::now() + Duration::minutes(5),
                     search_after: vec![],
+                    total: None,
+                    stats: None,
                 })
             )
             .await
@@ -1243,6 +1356,13 @@ mod tests {
         Mock::given(method("POST"))
             .and(path_regex(r"^/_search$"))
             .respond_with(ResponseTemplate::new(400).set_body_string("bad query"))
+            .mount(&server2)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path_regex(r"^/_search/point_in_time$"))
+            .and(wiremock::matchers::body_json(json!({"id":"p"})))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
             .mount(&server2)
             .await;
         let idx2 = OpenSearchIndex::new(server2.uri(), "share_works", "share_scholars");

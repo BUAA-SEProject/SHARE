@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::cursor::{SearchCursorPayload, encode_cursor};
 use crate::error::not_found;
 use crate::ports::{
-    AchievementSearchHits, IndexedAchievementHit, ScholarSearchHits, SearchServices,
+    AchievementSearchHits, IndexedAchievementHit, ScholarSearchHits, SearchServices, SnapshotStats,
 };
 use crate::query::SearchQuery;
 use crate::response::{
@@ -230,8 +230,9 @@ async fn assemble_achievement_page(
         query,
         scholar_id,
         &hits.snapshot_id,
-        hits.next_search_after.as_ref(),
+        hits.next_search_after,
         hits.expires_at,
+        (hits.total, hits.stats),
     )?;
 
     Ok(search_page_response(SearchPageParts {
@@ -306,8 +307,9 @@ async fn assemble_scholar_page(
         query,
         None,
         &hits.snapshot_id,
-        hits.next_search_after.as_ref(),
+        hits.next_search_after,
         hits.expires_at,
+        (hits.total, hits.stats),
     )?;
 
     Ok(search_page_response(SearchPageParts {
@@ -358,8 +360,9 @@ fn encode_next_cursor(
     query: &SearchQuery,
     scholar_id: Option<ScholarId>,
     snapshot_id: &str,
-    next_search_after: Option<&Vec<Value>>,
+    next_search_after: Option<Vec<Value>>,
     expires_at: chrono::DateTime<chrono::Utc>,
+    (total, stats): (u64, SnapshotStats),
 ) -> Result<Option<String>, AppError> {
     let Some(search_after) = next_search_after else {
         return Ok(None);
@@ -369,7 +372,9 @@ fn encode_next_cursor(
         snapshot_id: snapshot_id.to_string(),
         query_fingerprint: query.fingerprint_for(scholar_id),
         expires_at,
-        search_after: search_after.clone(),
+        search_after,
+        total: Some(total),
+        stats: Some(stats),
     };
     Ok(Some(encode_cursor(app_secret, &payload)?))
 }

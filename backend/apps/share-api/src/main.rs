@@ -14,7 +14,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let config = AppConfig::from_env()?;
     let addr: SocketAddr = format!("{}:{}", config.api_host, config.api_port).parse()?;
-    let pool = connect_pg_pool(&config.database_url, 16).await?;
+    let max_connections = std::env::var("DB_MAX_CONNECTIONS")
+        .ok()
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .unwrap_or(32)
+        .clamp(4, 128) as u32;
+    let pool = connect_pg_pool(&config.database_url, max_connections).await?;
     ensure_initial_schema(&pool).await?;
 
     let app = build_app(build_app_state(pool, config));

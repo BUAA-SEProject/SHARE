@@ -1,3 +1,9 @@
+WITH due AS MATERIALIZED (
+    SELECT id, outbox_event_id
+    FROM outbox_consumer_deliveries
+    WHERE consumer_name = $1 AND status = 'pending' AND available_at <= CURRENT_TIMESTAMP
+    FOR UPDATE SKIP LOCKED
+)
 SELECT d.id,
        CASE
            WHEN EXISTS (
@@ -21,6 +27,4 @@ SELECT d.id,
        e.object_kind,
        e.object_public_id,
        e.event_type
-FROM outbox_consumer_deliveries d JOIN outbox_events e ON e.id = d.outbox_event_id
-WHERE d.consumer_name = $1 AND d.status = 'pending' AND d.available_at <= CURRENT_TIMESTAMP
-FOR UPDATE OF d SKIP LOCKED
+FROM due d JOIN outbox_events e ON e.id = d.outbox_event_id
