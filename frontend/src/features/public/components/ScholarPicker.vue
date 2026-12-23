@@ -9,7 +9,6 @@ import {
   watch,
 } from 'vue'
 import { searchScholars } from '../public-api'
-import { shortUuid } from '../public-format'
 import type { DataScope, ScholarSelection, ScholarSummary } from '../public-types'
 
 type GraphScholarNode = { id: string; name: string }
@@ -173,8 +172,8 @@ onBeforeUnmount(() => {
     </label>
     <div v-if="selected && !choosing" class="public-scholar-selected">
       <div>
-        <strong>{{ selected.name }}</strong>
-        <small>学者标识 {{ shortUuid(selected.id) }}</small>
+        <strong :title="`学者标识：${selected.id}`">{{ selected.name }}</strong>
+        <small>已选公开学者</small>
       </div>
       <button type="button" class="public-button-ghost" @click="clearSelection">更换</button>
     </div>
@@ -243,16 +242,18 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 0.6rem;
-  min-height: 2.65rem;
-  padding: 0.45rem 0.55rem 0.45rem 0.72rem;
+  min-height: 2.5rem;
+  padding: 0.26rem 0.42rem 0.26rem 0.68rem;
   border: 1px solid #b8d3c5;
   border-radius: 0.46rem;
   background: #eef7f2;
 }
 
 .public-scholar-selected > div {
-  display: grid;
-  gap: 0.08rem;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.1rem 0.45rem;
   min-width: 0;
 }
 

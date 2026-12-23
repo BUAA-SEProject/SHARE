@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import type { EChartsOption } from 'echarts'
 import EChartPanel from './components/EChartPanel.vue'
 import EntityPicker from './components/EntityPicker.vue'
@@ -13,6 +14,7 @@ import {
   formatDateTime,
   formatNumber,
   formatPercent,
+  formatShortVersion,
   organizationRoleLabels,
   rolesForAchievementType,
   statisticLabels,
@@ -33,6 +35,7 @@ import type {
   TopicSystem,
 } from './public-types'
 
+const route = useRoute()
 const form = reactive<StatisticsFormState>(defaultStatisticsForm())
 const result = ref<StatisticsResult | null>(null)
 const loading = ref(false)
@@ -78,7 +81,7 @@ watch(
   },
 )
 
-function truncateLabel(label: string, limit = 26): string {
+function truncateLabel(label: string, limit = 44): string {
   return label.length > limit ? `${label.slice(0, limit - 1)}…` : label
 }
 
@@ -86,17 +89,34 @@ function scopeLabel(scope: string): string {
   return dataScopeLabels[scope as DataScope] ?? scope
 }
 
-function chartOptionFor(value: StatisticsResult): EChartsOption | null {
-  if (value.statistic === 'institution_ranking') {
-    const rows = value.rows.filter(
+function sortedInstitutionRows(value: StatisticsResult) {
+  return value.rows
+    .filter(
       (row): row is Extract<StatisticsResult['rows'][number], { kind: 'institution_ranking' }> =>
         row.kind === 'institution_ranking',
     )
+    .slice()
+    .sort((left, right) => right.count - left.count || left.rank - right.rank || left.name.localeCompare(right.name, 'zh-CN'))
+}
+
+function chartOptionFor(value: StatisticsResult): EChartsOption | null {
+  if (value.statistic === 'institution_ranking') {
+    const rows = sortedInstitutionRows(value)
     if (!rows.length) return null
     return {
       aria: { enabled: true },
-      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-      grid: { left: 12, right: 34, top: 18, bottom: 18, containLabel: true },
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
+        formatter: (params: unknown) => {
+          const item = Array.isArray(params) ? params[0] : params
+          const idx = typeof (item as { dataIndex?: number })?.dataIndex === 'number' ? (item as { dataIndex: number }).dataIndex : -1
+          const row = rows[idx]
+          if (!row) return ''
+          return `<strong>#${row.rank} ${row.name}</strong><br/>成果数：${formatNumber(row.count)}`
+        },
+      },
+      grid: { left: 14, right: 44, top: 16, bottom: 20, containLabel: true },
       xAxis: {
         type: 'value',
         minInterval: 1,
@@ -106,33 +126,36 @@ function chartOptionFor(value: StatisticsResult): EChartsOption | null {
       yAxis: {
         type: 'category',
         inverse: true,
-        data: rows.map((row) => truncateLabel(`#${row.rank} ${row.name}`)),
-        axisLabel: { color: '#274f40', width: 210, overflow: 'truncate' },
+        data: rows.map((row) => truncateLabel(`#${row.rank} ${row.name}`, 44)),
+        axisLabel: { color: '#214537', width: 270, overflow: 'truncate', fontSize: 12 },
         axisTick: { show: false },
       },
       series: [
         {
           name: '成果数',
           type: 'bar',
-          barMaxWidth: 28,
+          barMaxWidth: 24,
           data: rows.map((row) => row.count),
           itemStyle: { color: '#176650', borderRadius: [0, 4, 4, 0] },
-          label: { show: true, position: 'right', color: '#274f40' },
+          label: { show: true, position: 'right', color: '#274f40', fontWeight: 600 },
         },
       ],
     }
   }
 
   if (value.statistic === 'topic_distribution') {
-    const rows = value.rows.filter(
-      (row): row is Extract<StatisticsResult['rows'][number], { kind: 'topic_distribution' }> =>
-        row.kind === 'topic_distribution',
-    )
+    const rows = value.rows
+      .filter(
+        (row): row is Extract<StatisticsResult['rows'][number], { kind: 'topic_distribution' }> =>
+          row.kind === 'topic_distribution',
+      )
+      .slice()
+      .sort((left, right) => right.count - left.count || left.name.localeCompare(right.name, 'zh-CN'))
     if (!rows.length) return null
     return {
       aria: { enabled: true },
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-      grid: { left: 12, right: 34, top: 18, bottom: 18, containLabel: true },
+      grid: { left: 14, right: 44, top: 16, bottom: 20, containLabel: true },
       xAxis: {
         type: 'value',
         minInterval: 1,
@@ -142,18 +165,18 @@ function chartOptionFor(value: StatisticsResult): EChartsOption | null {
       yAxis: {
         type: 'category',
         inverse: true,
-        data: rows.map((row) => truncateLabel(row.name)),
-        axisLabel: { color: '#274f40', width: 210, overflow: 'truncate' },
+        data: rows.map((row) => truncateLabel(row.name, 40)),
+        axisLabel: { color: '#214537', width: 240, overflow: 'truncate', fontSize: 12 },
         axisTick: { show: false },
       },
       series: [
         {
           name: '成果数',
           type: 'bar',
-          barMaxWidth: 28,
+          barMaxWidth: 26,
           data: rows.map((row) => row.count),
           itemStyle: { color: '#b37a2d', borderRadius: [0, 4, 4, 0] },
-          label: { show: true, position: 'right', color: '#6e4c20' },
+          label: { show: true, position: 'right', color: '#6e4c20', fontWeight: 600 },
         },
       ],
     }
@@ -179,7 +202,7 @@ function chartOptionFor(value: StatisticsResult): EChartsOption | null {
     tooltip: { trigger: 'axis' },
     legend: { type: 'scroll', bottom: 0, textStyle: { color: '#456155' } },
     color: palette,
-    grid: { left: 14, right: 24, top: 26, bottom: 62, containLabel: true },
+    grid: { left: 14, right: 40, top: 26, bottom: 62, containLabel: true },
     xAxis: {
       type: 'category',
       boundaryGap: false,
@@ -211,6 +234,42 @@ const chartOption = computed<EChartsOption | null>(() => {
   return value ? chartOptionFor(value) : null
 })
 
+const chartHeight = computed(() => {
+  const value = result.value
+  if (!value) return '24rem'
+  if (value.statistic === 'institution_ranking') {
+    const count = value.rows.filter((r) => r.kind === 'institution_ranking').length
+    return `${Math.max(22, Math.min(44, count * 2.05))}rem`
+  }
+  if (value.statistic === 'topic_distribution') {
+    const count = value.rows.filter((r) => r.kind === 'topic_distribution').length
+    return `${Math.max(20, Math.min(36, count * 2.4))}rem`
+  }
+  return '25rem'
+})
+
+const chartFootnote = computed(() => {
+  const stat = result.value?.statistic
+  if (stat === 'institution_ranking') {
+    return '统计仅包含当前范围内的已发布成果；机构计数按成果去重，多机构合著成果会分别计入对应机构。'
+  }
+  if (stat === 'topic_distribution') {
+    return '统计仅包含当前范围内的已发布成果；不同分类体系独立统计，不作等价合并。'
+  }
+  return '统计仅包含当前范围内的已发布成果；折线展示年度总量最高的 8 个关键词走势。'
+})
+
+async function quickSwitchToSimulated() {
+  form.dataScope = 'simulated'
+  await applyFilters()
+}
+
+async function quickSwitchToRealAwards() {
+  form.dataScope = 'real'
+  form.type = 'award'
+  await applyFilters()
+}
+
 type ChartTable = { columns: string[]; rows: string[][] }
 const chartTable = computed<ChartTable | null>(() => {
   const value = result.value
@@ -218,9 +277,12 @@ const chartTable = computed<ChartTable | null>(() => {
   if (value.statistic === 'institution_ranking') {
     return {
       columns: ['名次', '机构', '角色', '成果数'],
-      rows: value.rows
-        .filter((row) => row.kind === 'institution_ranking')
-        .map((row) => [String(row.rank), row.name, organizationRoleLabels[row.role] ?? row.role, formatNumber(row.count)]),
+      rows: sortedInstitutionRows(value).map((row) => [
+        String(row.rank),
+        row.name,
+        organizationRoleLabels[row.role] ?? row.role,
+        formatNumber(row.count),
+      ]),
     }
   }
   if (value.statistic === 'topic_distribution') {
@@ -315,6 +377,10 @@ async function retry() {
 }
 
 onMounted(() => {
+  const scopeParam = route.query.data_scope
+  if (scopeParam === 'real' || scopeParam === 'simulated' || scopeParam === 'mixed') {
+    form.dataScope = scopeParam
+  }
   void applyFilters()
 })
 </script>
@@ -322,10 +388,10 @@ onMounted(() => {
 <template>
   <section class="public-hero">
     <div class="public-hero-copy">
-      <span class="public-hero-eyebrow">SHARE · STATISTICS</span>
+      <span class="public-hero-eyebrow">数据洞察 · SHARE</span>
       <h1>统计仪表盘</h1>
       <p>
-        查看机构排名、领域分布与热词趋势。每项统计都标注数据范围、真实与模拟构成、
+        查看机构排名、领域分布与热词趋势。每项统计均标注数据范围、真实与模拟构成、
         未知年份与机构缺失量，以及统计截止时间。
       </p>
     </div>
@@ -334,25 +400,30 @@ onMounted(() => {
   <section class="public-card public-stack" aria-label="统计筛选">
     <div class="public-section-heading">
       <div>
-        <h2>统计指标</h2>
-        <p class="public-small">切换指标会立即重新查询；修改筛选后点击“更新图表”。</p>
+        <h2>统计指标与筛选</h2>
+        <p class="public-small">切换指标会立即重新查询；调整筛选条件后点击右侧“更新图表”。</p>
       </div>
-      <div class="public-segmented" role="group" aria-label="统计指标">
-        <button
-          v-for="choice in statisticChoices"
-          :key="choice.value"
-          type="button"
-          :class="{ 'is-active': form.statistic === choice.value }"
-          :aria-pressed="form.statistic === choice.value"
-          :disabled="loading"
-          @click="selectStatistic(choice.value)"
-        >
-          {{ choice.label }}
+      <div class="public-actions">
+        <div class="public-segmented" role="group" aria-label="统计指标">
+          <button
+            v-for="choice in statisticChoices"
+            :key="choice.value"
+            type="button"
+            :class="{ 'is-active': form.statistic === choice.value }"
+            :aria-pressed="form.statistic === choice.value"
+            :disabled="loading"
+            @click="selectStatistic(choice.value)"
+          >
+            {{ choice.label }}
+          </button>
+        </div>
+        <button class="public-button" type="button" :disabled="loading" @click="applyFilters">
+          {{ loading ? '正在统计…' : '更新图表' }}
         </button>
       </div>
     </div>
 
-    <div class="public-filter-grid">
+    <div class="public-filter-grid public-filter-grid--4">
       <div class="public-field">
         <label for="stats-scope">数据范围</label>
         <select id="stats-scope" v-model="form.dataScope">
@@ -402,7 +473,7 @@ onMounted(() => {
         <select id="stats-role" v-model="form.institutionRole">
           <option v-for="role in roleOptions" :key="role" :value="role">{{ organizationRoleLabels[role] }}</option>
         </select>
-        <span class="public-label-note">论文默认署名机构；专利默认权利人，可切换申请人。</span>
+        <span class="public-label-note">论文默认署名机构；专利默认权利人。</span>
       </div>
       <div v-if="form.statistic === 'topic_distribution'" class="public-field">
         <label for="stats-system">分类体系</label>
@@ -411,13 +482,13 @@ onMounted(() => {
             {{ topicSystemLabels[system] }}
           </option>
         </select>
-        <span class="public-label-note">不同分类体系分别统计，不作等价合并。</span>
+        <span class="public-label-note">不同体系分别统计，不作合并。</span>
       </div>
       <EntityPicker
         v-model="form.topicIds"
         kind="topics"
         label="领域（可选）"
-        hint="可用平台主题或教育部学科筛选；最多 20 项。"
+        hint="支持平台主题或教育部学科，最多 20 项。"
         placeholder="搜索主题或学科名称"
       />
       <EntityPicker
@@ -425,19 +496,14 @@ onMounted(() => {
         kind="organizations"
         label="机构（可选）"
         placeholder="搜索已确认机构名称"
-        hint="机构筛选会与当前统计角色一起按成果去重。"
+        hint="按当前统计角色对成果去重。"
       />
     </div>
 
     <p v-if="validationError" class="public-error" role="alert">{{ validationError }}</p>
     <p v-if="filtersDirty" class="public-alert public-alert--warning" role="status">
-      筛选条件已修改，点击“更新图表”后才会应用。
+      筛选条件已修改，点击右上角“更新图表”应用最新筛选。
     </p>
-    <div class="public-actions">
-      <button class="public-button" type="button" :disabled="loading" @click="applyFilters">
-        {{ loading ? '正在统计…' : '更新图表' }}
-      </button>
-    </div>
   </section>
 
   <section v-if="loading" class="public-loading" role="status">正在读取统计视图…</section>
@@ -469,7 +535,7 @@ onMounted(() => {
           <span class="public-badge" :class="`public-badge--${result.data_scope}`">
             {{ scopeLabel(result.data_scope) }}
           </span>
-          <span>数据版本 v{{ result.data_version }}</span>
+          <span :title="`完整数据版本：v${result.data_version}`">数据版本 {{ formatShortVersion(result.data_version) }}</span>
         </div>
       </div>
 
@@ -506,20 +572,43 @@ onMounted(() => {
         <span v-if="result.affected_partitions_rebuilt_at">
           受影响分片重建于 {{ formatDateTime(result.affected_partitions_rebuilt_at) }}
         </span>
-        <span v-if="result.has_more">结果符合“返回条数”上限，仍有更多未展示。</span>
+        <span v-if="result.has_more && result.statistic !== 'keyword_trend'">仅展示前 {{ form.topN }} 项，仍有更多未展示。</span>
+      </div>
+
+      <div
+        v-if="!result.rows.length && result.statistic === 'institution_ranking' && result.unknown_organization_count > 0"
+        class="public-alert public-alert--warning"
+        role="status"
+      >
+        <strong>当前筛选下的 {{ formatNumber(result.unknown_organization_count) }} 项成果尚未归一至标准机构字典</strong>
+        <p class="public-small">
+          公开检索页会保留原始署名机构文本供查阅；统计看板仅聚合已确认的标准机构实体。你可以切换查看已完成标准机构映射的模拟基准数据或真实获奖数据。
+        </p>
+        <div class="public-actions">
+          <button type="button" class="public-button-secondary" @click="quickSwitchToSimulated">
+            查看模拟数据机构排名
+          </button>
+          <button
+            v-if="form.dataScope === 'real' && form.type !== 'award'"
+            type="button"
+            class="public-button-ghost"
+            @click="quickSwitchToRealAwards"
+          >
+            查看真实获奖机构排名
+          </button>
+        </div>
       </div>
 
       <EChartPanel
+        v-else
         :option="chartOption"
         :empty="!result.rows.length"
         :empty-text="'当前筛选下暂无可展示的统计行'"
         :aria-label="`${chartTitle}统计图`"
-        height="24rem"
+        :height="chartHeight"
       />
 
-      <p class="public-small">
-        统计只包含当前范围内的已发布成果；机构计数按成果去重，机构计数之和可能大于成果总数。
-      </p>
+      <p class="public-small">{{ chartFootnote }}</p>
 
       <details v-if="chartTable && chartTable.rows.length" class="public-sort-box">
         <summary>查看当前统计明细（{{ chartTable.rows.length }} 行）</summary>

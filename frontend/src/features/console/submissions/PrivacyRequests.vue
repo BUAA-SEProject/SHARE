@@ -15,11 +15,14 @@ const session = useConsoleSession()
 const form = ref<CreateBody>({
   scholar_id: props.scholarId ?? '',
   privacy_request_type: 'hide_portal',
-  contact_email: '',
+  contact_email: session.session?.account.email ?? '',
   control_channel: 'manual',
   materials: [emptyMaterial()],
   reason: '',
 })
+const scholarKeyword = ref('')
+const scholarMatches = ref<components['schemas']['Resp_ScholarSummary'][]>([])
+const { pending: searchingScholar, run: runSearchScholar } = useRequest()
 const receipt = ref<PrivacyRequest>()
 const requestIdInput = ref(props.requestId ?? '')
 const withdrawId = ref(props.requestId ?? '')
@@ -105,6 +108,19 @@ watch(() => props.requestId, (id) => {
   if (session.session) void load()
 }, { immediate: true })
 
+async function findScholars() {
+  const q = scholarKeyword.value.trim()
+  if (!q) return
+  const page = await runSearchScholar(async () => expectData(await apiClient.POST('/search/scholars', {
+    body: { search_query: { mode: 'scholar', q, data_scope: 'real', page_size: 8 } },
+  })))
+  if (page) scholarMatches.value = page.results
+}
+
+watch(() => session.session?.account.email, (email) => {
+  if (email && !form.value.contact_email) form.value.contact_email = email
+}, { immediate: true })
+
 watch(() => props.scholarId, (id) => {
   if (id) form.value.scholar_id = id
 })
@@ -114,11 +130,30 @@ watch(() => props.scholarId, (id) => {
   <article class="console-card console-stack">
     <h2>提交个人信息异议</h2>
     <p class="console-muted">本人或代理人可提交异议。代理人请在理由中说明授权情况。身份依据限公开材料，请勿提交身份证件、人脸照片或私人通信。</p>
+    <div class="console-card console-card--soft console-stack" style="padding: 0.85rem 1rem">
+      <div class="console-filter-bar">
+        <label class="console-filter-grow">
+          按学者姓名查找（选填，辅助填入下方学者 ID）
+          <input v-model="scholarKeyword" placeholder="输入学者姓名搜索公开门户" @keydown.enter.prevent="findScholars" />
+        </label>
+        <div class="console-actions">
+          <button type="button" class="console-secondary" :disabled="searchingScholar || !scholarKeyword.trim()" @click="findScholars">
+            {{ searchingScholar ? '查找中…' : '查找学者' }}
+          </button>
+        </div>
+      </div>
+      <div v-if="scholarMatches.length" class="console-stack" style="gap: 0.4rem">
+        <div v-for="item in scholarMatches" :key="item.id" class="console-section-heading" style="align-items: center; padding: 0.35rem 0; border-top: 1px solid #e1ebe6">
+          <span><strong>{{ item.name }}</strong> <span class="console-muted console-mono">({{ item.id.slice(0, 8) }}…)</span></span>
+          <button type="button" class="console-pill-link" @click="form.scholar_id = item.id">选用此学者</button>
+        </div>
+      </div>
+    </div>
     <form class="console-form console-stack" @submit.prevent="submit">
       <fieldset :disabled="submitting" class="console-stack">
         <legend>异议信息</legend>
         <div class="console-grid">
-          <label>学者 ID <input v-model.trim="form.scholar_id" required :pattern="uuidPattern" /></label>
+          <label>学者 ID <input v-model.trim="form.scholar_id" required :pattern="uuidPattern" placeholder="可从上方查找填入 UUID" /></label>
           <label>
             异议类型
             <select v-model="form.privacy_request_type">
@@ -148,16 +183,18 @@ watch(() => props.scholarId, (id) => {
   <article class="console-card console-stack">
     <h2>异议处理与撤回</h2>
     <p v-if="notice" class="console-notice" role="status">{{ notice }}</p>
-    <form v-if="session.session" class="console-form console-actions" @submit.prevent="load">
-      <label>查询异议编号 <input v-model.trim="requestIdInput" required :pattern="uuidPattern" /></label>
-      <button type="submit" class="console-secondary" :disabled="loading || withdrawing">{{ loading ? '正在查询…' : '查询本人异议' }}</button>
+    <form v-if="session.session" class="console-filter-bar" @submit.prevent="load">
+      <label class="console-filter-grow">查询异议编号 <input v-model.trim="requestIdInput" required :pattern="uuidPattern" placeholder="输入已提交的异议单号 UUID" /></label>
+      <div class="console-actions">
+        <button type="submit" class="console-secondary" :disabled="loading || withdrawing">{{ loading ? '正在查询…' : '查询本人异议' }}</button>
+      </div>
     </form>
     <p v-if="detailError" class="console-error" role="alert">{{ detailError }}</p>
     <dl v-if="receipt" class="privacy-receipt">
-      <dt>异议编号</dt><dd>{{ receipt.id }}</dd>
+      <dt>异议编号</dt><dd class="console-mono">{{ receipt.id }}</dd>
       <dt>当前版本</dt><dd>{{ receipt.version }}</dd>
       <dt>类型</dt><dd>{{ requestTypes[receipt.type] ?? receipt.type }}</dd>
-      <dt>状态</dt><dd>{{ changeStates[receipt.status] ?? receipt.status }}</dd>
+      <dt>状态</dt><dd><span class="console-badge">{{ changeStates[receipt.status] ?? receipt.status }}</span></dd>
       <dt>提交时间</dt><dd>{{ displayTime(receipt.created_at) }}</dd>
       <dt v-if="receipt.reason">理由</dt><dd v-if="receipt.reason">{{ receipt.reason }}</dd>
     </dl>
@@ -176,7 +213,7 @@ watch(() => props.scholarId, (id) => {
         <label>撤回理由（选填） <textarea v-model.trim="withdrawReason" rows="2" maxlength="1000" /></label>
         <p v-if="withdrawError" class="console-error" role="alert">{{ withdrawError }}</p>
         <div>
-          <button type="submit" :disabled="Boolean(activeReceipt && activeReceipt.status !== 'submitted')">
+          <button type="submit" class="console-danger-outline" :disabled="Boolean(activeReceipt && activeReceipt.status !== 'submitted')">
             {{ withdrawing ? '正在撤回…' : '撤回异议' }}
           </button>
         </div>

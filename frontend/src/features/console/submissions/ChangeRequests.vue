@@ -123,7 +123,7 @@ void loadPage()
       <h2>{{ label }}</h2>
       <button type="button" :disabled="detailPending || updatePending" @click="beginDraft">新建{{ label }}</button>
     </div>
-    <div class="console-actions">
+    <div class="console-filter-bar">
       <label>
         筛选状态
         <select v-model="status" :disabled="pending" @change="filterPage">
@@ -131,11 +131,16 @@ void loadPage()
           <option v-for="(state, key) in changeStates" :key="key" :value="key">{{ state }}</option>
         </select>
       </label>
-      <button type="button" class="console-secondary" :disabled="pending" @click="loadPage">刷新列表</button>
+      <div class="console-actions">
+        <button type="button" class="console-secondary" :disabled="pending" @click="loadPage">刷新列表</button>
+      </div>
     </div>
     <p v-if="error" class="console-error" role="alert">{{ error }}</p>
     <p v-if="pending" class="console-muted" role="status">正在读取{{ label }}…</p>
-    <p v-else-if="page && !page.items.length" class="console-muted">暂无符合条件的{{ label }}。</p>
+    <div v-else-if="page && !page.items.length" class="console-empty">
+      <strong>暂无符合条件的{{ label }}</strong>
+      <p class="console-muted">点击右上角“新建{{ label }}”可起草并提交审核。</p>
+    </div>
     <div v-if="page?.items.length" class="console-table-wrap">
       <table class="console-table">
         <thead><tr><th scope="col">{{ type === 'submission' ? '成果题名' : '更正对象 ID' }}</th><th scope="col">状态</th><th scope="col">更新时间</th><th scope="col">详情</th></tr></thead>

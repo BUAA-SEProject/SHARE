@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation } from '../console-api'
 import { showDate, useAdminPage, type Schemas } from './admin-data'
@@ -11,6 +11,7 @@ const page = useAdminPage<Attempt>(async (cursor) => expectData(await apiClient.
 const { rows, nextCursor, pending, error } = page
 const { pending: writing, error: writeError, runWrite } = useMutation()
 const selected = ref<Attempt | null>(null)
+const retryFormEl = ref<HTMLElement | null>(null)
 const reason = ref('')
 const notice = ref('')
 onMounted(() => page.reload(undefined))
@@ -19,6 +20,7 @@ function select(attempt: Attempt) {
   selected.value = attempt
   notice.value = ''
   reason.value = ''
+  void nextTick(() => retryFormEl.value?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
 }
 
 async function retry() {
@@ -39,34 +41,50 @@ async function retry() {
 <template>
   <section class="console-stack">
     <header class="console-section-heading">
-      <h1>邮件死信</h1>
-      <p>查看投递失败原因，为同一事件和收件人重新排队。</p>
-    </header>
-    <section class="console-card console-stack">
+      <div class="console-heading-copy">
+        <h1>投递死信</h1>
+        <p>查看异步邮件投递失败原因，并在邮件服务恢复后为同一事件与收件人重新排队。</p>
+      </div>
       <div class="console-actions">
-        <h2>失败记录</h2>
         <button class="console-secondary" :disabled="pending || writing" @click="page.reload(undefined)">刷新</button>
       </div>
+    </header>
+    <section class="console-card console-stack">
+      <div class="console-section-heading">
+        <h2>失败记录</h2>
+        <span class="console-badge" :class="rows.length ? 'console-badge--danger' : 'console-badge--success'">
+          {{ rows.length ? `${rows.length} 条待处理` : '投递健康' }}
+        </span>
+      </div>
       <p v-if="error" class="console-error" role="alert">{{ error }}</p>
-      <p v-else-if="pending && !rows.length" role="status">正在加载死信…</p>
-      <p v-else-if="!rows.length" class="console-muted">暂无待重发死信。</p>
+      <p v-else-if="pending && !rows.length" role="status" class="console-muted">正在加载死信…</p>
+      <div v-else-if="!rows.length" class="console-empty">
+        <strong>暂无待重发死信</strong>
+        <p class="console-muted">当前所有站外邮件通知均正常投递或尚未触发死信。</p>
+      </div>
       <div v-if="rows.length" class="console-table-wrap">
         <table class="console-table">
           <thead><tr><th>事件 ID</th><th>收件人 ID</th><th>失败信息</th><th>尝试次数</th><th>创建时间</th><th>操作</th></tr></thead>
           <tbody><tr v-for="item in rows" :key="item.id">
-            <td>{{ item.event_id }}</td><td>{{ item.recipient_id }}</td><td>{{ item.last_error_code ?? '—' }}</td>
-            <td>{{ item.attempt_count }}</td><td>{{ showDate(item.created_at) }}</td>
-            <td><button v-if="item.status === 'dead'" class="console-secondary" :disabled="writing" @click="select(item)">准备重发</button><span v-else>{{ item.status }}</span></td>
+            <td class="console-mono">{{ item.event_id }}</td>
+            <td class="console-mono">{{ item.recipient_id }}</td>
+            <td><span class="console-badge console-badge--danger">{{ item.last_error_code ?? '—' }}</span></td>
+            <td>{{ item.attempt_count }}</td>
+            <td>{{ showDate(item.created_at) }}</td>
+            <td><button v-if="item.status === 'dead'" class="console-secondary" :disabled="writing" @click="select(item)">准备重发</button><span v-else class="console-badge console-badge--muted">{{ item.status }}</span></td>
           </tr></tbody>
         </table>
       </div>
       <div v-if="nextCursor"><button class="console-secondary" :disabled="pending" @click="page.more">加载更多</button></div>
       <p v-if="notice" class="console-notice" role="status">{{ notice }}</p>
     </section>
-    <form v-if="selected" class="console-card console-form" @submit.prevent="retry">
-      <h2>重发邮件</h2>
-      <p>投递记录 {{ selected.id }} · 收件人 {{ selected.recipient_id }}</p>
-      <label>重发理由<textarea v-model.trim="reason" required maxlength="1000"></textarea></label>
+    <form v-if="selected" ref="retryFormEl" class="console-card console-form" @submit.prevent="retry">
+      <div class="console-section-heading">
+        <h2>重发邮件</h2>
+        <button type="button" class="console-secondary" :disabled="writing" @click="selected = null">关闭</button>
+      </div>
+      <p class="console-muted">投递记录 <span class="console-mono">{{ selected.id }}</span> · 收件人 <span class="console-mono">{{ selected.recipient_id }}</span></p>
+      <label>重发理由<textarea v-model.trim="reason" required maxlength="1000" rows="2"></textarea></label>
       <div class="console-actions">
         <button :disabled="writing">确认重发</button>
         <button type="button" class="console-secondary" :disabled="writing" @click="selected = null">取消</button>

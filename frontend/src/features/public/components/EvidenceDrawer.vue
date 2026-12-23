@@ -7,6 +7,8 @@ import {
   achievementTypeLabels,
   dataScopeLabels,
   formatNumber,
+  formatShortVersion,
+  formatSourceName,
   formatYear,
 } from '../public-format'
 import type { AchievementType, DataScope, PublicAchievement } from '../public-types'
@@ -153,8 +155,8 @@ onBeforeUnmount(() => {
               {{ sourceName || '学者' }} <span aria-hidden="true">↔</span>
               {{ targetName || '学者' }}
             </h2>
-            <p class="public-drawer-meta">
-              数据版本 {{ dataVersion || '—' }} · 当前范围 {{ scopeLabel(dataScope) }}
+            <p class="public-drawer-meta" :title="dataVersion ? `完整数据版本：v${dataVersion}` : undefined">
+              数据版本 {{ formatShortVersion(dataVersion) }} · 当前范围 {{ scopeLabel(dataScope) }}
             </p>
           </div>
           <button
@@ -214,8 +216,13 @@ onBeforeUnmount(() => {
                   {{ item.authors_display.length ? item.authors_display.join('、') : '未提供作者署名' }}
                 </p>
                 <div class="public-tags">
-                  <span v-for="source in item.source_refs" :key="source.public_url" class="public-tag">
-                    {{ source.source_name }}
+                  <span
+                    v-for="source in item.source_refs"
+                    :key="source.public_url"
+                    class="public-tag"
+                    :title="source.source_name"
+                  >
+                    {{ formatSourceName(source.source_name, source.public_url) }}
                   </span>
                   <span v-if="item.type_details.type === 'paper' && item.type_details.doi" class="public-tag public-tag--keyword">
                     DOI: {{ item.type_details.doi }}
@@ -262,7 +269,8 @@ onBeforeUnmount(() => {
   --pub-danger-soft: #fff0ee;
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: 1200;
+  isolation: isolate;
   color: var(--pub-text);
   font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
   line-height: 1.58;
@@ -280,21 +288,23 @@ onBeforeUnmount(() => {
 }
 
 .public-drawer-backdrop {
-  position: absolute;
+  position: fixed;
   inset: 0;
-  background: rgba(13, 32, 26, 0.48);
+  background: rgba(13, 32, 26, 0.56);
 }
 
 .public-drawer {
-  position: absolute;
+  position: fixed;
   top: 0;
   right: 0;
   bottom: 0;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   width: min(36rem, 100vw);
-  background: #fff;
-  box-shadow: -18px 0 50px -24px rgba(10, 35, 27, 0.55);
+  background-color: #ffffff;
+  opacity: 1;
+  box-shadow: -18px 0 50px -24px rgba(10, 35, 27, 0.65);
   animation: public-drawer-enter 0.2s ease-out;
 }
 

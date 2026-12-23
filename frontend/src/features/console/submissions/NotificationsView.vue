@@ -89,7 +89,9 @@ void loadPage()
   <article class="console-card console-stack">
     <div class="console-section-heading">
       <h2>站内通知</h2>
-      <span v-if="unreadCount !== undefined" class="console-badge">{{ unreadCount }} 条未读</span>
+      <span v-if="unreadCount !== undefined" class="console-badge" :class="unreadCount > 0 ? 'console-badge--warning' : 'console-badge--muted'">
+        {{ unreadCount }} 条未读
+      </span>
     </div>
     <div class="console-actions">
       <label><input v-model="unreadOnly" type="checkbox" :disabled="pending || marking" @change="filterPage" /> 仅显示未读</label>
@@ -98,16 +100,21 @@ void loadPage()
     <p v-if="error" class="console-error" role="alert">{{ error }}</p>
     <p v-if="markError" class="console-error" role="alert">{{ markError }}</p>
     <p v-if="pending" class="console-muted" role="status">正在读取通知…</p>
-    <p v-else-if="page && !page.items.length" class="console-muted">暂无{{ unreadOnly ? '未读' : '' }}通知。</p>
+    <div v-else-if="page && !page.items.length" class="console-empty">
+      <strong>暂无{{ unreadOnly ? '未读' : '' }}站内通知</strong>
+      <p class="console-muted">门户认领、成果补录或信息更正的审核动态会实时推送至此。</p>
+    </div>
     <ul v-if="page?.items.length" class="notifications">
-      <li v-for="notification in page.items" :key="notification.id" class="console-stack">
+      <li v-for="notification in page.items" :key="notification.id" class="console-stack" :class="{ 'is-unread': !notification.read_at }">
         <div class="console-section-heading">
           <strong>{{ notification.summary }}</strong>
-          <span class="console-badge">{{ notification.read_at ? '已读' : '未读' }}</span>
+          <span class="console-badge" :class="notification.read_at ? 'console-badge--muted' : 'console-badge--warning'">
+            {{ notification.read_at ? '已读' : '未读' }}
+          </span>
         </div>
         <div class="console-actions">
           <time class="console-muted" :datetime="notification.created_at">{{ displayTime(notification.created_at) }}</time>
-          <RouterLink v-if="detailsLink(notification)" :to="detailsLink(notification)!">查看相关详情</RouterLink>
+          <RouterLink v-if="detailsLink(notification)" class="console-pill-link" :to="detailsLink(notification)!">查看相关详情</RouterLink>
           <button v-if="!notification.read_at" type="button" class="console-secondary" :disabled="pending || marking" @click="markRead(notification)">标为已读</button>
         </div>
       </li>
@@ -121,13 +128,22 @@ void loadPage()
 
 <style scoped>
 .notifications {
+  display: grid;
+  gap: 0.6rem;
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
 .notifications li {
-  padding-block: 0.75rem;
-  border-top: 1px solid #e3e8ef;
+  padding: 0.85rem 1rem;
+  border: 1px solid #dde8e2;
+  border-radius: 0.62rem;
+  background: #fbfdfc;
+}
+
+.notifications li.is-unread {
+  border-left: 3px solid #b37a2d;
+  background: #fffdf7;
 }
 </style>

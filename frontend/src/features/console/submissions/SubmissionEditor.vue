@@ -178,9 +178,10 @@ async function save() {
 <template>
   <form class="console-form console-stack" @submit.prevent="save">
     <h3>{{ draft ? '编辑补录草稿' : '新建成果补录' }}</h3>
-    <p v-if="!bindings.length" class="console-notice">
-      成果补录需要绑定学者门户。<RouterLink to="/console/claims/new">发起门户认领</RouterLink>
-    </p>
+    <div v-if="!bindings.length" class="console-warning console-section-heading" style="align-items: center">
+      <span>成果补录需要先绑定本人学者门户，当前表单处于只读预览状态。</span>
+      <RouterLink class="console-secondary" to="/console/claims/new">发起门户认领</RouterLink>
+    </div>
     <fieldset :disabled="pending || !bindings.length" class="console-stack">
       <legend>成果信息</legend>
       <div class="console-grid">

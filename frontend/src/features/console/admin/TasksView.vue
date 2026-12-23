@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation, useRequest } from '../console-api'
@@ -13,9 +13,28 @@ const states: TaskStatus[] = ['待执行', '运行中', '重试', '成功', '失
 const statusLabels: Record<string, TaskStatus> = {
   queued: '待执行', running: '运行中', retrying: '重试', succeeded: '成功', failed: '失败', stopped: '已停止',
 }
+const progressLabels: Record<string, string> = {
+  published: '已发布',
+  pending_review: '待复核',
+  linked: '已关联',
+  quarantined: '已隔离',
+  out_of_scope: '超出范围',
+  draft: '草稿',
+}
 function taskLabel(status: string) {
   return statusLabels[status] ?? status
 }
+function taskBadgeClass(status: string) {
+  const label = taskLabel(status)
+  if (label === '成功') return 'console-badge--success'
+  if (label === '运行中' || label === '待执行' || label === '重试') return 'console-badge--info'
+  if (label === '失败') return 'console-badge--danger'
+  return 'console-badge--muted'
+}
+function progressLabel(key: string) {
+  return progressLabels[key] ?? key
+}
+const detailEl = ref<HTMLElement | null>(null)
 const filterStatus = ref<TaskStatus | ''>('')
 const filterSource = ref('')
 const taskId = ref('')
@@ -35,6 +54,10 @@ const sources = useAdminPage<Source>(async (cursor) => expectData(await apiClien
 const { rows, nextCursor, pending, error } = page
 const { rows: sourceRows, nextCursor: sourceCursor, pending: loadingSources, error: sourceError } = sources
 const networkSources = computed(() => sourceRows.value.filter((source) => source.status === 'enabled' && (source.kind === 'api' || source.kind === 'html')))
+const sourceNameMap = computed(() => new Map(sourceRows.value.map((s) => [s.id, s.name])))
+function sourceDisplayName(id: string) {
+  return sourceNameMap.value.get(id) ?? `${id.slice(0, 8)}…`
+}
 const detail = ref(useRequest())
 const { pending: writing, error: writeError, runWrite } = useMutation()
 const { pending: creating, error: createError, runWrite: runCreate } = useMutation()
@@ -61,7 +84,7 @@ function showTask(result: Task, message: string) {
   notice.value = message
 }
 
-async function openTask(id: string) {
+async function openTask(id: string, shouldScroll = false) {
   if (changingTask.value || detail.value.pending) return
   if (task.value?.id !== id) resetSelection()
   taskId.value = id
@@ -69,7 +92,12 @@ async function openTask(id: string) {
   const result = await read.run(async () => expectData(await apiClient.GET('/admin/collection-tasks/{task_id}', {
     params: { path: { task_id: id } },
   })))
-  if (read === detail.value && result?.id === id && taskId.value === id) task.value = result
+  if (read === detail.value && result?.id === id && taskId.value === id) {
+    task.value = result
+    if (shouldScroll) {
+      void nextTick(() => detailEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+    }
+  }
 }
 
 async function createTask() {
@@ -135,12 +163,17 @@ onUnmounted(() => window.clearInterval(timer))
 <template>
   <section class="console-stack">
     <header class="console-section-heading">
-      <h1>采集任务</h1>
-      <p>按来源与状态查看任务、处理计数和发布进度。</p>
+      <div class="console-heading-copy">
+        <h1>采集任务</h1>
+        <p>按来源与状态查看任务执行记录、处理计数和成果发布进度。</p>
+      </div>
+      <div class="console-actions">
+        <RouterLink class="console-secondary" :to="{ name: 'console-admin-import' }">创建文件导入任务</RouterLink>
+      </div>
     </header>
     <details class="console-card">
       <summary>创建 API 或网页采集任务</summary>
-      <form class="console-form" @submit.prevent="createTask">
+      <form class="console-form" style="margin-top: 0.75rem" @submit.prevent="createTask">
         <p v-if="sourceError" class="console-error" role="alert">{{ sourceError }}</p>
         <div class="console-grid">
           <label>已启用来源
@@ -156,54 +189,74 @@ onUnmounted(() => window.clearInterval(timer))
         <div class="console-actions">
           <button :disabled="changingTask || !form.sourceId">创建采集任务</button>
           <button v-if="sourceCursor" type="button" class="console-secondary" :disabled="loadingSources" @click="sources.more">加载更多来源</button>
-          <RouterLink :to="{ name: 'console-admin-import' }">创建文件导入任务</RouterLink>
         </div>
         <p v-if="createError" class="console-error" role="alert">{{ createError }}</p>
       </form>
     </details>
     <section class="console-card console-stack">
-      <form class="console-form" @submit.prevent="reload">
-        <div class="console-grid">
-          <label>来源 ID（选填）<input v-model.trim="filterSource" :pattern="uuidPattern"></label>
-          <label>任务状态<select v-model="filterStatus"><option value="">全部状态</option><option v-for="state in states" :key="state">{{ state }}</option></select></label>
-        </div>
+      <form class="console-filter-bar" @submit.prevent="reload">
+        <label>数据来源（选填）
+          <select v-model="filterSource">
+            <option value="">全部来源</option>
+            <option v-for="source in sourceRows" :key="source.id" :value="source.id">{{ source.name }}</option>
+          </select>
+        </label>
+        <label>任务状态<select v-model="filterStatus"><option value="">全部状态</option><option v-for="state in states" :key="state">{{ state }}</option></select></label>
         <div class="console-actions"><button :disabled="pending">查询任务</button></div>
       </form>
       <p v-if="error" class="console-error" role="alert">{{ error }}</p>
-      <p v-else-if="pending && !rows.length" role="status">正在加载任务…</p>
-      <p v-else-if="!rows.length" class="console-muted">暂无符合条件的任务。</p>
+      <p v-else-if="pending && !rows.length" role="status" class="console-muted">正在加载任务…</p>
+      <div v-else-if="!rows.length" class="console-empty">
+        <strong>暂无符合条件的采集任务</strong>
+        <p class="console-muted">可放宽筛选条件，或通过“离线导入”与“创建 API/网页采集任务”发起新任务。</p>
+      </div>
       <div v-if="rows.length" class="console-table-wrap">
         <table class="console-table">
-          <thead><tr><th>任务 ID</th><th>状态</th><th>已处理</th><th>来源 ID</th><th>创建时间</th></tr></thead>
+          <thead><tr><th>任务</th><th>数据来源</th><th>状态</th><th>已处理</th><th>创建时间</th><th>操作</th></tr></thead>
           <tbody><tr v-for="item in rows" :key="item.id">
-            <td><button class="console-secondary" :disabled="detail.pending || changingTask" @click="openTask(item.id)">{{ item.id }}</button></td>
-            <td><span class="console-badge">{{ taskLabel(item.status) }}</span></td>
-            <td>{{ item.processed_count }}</td><td>{{ item.source_id }}</td><td>{{ showDate(item.created_at) }}</td>
+            <td class="console-mono" :title="item.id">{{ item.id.slice(0, 8) }}…</td>
+            <td :title="item.source_id"><strong>{{ sourceDisplayName(item.source_id) }}</strong></td>
+            <td><span class="console-badge" :class="taskBadgeClass(item.status)">{{ taskLabel(item.status) }}</span></td>
+            <td>{{ item.processed_count.toLocaleString('zh-CN') }}</td>
+            <td>{{ showDate(item.created_at) }}</td>
+            <td><button class="console-secondary" :disabled="detail.pending || changingTask" @click="openTask(item.id, true)">查看详情</button></td>
           </tr></tbody>
         </table>
       </div>
       <div v-if="nextCursor"><button class="console-secondary" :disabled="pending" @click="page.more">加载更多</button></div>
     </section>
-    <section class="console-card console-stack">
-      <form class="console-form" @submit.prevent="openTask(taskId)">
+    <section ref="detailEl" class="console-card console-stack">
+      <div class="console-section-heading">
         <h2>任务详情</h2>
-        <label>任务 ID<input v-model.trim="taskId" required :pattern="uuidPattern" :disabled="changingTask" @input="resetSelection"></label>
+        <span v-if="task" class="console-badge" :class="taskBadgeClass(task.status)">{{ taskLabel(task.status) }} · v{{ task.version }}</span>
+      </div>
+      <form class="console-filter-bar" @submit.prevent="openTask(taskId)">
+        <label class="console-filter-grow">任务 ID<input v-model.trim="taskId" required :pattern="uuidPattern" :disabled="changingTask" placeholder="点击上方列表或粘贴任务 UUID" @input="resetSelection"></label>
         <div class="console-actions"><button class="console-secondary" :disabled="detail.pending || changingTask">读取最新详情</button></div>
       </form>
       <p v-if="detail.error" class="console-error" role="alert">{{ detail.error }}</p>
       <p v-if="writeError" class="console-error" role="alert">{{ writeError }}</p>
       <p v-if="notice" class="console-notice" role="status">{{ notice }}</p>
       <template v-if="task">
-        <p><strong>{{ taskLabel(task.status) }}</strong> · {{ task.id }} · 版本 {{ task.version }}</p>
-        <p>已处理 {{ task.processed_count }} · 新增 {{ task.new_count }} · 更新 {{ task.updated_count }} · 重复 {{ task.duplicate_count }} · 隔离 {{ task.quarantined_count }}</p>
-        <p v-if="task.parent_id">原任务 {{ task.parent_id }}</p>
-        <dl v-if="Object.keys(task.publication_progress).length">
-          <template v-for="(value, field) in task.publication_progress" :key="field"><dt>{{ field }}</dt><dd>{{ value }}</dd></template>
-        </dl>
+        <p class="console-muted">
+          来源：<strong>{{ sourceDisplayName(task.source_id) }}</strong> · 任务编号 <span class="console-mono">{{ task.id }}</span>
+          <span v-if="task.parent_id"> · 原任务 <span class="console-mono">{{ task.parent_id }}</span></span>
+        </p>
+        <div class="console-kpi-strip">
+          <div class="console-kpi"><span>已处理</span><strong>{{ task.processed_count.toLocaleString('zh-CN') }}</strong></div>
+          <div class="console-kpi"><span>新增</span><strong>{{ task.new_count.toLocaleString('zh-CN') }}</strong></div>
+          <div class="console-kpi"><span>更新</span><strong>{{ task.updated_count.toLocaleString('zh-CN') }}</strong></div>
+          <div class="console-kpi"><span>重复</span><strong>{{ task.duplicate_count.toLocaleString('zh-CN') }}</strong></div>
+          <div class="console-kpi"><span>隔离</span><strong>{{ task.quarantined_count.toLocaleString('zh-CN') }}</strong></div>
+          <div v-for="(value, field) in task.publication_progress" :key="field" class="console-kpi">
+            <span>{{ progressLabel(String(field)) }}</span>
+            <strong>{{ Number(value).toLocaleString('zh-CN') }}</strong>
+          </div>
+        </div>
         <p v-if="task.error" class="console-error" role="alert">{{ task.error.message ?? task.error.code ?? '任务失败，请查看审计日志。' }}</p>
         <form v-if="canStop" class="console-form" @submit.prevent="control('stop')">
-          <label>停止理由<textarea v-model.trim="stopReason" required maxlength="1000"></textarea></label>
-          <div class="console-actions"><button :disabled="changingTask || detail.pending">停止任务</button></div>
+          <label>停止理由<textarea v-model.trim="stopReason" required maxlength="1000" rows="2"></textarea></label>
+          <div class="console-actions"><button class="console-danger-outline" :disabled="changingTask || detail.pending">停止任务</button></div>
         </form>
         <div v-else-if="canResume" class="console-actions"><button :disabled="changingTask || detail.pending" @click="control('resume')">恢复任务</button></div>
       </template>

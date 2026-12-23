@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation, useRequest } from '../console-api'
@@ -30,6 +30,16 @@ const sourceUrl = ref('')
 const checkedAt = ref(localDateInput(Date.now()))
 const proofNote = ref('')
 const notice = ref('')
+const detailEl = ref<HTMLElement | null>(null)
+
+function claimBadgeClass(status: string) {
+  if (status === 'approved' || status === '已通过') return 'console-badge--success'
+  if (status === 'rejected' || status === '已驳回') return 'console-badge--danger'
+  if (status === 'pending_review' || status === 'needs_supplement' || status === '待审核' || status === '待补充') {
+    return 'console-badge--warning'
+  }
+  return 'console-badge--muted'
+}
 
 const self = computed(() => claim.value?.account_id === session.session?.account.id)
 const canReview = computed(() => claim.value && !self.value && ['pending_review', '待审核'].includes(claim.value.claim_status))
@@ -101,6 +111,7 @@ async function openClaim(id: string, afterExpiry = false) {
     sourceUrl.value = ''
     checkedAt.value = localDateInput(Date.now())
     proofNote.value = ''
+    void nextTick(() => detailEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
   }
 }
 
@@ -147,25 +158,33 @@ async function verifyManually() {
 <template>
   <section class="console-stack">
     <header class="console-section-heading">
-      <h1>门户认领审核</h1>
-      <p>检查公开材料、核验结果和门户归属后作出审核决定。</p>
+      <div class="console-heading-copy">
+        <h1>门户认领审核</h1>
+        <p>检查公开材料、核验结果和门户归属后作出审核决定。</p>
+      </div>
     </header>
     <section class="console-card console-stack">
-      <form class="console-form" @submit.prevent="page.reload(claimStatus)">
+      <form class="console-filter-bar" @submit.prevent="page.reload(claimStatus)">
         <label>申请状态
           <select v-model="claimStatus"><option value="">全部状态</option><option v-for="(label, state) in states" :key="state" :value="state">{{ label }}</option></select>
         </label>
         <div class="console-actions"><button :disabled="pending">查询申请</button></div>
       </form>
       <p v-if="error" class="console-error" role="alert">{{ error }}</p>
-      <p v-else-if="pending && !rows.length" role="status">正在加载申请…</p>
-      <p v-else-if="!rows.length" class="console-muted">暂无符合条件的申请。</p>
+      <p v-else-if="pending && !rows.length" role="status" class="console-muted">正在加载申请…</p>
+      <div v-else-if="!rows.length" class="console-empty">
+        <strong>暂无符合条件的认领申请</strong>
+        <p class="console-muted">当科研人员提交门户认领申请后，将自动出现在此处供独立审核。</p>
+      </div>
       <div v-if="rows.length" class="console-table-wrap">
         <table class="console-table">
           <thead><tr><th>申请 ID</th><th>门户 ID</th><th>状态</th><th>提交时间</th><th>操作</th></tr></thead>
           <tbody><tr v-for="item in rows" :key="item.id">
-            <td>{{ item.id }}</td><td>{{ item.scholar_id }}</td>
-            <td>{{ states[item.claim_status] ?? item.claim_status }} <span v-if="item.ownership_conflict" class="console-badge">归属冲突</span></td>
+            <td class="console-mono">{{ item.id }}</td><td class="console-mono">{{ item.scholar_id }}</td>
+            <td>
+              <span class="console-badge" :class="claimBadgeClass(item.claim_status)">{{ states[item.claim_status] ?? item.claim_status }}</span>
+              <span v-if="item.ownership_conflict" class="console-badge console-badge--danger" style="margin-left: 0.35rem">归属冲突</span>
+            </td>
             <td>{{ showDate(item.created_at) }}</td>
             <td><button class="console-secondary" :disabled="opening || writing || verifying" @click="openClaim(item.id)">查看</button></td>
           </tr></tbody>
@@ -175,10 +194,13 @@ async function verifyManually() {
       <p v-if="openError" class="console-error" role="alert">{{ openError }}</p>
     </section>
 
-    <section v-if="claim" class="console-card console-stack">
-      <div class="console-actions">
+    <section v-if="claim" ref="detailEl" class="console-card console-stack">
+      <div class="console-section-heading">
         <h2>申请详情</h2>
-        <button class="console-secondary" :disabled="opening || writing || verifying" @click="openClaim(claim.id)">刷新详情</button>
+        <div class="console-actions">
+          <button class="console-secondary" :disabled="opening || writing || verifying" @click="openClaim(claim.id)">刷新详情</button>
+          <button type="button" class="console-secondary" @click="claim = null">关闭</button>
+        </div>
       </div>
       <p>{{ claim.id }} · 申请版本 {{ claim.version }} · 材料版本 {{ claim.evidence_version }}</p>
       <p>申请人 {{ claim.account_id }} · 门户 <RouterLink :to="'/scholars/' + claim.scholar_id">{{ claim.scholar_id }}</RouterLink></p>

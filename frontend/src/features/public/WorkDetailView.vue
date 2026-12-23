@@ -13,6 +13,7 @@ import {
   formatAmount,
   formatDate,
   formatDateTime,
+  formatSourceName,
   formatValue,
   formatYear,
   organizationRoleLabels,
@@ -21,6 +22,7 @@ import {
   projectStatusLabels,
   scholarRoleLabels,
   shortUuid,
+  topicSystemLabels,
 } from './public-format'
 import type {
   AchievementDetailResponse,
@@ -81,14 +83,18 @@ function detailRows(details: AchievementDetails): DetailRow[] {
         { label: fieldLabel('patent_kind'), value: patentKindLabels[details.patent_kind] ?? details.patent_kind },
         { label: fieldLabel('applied_on'), value: formatDate(details.applied_on) },
         { label: fieldLabel('granted_on'), value: formatDate(details.granted_on) },
-        {
-          label: fieldLabel('applied_on_precision'),
-          value: datePrecisionLabels[details.applied_on_precision ?? 'unknown'] ?? '日期精度未知',
-        },
-        {
-          label: fieldLabel('granted_on_precision'),
-          value: datePrecisionLabels[details.granted_on_precision ?? 'unknown'] ?? '日期精度未知',
-        },
+        ...(details.applied_on_precision && details.applied_on_precision !== 'unknown'
+          ? [{
+              label: fieldLabel('applied_on_precision'),
+              value: datePrecisionLabels[details.applied_on_precision] ?? details.applied_on_precision,
+            }]
+          : []),
+        ...(details.granted_on_precision && details.granted_on_precision !== 'unknown'
+          ? [{
+              label: fieldLabel('granted_on_precision'),
+              value: datePrecisionLabels[details.granted_on_precision] ?? details.granted_on_precision,
+            }]
+          : []),
         { label: fieldLabel('legal_status'), value: formatValue(details.legal_status) },
         { label: fieldLabel('grant_evidence_url'), ...externalLink(details.grant_evidence_url) },
       ]
@@ -100,14 +106,18 @@ function detailRows(details: AchievementDetails): DetailRow[] {
         { label: fieldLabel('start_on'), value: formatDate(details.start_on) },
         { label: fieldLabel('end_on'), value: formatDate(details.end_on) },
         { label: fieldLabel('status'), value: projectStatusLabels[details.status] ?? details.status },
-        {
-          label: fieldLabel('start_on_precision'),
-          value: datePrecisionLabels[details.start_on_precision ?? 'unknown'] ?? '日期精度未知',
-        },
-        {
-          label: fieldLabel('end_on_precision'),
-          value: datePrecisionLabels[details.end_on_precision ?? 'unknown'] ?? '日期精度未知',
-        },
+        ...(details.start_on_precision && details.start_on_precision !== 'unknown'
+          ? [{
+              label: fieldLabel('start_on_precision'),
+              value: datePrecisionLabels[details.start_on_precision] ?? details.start_on_precision,
+            }]
+          : []),
+        ...(details.end_on_precision && details.end_on_precision !== 'unknown'
+          ? [{
+              label: fieldLabel('end_on_precision'),
+              value: datePrecisionLabels[details.end_on_precision] ?? details.end_on_precision,
+            }]
+          : []),
         { label: fieldLabel('amount'), value: formatAmount(details.amount, details.currency) },
       ]
     case 'award':
@@ -152,14 +162,70 @@ const fundingEvents = computed(() => {
   return details?.type === 'project' ? (details.funding_events ?? []) : []
 })
 
-const identifierRows = computed(() =>
-  Object.entries(result.value?.achievement?.identifiers ?? {}).map(([key, value]) => ({
-    key,
-    label: fieldLabel(key),
-    value,
-    href: key.toLocaleLowerCase() === 'doi' ? `https://doi.org/${value}` : undefined,
-  })),
-)
+const copiedId = ref(false)
+
+async function copyAchievementId() {
+  if (!achievement.value) return
+  try {
+    await navigator.clipboard.writeText(achievement.value.id)
+    copiedId.value = true
+    window.setTimeout(() => { copiedId.value = false }, 1800)
+  } catch {
+    // 忽略剪贴板权限拒绝
+  }
+}
+
+function normalizeIdentifiers(raw: unknown): Array<{ key: string; label: string; value: string; href?: string }> {
+  const entries: Array<[string, string]> = []
+  const visit = (item: unknown) => {
+    if (!item) return
+    if (Array.isArray(item)) {
+      for (const child of item) visit(child)
+      return
+    }
+    if (typeof item === 'object') {
+      const record = item as Record<string, unknown>
+      if (typeof record.kind === 'string' && typeof record.value === 'string') {
+        entries.push([record.kind, record.value])
+        return
+      }
+      for (const [k, v] of Object.entries(record)) {
+        if (v === null || v === undefined || v === '') continue
+        if (typeof v === 'string' || typeof v === 'number') {
+          entries.push([k, String(v)])
+        } else if (typeof v === 'object') {
+          visit(v)
+        }
+      }
+    }
+  }
+  visit(raw)
+  const seen = new Set<string>()
+  const rowsList: Array<{ key: string; label: string; value: string; href?: string }> = []
+  for (const [k, v] of entries) {
+    const clean = v.trim()
+    if (!clean) continue
+    const dedup = `${k.toLowerCase()}|${clean}`
+    if (seen.has(dedup)) continue
+    seen.add(dedup)
+    const lower = k.toLowerCase()
+    const href =
+      lower === 'doi'
+        ? `https://doi.org/${encodeURIComponent(clean).replace(/%2F/gi, '/')}`
+        : /^https?:\/\//i.test(clean)
+          ? clean
+          : undefined
+    rowsList.push({
+      key: dedup,
+      label: fieldLabel(k),
+      value: clean,
+      href,
+    })
+  }
+  return rowsList
+}
+
+const identifierRows = computed(() => normalizeIdentifiers(result.value?.achievement?.identifiers))
 
 const sourceRefs = computed(() => result.value?.achievement?.source_refs ?? [])
 const confirmedScholars = computed(() => result.value?.achievement?.confirmed_scholars ?? [])
@@ -257,19 +323,26 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
               {{ dataScopeLabels[achievement.data_scope] }}
             </span>
             <span class="public-badge public-badge--muted">{{ formatYear(achievement.statistical_year) }}</span>
-            <span class="public-badge public-badge--muted">
+            <span v-if="achievement.date_precision !== 'unknown'" class="public-badge public-badge--muted">
               {{ datePrecisionLabels[achievement.date_precision] ?? achievement.date_precision }}
             </span>
-            <span class="public-small">公开查询范围：{{ dataScopeLabels[dataScope] }}</span>
+            <span v-if="dataScope !== achievement.data_scope" class="public-small">
+              查询范围：{{ dataScopeLabels[dataScope] }}
+            </span>
           </div>
           <h1>{{ achievement.title }}</h1>
           <p v-if="achievement.authors_display.length" class="public-result-authors">
             原始署名：{{ achievement.authors_display.join('、') }}
           </p>
-          <p class="public-small">
-            最近更新：<time :datetime="achievement.updated_at">{{ formatDateTime(achievement.updated_at) }}</time>
-            · 标识：{{ achievement.id }}
-          </p>
+          <div class="public-meta-strip">
+            <span>最近更新：<time :datetime="achievement.updated_at">{{ formatDateTime(achievement.updated_at) }}</time></span>
+            <span class="public-mono-chip">
+              <span>{{ shortUuid(achievement.id) }}</span>
+              <button type="button" class="public-copy-btn" :title="achievement.id" @click="copyAchievementId">
+                {{ copiedId ? '已复制' : '复制 ID' }}
+              </button>
+            </span>
+          </div>
         </section>
 
         <div class="public-grid public-grid--wide">
@@ -374,8 +447,9 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
                   v-for="classification in classifications"
                   :key="`${classification.system}-${classification.version}-${classification.code}`"
                   class="public-tag"
+                  :title="`${topicSystemLabels[classification.system as keyof typeof topicSystemLabels] ?? classification.system} · ${classification.version}`"
                 >
-                  {{ classification.name }}（{{ classification.code }}，{{ classification.system }} {{ classification.version }}）
+                  {{ classification.name }} · {{ classification.code }}
                 </span>
               </div>
             </section>
@@ -401,7 +475,14 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
               <h2>来源溯源</h2>
               <ol v-if="sourceRefs.length" class="public-stack" style="padding-left: 1.15rem; margin: 0">
                 <li v-for="source in sourceRefs" :key="`${source.public_url}-${source.source_name}`">
-                  <a :href="source.public_url" target="_blank" rel="noopener noreferrer">{{ source.source_name }}</a>
+                  <a
+                    :href="source.public_url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    :title="source.source_name"
+                  >
+                    {{ formatSourceName(source.source_name, source.public_url) }}
+                  </a>
                   <p class="public-small">采集时间：{{ formatDateTime(source.captured_at) }}</p>
                 </li>
               </ol>
@@ -425,9 +506,9 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
             </section>
 
             <section class="public-card public-stack">
-              <h2>入口</h2>
+              <h2>快捷入口</h2>
               <RouterLink class="public-button-secondary" :to="{ name: 'public-home' }">返回公开检索</RouterLink>
-              <RouterLink class="public-button-ghost" :to="{ name: 'coauthor' }">查看合作网络</RouterLink>
+              <RouterLink class="public-button-secondary" :to="{ name: 'coauthor', query: { data_scope: dataScope } }">查看合作网络</RouterLink>
             </section>
           </aside>
         </div>

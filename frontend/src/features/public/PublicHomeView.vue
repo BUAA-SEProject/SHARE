@@ -19,14 +19,16 @@ import {
   achievementTypeOrder,
   dataScopeLabels,
   explanationRows,
-  fieldLabel,
   formatDateTime,
+  formatGroupedOrganizations,
   formatNumber,
+  formatScholarAffiliations,
+  formatShortVersion,
+  formatSourceName,
   formatYear,
   missingFieldLabels,
   organizationRoleLabels,
   rolesForAchievementType,
-  shortUuid,
   sortLabels,
   type SortMode,
 } from './public-format'
@@ -187,7 +189,36 @@ async function nextPage() {
   const cursor = currentResult.value?.next_cursor
   if (!cursor || loading.value) return
   const success = await loadPage(cursor)
-  if (success) cursorHistory.value = [...cursorHistory.value, cursor]
+  if (success) {
+    cursorHistory.value = [...cursorHistory.value, cursor]
+    requestAnimationFrame(() => resultRegion.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+  }
+}
+
+async function previousPage() {
+  if (cursorHistory.value.length <= 1 || loading.value) return
+  const targetCursor = cursorHistory.value[cursorHistory.value.length - 2] ?? null
+  const success = await loadPage(targetCursor)
+  if (success) {
+    cursorHistory.value = cursorHistory.value.slice(0, -1)
+    requestAnimationFrame(() => resultRegion.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+  }
+}
+
+async function firstPage() {
+  if (cursorHistory.value.length <= 1 || loading.value) return
+  const success = await loadPage(null)
+  if (success) {
+    cursorHistory.value = [null]
+    requestAnimationFrame(() => resultRegion.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+  }
+}
+
+function inferScholarScope(item: ScholarSummary, resultScope: string): 'real' | 'simulated' | null {
+  if (resultScope === 'real' || resultScope === 'simulated') return resultScope
+  if (/^Demo\s+\d+/i.test(item.name)) return 'simulated'
+  if (item.source_affiliation_and_years.some((entry) => /Demo Synthetic/i.test(entry))) return 'simulated'
+  return 'real'
 }
 
 async function resetFilters() {
@@ -202,32 +233,7 @@ function detailQuery(scope: string) {
 }
 
 function organizationSummary(roles: Record<string, unknown>[]): string {
-  const seen = new Set<string>()
-  const parts: string[] = []
-  for (const role of roles) {
-    const roleKey = typeof role.role === 'string' ? role.role : ''
-    const roleLabel = roleKey
-      ? (organizationRoleLabels[roleKey as OrganizationRole] ?? fieldLabel(roleKey))
-      : '机构'
-    const idVal =
-      typeof role.id === 'string' && role.id
-        ? role.id
-        : typeof role.organization_id === 'string' && role.organization_id
-          ? role.organization_id
-          : ''
-    const name =
-      typeof role.name === 'string' && role.name
-        ? role.name
-        : idVal
-          ? shortUuid(idVal)
-          : '待核验机构'
-    const label = `${roleLabel}：${name}`
-    if (!seen.has(label)) {
-      seen.add(label)
-      parts.push(label)
-    }
-  }
-  return parts.join('；')
+  return formatGroupedOrganizations(roles)
 }
 
 function authorLine(summary: AchievementSummary): string {
@@ -249,9 +255,7 @@ function typeLabel(type: string): string {
 }
 
 function scholarSummaryAffiliation(summary: ScholarSummary): string {
-  return summary.source_affiliation_and_years.length
-    ? summary.source_affiliation_and_years.join('；')
-    : '未提供公开机构信息'
+  return formatScholarAffiliations(summary.source_affiliation_and_years)
 }
 
 function missingFieldsNote(fields: string[]): string {
@@ -267,11 +271,11 @@ onMounted(() => {
 <template>
   <section class="public-hero">
     <div class="public-hero-copy">
-      <span class="public-hero-eyebrow">SHARE · PUBLIC DISCOVERY</span>
+      <span class="public-hero-eyebrow">学术发现 · SHARE</span>
       <h1>从公开成果出发，找到可信的学术连接</h1>
       <p>
-        检索论文、专利、项目与获奖，浏览公开学者门户；每一次结果都带数据范围、
-        查询快照与排序解释。真实数据与模拟数据明确区分，下架条目会在逐页核对中被隐藏。
+        检索论文、专利、项目与获奖，浏览公开学者门户；每一次结果均附带数据范围、
+        查询快照与排序说明，真实数据与模拟数据明确区分。
       </p>
       <div class="public-meta-strip">
         <span class="public-badge public-badge--real">真实数据</span>
@@ -286,7 +290,7 @@ onMounted(() => {
     <div class="public-section-heading">
       <div>
         <h2>公开检索</h2>
-        <p class="public-small">选择成果或学者，输入 DOI、题名、姓名或关键词。</p>
+        <p class="public-small">选择成果或学者，输入 DOI、题名、姓名或关键词；留空可直接浏览。</p>
       </div>
       <div class="public-segmented" role="group" aria-label="检索模式">
         <button
@@ -303,28 +307,30 @@ onMounted(() => {
       </div>
     </div>
 
-    <div class="public-grid public-grid--wide" style="align-items: end">
-      <div class="public-field">
-        <label for="public-search-q">{{ form.mode === 'scholar' ? '学者姓名、别名或关键词' : '关键词、题名或 DOI' }}</label>
+    <div class="public-search-bar">
+      <label class="public-field" for="public-search-q">
+        <span>{{ form.mode === 'scholar' ? '学者姓名、别名或关键词' : '关键词、题名或 DOI' }}</span>
+      </label>
+      <div class="public-search-row">
         <input
           id="public-search-q"
           v-model="form.q"
           type="search"
           maxlength="200"
           autocomplete="off"
-          :placeholder="form.mode === 'scholar' ? '例如：林知远、合作网络' : '输入 DOI、题名或关键词；留空为浏览'"
+          :placeholder="form.mode === 'scholar' ? '例如：Robillard、Demo 000001' : '输入 DOI、题名或关键词；留空为浏览全部'"
           @input="validationError = ''"
         />
-        <span class="public-label-note">关键词最长 200 字符；空查询为浏览。</span>
+        <div class="public-actions">
+          <button class="public-button" type="submit" :disabled="loading">
+            {{ loading ? '检索中…' : '开始检索' }}
+          </button>
+          <button class="public-button-secondary" type="button" :disabled="loading" @click="resetFilters">
+            清除条件
+          </button>
+        </div>
       </div>
-      <div class="public-actions">
-        <button class="public-button" type="submit" :disabled="loading">
-          {{ loading ? '检索中…' : '开始检索' }}
-        </button>
-        <button class="public-button-secondary" type="button" :disabled="loading" @click="resetFilters">
-          清除条件
-        </button>
-      </div>
+      <span class="public-label-note">关键词最长 200 字符；支持精确 DOI、题名及学者姓名匹配。</span>
     </div>
 
     <p v-if="validationError" class="public-error" role="alert">{{ validationError }}</p>
@@ -332,7 +338,7 @@ onMounted(() => {
       筛选条件已修改，点击“开始检索”刷新结果；当前列表仍对应上一次查询。
     </p>
 
-    <div class="public-filter-grid">
+    <div class="public-filter-grid public-filter-grid--4">
       <fieldset v-if="form.mode === 'achievement'" class="public-field" style="grid-column: 1 / -1">
         <legend class="public-sr-only">成果类型</legend>
         <span>成果类型</span>
@@ -342,7 +348,7 @@ onMounted(() => {
             <span>{{ achievementTypeLabels[type] }}</span>
           </label>
         </div>
-        <span class="public-label-note">多选时同一维度取并集；不选表示四类全浏览。</span>
+        <span class="public-label-note">多选时取并集；全不选表示浏览全部四类成果。</span>
       </fieldset>
 
       <div class="public-field">
@@ -350,7 +356,7 @@ onMounted(() => {
         <select id="public-data-scope" v-model="form.dataScope">
           <option v-for="scope in scopeChoices" :key="scope" :value="scope">{{ dataScopeLabels[scope] }}</option>
         </select>
-        <span class="public-label-note">模拟数据必须显式选择；混合范围会同时返回两类记录。</span>
+        <span class="public-label-note">模拟数据需显式选择。</span>
       </div>
 
       <div class="public-field">
@@ -358,7 +364,7 @@ onMounted(() => {
         <select id="public-sort" v-model="form.sort">
           <option v-for="sort in sortChoices" :key="sort" :value="sort">{{ sortLabels[sort] }}</option>
         </select>
-        <span class="public-label-note">结果页展示本次排序解释与同分规则。</span>
+        <span class="public-label-note">可展开结果区查看排序依据。</span>
       </div>
 
       <div class="public-field">
@@ -394,7 +400,7 @@ onMounted(() => {
         <select id="public-page-size" :value="form.pageSize" @change="setPageSize">
           <option v-for="size in pageSizeChoices" :key="size" :value="size">{{ size }} 条</option>
         </select>
-        <span class="public-label-note">翻页会使用同一个查询快照，最多 50 条。</span>
+        <span class="public-label-note">单页最多展示 50 条。</span>
       </div>
 
       <div v-if="form.mode === 'achievement'" class="public-field">
@@ -416,7 +422,7 @@ onMounted(() => {
         v-model="form.topicIds"
         kind="topics"
         label="领域（可选）"
-        hint="同一维度多选取并集；最多 20 项。"
+        hint="多选取并集，最多 20 项。"
         placeholder="搜索主题或学科名称"
       />
 
@@ -424,7 +430,7 @@ onMounted(() => {
         v-model="form.organizationIds"
         kind="organizations"
         :label="form.mode === 'scholar' ? '人员署名机构（可选）' : '成果机构（可选）'"
-        :hint="form.mode === 'scholar' ? '按人员署名机构关系过滤，不推断作者现单位。' : '按成果署名机构过滤，可结合上方机构角色。'"
+        :hint="form.mode === 'scholar' ? '按人员历史署名机构过滤。' : '按成果关联机构过滤。'"
         placeholder="搜索已确认机构名称"
       />
     </div>
@@ -472,7 +478,7 @@ onMounted(() => {
           </span>
           <span>真实 {{ formatNumber(currentResult.real_count) }}</span>
           <span>模拟 {{ formatNumber(currentResult.simulated_count) }}</span>
-          <span>数据版本 v{{ currentResult.data_version }}</span>
+          <span :title="`完整数据版本：v${currentResult.data_version}`">数据版本 {{ formatShortVersion(currentResult.data_version) }}</span>
         </div>
       </div>
 
@@ -490,27 +496,29 @@ onMounted(() => {
         <span>生成于 {{ formatDateTime(currentResult.generated_at) }}</span>
       </div>
 
-      <details class="public-sort-box" open>
-        <summary>{{ sortExplanationText() }}</summary>
-        <dl v-if="explanationRows(currentResult.sort_explanation).length" class="public-kv">
-          <template v-for="row in explanationRows(currentResult.sort_explanation)" :key="row.key">
-            <dt>{{ row.label }}</dt>
-            <dd>{{ row.text }}</dd>
-          </template>
-        </dl>
-        <p v-else class="public-small">服务端未返回额外排序解释。</p>
-      </details>
+      <div class="public-grid" style="align-items: start">
+        <details class="public-sort-box">
+          <summary>{{ sortExplanationText() }}</summary>
+          <dl v-if="explanationRows(currentResult.sort_explanation, activeMode).length" class="public-kv">
+            <template v-for="row in explanationRows(currentResult.sort_explanation, activeMode)" :key="row.key">
+              <dt>{{ row.label }}</dt>
+              <dd>{{ row.text }}</dd>
+            </template>
+          </dl>
+          <p v-else class="public-small">服务端未返回额外排序解释。</p>
+        </details>
 
-      <details class="public-sort-box">
-        <summary>生效筛选</summary>
-        <dl v-if="explanationRows(currentResult.applied_filters).length" class="public-kv">
-          <template v-for="row in explanationRows(currentResult.applied_filters)" :key="row.key">
-            <dt>{{ row.label }}</dt>
-            <dd>{{ row.text }}</dd>
-          </template>
-        </dl>
-        <p v-else class="public-small">本次查询没有附加筛选。</p>
-      </details>
+        <details class="public-sort-box">
+          <summary>生效筛选</summary>
+          <dl v-if="explanationRows(currentResult.applied_filters, activeMode).length" class="public-kv">
+            <template v-for="row in explanationRows(currentResult.applied_filters, activeMode)" :key="row.key">
+              <dt>{{ row.label }}</dt>
+              <dd>{{ row.text }}</dd>
+            </template>
+          </dl>
+          <p v-else class="public-small">本次查询没有附加筛选。</p>
+        </details>
+      </div>
     </div>
 
     <div
@@ -545,7 +553,14 @@ onMounted(() => {
           <span v-if="item.confirmed_scholar_ids.length" class="public-tag">
             已确认学者 {{ item.confirmed_scholar_ids.length }} 位
           </span>
-          <span v-for="source in item.source_names" :key="source" class="public-tag">{{ source }}</span>
+          <span
+            v-for="source in item.source_names"
+            :key="source"
+            class="public-tag"
+            :title="source"
+          >
+            {{ formatSourceName(source) }}
+          </span>
           <span v-if="missingFieldsNote(item.missing_fields)" class="public-tag">
             {{ missingFieldsNote(item.missing_fields) }}
           </span>
@@ -563,11 +578,19 @@ onMounted(() => {
           <h3 class="public-result-title">
             <RouterLink
               :to="{ name: 'scholar-detail', params: { id: item.id }, query: detailQuery(scholarResult.data_scope) }"
+              :title="`学者标识：${item.id}`"
             >
               {{ item.name }}
             </RouterLink>
           </h3>
           <div class="public-meta-strip">
+            <span
+              v-if="inferScholarScope(item, scholarResult.data_scope)"
+              class="public-badge"
+              :class="`public-badge--${inferScholarScope(item, scholarResult.data_scope)}`"
+            >
+              {{ scopeLabel(inferScholarScope(item, scholarResult.data_scope)!) }}
+            </span>
             <span class="public-badge" :class="item.claim_state === 'claimed' ? 'public-badge--success' : 'public-badge--muted'">
               {{ item.claim_state === 'claimed' ? '已认领门户' : '待认领门户' }}
             </span>
@@ -587,11 +610,8 @@ onMounted(() => {
             <span v-if="index + 1 < item.representative_achievements.length">；</span>
           </span>
         </p>
-        <div class="public-tags">
-          <span class="public-tag">学者标识 {{ shortUuid(item.id) }}</span>
-          <span v-if="missingFieldsNote(item.missing_fields)" class="public-tag">
-            {{ missingFieldsNote(item.missing_fields) }}
-          </span>
+        <div v-if="missingFieldsNote(item.missing_fields)" class="public-tags">
+          <span class="public-tag">{{ missingFieldsNote(item.missing_fields) }}</span>
         </div>
       </article>
     </div>
@@ -611,17 +631,36 @@ onMounted(() => {
         第 {{ pageNumber }} 页 · 本页 {{ currentResult.results.length }} 条 · 共
         {{ formatNumber(currentResult.total) }} 条
       </span>
-      <button
-        class="public-button-secondary"
-        type="button"
-        :disabled="loading || !currentResult.next_cursor"
-        @click="nextPage"
-      >
-        下一页
-      </button>
+      <div class="public-actions">
+        <button
+          v-if="pageNumber > 2"
+          class="public-button-ghost"
+          type="button"
+          :disabled="loading"
+          @click="firstPage"
+        >
+          回到第 1 页
+        </button>
+        <button
+          class="public-button-secondary"
+          type="button"
+          :disabled="loading || pageNumber <= 1"
+          @click="previousPage"
+        >
+          上一页
+        </button>
+        <button
+          class="public-button-secondary"
+          type="button"
+          :disabled="loading || !currentResult.next_cursor"
+          @click="nextPage"
+        >
+          下一页
+        </button>
+      </div>
     </div>
     <p class="public-small">
-      游标只支持在同一查询快照内向后翻页；修改筛选条件后重新检索会建立新快照。
+      翻页保持在同一查询快照内；修改筛选条件后点击“开始检索”可建立新快照。
     </p>
   </section>
 

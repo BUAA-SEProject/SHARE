@@ -194,20 +194,29 @@ async function release() {
 <template>
   <section class="console-stack">
     <div class="console-section-heading">
-      <h1>我的学者门户</h1>
-      <RouterLink to="/console/claims/new">认领其他门户</RouterLink>
+      <div class="console-heading-copy">
+        <h1>我的学者门户</h1>
+        <p>编辑已绑定门户的公开简介、研究主题与代表成果展示顺序。</p>
+      </div>
+      <RouterLink :class="bindings.length ? 'console-secondary' : 'console-primary'" to="/console/claims/new">
+        {{ bindings.length ? '认领其他门户' : '发起门户认领' }}
+      </RouterLink>
     </div>
     <p v-if="released" class="console-notice" role="status">已解除绑定。公开门户仍可访问。</p>
-    <p v-if="!bindings.length" class="console-card">你当前没有有效的学者门户绑定。可以先发起门户认领。</p>
+    <div v-if="!bindings.length" class="console-empty">
+      <strong>当前尚未绑定学者门户</strong>
+      <p class="console-muted">完成门户认领并通过审核后，即可在此维护个人公开资料与成果展示顺序。</p>
+      <RouterLink class="console-primary" to="/console/claims/new">立即发起门户认领</RouterLink>
+    </div>
     <template v-else>
-      <div class="console-card console-form">
-        <label>选择已绑定门户
+      <div class="console-card console-filter-bar">
+        <label class="console-filter-grow">选择已绑定门户
           <select v-model="scholarId" :disabled="pending || loading || findingWorks || findingTopics">
             <option v-for="item in bindings" :key="item.id" :value="item.scholar_id">{{ item.scholar_id }}</option>
           </select>
         </label>
         <div class="console-actions">
-          <RouterLink v-if="scholarId" :to="`/scholars/${scholarId}`">查看公开门户</RouterLink>
+          <RouterLink v-if="scholarId" class="console-secondary" :to="`/scholars/${scholarId}`">查看公开门户</RouterLink>
           <button type="button" class="console-secondary" :disabled="!scholarId || pending || loading || findingWorks || findingTopics" @click="loadPortal(scholarId)">
             重新读取门户
           </button>
@@ -249,12 +258,12 @@ async function release() {
               <div class="console-actions">
                 <button type="button" class="console-secondary" :disabled="!index" :aria-label="`上移 ${nameFor(id)}`" @click="move(index, -1)">上移</button>
                 <button type="button" class="console-secondary" :disabled="index === orderedIds.length - 1" :aria-label="`下移 ${nameFor(id)}`" @click="move(index, 1)">下移</button>
-                <button type="button" class="console-secondary" :aria-label="`移除 ${nameFor(id)}`" @click="orderedIds.splice(index, 1)">移除</button>
+                <button type="button" class="console-danger-outline" :aria-label="`移除 ${nameFor(id)}`" @click="orderedIds.splice(index, 1)">移除</button>
               </div>
             </li>
           </ol>
-          <div v-if="availableWorks.length" class="console-actions">
-            <label>添加关联成果
+          <div v-if="availableWorks.length" class="console-filter-bar">
+            <label class="console-filter-grow">添加关联成果
               <select v-model="choice" aria-label="添加关联成果">
                 <option value="">选择成果</option>
                 <option v-for="item in availableWorks" :key="item.id" :value="item.id">
@@ -262,7 +271,9 @@ async function release() {
                 </option>
               </select>
             </label>
-            <button type="button" class="console-secondary" :disabled="!choice || orderedIds.length >= 200" @click="addAchievement">添加到排序</button>
+            <div class="console-actions">
+              <button type="button" class="console-secondary" :disabled="!choice || orderedIds.length >= 200" @click="addAchievement">添加到排序</button>
+            </div>
           </div>
           <p v-if="findingWorks" class="console-muted" role="status">正在读取可排序成果…</p>
           <div v-if="cursor" class="console-actions">
@@ -273,14 +284,14 @@ async function release() {
       </form>
       <section v-if="binding" class="console-card console-stack">
         <h2>解除门户绑定</h2>
-        <p>解除后你将失去此门户的编辑权限。重新获得权限需要再次提交认领申请。</p>
+        <p class="console-muted">解除后你将失去此门户的编辑权限。重新获得权限需要再次提交认领申请。</p>
         <div v-if="!releaseOpen" class="console-actions">
-          <button type="button" class="console-secondary" :disabled="pending" @click="releaseOpen = true">解除绑定</button>
+          <button type="button" class="console-danger-outline" :disabled="pending" @click="releaseOpen = true">解除绑定</button>
         </div>
         <form v-else class="console-form" @submit.prevent="release">
           <label>解除原因<textarea v-model.trim="releaseReason" rows="3" maxlength="1000" required /></label>
           <div class="console-actions">
-            <button type="submit" :disabled="pending || !releaseReason">确认解除</button>
+            <button type="submit" class="console-danger" :disabled="pending || !releaseReason">确认解除</button>
             <button type="button" class="console-secondary" :disabled="pending" @click="releaseOpen = false">取消</button>
           </div>
         </form>

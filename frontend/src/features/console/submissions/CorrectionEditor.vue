@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { apiClient } from '../../../api/client'
 import type { components } from '../../../api/generated/schema'
-import { expectData, useMutation } from '../console-api'
+import { expectData, useMutation, useRequest } from '../console-api'
 import { useConsoleSession } from '../session'
 import MaterialFields from './MaterialFields.vue'
 import { cleanMaterials, copyMaterials, lines, uuidPattern, validPublicLink } from './records'
@@ -28,11 +28,23 @@ const props = defineProps<{ draft?: Correction; targetId?: string; targetType?: 
 const emit = defineEmits<{ saved: [record: Correction] }>()
 const session = useConsoleSession()
 const { pending, error, runWrite } = useMutation()
+const { pending: searchingWorks, run: runSearchWorks } = useRequest()
 const bindings = computed(() => session.session?.active_bindings ?? [])
 const targetType = ref<TargetType>(props.draft ? props.draft.target_type === 'scholar' ? 'scholar' : 'achievement' : props.targetType ?? 'achievement')
 const targetId = ref(props.draft?.target_id ?? props.targetId ?? '')
 const targetVersion = ref<number | ''>(props.draft?.target_version ?? '')
 const materials = ref(copyMaterials(props.draft?.materials))
+const workKeyword = ref('')
+const workMatches = ref<Schema['Resp_AchievementSummary'][]>([])
+
+async function findAchievement() {
+  const q = workKeyword.value.trim()
+  if (!q) return
+  const result = await runSearchWorks(async () => expectData(await apiClient.POST('/search/achievements', {
+    body: { search_query: { mode: 'achievement', q, data_scope: 'real', page_size: 8 } },
+  })))
+  if (result) workMatches.value = result.results
+}
 
 const correctionFields: Record<TargetType, Record<string, FieldRule>> = {
   achievement: {
@@ -129,11 +141,29 @@ async function save() {
 <template>
   <form class="console-form console-stack" @submit.prevent="save">
     <h3>{{ draft ? '编辑更正草稿' : '新建信息更正' }}</h3>
-    <p v-if="!bindings.length" class="console-notice">
-      提交更正需要绑定学者门户。<RouterLink to="/console/claims/new">发起门户认领</RouterLink>
-    </p>
+    <div v-if="!bindings.length" class="console-warning console-section-heading" style="align-items: center">
+      <span>提交更正需要先绑定本人学者门户，当前表单处于只读预览状态。</span>
+      <RouterLink class="console-secondary" to="/console/claims/new">发起门户认领</RouterLink>
+    </div>
     <fieldset :disabled="pending || !bindings.length" class="console-stack">
       <legend>更正对象</legend>
+      <div v-if="targetType === 'achievement' && bindings.length" class="console-filter-bar">
+        <label class="console-filter-grow">
+          按题名查找成果（选填，辅助填入成果 ID）
+          <input v-model="workKeyword" placeholder="输入论文/专利/项目/获奖题名关键词" @keydown.enter.prevent="findAchievement" />
+        </label>
+        <div class="console-actions">
+          <button type="button" class="console-secondary" :disabled="searchingWorks || !workKeyword.trim()" @click="findAchievement">
+            {{ searchingWorks ? '查找中…' : '查找成果' }}
+          </button>
+        </div>
+      </div>
+      <div v-if="targetType === 'achievement' && workMatches.length" class="console-stack" style="gap: 0.4rem">
+        <div v-for="work in workMatches" :key="work.id" class="console-card console-card--soft console-section-heading" style="padding: 0.55rem 0.75rem; align-items: center">
+          <span class="console-muted" style="color: var(--console-text)">{{ work.title }}</span>
+          <button type="button" class="console-pill-link" @click="targetId = work.id">填入此成果 ID</button>
+        </div>
+      </div>
       <div class="console-grid">
         <label>
           对象类型

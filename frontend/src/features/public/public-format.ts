@@ -137,6 +137,7 @@ const fieldLabels: Record<string, string> = {
   level: '层级',
   levels: '层级规则',
   rule: '规则',
+  rules: '排序规则',
   reason: '原因',
   explanation: '说明',
   formula: '公式',
@@ -147,6 +148,11 @@ const fieldLabels: Record<string, string> = {
   exact_doi: 'DOI 精确置顶',
   ranking: '排序规则',
   note: '备注',
+  primary_identifier: '主标识',
+  orcid: 'ORCID',
+  openalex: 'OpenAlex 标识',
+  patent_number: '专利号',
+  grant_number: '项目批准号',
   statistical_year: '统计年份',
   date_precision: '日期精度',
   organization_relations: '机构关系',
@@ -303,14 +309,147 @@ export function defaultOrganizationRole(type: AchievementType): OrganizationRole
   }
 }
 
+const explanationTokenLabels: Record<string, string> = {
+  relevance: '相关性优先',
+  time: '年份优先',
+  exact_doi_tier_3: 'DOI 精确匹配优先置顶',
+  exact_title_tier_2: '题名精确匹配次级置顶',
+  exact_orcid_tier_3: 'ORCID 精确匹配优先置顶',
+  exact_name_tier_2: '学者姓名精确匹配置顶',
+  'weighted_bm25_title^5_keywords^3_author_names^2_venue^1':
+    '按题名（5×）、关键词（3×）、作者（2×）、发表载体（1×）加权相关性排序',
+  year_desc: '统计年份由近到远',
+  public_id_asc: '规范标识升序稳定去重',
+  real: '真实数据',
+  simulated: '模拟数据',
+  mixed: '混合数据',
+  achievement: '成果检索',
+  scholar: '学者检索',
+  paper: '论文',
+  patent: '专利',
+  project: '项目',
+  award: '获奖',
+}
+
+export function formatExplanationValue(value: unknown, mode?: 'achievement' | 'scholar'): string {
+  if (typeof value === 'string') {
+    if (mode === 'scholar') {
+      if (value === 'exact_doi_tier_3') return 'ORCID / 规范标识精确匹配优先置顶'
+      if (value === 'exact_title_tier_2') return '学者姓名与别名精确匹配次级置顶'
+      if (value === 'weighted_bm25_title^5_keywords^3_author_names^2_venue^1') {
+        return '按姓名、别名、机构与代表成果相关性综合排序'
+      }
+    }
+    return explanationTokenLabels[value] ?? value
+  }
+  if (Array.isArray(value)) {
+    return value.length
+      ? value.map((item) => formatExplanationValue(item, mode)).join(' → ')
+      : '无'
+  }
+  return formatValue(value)
+}
+
+export function formatSourceName(raw: string, url?: string | null): string {
+  if (url) {
+    try {
+      const host = new URL(url).hostname.toLowerCase()
+      if (host.includes('openalex.org')) return 'OpenAlex 公开索引'
+      if (host.includes('nsfc.gov.cn') || host.includes('kd.nsfc')) return '国家自然科学基金（NSFC）'
+      if (host.includes('nsf.gov')) return '美国国家科学基金会（NSF）'
+      if (host.includes('cnipa.gov.cn') || host.includes('patents.google.com')) return '公开专利文献库'
+      if (host.includes('most.gov.cn') || host.includes('nosta.gov.cn')) return '科技奖励公开名录'
+    } catch {
+      // 忽略非法 URL
+    }
+  }
+  if (raw === 'real-seed-487-v1') return '公开归档数据集'
+  if (raw === 'demo-supplement-10000-v1') return '模拟基准数据集'
+  if (/^real-seed-/i.test(raw)) return '公开归档数据集'
+  if (/^demo-|^simulated-/i.test(raw)) return '模拟基准数据集'
+  return raw
+}
+
+export function formatShortVersion(version: string | number | null | undefined): string {
+  if (version === null || version === undefined || version === '') return '—'
+  const text = String(version).replace(/^v/i, '')
+  return text.length > 10 ? `v${text.slice(0, 8)}…` : `v${text}`
+}
+
+export function formatGroupedOrganizations(roles: Record<string, unknown>[]): string {
+  const byRole = new Map<string, string[]>()
+  for (const role of roles) {
+    const roleKey = typeof role.role === 'string' ? role.role : ''
+    const roleLabel = roleKey
+      ? (organizationRoleLabels[roleKey as OrganizationRole] ?? fieldLabel(roleKey))
+      : '机构'
+    const idVal =
+      typeof role.id === 'string' && role.id
+        ? role.id
+        : typeof role.organization_id === 'string' && role.organization_id
+          ? role.organization_id
+          : ''
+    const name =
+      typeof role.name === 'string' && role.name.trim()
+        ? role.name.trim()
+        : idVal
+          ? shortUuid(idVal)
+          : '待核验机构'
+    const list = byRole.get(roleLabel) ?? []
+    if (!list.includes(name)) {
+      list.push(name)
+      byRole.set(roleLabel, list)
+    }
+  }
+  return [...byRole.entries()]
+    .map(([roleLabel, names]) => `${roleLabel}：${names.join('、')}`)
+    .join(' ｜ ')
+}
+
+export function formatScholarAffiliations(entries: string[]): string {
+  if (!entries.length) return '未提供公开机构信息'
+  const byOrg = new Map<string, Set<string>>()
+  const plain: string[] = []
+  for (const raw of entries) {
+    const trimmed = raw.trim()
+    if (!trimmed) continue
+    const match = trimmed.match(/^(.+?)\s*[/／]\s*(\d{4})$/)
+    if (match) {
+      const org = match[1].trim()
+      const year = match[2]
+      const years = byOrg.get(org) ?? new Set<string>()
+      years.add(year)
+      byOrg.set(org, years)
+    } else if (!plain.includes(trimmed)) {
+      plain.push(trimmed)
+    }
+  }
+  const parts: string[] = []
+  for (const [org, yearSet] of byOrg.entries()) {
+    const sorted = [...yearSet].sort()
+    const yearSummary =
+      sorted.length <= 2
+        ? sorted.join('、')
+        : `${sorted[0]}–${sorted[sorted.length - 1]}`
+    parts.push(`${org}（${yearSummary}）`)
+  }
+  for (const org of plain) {
+    if (!byOrg.has(org)) parts.push(org)
+  }
+  return parts.length ? parts.join('；') : '未提供公开机构信息'
+}
+
 export type ExplanationRow = { key: string; label: string; text: string }
 
-export function explanationRows(value: Record<string, unknown> | null | undefined): ExplanationRow[] {
+export function explanationRows(
+  value: Record<string, unknown> | null | undefined,
+  mode?: 'achievement' | 'scholar',
+): ExplanationRow[] {
   if (!value) return []
   return Object.entries(value).map(([key, item]) => ({
     key,
     label: fieldLabel(key),
-    text: formatValue(item),
+    text: formatExplanationValue(item, mode),
   }))
 }
 

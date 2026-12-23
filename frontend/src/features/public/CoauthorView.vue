@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import type { EChartsOption } from 'echarts'
 import EChartPanel from './components/EChartPanel.vue'
 import EntityPicker from './components/EntityPicker.vue'
@@ -16,6 +16,7 @@ import {
   dataScopeLabels,
   formatDateTime,
   formatNumber,
+  formatShortVersion,
   shortUuid,
 } from './public-format'
 import {
@@ -33,6 +34,7 @@ import type {
 } from './public-types'
 
 const PATH_NODE_PAGE_SIZE = 50
+const route = useRoute()
 const form = reactive<GraphFormState>(defaultGraphForm())
 const graph = ref<GraphResult | null>(null)
 const appliedGraphQuery = ref<GraphQuery | null>(null)
@@ -44,6 +46,7 @@ const pathError = ref<PublicApiError | null>(null)
 const pathLoading = ref(false)
 const sourceSelection = ref<ScholarSelection | null>(null)
 const targetSelection = ref<ScholarSelection | null>(null)
+const focusPathOnly = ref(true)
 const pathNodePage = ref(0)
 const evidenceOpen = ref(false)
 const evidenceEdge = ref<{
@@ -64,21 +67,77 @@ const graphNodes = computed(() => graph.value?.nodes ?? [])
 const graphOmitted = computed(
   () => Boolean(pathResult.value?.found && pathResult.value.graph_omitted),
 )
-const displayGraph = computed<GraphResult | null>(() => {
-  const path = pathResult.value
-  if (path?.found) {
-    if (path.graph_omitted) return null
-    return path.display_graph ?? graph.value
-  }
-  return graph.value
-})
-const graphForSummary = computed(() => displayGraph.value ?? graph.value)
 const graphNameMap = computed(() => {
   const names = new Map<string, string>()
   for (const node of graph.value?.nodes ?? []) names.set(node.id, node.name)
-  for (const node of displayGraph.value?.nodes ?? []) names.set(node.id, node.name)
+  for (const node of pathResult.value?.display_graph?.nodes ?? []) names.set(node.id, node.name)
+  if (sourceSelection.value) names.set(sourceSelection.value.id, sourceSelection.value.name)
+  if (targetSelection.value) names.set(targetSelection.value.id, targetSelection.value.name)
   return names
 })
+
+const displayGraph = computed<GraphResult | null>(() => {
+  const path = pathResult.value
+  const base = path?.found && !path.graph_omitted
+    ? (path.display_graph ?? graph.value)
+    : graph.value
+  if (path?.found && path.graph_omitted) return null
+  if (!base) return null
+  if (!path?.found || !path.ordered_scholar_ids.length) return base
+
+  const nodeMap = new Map(base.nodes.map((node) => [node.id, node]))
+  const edgeMap = new Map(base.edges.map((edge) => [pairKey(edge.source_id, edge.target_id), edge]))
+
+  // 保证最短路径上的所有节点和边必定出现在画布中，不因 200 节点截断而丢失
+  for (const id of path.ordered_scholar_ids) {
+    if (!nodeMap.has(id)) {
+      const deg = path.edges.filter((edge) => edge.source_id === id || edge.target_id === id).length
+      nodeMap.set(id, {
+        id,
+        name: graphNameMap.value.get(id) ?? `学者 ${shortUuid(id)}`,
+        degree: Math.max(1, deg),
+      })
+    }
+  }
+  for (const edge of path.edges) {
+    const key = pairKey(edge.source_id, edge.target_id)
+    if (!edgeMap.has(key)) {
+      edgeMap.set(key, {
+        source_id: edge.source_id,
+        target_id: edge.target_id,
+        weight: Math.max(1, edge.evidence_total),
+      })
+    }
+  }
+
+  if (focusPathOnly.value && base.nodes.length > 36) {
+    const pathSet = new Set(path.ordered_scholar_ids)
+    const neighborIds = new Set<string>(pathSet)
+    const focusedEdges = [...edgeMap.values()].filter((edge) => {
+      const touchesPath = pathSet.has(edge.source_id) || pathSet.has(edge.target_id)
+      if (touchesPath && neighborIds.size < 28) {
+        neighborIds.add(edge.source_id)
+        neighborIds.add(edge.target_id)
+      }
+      return neighborIds.has(edge.source_id) && neighborIds.has(edge.target_id)
+    })
+    const focusedNodes = [...neighborIds]
+      .map((id) => nodeMap.get(id))
+      .filter((node): node is NonNullable<typeof node> => Boolean(node))
+    return {
+      ...base,
+      nodes: focusedNodes,
+      edges: focusedEdges,
+    }
+  }
+
+  return {
+    ...base,
+    nodes: [...nodeMap.values()],
+    edges: [...edgeMap.values()],
+  }
+})
+const graphForSummary = computed(() => displayGraph.value ?? graph.value)
 const chartEmpty = computed(() => graphOmitted.value || !displayGraph.value?.nodes.length)
 const chartEmptyText = computed(() =>
   graphOmitted.value
@@ -173,25 +232,35 @@ function buildChartOption(
       : [],
   )
   const pathActive = pathNodeIds.size > 0
-  const showAllLabels = value.nodes.length <= 36
+  const focusedMode = pathActive && focusPathOnly.value && value.nodes.length <= 32
+  const showAllLabels = value.nodes.length <= 42
+
   const nodes = value.nodes.map((node) => {
     const onPath = pathNodeIds.has(node.id)
-    const baseSize = 15 + Math.sqrt(Math.max(node.degree, 0)) * 4.2
+    const baseSize = value.nodes.length > 80 ? 10 + Math.sqrt(Math.max(node.degree, 0)) * 2.1 : 15 + Math.sqrt(Math.max(node.degree, 0)) * 3.6
     return {
       name: chartName.get(node.id) ?? node.name,
       nodeId: node.id,
       value: node.degree,
-      symbolSize: Math.min(46, onPath ? baseSize + 7 : baseSize),
+      symbolSize: Math.min(44, onPath ? Math.max(26, baseSize + 9) : baseSize),
       itemStyle: {
-        color: onPath ? '#d97706' : pathActive ? '#94b3a7' : '#5f8f7e',
-        borderColor: onPath ? '#fff7ed' : '#f7fbf9',
-        borderWidth: onPath ? 2 : 1,
-        opacity: pathActive && !onPath ? 0.6 : 1,
+        color: onPath ? '#ea580c' : pathActive ? '#9bb8ac' : '#2d7a64',
+        borderColor: onPath ? '#fff7ed' : '#ffffff',
+        borderWidth: onPath ? 3 : 1.5,
+        shadowBlur: onPath ? 14 : 0,
+        shadowColor: onPath ? 'rgba(234, 88, 12, 0.45)' : 'transparent',
+        opacity: pathActive && !onPath ? 0.55 : 1,
       },
       label: {
         show: showAllLabels || onPath,
-        color: onPath ? '#7a4300' : '#2f4d43',
+        position: (onPath ? 'top' : 'bottom') as 'top' | 'bottom',
+        distance: onPath ? 10 : 5,
+        color: onPath ? '#9a3412' : '#214537',
         fontWeight: onPath ? 700 : 500,
+        fontSize: onPath ? 12 : 10,
+        backgroundColor: onPath ? 'rgba(255, 247, 237, 0.96)' : 'transparent',
+        padding: onPath ? [3, 6] : 0,
+        borderRadius: onPath ? 4 : 0,
       },
     }
   })
@@ -204,52 +273,86 @@ function buildChartOption(
       target: chartName.get(edge.target_id) ?? edge.target_id,
       sourceId: edge.source_id,
       targetId: edge.target_id,
+      isPath,
       evidenceTotal,
       value: edge.weight,
+      label: isPath
+        ? {
+            show: true,
+            position: 'middle' as const,
+            distance: 8,
+            formatter: `${evidenceTotal} 篇`,
+            color: '#9a3412',
+            fontSize: 11,
+            fontWeight: 700,
+            backgroundColor: 'rgba(255, 247, 237, 0.96)',
+            padding: [2, 6],
+            borderRadius: 4,
+          }
+        : undefined,
       lineStyle: {
-        color: isPath ? '#c2410c' : '#aec6bb',
-        width: isPath ? 3.2 : Math.min(3, 1.4 + Math.sqrt(edge.weight) * 0.35),
-        opacity: isPath ? 0.95 : pathActive ? 0.35 : 0.65,
-        curveness: 0.04,
+        color: isPath ? '#ea580c' : '#8cb0a2',
+        width: isPath ? 4 : Math.min(3, 1.4 + Math.sqrt(edge.weight) * 0.35),
+        opacity: isPath ? 1 : pathActive ? 0.25 : 0.65,
+        curveness: focusedMode && isPath ? 0.12 : 0.08,
       },
     }
   })
   return {
     aria: { enabled: true },
-    tooltip: { trigger: 'item' },
+    tooltip: {
+      trigger: 'item',
+      formatter: (params: unknown) => {
+        const p = params as { dataType?: string; name?: string; data?: Record<string, unknown> }
+        if (p.dataType === 'edge' && p.data) {
+          return `<strong>合作关系</strong><br/>${p.data.source} ↔ ${p.data.target}<br/>合作论文：${p.data.evidenceTotal ?? p.data.value} 篇（点击查看证据）`
+        }
+        if (p.dataType === 'node' && p.data) {
+          return `<strong>${p.name}</strong><br/>合作学者数（度）：${p.data.value}`
+        }
+        return ''
+      },
+    },
     animationDurationUpdate: 350,
     series: [
       {
         type: 'graph',
         layout: 'force',
         roam: true,
+        zoom: value.nodes.length > 80 ? 0.72 : 0.92,
         draggable: true,
-        left: 18,
-        right: 18,
-        top: 24,
-        bottom: 24,
+        left: 48,
+        right: 48,
+        top: 48,
+        bottom: 48,
         selectedMode: false,
         data: nodes,
         links,
         edgeSymbol: ['none', 'none'],
+        edgeLabel: {
+          show: false,
+          position: 'middle',
+          fontSize: 11,
+        },
         label: {
           show: false,
-          position: 'right',
+          position: 'top',
+          distance: 6,
           formatter: '{b}',
           fontSize: 11,
-          color: '#2f4d43',
+          color: '#214537',
         },
-        labelLayout: { hideOverlap: true },
-        lineStyle: { curveness: 0.04, color: '#aec6bb', opacity: 0.65 },
+        labelLayout: { hideOverlap: !focusedMode },
+        lineStyle: { curveness: 0.08, color: '#8cb0a2', opacity: 0.65 },
         emphasis: {
           focus: 'adjacency',
-          lineStyle: { width: 3.4 },
+          lineStyle: { width: 3.6 },
           label: { show: true },
         },
         force: {
-          repulsion: value.nodes.length > 80 ? 130 : 260,
-          edgeLength: value.nodes.length > 80 ? [55, 100] : [75, 145],
-          gravity: 0.06,
+          repulsion: value.nodes.length > 80 ? 110 : focusedMode ? 520 : value.nodes.length <= 16 ? 380 : 250,
+          edgeLength: value.nodes.length > 80 ? [44, 86] : focusedMode ? [150, 210] : [90, 155],
+          gravity: value.nodes.length > 80 ? 0.18 : 0.06,
         },
       },
     ],
@@ -340,6 +443,16 @@ function swapScholars() {
   targetSelection.value = previous
 }
 
+watch(
+  () => form.dataScope,
+  (nextScope, prevScope) => {
+    if (prevScope && nextScope !== prevScope) {
+      sourceSelection.value = null
+      targetSelection.value = null
+    }
+  },
+)
+
 watch([sourceSelection, targetSelection], clearPath)
 
 watch(
@@ -358,6 +471,18 @@ watch(
 )
 
 onMounted(() => {
+  const scopeParam = route.query.data_scope
+  if (scopeParam === 'real' || scopeParam === 'simulated' || scopeParam === 'mixed') {
+    form.dataScope = scopeParam
+  }
+  const initialScholarId = typeof route.query.scholar_id === 'string' ? route.query.scholar_id : ''
+  const initialScholarName = typeof route.query.scholar_name === 'string' ? route.query.scholar_name : ''
+  if (initialScholarId) {
+    sourceSelection.value = {
+      id: initialScholarId,
+      name: initialScholarName || `学者 ${shortUuid(initialScholarId)}`,
+    }
+  }
   void loadGraph()
 })
 </script>
@@ -365,16 +490,16 @@ onMounted(() => {
 <template>
   <section class="public-hero">
     <div class="public-hero-copy">
-      <span class="public-hero-eyebrow">SHARE · CO-AUTHOR GRAPH</span>
+      <span class="public-hero-eyebrow">合作图谱 · SHARE</span>
       <h1>合作网络与最短路径</h1>
       <p>
-        从已发布论文的已确认作者构建无向合著网络。查询两位学者之间的最短路径，
-        点击任意合作边查看去重后的论文证据；最多展示 200 个节点。
+        基于已发布论文的已确认作者构建学术合著网络，支持查找任意两位学者之间的最少跳数合作路径，
+        并点击合作边查看去重后的论文证据。
       </p>
       <div class="public-meta-strip">
-        <span>无向合著边</span>
-        <span>无权 BFS 最短路径</span>
-        <span>逐边论文证据</span>
+        <span class="public-badge">合著关系图谱</span>
+        <span class="public-badge public-badge--muted">最少跳数路径</span>
+        <span class="public-badge public-badge--muted">逐边论文证据</span>
       </div>
     </div>
   </section>
@@ -383,7 +508,7 @@ onMounted(() => {
     <div class="public-section-heading">
       <div>
         <h2>网络范围</h2>
-        <p class="public-small">机构过滤按论文署名机构并取诱导子图；年份、领域与数据范围共同决定节点和边。</p>
+        <p class="public-small">按数据范围、年份、领域与署名机构筛选合作论文，构建对应的合作关系子图。</p>
       </div>
       <div class="public-actions">
         <button class="public-button" type="button" :disabled="graphLoading" @click="loadGraph">
@@ -392,7 +517,7 @@ onMounted(() => {
       </div>
     </div>
 
-    <div class="public-filter-grid">
+    <div class="public-filter-grid public-filter-grid--3">
       <div class="public-field">
         <label for="coauthor-scope">数据范围</label>
         <select id="coauthor-scope" v-model="form.dataScope">
@@ -429,14 +554,14 @@ onMounted(() => {
         v-model="form.topicIds"
         kind="topics"
         label="领域（可选）"
-        hint="按论文分类过滤；最多 20 项。"
+        hint="按论文分类过滤，最多 20 项。"
         placeholder="搜索主题或学科名称"
       />
       <EntityPicker
         v-model="form.organizationIds"
         kind="organizations"
         label="论文署名机构（可选）"
-        hint="只在具备该署名机构证据的论文中构建网络。"
+        hint="仅基于该署名机构的论文建图。"
         placeholder="搜索已确认机构名称"
       />
     </div>
@@ -475,12 +600,12 @@ onMounted(() => {
             选择两名公开学者，按无权 BFS 查找最少跳数路径；起终点相同会返回零跳结果。
           </p>
         </div>
-        <span class="public-badge public-badge--muted">
-          数据版本 v{{ graph.data_version }}
+        <span class="public-badge public-badge--muted" :title="`完整数据版本：v${graph.data_version}`">
+          数据版本 {{ formatShortVersion(graph.data_version) }}
         </span>
       </div>
 
-      <div class="public-filter-grid">
+      <div class="public-filter-grid public-filter-grid--3" style="align-items: end">
         <ScholarPicker
           v-model="sourceSelection"
           :scope="form.dataScope"
@@ -495,7 +620,7 @@ onMounted(() => {
           :nodes="graphNodes"
           placeholder="输入终点学者姓名或别名"
         />
-        <div class="public-actions" style="align-self: end">
+        <div class="public-actions">
           <button
             class="public-button"
             type="button"
@@ -547,8 +672,7 @@ onMounted(() => {
         </p>
         <template v-else>
           <div class="public-alert public-success" role="status">
-            已找到最短路径：经过 {{ pathResult.ordered_scholar_ids.length }} 位学者，
-            最少 {{ pathResult.hops ?? 0 }} 跳。
+            已找到最短路径：经过 {{ pathResult.ordered_scholar_ids.length }} 位学者，最少 {{ pathResult.hops ?? 0 }} 跳。
             <span v-if="pathResult.graph_omitted">
               路径超过 200 位学者，未绘制截断路径图；完整路径以下方分页列表展示。
             </span>
@@ -647,15 +771,34 @@ onMounted(() => {
         最短路径超过 200 位学者，按规范不绘制截断路径图；请查看上方完整路径列表与逐跳证据。
       </p>
 
-      <div v-if="!graphOmitted" class="public-inline">
-        <span class="public-path-legend">
-          <span class="public-legend-dot public-legend-dot--path" aria-hidden="true" />
-          最短路径节点 / 边
-        </span>
-        <span class="public-path-legend">
-          <span class="public-legend-dot" aria-hidden="true" />
-          其他合作节点
-        </span>
+      <div v-if="!graphOmitted" class="public-section-heading" style="align-items: center">
+        <div class="public-inline">
+          <span class="public-path-legend">
+            <span class="public-legend-dot public-legend-dot--path" aria-hidden="true" />
+            最短路径节点 / 边
+          </span>
+          <span class="public-path-legend">
+            <span class="public-legend-dot" aria-hidden="true" />
+            其他合作节点
+          </span>
+          <span class="public-small">支持鼠标滚轮缩放、拖拽节点，点击合作边可查看论文证据</span>
+        </div>
+        <div v-if="pathResult?.found && (graph?.nodes.length ?? 0) > 36" class="public-segmented" role="group" aria-label="画布视角">
+          <button
+            type="button"
+            :class="{ 'is-active': focusPathOnly }"
+            @click="focusPathOnly = true"
+          >
+            聚焦最短路径
+          </button>
+          <button
+            type="button"
+            :class="{ 'is-active': !focusPathOnly }"
+            @click="focusPathOnly = false"
+          >
+            完整网络视角
+          </button>
+        </div>
       </div>
 
       <EChartPanel
@@ -664,6 +807,7 @@ onMounted(() => {
         :empty-text="chartEmptyText"
         :aria-label="pathResult?.found ? '合作网络最短路径图' : '合作网络力导向图'"
         height="34rem"
+        show-zoom-controls
         @chart-click="onGraphClick"
       />
 
@@ -691,7 +835,8 @@ onMounted(() => {
   display: grid;
   gap: 0.55rem;
   margin: 0;
-  padding-left: 1.2rem;
+  padding-left: 0;
+  list-style: none;
 }
 
 .public-path-step {

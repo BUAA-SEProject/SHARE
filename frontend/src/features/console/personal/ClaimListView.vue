@@ -31,10 +31,13 @@ onMounted(() => loadMore())
 <template>
   <section class="console-stack">
     <div class="console-section-heading">
-      <h1>我的门户认领</h1>
-      <RouterLink to="/console/claims/new">发起新认领</RouterLink>
+      <div class="console-heading-copy">
+        <h1>我的门户认领</h1>
+        <p>查看已发起的学者门户认领申请、核验状态与审核进度。</p>
+      </div>
+      <RouterLink class="console-primary" to="/console/claims/new">发起新认领</RouterLink>
     </div>
-    <form class="console-card console-form" @submit.prevent="loadMore()">
+    <form class="console-card console-filter-bar" @submit.prevent="loadMore()">
       <label>申请状态
         <select v-model="status">
           <option value="">全部状态</option>
@@ -45,17 +48,21 @@ onMounted(() => loadMore())
     </form>
     <p v-if="error" role="alert" class="console-error">{{ error }}</p>
     <p v-else-if="pending && !entries.length" role="status" class="console-muted">正在读取申请…</p>
-    <p v-else-if="!entries.length" class="console-muted">当前没有可显示的认领申请。</p>
+    <div v-else-if="!entries.length" class="console-empty">
+      <strong>当前没有可显示的认领申请</strong>
+      <p class="console-muted">认领本人公开学者门户后，可维护公开简介、展示主题和成果排序。</p>
+      <RouterLink class="console-primary" to="/console/claims/new">立即发起认领</RouterLink>
+    </div>
     <div v-if="entries.length" class="console-card console-table-wrap">
       <table class="console-table">
         <thead><tr><th scope="col">学者门户</th><th scope="col">状态</th><th scope="col">验证方式</th><th scope="col">提交时间</th><th scope="col">操作</th></tr></thead>
         <tbody>
           <tr v-for="entry in entries" :key="entry.id">
-            <td><RouterLink :to="`/scholars/${entry.scholar_id}`">{{ entry.scholar_id }}</RouterLink></td>
-            <td>{{ claimStatusLabel(entry.claim_status) }}</td>
+            <td class="console-mono"><RouterLink :to="`/scholars/${entry.scholar_id}`">{{ entry.scholar_id }}</RouterLink></td>
+            <td><span class="console-badge">{{ claimStatusLabel(entry.claim_status) }}</span></td>
             <td>{{ channelLabel(entry.control_channel) }}</td>
             <td>{{ new Date(entry.created_at).toLocaleString('zh-CN') }}</td>
-            <td><RouterLink :to="`/console/claims/${entry.id}`">查看详情</RouterLink></td>
+            <td><RouterLink class="console-pill-link" :to="`/console/claims/${entry.id}`">查看详情</RouterLink></td>
           </tr>
         </tbody>
       </table>

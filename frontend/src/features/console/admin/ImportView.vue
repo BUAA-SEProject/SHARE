@@ -61,6 +61,33 @@ function selectFile(event: Event) {
   file.value = (event.target as HTMLInputElement).files?.item(0) ?? null
 }
 
+function downloadJsonlTemplate() {
+  const sample = JSON.stringify({
+    source_record_key: 'demo-paper-001',
+    type: 'paper',
+    title: 'Example Open Research Paper Title',
+    statistical_year: 2025,
+    date_precision: 'year',
+    source_url: 'https://openalex.org/W0000000001',
+    authors_raw: ['Zhang Mingyuan', 'Li Zihan'],
+    organizations_raw: ['Beihang University'],
+    keywords: ['open science', 'knowledge graph'],
+    type_details: {
+      type: 'paper',
+      paper_kind: 'article',
+      doi: '10.1000/share.example.2025.001',
+      venue: 'Journal of Software',
+    },
+  })
+  const blob = new Blob([`${sample}\n`], { type: 'application/x-ndjson;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = 'share-import-template.jsonl'
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
 async function createPreview() {
   const selectedFile = file.value
   const selectedSource = source.value
@@ -128,8 +155,14 @@ async function createTask() {
 <template>
   <section class="console-stack">
     <header class="console-section-heading">
-      <h1>离线导入</h1>
-      <p>上传 UTF-8 JSONL 或文本型 PDF，确认最多 20 条预览记录后创建采集任务。</p>
+      <div class="console-heading-copy">
+        <h1>离线导入</h1>
+        <p>上传 UTF-8 JSONL 或文本型 PDF，确认最多 20 条预览记录后创建采集任务。</p>
+      </div>
+      <div class="console-actions">
+        <button type="button" class="console-secondary" @click="downloadJsonlTemplate">下载 JSONL 示例模板</button>
+        <RouterLink class="console-pill-link" :to="{ name: 'console-admin-tasks' }">查看采集任务</RouterLink>
+      </div>
     </header>
     <form class="console-card console-form" @submit.prevent="createPreview">
       <h2>上传与预览</h2>
@@ -144,20 +177,28 @@ async function createTask() {
         <label>文件格式
           <select v-model="format" :disabled="busy"><option value="jsonl">JSONL</option><option value="pdf">文本型 PDF</option></select>
         </label>
-        <label>导入文件（≤ 20 MiB）
-          <input :key="format" type="file" :accept="format === 'jsonl' ? '.jsonl' : '.pdf,application/pdf'" :disabled="busy" required @change="selectFile">
-        </label>
         <label>数据范围
           <select v-model="dataScope" :disabled="busy"><option value="real">真实数据</option><option value="simulated">模拟数据</option></select>
         </label>
       </div>
+      <label class="import-dropzone">
+        <span>导入文件（≤ 20 MiB，{{ format === 'jsonl' ? '.jsonl UTF-8 文本' : '.pdf 文本型文档' }}）</span>
+        <input :key="format" type="file" :accept="format === 'jsonl' ? '.jsonl' : '.pdf,application/pdf'" :disabled="busy" required @change="selectFile">
+        <small v-if="file" class="console-muted">已选择：{{ file.name }}（{{ (file.size / 1024).toFixed(1) }} KiB）</small>
+      </label>
       <div class="console-actions">
         <button :disabled="busy || !file || !source">生成预览</button>
         <button v-if="sourceCursor" type="button" class="console-secondary" :disabled="busy || loadingSources" @click="sources.more">加载更多来源</button>
-        <RouterLink v-if="!loadingSources && !fileSources.length" :to="{ name: 'console-admin-sources' }">登记或启用文件来源</RouterLink>
+        <RouterLink v-if="!loadingSources && !fileSources.length" class="console-secondary" :to="{ name: 'console-admin-sources' }">登记或启用文件来源</RouterLink>
       </div>
-      <p v-if="previewing" role="status">正在上传或生成预览…</p>
+      <p v-if="previewing" role="status" class="console-muted">正在上传或生成预览…</p>
       <p v-else-if="previewError" class="console-error" role="alert">{{ previewError }}</p>
+      <details>
+        <summary>查看 JSONL 导入字段规范</summary>
+        <p class="console-muted" style="margin-top: 0.45rem">
+          每行一条合法 JSON 对象，须包含 <code>source_record_key</code>、<code>type</code>（<code>paper</code>/<code>patent</code>/<code>project</code>/<code>award</code>）、<code>title</code>、<code>source_url</code>（HTTPS）及对应的 <code>type_details</code>。可点击右上角按钮直接下载标准示例文件。
+        </p>
+      </details>
     </form>
 
     <form v-if="preview" class="console-card console-form" @submit.prevent="createTask">
@@ -174,19 +215,55 @@ async function createTask() {
           <tbody>
             <tr v-for="row in preview.sample_rows" :key="row.locator">
               <td>{{ row.locator }}</td><td>{{ row.mapped_fields?.title ?? '—' }}</td>
-              <td>{{ { ready: '可导入', quarantine: '待隔离', out_of_scope: '超出范围' }[row.disposition] }}</td>
+              <td><span class="console-badge" :class="row.disposition === 'ready' ? 'console-badge--success' : 'console-badge--warning'">{{ { ready: '可导入', quarantine: '待隔离', out_of_scope: '超出范围' }[row.disposition] }}</span></td>
               <td><ul v-if="row.issues.length"><li v-for="(issue, index) in row.issues" :key="index">{{ issue.code }} · {{ issue.message }}</li></ul><span v-else>—</span></td>
             </tr>
           </tbody>
         </table>
       </div>
-      <label v-if="!task">处理批次大小<input v-model.number="batchSize" type="number" min="1" max="1000" required :disabled="busy"></label>
-      <div class="console-actions">
-        <button v-if="!task" :disabled="busy || !previewSeconds">确认并创建任务</button>
-        <RouterLink v-else :to="{ name: 'console-admin-tasks', query: { task_id: task.id } }">查看已创建任务</RouterLink>
+      <div v-if="!task" class="console-filter-bar">
+        <label>处理批次大小<input v-model.number="batchSize" type="number" min="1" max="1000" required :disabled="busy"></label>
+        <div class="console-actions">
+          <button :disabled="busy || !previewSeconds">确认并创建任务</button>
+        </div>
+      </div>
+      <div v-else class="console-actions">
+        <RouterLink class="console-primary" :to="{ name: 'console-admin-tasks', query: { task_id: task.id } }">查看已创建任务</RouterLink>
       </div>
       <p v-if="taskError && !task" class="console-error" role="alert">{{ taskError }}</p>
       <p v-if="task" class="console-notice" role="status">采集任务已创建，预览已使用。</p>
     </form>
   </section>
 </template>
+
+<style scoped>
+.import-dropzone {
+  padding: 0.95rem 1.05rem;
+  border: 1px dashed #9ebdb0;
+  border-radius: 0.62rem;
+  background: #f8fbf9;
+}
+.import-dropzone input[type="file"] {
+  margin-top: 0.35rem;
+  padding: 0.38rem 0.5rem;
+  background: #fff;
+  border: 1px solid #cddcd5;
+  border-radius: 0.46rem;
+  color: var(--console-muted);
+}
+.import-dropzone input[type="file"]::file-selector-button {
+  margin-right: 0.7rem;
+  padding: 0.35rem 0.78rem;
+  border: 1px solid #aec9bd;
+  border-radius: 0.4rem;
+  background: #edf6f1;
+  color: #145342;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.import-dropzone input[type="file"]::file-selector-button:hover {
+  background: #deeee7;
+  border-color: #8bb5a4;
+}
+</style>

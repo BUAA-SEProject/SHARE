@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation, useRequest } from '../console-api'
 import { useConsoleSession } from '../session'
@@ -13,11 +14,45 @@ type Payload = Schemas['ReviewDecisionPayload']
 type Decision = Payload['decision']
 type Severity = 'S1' | 'S2' | 'S3'
 type Target = 'achievement' | 'scholar'
+type TargetPreview = {
+  kind: 'achievement' | 'scholar'
+  id: string
+  title: string
+  subtitle: string
+  meta: string[]
+  publicPath: string
+}
 
 const session = useConsoleSession()
 const caseTypes = {
   field_missing: '字段缺失', identity_unknown: '身份不明', identifier_conflict: '主标识冲突', possible_duplicate: '疑似重复',
   classification_unmapped: '分类未映射', source_format_changed: '来源格式变化', governance: '治理异议',
+}
+const targetTypeLabels: Record<string, string> = {
+  achievement: '成果',
+  scholar: '学者',
+  source_record: '来源记录',
+  contribution: '作者关联',
+  organization: '机构',
+}
+const reasonTokens: Record<string, string> = {
+  missing_application_number: '缺少专利申请号',
+  missing_approval_number: '缺少项目批准号',
+  missing_doi: '缺少 DOI',
+  missing_award_year: '缺少获奖年度',
+  paper_date: '缺少论文发表日期',
+  patent_date: '缺少专利日期',
+  project_date: '缺少项目起止日期',
+  award_date: '缺少获奖公告日期',
+  identity_unknown: '人员或机构身份待核实',
+  possible_duplicate: '疑似重复条目',
+  classification_unmapped: '领域分类未映射',
+  source_format_changed: '来源数据结构变化',
+  identifier_conflict: '主标识冲突',
+  field_missing: '核心字段缺失',
+}
+function targetTypeLabel(raw: string): string {
+  return targetTypeLabels[raw] ?? raw
 }
 const decisions: Record<Decision, string> = {
   link: '关联已有对象', create: '创建新对象', retain_separate: '保留原状或分别保留',
@@ -26,6 +61,23 @@ const decisions: Record<Decision, string> = {
 const caseType = ref<keyof typeof caseTypes | ''>('')
 const severity = ref<Severity | ''>('')
 const review = ref<Review | null>(null)
+const targetPreview = ref<TargetPreview | null>(null)
+const loadingPreview = ref(false)
+const detailEl = ref<HTMLElement | null>(null)
+
+function severityBadgeClass(level: string) {
+  if (level === 'S1') return 'console-badge--danger'
+  if (level === 'S2') return 'console-badge--warning'
+  return 'console-badge--info'
+}
+
+function formatReasonText(raw: string): string {
+  return raw
+    .split(/[,，;\s]+/)
+    .filter(Boolean)
+    .map((token) => reasonTokens[token] ?? token)
+    .join('、')
+}
 const decision = ref<Decision>('retain_separate')
 const targetType = ref<Target>('achievement')
 const linkTarget = ref('')
@@ -60,8 +112,73 @@ function caseLabel(item: Review) {
   return caseTypes[item.case_type as keyof typeof caseTypes] ?? item.case_type
 }
 
+const publicPreviewCaseTypes = new Set(['classification_unmapped', 'governance', 'possible_duplicate'])
+
+async function loadTargetPreview(item: Review) {
+  targetPreview.value = null
+  // 仅对已发布公开类别（分类未映射/治理异议/疑似重复）拉取公开快照，避免对隔离来源记录发出必然 404 的请求
+  if (
+    !item.target_id ||
+    !['achievement', 'scholar'].includes(item.target_type) ||
+    !publicPreviewCaseTypes.has(item.case_type)
+  ) {
+    return
+  }
+  loadingPreview.value = true
+  try {
+    if (item.target_type === 'achievement') {
+      const resp = await apiClient.GET('/achievements/{achievement_id}', {
+        params: { path: { achievement_id: item.target_id }, query: { data_scope: 'mixed' } },
+      })
+      const a = resp.data?.achievement
+      if (a && review.value?.id === item.id) {
+        const typeMap: Record<string, string> = { paper: '论文', patent: '专利', project: '项目', award: '获奖' }
+        const orgs = a.organization_relations.map((o) => o.name).filter(Boolean).slice(0, 3)
+        targetPreview.value = {
+          kind: 'achievement',
+          id: a.id,
+          title: a.title,
+          subtitle: a.authors_display.length ? `署名：${a.authors_display.slice(0, 6).join('、')}` : '未提供作者署名',
+          meta: [
+            typeMap[a.type] ?? a.type,
+            a.statistical_year ? `${a.statistical_year} 年` : '年份未知',
+            a.data_scope === 'simulated' ? '模拟数据' : '真实数据',
+            ...(orgs.length ? [`机构：${orgs.join('、')}`] : []),
+          ],
+          publicPath: `/works/${a.id}?data_scope=${a.data_scope}`,
+        }
+      }
+    } else {
+      const resp = await apiClient.GET('/scholars/{scholar_id}', {
+        params: { path: { scholar_id: item.target_id }, query: { data_scope: 'mixed' } },
+      })
+      const s = resp.data?.scholar
+      if (s && review.value?.id === item.id) {
+        targetPreview.value = {
+          kind: 'scholar',
+          id: s.id,
+          title: s.name,
+          subtitle: s.aliases.length ? `别名：${s.aliases.join('、')}` : '无公开别名',
+          meta: [
+            s.claim_state === 'claimed' ? '已认领门户' : '待认领门户',
+            ...(s.biography ? [s.biography.slice(0, 80)] : []),
+          ],
+          publicPath: `/scholars/${s.id}?data_scope=mixed`,
+        }
+      }
+    }
+  } catch {
+    // 非公开或隔离记录静默回退
+  } finally {
+    loadingPreview.value = false
+  }
+}
+
 async function openCase(id: string) {
-  if (review.value?.id !== id) review.value = null
+  if (review.value?.id !== id) {
+    review.value = null
+    targetPreview.value = null
+  }
   const result = await run(async () => expectData(await apiClient.GET('/review-cases/{case_id}', {
     params: { path: { case_id: id } },
   })))
@@ -80,6 +197,11 @@ async function openCase(id: string) {
   evidenceNote.value = ''
   reason.value = ''
   notice.value = ''
+  void loadTargetPreview(result)
+  await nextTick()
+  window.requestAnimationFrame(() => {
+    detailEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  })
 }
 
 function makeDecision(current: Review): Payload {
@@ -150,26 +272,33 @@ async function resolve() {
 <template>
   <section class="console-stack">
     <header class="console-section-heading">
-      <h1>复核队列</h1>
-      <p>对照来源、候选对象与冲突字段，提交带证据的复核决定。</p>
+      <div class="console-heading-copy">
+        <h1>复核队列</h1>
+        <p>对照目标对象、来源证据、候选对象与冲突字段，提交带证据的复核决定。</p>
+      </div>
     </header>
     <section class="console-card console-stack">
-      <form class="console-form" @submit.prevent="reload">
-        <div class="console-grid">
-          <label>问题类型<select v-model="caseType"><option value="">全部类型</option><option v-for="(label, key) in caseTypes" :key="key" :value="key">{{ label }}</option></select></label>
-          <label>严重度<select v-model="severity"><option value="">全部严重度</option><option>S1</option><option>S2</option><option>S3</option></select></label>
-        </div>
+      <form class="console-filter-bar" @submit.prevent="reload">
+        <label>问题类型<select v-model="caseType"><option value="">全部类型</option><option v-for="(label, key) in caseTypes" :key="key" :value="key">{{ label }}</option></select></label>
+        <label>严重度<select v-model="severity"><option value="">全部严重度</option><option>S1</option><option>S2</option><option>S3</option></select></label>
         <div class="console-actions"><button :disabled="pending">查询复核队列</button></div>
       </form>
       <p v-if="error" class="console-error" role="alert">{{ error }}</p>
-      <p v-else-if="pending && !rows.length" role="status">正在加载复核队列…</p>
-      <p v-else-if="!rows.length" class="console-muted">暂无符合条件的复核单。</p>
+      <p v-else-if="pending && !rows.length" role="status" class="console-muted">正在加载复核队列…</p>
+      <div v-else-if="!rows.length" class="console-empty">
+        <strong>暂无符合条件的复核单</strong>
+        <p class="console-muted">当数据清洗、去重消歧或字段校验发现异常时，复核单将自动进入队列。</p>
+      </div>
       <div v-if="rows.length" class="console-table-wrap">
         <table class="console-table">
-          <thead><tr><th>严重度</th><th>问题类型</th><th>对象 ID</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead>
+          <thead><tr><th>严重度</th><th>问题类型</th><th>对象类型</th><th>对象 ID</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead>
           <tbody><tr v-for="item in rows" :key="item.id">
-            <td><span class="console-badge">{{ item.severity }}</span></td><td>{{ caseLabel(item) }}</td><td>{{ item.target_id }}</td>
-            <td>{{ item.status === 'open' ? '待处理' : '已处理' }}</td><td>{{ showDate(item.created_at) }}</td>
+            <td><span class="console-badge" :class="severityBadgeClass(item.severity)">{{ item.severity }}</span></td>
+            <td><strong>{{ caseLabel(item) }}</strong></td>
+            <td>{{ targetTypeLabel(item.target_type) }}</td>
+            <td class="console-mono" :title="item.target_id">{{ item.target_id.slice(0, 8) }}…</td>
+            <td><span class="console-badge" :class="item.status === 'open' ? 'console-badge--warning' : 'console-badge--success'">{{ item.status === 'open' ? '待处理' : '已处理' }}</span></td>
+            <td>{{ showDate(item.created_at) }}</td>
             <td><button class="console-secondary" :disabled="opening || writing" @click="openCase(item.id)">查看</button></td>
           </tr></tbody>
         </table>
@@ -177,16 +306,50 @@ async function resolve() {
       <div v-if="nextCursor"><button class="console-secondary" :disabled="pending" @click="page.more">加载更多</button></div>
       <p v-if="openError" class="console-error" role="alert">{{ openError }}</p>
     </section>
-    <section v-if="review" class="console-card console-stack">
-      <div class="console-actions">
-        <h2>{{ caseLabel(review) }} · 复核单</h2>
-        <button class="console-secondary" :disabled="opening || writing" @click="openCase(review.id)">刷新详情</button>
+    <section v-if="review" ref="detailEl" class="console-card console-stack">
+      <div class="console-section-heading">
+        <div class="console-heading-copy">
+          <h2>{{ caseLabel(review) }} · 复核单</h2>
+          <p class="console-mono">{{ review.id }} · 案件版本 {{ review.version }} · 来源记录版本 {{ review.source_record_version }}</p>
+        </div>
+        <div class="console-actions">
+          <span class="console-badge" :class="severityBadgeClass(review.severity)">{{ review.severity }}</span>
+          <button class="console-secondary" :disabled="opening || writing" @click="openCase(review.id)">刷新详情</button>
+          <button type="button" class="console-secondary" @click="review = null">关闭</button>
+        </div>
       </div>
-      <p>{{ review.id }} · 案件版本 {{ review.version }} · 来源记录版本 {{ review.source_record_version }}</p>
-      <p v-if="review.quarantine_reason">隔离原因 · {{ review.quarantine_reason }}</p>
-      <p v-if="review.source_record_ids.length">来源记录 · {{ review.source_record_ids.join('、') }}</p>
+
+      <div class="console-card console-card--soft console-stack" style="padding: 0.9rem 1rem">
+        <div class="console-section-heading" style="align-items: center">
+          <h3>目标对象上下文</h3>
+          <RouterLink v-if="targetPreview" class="console-pill-link" :to="targetPreview.publicPath" target="_blank">
+            在新窗口查看公开页 ↗
+          </RouterLink>
+        </div>
+        <p v-if="loadingPreview" class="console-muted" role="status">正在读取目标对象详情…</p>
+        <template v-else-if="targetPreview">
+          <strong>{{ targetPreview.title }}</strong>
+          <p class="console-muted">{{ targetPreview.subtitle }}</p>
+          <div class="console-actions">
+            <span v-for="tag in targetPreview.meta" :key="tag" class="console-badge console-badge--muted">{{ tag }}</span>
+          </div>
+        </template>
+        <p v-else class="console-muted">
+          目标对象（{{ targetTypeLabel(review.target_type) }} · <span class="console-mono">{{ review.target_id }}</span>）尚未公开或处于待发布/隔离状态，请结合下方触发原因与来源记录核查。
+        </p>
+      </div>
+
+      <p v-if="review.quarantine_reason" class="console-warning">
+        <strong>触发/隔离原因：</strong>{{ formatReasonText(review.quarantine_reason) }}
+        <span v-if="formatReasonText(review.quarantine_reason) !== review.quarantine_reason" class="console-muted console-mono">（{{ review.quarantine_reason }}）</span>
+      </p>
+      <p v-if="review.source_record_ids.length" class="console-muted">
+        涉及来源记录：<span class="console-mono">{{ review.source_record_ids.join('、') }}</span>
+      </p>
       <p v-if="self" class="console-error" role="status">该复核单由当前账号提交，请交由另一位管理员处理。</p>
-      <p v-if="review.reason">处理理由 · {{ review.reason }}</p>
+      <p v-if="review.reason" class="console-notice">
+        <strong>问题/处理说明：</strong>{{ formatReasonText(review.reason) }}
+      </p>
       <ReviewMaterials :materials="review.evidence" />
       <div v-if="review.candidates.length" class="console-stack">
         <h3>候选对象</h3>

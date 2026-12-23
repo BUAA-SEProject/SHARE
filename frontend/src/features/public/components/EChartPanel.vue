@@ -11,6 +11,7 @@ const props = withDefaults(
     emptyText?: string
     loading?: boolean
     ariaLabel?: string
+    showZoomControls?: boolean
   }>(),
   {
     height: '22rem',
@@ -18,6 +19,7 @@ const props = withDefaults(
     emptyText: '暂无可展示的数据',
     loading: false,
     ariaLabel: '数据图表',
+    showZoomControls: false,
   },
 )
 
@@ -36,6 +38,19 @@ function render() {
     chart.clear()
     return
   }
+  chart.setOption(props.option, { notMerge: true })
+}
+
+function zoomBy(factor: number) {
+  if (!chart || !props.option) return
+  const current = chart.getOption() as { series?: Array<{ zoom?: number }> }
+  const currentZoom = current.series?.[0]?.zoom ?? 1
+  const nextZoom = Math.min(5, Math.max(0.35, Number((currentZoom * factor).toFixed(2))))
+  chart.setOption({ series: [{ zoom: nextZoom }] })
+}
+
+function resetView() {
+  if (!chart || !props.option) return
   chart.setOption(props.option, { notMerge: true })
 }
 
@@ -64,6 +79,11 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="public-chart-frame" :style="{ height }">
+    <div v-if="showZoomControls && !loading && !empty && option" class="public-chart-toolbar" role="group" aria-label="画布缩放控制">
+      <button type="button" title="放大画布" aria-label="放大画布" @click="zoomBy(1.25)">＋</button>
+      <button type="button" title="缩小画布" aria-label="缩小画布" @click="zoomBy(0.8)">－</button>
+      <button type="button" title="重置视图" @click="resetView">重置</button>
+    </div>
     <div ref="chartEl" class="public-chart" role="img" :aria-label="ariaLabel" />
     <div
       v-if="loading || empty"

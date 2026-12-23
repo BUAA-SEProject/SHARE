@@ -21,34 +21,76 @@
 }
 
 .share-shell:has(.public-layout) > header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 0.55rem 1rem;
-  padding: 0.86rem max(1rem, calc((100vw - 82rem) / 2));
-  background: #123d36;
+  padding: 0.68rem max(1rem, calc((100vw - 82rem) / 2));
+  background: linear-gradient(90deg, #0f3630 0%, #14453c 100%);
   color: #fff;
+  box-shadow: 0 2px 12px -4px rgba(8, 30, 25, 0.35);
+}
+
+.share-shell:has(.public-layout) > header .share-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  color: #fff;
+  text-decoration: none;
+}
+
+.share-shell:has(.public-layout) > header .share-brand:hover {
+  text-decoration: none;
+  opacity: 0.94;
+}
+
+.share-shell:has(.public-layout) > header .share-brand-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: 0.42rem;
+  background: linear-gradient(135deg, #d79f4a, #b37a2d);
+  color: #0e2c26;
+  font-size: 0.92rem;
+  font-weight: 800;
+  letter-spacing: 0;
 }
 
 .share-shell:has(.public-layout) > header strong {
-  font-size: 1.05rem;
-  letter-spacing: 0.04em;
+  font-size: 1rem;
+  letter-spacing: 0.03em;
 }
 
 .share-shell:has(.public-layout) > header nav {
   display: flex;
   flex-wrap: wrap;
-  gap: 1.2rem;
+  gap: 0.4rem;
 }
 
-.share-shell:has(.public-layout) > header a {
-  color: #e0f2ec;
+.share-shell:has(.public-layout) > header nav a {
+  padding: 0.32rem 0.78rem;
+  border-radius: 999px;
+  color: #cfe8e0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.share-shell:has(.public-layout) > header nav a:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
   text-decoration: none;
 }
 
-.share-shell:has(.public-layout) > header a:hover {
-  text-decoration: underline;
+.share-shell:has(.public-layout) > header nav a.is-active {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
 }
 
 .public-layout,
@@ -182,14 +224,14 @@
 .public-hero {
   position: relative;
   display: grid;
-  gap: 1.1rem;
-  padding: clamp(1.3rem, 4vw, 2.35rem);
+  gap: 0.85rem;
+  padding: clamp(1.15rem, 3vw, 1.85rem) clamp(1.25rem, 3.5vw, 2.1rem);
   border: 1px solid #c9ddd4;
-  border-radius: 1.05rem;
+  border-radius: 1rem;
   background:
-    linear-gradient(120deg, rgba(255, 255, 255, 0.96), rgba(235, 246, 240, 0.92)),
+    linear-gradient(125deg, rgba(255, 255, 255, 0.98), rgba(235, 246, 240, 0.92)),
     var(--pub-panel);
-  box-shadow: 0 18px 48px -36px rgba(16, 57, 46, 0.45);
+  box-shadow: 0 16px 42px -34px rgba(16, 57, 46, 0.45);
   overflow: hidden;
 }
 
@@ -278,8 +320,62 @@
 .public-filter-grid {
   display: grid;
   gap: 0.85rem 1rem;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12.5rem), 1fr));
-  align-items: end;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  align-items: start;
+}
+
+.public-filter-grid--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.public-filter-grid--4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.public-search-bar {
+  display: grid;
+  gap: 0.34rem;
+}
+
+.public-search-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.65rem;
+  align-items: center;
+}
+
+.public-mono-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  max-width: 100%;
+  padding: 0.16rem 0.48rem;
+  border: 1px solid #d5e2dc;
+  border-radius: 0.38rem;
+  background: #f5f9f7;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  color: #365248;
+  word-break: break-all;
+}
+
+.public-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.45rem;
+  border: 1px solid #bdd2c8;
+  border-radius: 0.32rem;
+  background: #fff;
+  color: var(--pub-accent-strong);
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.public-copy-btn:hover {
+  background: var(--pub-soft);
 }
 
 .public-filter-grid .public-field--wide {
@@ -404,9 +500,14 @@
 }
 
 .public-button-ghost {
-  background: transparent;
+  background: #f4f8f6;
   color: var(--pub-accent-strong);
-  border-color: transparent;
+  border-color: #d0e0d9;
+}
+
+.public-button-ghost:hover {
+  background: #e6f2ec;
+  border-color: #aac7ba;
 }
 
 .public-button:disabled,
@@ -720,9 +821,9 @@
 
 .public-kv {
   display: grid;
-  gap: 0.45rem;
+  gap: 0.52rem 1.25rem;
   margin: 0;
-  grid-template-columns: minmax(5rem, max-content) minmax(0, 1fr);
+  grid-template-columns: minmax(6.5rem, max-content) minmax(0, 1fr);
   align-items: start;
 }
 
@@ -803,21 +904,57 @@
 
 .public-stat-card {
   display: grid;
-  gap: 0.1rem;
-  padding: 0.72rem 0.8rem;
+  gap: 0.15rem;
+  padding: 0.78rem 0.88rem;
   border: 1px solid #dfe9e4;
-  border-radius: 0.55rem;
+  border-left: 3px solid var(--pub-accent);
+  border-radius: 0.58rem;
   background: #fbfdfc;
 }
 
 .public-stat-card > span {
   color: var(--pub-muted);
   font-size: 0.78rem;
+  font-weight: 550;
 }
 
 .public-stat-card > strong {
-  font-size: 1.18rem;
+  font-size: 1.24rem;
   line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.public-chart-toolbar {
+  position: absolute;
+  top: 0.65rem;
+  right: 0.65rem;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.22rem;
+  border: 1px solid #cddcd5;
+  border-radius: 0.48rem;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 6px 18px -12px rgba(15, 51, 42, 0.45);
+}
+
+.public-chart-toolbar button {
+  min-width: 1.9rem;
+  height: 1.9rem;
+  padding: 0 0.45rem;
+  border: 0;
+  border-radius: 0.34rem;
+  background: transparent;
+  color: #1e4b3d;
+  font-size: 0.82rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.public-chart-toolbar button:hover {
+  background: #e7f2ed;
 }
 
 .public-chart-frame {
@@ -915,6 +1052,15 @@
 
 @media (max-width: 920px) {
   .public-grid--wide {
+    grid-template-columns: 1fr;
+  }
+
+  .public-filter-grid--3,
+  .public-filter-grid--4 {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  }
+
+  .public-search-row {
     grid-template-columns: 1fr;
   }
 

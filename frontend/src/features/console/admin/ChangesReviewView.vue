@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation, useRequest } from '../console-api'
 import { useConsoleSession } from '../session'
@@ -30,6 +30,7 @@ const privacyDecision = ref<'approve' | 'reject'>('reject')
 const privacyReason = ref('')
 const privacyNotice = ref('')
 const patchFields = ref([newPatch()])
+const detailEl = ref<HTMLElement | null>(null)
 const needsPatch = computed(() => privacy.value?.type === 'correct_profile' && privacyDecision.value === 'approve')
 const ownPortal = computed(() => session.session?.active_bindings.some((binding) => binding.scholar_id === privacy.value?.scholar_id))
 
@@ -66,6 +67,7 @@ async function openRecord(id: string, type: RecordType) {
     reason.value = ''
     notice.value = ''
     decision.value = 'request_changes'
+    void nextTick(() => detailEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
   }
 }
 
@@ -126,26 +128,32 @@ async function decidePrivacy() {
 <template>
   <section class="console-stack">
     <header class="console-section-heading">
-      <h1>补录、更正与隐私异议</h1>
-      <p>审核提出的成果变更，并按单号处理涉及学者门户的隐私异议。</p>
+      <div class="console-heading-copy">
+        <h1>补录、更正与隐私</h1>
+        <p>审核科研人员提交的成果补录与信息更正申请，并按单号处理涉及学者门户的隐私异议。</p>
+      </div>
     </header>
     <section class="console-card console-stack">
-      <form class="console-form" @submit.prevent="reload">
-        <h2>补录与更正队列</h2>
-        <div class="console-grid">
-          <label>申请类型<select v-model="recordType"><option value="submission">成果补录</option><option value="correction">字段更正</option></select></label>
-          <label>状态<select v-model="status"><option value="">全部状态</option><option v-for="(label, value) in states" :key="value" :value="value">{{ label }}</option></select></label>
-        </div>
+      <h2>补录与更正队列</h2>
+      <form class="console-filter-bar" @submit.prevent="reload">
+        <label>申请类型<select v-model="recordType"><option value="submission">成果补录</option><option value="correction">信息更正</option></select></label>
+        <label>状态<select v-model="status"><option value="">全部状态</option><option v-for="(label, value) in states" :key="value" :value="value">{{ label }}</option></select></label>
         <div class="console-actions"><button :disabled="pending">查询申请</button></div>
       </form>
       <p v-if="error" class="console-error" role="alert">{{ error }}</p>
-      <p v-else-if="pending && !rows.length" role="status">正在加载申请…</p>
-      <p v-else-if="!rows.length" class="console-muted">暂无符合条件的申请。</p>
+      <p v-else-if="pending && !rows.length" role="status" class="console-muted">正在加载申请…</p>
+      <div v-else-if="!rows.length" class="console-empty">
+        <strong>暂无符合条件的申请</strong>
+        <p class="console-muted">当前状态筛选下没有待处理的{{ recordType === 'submission' ? '成果补录' : '信息更正' }}单据。</p>
+      </div>
       <div v-if="rows.length" class="console-table-wrap">
         <table class="console-table">
           <thead><tr><th>目标</th><th>申请人</th><th>状态</th><th>时间</th><th>操作</th></tr></thead>
           <tbody><tr v-for="item in rows" :key="item.id">
-            <td>{{ recordTitle(item) }}</td><td>{{ item.submitter_id }}</td><td>{{ states[item.status] ?? item.status }}</td><td>{{ showDate(item.updated_at) }}</td>
+            <td><strong>{{ recordTitle(item) }}</strong></td>
+            <td class="console-mono">{{ item.submitter_id }}</td>
+            <td><span class="console-badge" :class="item.status === 'submitted' ? 'console-badge--warning' : item.status === 'approved' ? 'console-badge--success' : 'console-badge--muted'">{{ states[item.status] ?? item.status }}</span></td>
+            <td>{{ showDate(item.updated_at) }}</td>
             <td><button class="console-secondary" :disabled="opening || writing" @click="openRecord(item.id, activeRecordType)">查看</button></td>
           </tr></tbody>
         </table>
@@ -153,12 +161,15 @@ async function decidePrivacy() {
       <div v-if="nextCursor"><button class="console-secondary" :disabled="pending" @click="page.more">加载更多</button></div>
       <p v-if="openError" class="console-error" role="alert">{{ openError }}</p>
     </section>
-    <section v-if="record" class="console-card console-stack">
-      <div class="console-actions">
+    <section v-if="record" ref="detailEl" class="console-card console-stack">
+      <div class="console-section-heading">
         <h2>{{ 'target_version' in record ? '更正详情' : '补录详情' }}</h2>
-        <button class="console-secondary" :disabled="opening || writing" @click="openRecord(record.id, 'target_version' in record ? 'correction' : 'submission')">刷新详情</button>
+        <div class="console-actions">
+          <button class="console-secondary" :disabled="opening || writing" @click="openRecord(record.id, 'target_version' in record ? 'correction' : 'submission')">刷新详情</button>
+          <button type="button" class="console-secondary" @click="record = null">关闭</button>
+        </div>
       </div>
-      <p>{{ record.id }} · 当前版本 {{ record.version }} · {{ states[record.status] ?? record.status }}</p>
+      <p class="console-mono">{{ record.id }} · 当前版本 {{ record.version }} · {{ states[record.status] ?? record.status }}</p>
       <p v-if="'target_version' in record">目标 {{ record.target_id }} · 版本 {{ record.target_version }}</p>
       <p v-if="record.reason">处理理由 · {{ record.reason }}</p>
       <p v-if="self" class="console-error" role="status">该申请由当前账号提交，请交由另一位管理员审核。</p>
@@ -176,12 +187,15 @@ async function decidePrivacy() {
       </form>
     </section>
     <section class="console-card console-stack">
-      <form class="console-form" @submit.prevent="openPrivacy">
+      <div class="console-heading-copy">
         <h2>隐私异议</h2>
-        <label>异议单号<input v-model.trim="privacyId" :pattern="uuidPattern" required></label>
+        <p class="console-muted">出于隐私最小化原则，异议单不批量暴露个人信息；请输入站内通知或邮件中的异议单号 UUID 调阅审核。</p>
+      </div>
+      <form class="console-filter-bar" @submit.prevent="openPrivacy">
+        <label class="console-filter-grow">异议单号<input v-model.trim="privacyId" :pattern="uuidPattern" required placeholder="输入隐私异议单号 UUID"></label>
         <div class="console-actions"><button :disabled="openingPrivacy || writingPrivacy">查看异议</button></div>
-        <p v-if="privacyError" class="console-error" role="alert">{{ privacyError }}</p>
       </form>
+      <p v-if="privacyError" class="console-error" role="alert">{{ privacyError }}</p>
       <template v-if="privacy">
         <p>{{ privacyTypes[privacy.type] ?? privacy.type }} · {{ states[privacy.status] ?? privacy.status }} · 版本 {{ privacy.version }}</p>
         <p>门户 {{ privacy.scholar_id }} · {{ showDate(privacy.created_at) }}</p>

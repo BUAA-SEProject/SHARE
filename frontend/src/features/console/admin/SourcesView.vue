@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { nextTick, onMounted, reactive, ref } from 'vue'
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation } from '../console-api'
 import { showDate, splitEntries, useAdminPage, type Schemas } from './admin-data'
@@ -20,6 +20,18 @@ const selected = ref<Source | null>(null)
 const status = ref<SourceStatus>('enabled')
 const statusReason = ref('')
 const feedback = ref('')
+const statusFormEl = ref<HTMLElement | null>(null)
+const registerFormEl = ref<HTMLElement | null>(null)
+
+function statusBadgeClass(value: string) {
+  if (value === 'enabled') return 'console-badge--success'
+  if (value === 'blocked') return 'console-badge--danger'
+  return 'console-badge--muted'
+}
+
+function scrollToRegister() {
+  registerFormEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
 const page = useAdminPage<Source>(async (cursor) => expectData(await apiClient.GET('/admin/sources', {
   params: { query: { page_size: 20, cursor } },
 })))
@@ -72,6 +84,7 @@ function selectSource(source: Source) {
   status.value = source.status === 'enabled' ? 'disabled' : 'enabled'
   statusReason.value = ''
   feedback.value = ''
+  void nextTick(() => statusFormEl.value?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
 }
 
 async function updateStatus() {
@@ -93,16 +106,70 @@ async function updateStatus() {
 <template>
   <section class="console-stack">
     <header class="console-section-heading">
-      <h1>数据来源</h1>
-      <p>登记来源的取得方式、公开使用依据与采集预算。</p>
+      <div class="console-heading-copy">
+        <h1>数据来源</h1>
+        <p>管理已登记数据来源的启停状态，并登记新来源的取得方式、使用依据与采集预算。</p>
+      </div>
+      <div class="console-actions">
+        <button type="button" class="console-secondary" :disabled="pending" @click="page.reload(undefined)">刷新</button>
+        <button type="button" @click="scrollToRegister">登记新来源</button>
+      </div>
     </header>
-    <form class="console-card console-form" @submit.prevent="register">
-      <h2>登记来源</h2>
+    <div v-if="writeError" class="console-error" role="alert">{{ writeError }}</div>
+    <p v-if="feedback" class="console-notice" role="status">{{ feedback }}</p>
+    <section class="console-card console-stack">
+      <div class="console-section-heading">
+        <h2>已登记来源</h2>
+        <span class="console-badge console-badge--muted">当前 {{ rows.length }} 条</span>
+      </div>
+      <p v-if="error" class="console-error" role="alert">{{ error }}</p>
+      <p v-else-if="pending && !rows.length" role="status" class="console-muted">正在加载来源…</p>
+      <div v-else-if="!rows.length" class="console-empty">
+        <strong>暂无数据来源</strong>
+        <p class="console-muted">可在下方“登记来源”表单中新增 API、网页或离线文件来源。</p>
+      </div>
+      <div v-if="rows.length" class="console-table-wrap">
+        <table class="console-table">
+          <thead><tr><th>名称</th><th>类型</th><th>状态</th><th>映射版本</th><th>最近成功</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="source in rows" :key="source.id">
+              <td><strong>{{ source.name }}</strong></td>
+              <td>{{ kinds[source.kind as SourceSpec['kind']] ?? source.kind }}</td>
+              <td><span class="console-badge" :class="statusBadgeClass(source.status)">{{ statuses[source.status as SourceStatus] ?? source.status }}</span></td>
+              <td class="console-mono">{{ source.mapping_version }}</td>
+              <td>{{ showDate(source.last_success_at) }}</td>
+              <td><button class="console-secondary" :disabled="writing" @click="selectSource(source)">调整状态</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-if="nextCursor"><button class="console-secondary" :disabled="pending" @click="page.more">加载更多</button></div>
+    </section>
+    <form v-if="selected" ref="statusFormEl" class="console-card console-form" @submit.prevent="updateStatus">
+      <div class="console-section-heading">
+        <h2>调整来源状态 · {{ selected.name }}</h2>
+        <button type="button" class="console-secondary" :disabled="writing" @click="selected = null">关闭</button>
+      </div>
       <div class="console-grid">
-        <label>名称<input v-model.trim="form.name" required maxlength="200"></label>
+        <label>目标状态<select v-model="status"><option v-for="(label, value) in statuses" :key="value" :value="value">{{ label }}</option></select></label>
+      </div>
+      <label>操作理由<textarea v-model.trim="statusReason" required maxlength="1000" rows="2"></textarea></label>
+      <p v-if="status !== 'enabled'" class="console-warning">停用或阻断来源时，服务端会请求停止关联任务，并保留已提交批次。</p>
+      <div class="console-actions">
+        <button :class="status === 'blocked' ? 'console-danger' : ''" :disabled="writing || status === selected.status">保存状态</button>
+        <button type="button" class="console-secondary" :disabled="writing" @click="selected = null">取消</button>
+      </div>
+    </form>
+    <form ref="registerFormEl" class="console-card console-form" @submit.prevent="register">
+      <div class="console-heading-copy">
+        <h2>登记来源</h2>
+        <p class="console-muted">新来源登记后可在上方列表中随时切换启用、停用或阻断状态。</p>
+      </div>
+      <div class="console-grid">
+        <label>名称<input v-model.trim="form.name" required maxlength="200" placeholder="例如：OpenAlex 公开索引"></label>
         <label>取得方式<select v-model="form.kind"><option v-for="(label, value) in kinds" :key="value" :value="value">{{ label }}</option></select></label>
-        <label>映射版本<input v-model.trim="form.mapping" required maxlength="64"></label>
-        <label>部署配置引用（选填）<input v-model.trim="form.credentialRef" maxlength="200" autocomplete="off"></label>
+        <label>映射版本<input v-model.trim="form.mapping" required maxlength="64" placeholder="例如：v1"></label>
+        <label>部署配置引用（选填）<input v-model.trim="form.credentialRef" maxlength="200" autocomplete="off" placeholder="环境变量或密钥引用名"></label>
       </div>
       <fieldset>
         <legend>允许采集的成果类型</legend>
@@ -111,51 +178,16 @@ async function updateStatus() {
         </div>
       </fieldset>
       <div class="console-grid">
-        <label>HTTPS 入口（每行一个）<textarea v-model="form.entrypoints" rows="2"></textarea></label>
-        <label>允许的域名（每行一个）<textarea v-model="form.hosts" rows="2"></textarea></label>
-        <label>公开使用依据<textarea v-model.trim="form.useBasis" required maxlength="2000" rows="2"></textarea></label>
+        <label>HTTPS 入口（每行一个）<textarea v-model="form.entrypoints" rows="2" placeholder="https://api.example.org/works"></textarea></label>
+        <label>允许的域名（每行一个）<textarea v-model="form.hosts" rows="2" placeholder="api.example.org"></textarea></label>
+        <label>公开使用依据<textarea v-model.trim="form.useBasis" required maxlength="2000" rows="2" placeholder="说明公开协议或授权来源"></textarea></label>
         <label>登记理由<textarea v-model.trim="form.reason" required maxlength="1000" rows="2"></textarea></label>
-        <label>调度表达式（选填，Asia/Shanghai）<input v-model.trim="form.cron" maxlength="100"></label>
+        <label>调度表达式（选填，Asia/Shanghai）<input v-model.trim="form.cron" maxlength="100" placeholder="例如：0 3 * * *"></label>
         <label>每分钟请求数<input v-model.number="form.perMinute" type="number" required min="1"></label>
         <label>每日请求数<input v-model.number="form.perDay" type="number" required min="1"></label>
         <label>超时秒数<input v-model.number="form.timeout" type="number" required min="1" max="120"></label>
       </div>
       <div class="console-actions"><button :disabled="writing">登记来源</button></div>
-    </form>
-    <div v-if="writeError" class="console-error" role="alert">{{ writeError }}</div>
-    <p v-if="feedback" class="console-notice" role="status">{{ feedback }}</p>
-    <section class="console-card console-stack">
-      <div class="console-actions">
-        <h2>已登记来源</h2>
-        <button class="console-secondary" :disabled="pending" @click="page.reload(undefined)">刷新</button>
-      </div>
-      <p v-if="error" class="console-error" role="alert">{{ error }}</p>
-      <p v-else-if="pending && !rows.length" role="status">正在加载来源…</p>
-      <p v-else-if="!rows.length" class="console-muted">暂无数据来源。</p>
-      <div v-if="rows.length" class="console-table-wrap">
-        <table class="console-table">
-          <thead><tr><th>名称</th><th>类型</th><th>状态</th><th>映射版本</th><th>最近成功</th><th>操作</th></tr></thead>
-          <tbody>
-            <tr v-for="source in rows" :key="source.id">
-              <td>{{ source.name }}</td><td>{{ kinds[source.kind as SourceSpec['kind']] ?? source.kind }}</td>
-              <td><span class="console-badge">{{ statuses[source.status as SourceStatus] ?? source.status }}</span></td>
-              <td>{{ source.mapping_version }}</td><td>{{ showDate(source.last_success_at) }}</td>
-              <td><button class="console-secondary" :disabled="writing" @click="selectSource(source)">调整状态</button></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div v-if="nextCursor"><button class="console-secondary" :disabled="pending" @click="page.more">加载更多</button></div>
-    </section>
-    <form v-if="selected" class="console-card console-form" @submit.prevent="updateStatus">
-      <h2>调整来源状态 · {{ selected.name }}</h2>
-      <label>目标状态<select v-model="status"><option v-for="(label, value) in statuses" :key="value" :value="value">{{ label }}</option></select></label>
-      <label>操作理由<textarea v-model.trim="statusReason" required maxlength="1000"></textarea></label>
-      <p v-if="status !== 'enabled'" class="console-muted">停用或阻断来源时，服务端会请求停止关联任务，并保留已提交批次。</p>
-      <div class="console-actions">
-        <button :disabled="writing || status === selected.status">保存状态</button>
-        <button type="button" class="console-secondary" :disabled="writing" @click="selected = null">取消</button>
-      </div>
     </form>
   </section>
 </template>

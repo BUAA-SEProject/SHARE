@@ -192,7 +192,6 @@ onBeforeUnmount(() => {
   <div ref="root" class="public-picker">
     <label class="public-field" :for="inputId">
       <span>{{ label }}</span>
-      <span v-if="hint" class="public-label-note">{{ hint }}</span>
     </label>
     <div class="public-picker-shell">
       <div class="public-picker-chips">
@@ -249,6 +248,7 @@ onBeforeUnmount(() => {
         </template>
       </div>
     </div>
+    <span v-if="hint" class="public-label-note">{{ hint }}</span>
     <p v-if="modelValue.length" class="public-picker-count">
       已选择 {{ modelValue.length }} / {{ max }} 项
     </p>

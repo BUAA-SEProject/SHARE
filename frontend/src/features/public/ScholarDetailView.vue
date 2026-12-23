@@ -12,12 +12,12 @@ import {
   achievementTypeLabels,
   achievementTypeOrder,
   dataScopeLabels,
-  fieldLabel,
   formatDateTime,
+  formatGroupedOrganizations,
   formatNumber,
+  formatSourceName,
   formatYear,
   missingFieldLabels,
-  organizationRoleLabels,
   shortUuid,
   topicSystemLabels,
 } from './public-format'
@@ -25,7 +25,6 @@ import type {
   AchievementSummary,
   AchievementType,
   DataScope,
-  OrganizationRole,
   ScholarDetailResponse,
   SearchQuery,
   TopicOption,
@@ -73,6 +72,32 @@ const typeChoices: Array<{ value: AchievementType | ''; label: string }> = [
   ...achievementTypeOrder.map((type) => ({ value: type, label: achievementTypeLabels[type] })),
 ]
 const visibilityAdjusted = computed(() => removedInLoadedPages.value > 0)
+const copiedScholarId = ref(false)
+const knownAffiliations = computed(() => {
+  const seen = new Set<string>()
+  const names: string[] = []
+  for (const item of achievements.value) {
+    for (const role of item.organization_roles ?? []) {
+      const orgName = typeof role.name === 'string' ? role.name.trim() : ''
+      if (orgName && !seen.has(orgName)) {
+        seen.add(orgName)
+        names.push(orgName)
+      }
+    }
+  }
+  return names
+})
+
+async function copyScholarId() {
+  if (!scholar.value) return
+  try {
+    await navigator.clipboard.writeText(scholar.value.id)
+    copiedScholarId.value = true
+    window.setTimeout(() => { copiedScholarId.value = false }, 1800)
+  } catch {
+    // 忽略剪贴板权限拒绝
+  }
+}
 
 function claimLink(id: string) {
   return { path: '/console/claims/new', query: { scholar_id: id } }
@@ -92,32 +117,7 @@ function scopeLabel(scope: string): string {
 }
 
 function organizationSummary(roles: Record<string, unknown>[]): string {
-  const seen = new Set<string>()
-  const parts: string[] = []
-  for (const role of roles) {
-    const roleKey = typeof role.role === 'string' ? role.role : ''
-    const roleLabel = roleKey
-      ? (organizationRoleLabels[roleKey as OrganizationRole] ?? fieldLabel(roleKey))
-      : '机构'
-    const idVal =
-      typeof role.id === 'string' && role.id
-        ? role.id
-        : typeof role.organization_id === 'string' && role.organization_id
-          ? role.organization_id
-          : ''
-    const name =
-      typeof role.name === 'string' && role.name
-        ? role.name
-        : idVal
-          ? shortUuid(idVal)
-          : '待核验机构'
-    const label = `${roleLabel}：${name}`
-    if (!seen.has(label)) {
-      seen.add(label)
-      parts.push(label)
-    }
-  }
-  return parts.join('；')
+  return formatGroupedOrganizations(roles)
 }
 
 async function loadTopics() {
@@ -289,6 +289,11 @@ watch([scholarId, dataScope], () => void load(), { immediate: true })
             <p v-if="scholar.aliases.length" class="public-result-authors">
               别名：{{ scholar.aliases.join('、') }}
             </p>
+            <div v-if="knownAffiliations.length" class="public-tags" aria-label="关联公开机构">
+              <span v-for="org in knownAffiliations.slice(0, 6)" :key="org" class="public-tag public-tag--keyword">
+                {{ org }}
+              </span>
+            </div>
             <div>
               <h2>公开简介</h2>
               <p class="public-stack" style="margin-top: 0.4rem">
@@ -323,19 +328,40 @@ watch([scholarId, dataScope], () => void load(), { immediate: true })
               <h2>门户信息</h2>
               <dl class="public-kv">
                 <dt>学者标识</dt>
-                <dd>{{ scholar.id }}</dd>
+                <dd>
+                  <span class="public-mono-chip">
+                    <span :title="scholar.id">{{ shortUuid(scholar.id) }}</span>
+                    <button type="button" class="public-copy-btn" @click="copyScholarId">
+                      {{ copiedScholarId ? '已复制' : '复制' }}
+                    </button>
+                  </span>
+                </dd>
                 <dt>认领状态</dt>
                 <dd>{{ scholar.claim_state === 'claimed' ? '已认领' : '待认领' }}</dd>
                 <dt>公开查询范围</dt>
                 <dd>{{ dataScopeLabels[dataScope] }}</dd>
                 <dt>公开成果</dt>
                 <dd>{{ formatNumber(achievementsTotal) }} 项</dd>
+                <template v-if="knownAffiliations.length">
+                  <dt>署名机构</dt>
+                  <dd>{{ knownAffiliations.slice(0, 3).join('、') }}</dd>
+                </template>
               </dl>
             </section>
             <section class="public-card public-stack">
               <h2>下一步</h2>
-              <RouterLink class="public-button-secondary" :to="{ name: 'coauthor' }">查看合作网络</RouterLink>
-              <RouterLink class="public-button-ghost" :to="{ name: 'stats' }">查看统计仪表盘</RouterLink>
+              <RouterLink
+                class="public-button-secondary"
+                :to="{ name: 'coauthor', query: { data_scope: dataScope, scholar_id: scholar.id, scholar_name: scholar.name } }"
+              >
+                在合作网络中查看
+              </RouterLink>
+              <RouterLink
+                class="public-button-secondary"
+                :to="{ name: 'stats', query: { data_scope: dataScope } }"
+              >
+                查看统计仪表盘
+              </RouterLink>
             </section>
           </aside>
         </div>
@@ -405,7 +431,14 @@ watch([scholarId, dataScope], () => void load(), { immediate: true })
                   {{ organizationSummary(item.organization_roles) }}
                 </p>
                 <div class="public-tags">
-                  <span v-for="source in item.source_names" :key="source" class="public-tag">{{ source }}</span>
+                  <span
+                    v-for="source in item.source_names"
+                    :key="source"
+                    class="public-tag"
+                    :title="source"
+                  >
+                    {{ formatSourceName(source) }}
+                  </span>
                   <span v-if="missingFieldsNote(item.missing_fields)" class="public-tag">
                     {{ missingFieldsNote(item.missing_fields) }}
                   </span>

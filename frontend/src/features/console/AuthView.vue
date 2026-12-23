@@ -21,9 +21,19 @@ const confirmation = ref('')
 const token = ref('')
 const message = ref('')
 const resend = ref(false)
+const showPassword = ref(false)
+const showConfirmPassword = ref(false)
+const showOldPassword = ref(false)
 const title = computed(() => ({
   login: '登录工作台', register: '注册科研账号', activate: '激活账号',
   reset: token.value ? '重置密码' : '找回密码', change: '修改密码',
+})[props.mode])
+const helperText = computed(() => ({
+  login: '使用已激活的科研账号登录，进入门户维护、业务办理或管理后台。',
+  register: '填写基本信息提交注册，系统将向你的邮箱发送激活链接。',
+  activate: token.value ? '点击下方按钮完成账号激活。' : '未收到激活邮件或链接已过期？输入注册邮箱可重新获取激活邮件。',
+  reset: token.value ? '请输入新的安全密码，确认后将返回登录页。' : '输入账号绑定邮箱，系统将发送一次性密码重置链接。',
+  change: '修改密码后当前登录会话将失效，需要使用新密码重新登录。',
 })[props.mode])
 const setsPassword = computed(() => props.mode === 'register' || props.mode === 'change' || (props.mode === 'reset' && !!token.value))
 
@@ -114,14 +124,22 @@ async function submit() {
 </script>
 
 <template>
-  <div class="console-auth">
-    <section class="console-auth-intro">
-      <span class="console-auth-brand">SHARE</span>
+  <div :class="mode === 'change' ? 'console-auth-single' : 'console-auth'">
+    <section v-if="mode !== 'change'" class="console-auth-intro">
+      <span class="console-auth-brand">SHARE · 学术治理</span>
       <h1>科研人员工作台</h1>
-      <p>认领学者门户，维护成果与公开资料，并查看审核进度。</p>
+      <p>认领个人学者门户，维护公开成果与展示排序，实时跟踪补录、更正与审核进度。</p>
+      <ul class="console-auth-points">
+        <li>学者门户认领与多通道身份核验</li>
+        <li>成果补录、字段更正与站内进度通知</li>
+        <li>管理员数据采集、复核与实体治理后台</li>
+      </ul>
     </section>
     <section class="console-card console-stack" :aria-label="title">
-      <h2>{{ title }}</h2>
+      <div class="console-heading-copy">
+        <h2>{{ title }}</h2>
+        <p class="console-muted">{{ helperText }}</p>
+      </div>
       <p v-if="route.query.notice === 'password-updated'" class="console-notice" role="status">
         密码已更新，请重新登录。
       </p>
@@ -139,40 +157,71 @@ async function submit() {
       >
         <label v-if="mode === 'login' || mode === 'register'">
           用户名
-          <input v-model="username" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z][A-Za-z0-9_]{2,31}">
+          <input
+            v-model="username"
+            autocomplete="username"
+            required
+            minlength="3"
+            maxlength="32"
+            pattern="[A-Za-z][A-Za-z0-9_]{2,31}"
+            placeholder="字母开头，3–32 位字母/数字/下划线"
+          >
         </label>
         <label v-if="mode === 'register'">
           显示名
-          <input v-model="displayName" autocomplete="name" required maxlength="80">
+          <input v-model="displayName" autocomplete="name" required maxlength="80" placeholder="例如：张明远">
         </label>
         <label v-if="mode === 'register' || (mode === 'activate' && (resend || !token)) || (mode === 'reset' && !token)">
           邮箱
-          <input v-model="email" type="email" autocomplete="email" required maxlength="254">
+          <input v-model="email" type="email" autocomplete="email" required maxlength="254" placeholder="name@institution.edu.cn">
         </label>
-        <label v-if="mode === 'change'">
-          当前密码
-          <input v-model="oldPassword" type="password" autocomplete="current-password" required>
-        </label>
-        <label v-if="mode === 'login' || setsPassword">
-          {{ mode === 'login' ? '密码' : '新密码' }}
-          <input v-model="password" type="password" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'" required>
-        </label>
+        <div v-if="mode === 'change'" class="password-field">
+          <label>
+            当前密码
+            <input v-model="oldPassword" :type="showOldPassword ? 'text' : 'password'" autocomplete="current-password" required>
+          </label>
+          <button type="button" class="console-pill-link password-toggle" @click="showOldPassword = !showOldPassword">
+            {{ showOldPassword ? '隐藏' : '显示' }}
+          </button>
+        </div>
+        <div v-if="mode === 'login' || setsPassword" class="password-field">
+          <label>
+            {{ mode === 'login' ? '密码' : '新密码' }}
+            <input
+              v-model="password"
+              :type="showPassword ? 'text' : 'password'"
+              :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
+              required
+            >
+          </label>
+          <button type="button" class="console-pill-link password-toggle" @click="showPassword = !showPassword">
+            {{ showPassword ? '隐藏' : '显示' }}
+          </button>
+        </div>
         <p v-if="setsPassword" class="console-muted">使用 12 至 128 个字符，保留输入的空格。</p>
-        <label v-if="setsPassword">
-          确认新密码
-          <input v-model="confirmation" type="password" autocomplete="new-password" required>
-        </label>
-        <button type="submit" :disabled="pending">
-          {{ pending ? '提交中…' : mode === 'activate' && (resend || !token) ? '重发激活邮件' :
-            mode === 'reset' && !token ? '发送重置邮件' : title }}
-        </button>
+        <div v-if="setsPassword" class="password-field">
+          <label>
+            确认新密码
+            <input v-model="confirmation" :type="showConfirmPassword ? 'text' : 'password'" autocomplete="new-password" required>
+          </label>
+          <button type="button" class="console-pill-link password-toggle" @click="showConfirmPassword = !showConfirmPassword">
+            {{ showConfirmPassword ? '隐藏' : '显示' }}
+          </button>
+        </div>
+        <div class="console-actions">
+          <button type="submit" class="auth-submit" :disabled="pending">
+            {{ pending ? '提交中…' : mode === 'activate' && (resend || !token) ? '重发激活邮件' :
+              mode === 'reset' && !token ? '发送重置邮件' : title }}
+          </button>
+          <RouterLink v-if="mode === 'change'" class="console-secondary" :to="{ name: 'console-home' }">返回工作台</RouterLink>
+        </div>
       </form>
-      <div class="console-actions">
-        <RouterLink v-if="mode !== 'login'" :to="{ name: 'console-login' }">返回登录</RouterLink>
+      <div v-if="mode !== 'change'" class="console-actions auth-links">
+        <RouterLink v-if="mode !== 'login'" class="console-pill-link" :to="{ name: 'console-login' }">返回登录</RouterLink>
         <template v-else>
-          <RouterLink v-if="session.capabilities?.registration" :to="{ name: 'console-register' }">注册</RouterLink>
-          <RouterLink :to="{ name: 'console-reset' }">忘记密码</RouterLink>
-          <RouterLink v-if="session.capabilities?.registration" :to="{ name: 'console-activate' }">重发激活邮件</RouterLink>
+          <RouterLink v-if="session.capabilities?.registration" class="console-pill-link" :to="{ name: 'console-register' }">注册</RouterLink>
+          <RouterLink class="console-pill-link" :to="{ name: 'console-reset' }">忘记密码</RouterLink>
+          <RouterLink v-if="session.capabilities?.registration" class="console-pill-link" :to="{ name: 'console-activate' }">重发激活邮件</RouterLink>
         </template>
         <button v-if="mode === 'activate' && token && !resend" class="console-secondary" type="button" @click="resend = true">
           重新获取激活邮件
@@ -183,12 +232,60 @@ async function submit() {
 </template>
 
 <style scoped>
-.console-auth { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; max-width: 58rem; margin-inline: auto; }
-.console-auth-intro { display: grid; align-content: center; gap: 1rem; color: #fff; background: #143c36; border-radius: 1rem; padding: clamp(1.5rem, 5vw, 3rem); }
-.console-auth-brand { font-size: .83rem; font-weight: 700; letter-spacing: .15em; color: #abddd0; }
-.console-auth-intro h1 { font-size: clamp(1.7rem, 4vw, 2.55rem); }
-.console-auth-intro p { line-height: 1.7; color: #d3ebe4; }
-.console-auth .console-card { padding: clamp(1.25rem, 4vw, 2.25rem); align-content: start; }
-.console-auth form button { justify-self: start; }
-@media (max-width: 690px) { .console-auth { grid-template-columns: 1fr; } }
+.console-auth {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.1fr);
+  gap: 1.25rem;
+  max-width: 60rem;
+  margin: 0.75rem auto 0;
+  align-items: stretch;
+}
+.console-auth-single {
+  max-width: 36rem;
+  margin: 0.75rem auto 0;
+}
+.console-auth-intro {
+  display: grid;
+  align-content: center;
+  gap: 0.9rem;
+  color: #fff;
+  background: linear-gradient(145deg, #103b34 0%, #165145 100%);
+  border-radius: 1rem;
+  padding: clamp(1.5rem, 4vw, 2.5rem);
+  box-shadow: 0 18px 42px -30px rgba(10, 42, 34, 0.65);
+}
+.console-auth-brand { font-size: .82rem; font-weight: 700; letter-spacing: .14em; color: #e2b86d; }
+.console-auth-intro h1 { font-size: clamp(1.65rem, 3.6vw, 2.25rem); }
+.console-auth-intro p { line-height: 1.65; color: #d3ebe4; font-size: .95rem; }
+.console-auth-points {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0.25rem 0 0;
+  padding-left: 1.1rem;
+  color: #bce0d5;
+  font-size: 0.88rem;
+}
+.console-auth .console-card,
+.console-auth-single .console-card {
+  padding: clamp(1.25rem, 3.5vw, 2rem);
+  align-content: start;
+}
+.password-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  align-items: end;
+}
+.password-toggle {
+  min-height: 2.38rem !important;
+  border-radius: 0.46rem !important;
+}
+.auth-submit {
+  min-width: 9.5rem;
+}
+.auth-links {
+  padding-top: 0.35rem;
+  border-top: 1px solid #e4ece8;
+}
+@media (max-width: 720px) { .console-auth { grid-template-columns: 1fr; } }
 </style>

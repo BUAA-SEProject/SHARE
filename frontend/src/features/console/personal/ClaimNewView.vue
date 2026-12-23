@@ -104,21 +104,32 @@ async function submit() {
 <template>
   <section class="console-stack">
     <div class="console-section-heading">
-      <h1>发起门户认领</h1>
-      <RouterLink to="/console/claims">我的认领</RouterLink>
+      <div class="console-heading-copy">
+        <h1>发起门户认领</h1>
+        <p>先按姓名查找目标公开学者门户，再选择身份验证方式并补充公开佐证材料。</p>
+      </div>
+      <RouterLink class="console-secondary" to="/console/claims">我的认领</RouterLink>
     </div>
-    <form class="console-card console-form" @submit.prevent="search">
-      <label>
-        按姓名查找公开学者门户
-        <input v-model="name" maxlength="200" required />
-      </label>
-      <div class="console-actions"><button type="submit" class="console-secondary" :disabled="searching">查找门户</button></div>
+    <form class="console-card console-stack" @submit.prevent="search">
+      <div class="console-filter-bar">
+        <label class="console-filter-grow">
+          按姓名查找公开学者门户
+          <input v-model="name" maxlength="200" required placeholder="输入学者姓名、英文名或别名（例如：Robillard）" />
+        </label>
+        <div class="console-actions">
+          <button type="submit" class="console-secondary" :disabled="searching">{{ searching ? '查找中…' : '查找门户' }}</button>
+        </div>
+      </div>
       <p v-if="searchError" class="console-error" role="alert">{{ searchError }}</p>
-      <p v-if="matches && !matches.length" class="console-muted">未找到匹配的门户。</p>
+      <p v-if="matches && !matches.length" class="console-muted">未找到匹配的真实公开学者门户，可尝试英文姓名或部分关键词。</p>
       <ul v-if="matches?.length" class="scholar-matches">
         <li v-for="scholar in matches" :key="scholar.id">
-          <RouterLink :to="`/scholars/${scholar.id}`">{{ scholar.name }}</RouterLink>
-          <span v-if="scholar.source_affiliation_and_years.length" class="console-muted">{{ scholar.source_affiliation_and_years.join('、') }}</span>
+          <div class="scholar-match-info">
+            <RouterLink :to="`/scholars/${scholar.id}`" target="_blank">{{ scholar.name }}</RouterLink>
+            <span v-if="scholar.source_affiliation_and_years.length" class="console-muted">
+              {{ [...new Set(scholar.source_affiliation_and_years)].slice(0, 3).join('、') }}
+            </span>
+          </div>
           <button type="button" class="console-secondary" :disabled="scholarId === scholar.id" @click="scholarId = scholar.id">
             {{ scholarId === scholar.id ? '已选择' : '选择此门户' }}
           </button>
@@ -130,7 +141,7 @@ async function submit() {
       <div class="console-grid">
         <label>
           学者门户 ID
-          <input v-model.trim="scholarId" required maxlength="36" autocomplete="off" />
+          <input v-model.trim="scholarId" required maxlength="36" autocomplete="off" placeholder="可从上方搜索选择或粘贴 UUID" />
         </label>
         <label>
           身份验证方式
@@ -141,7 +152,7 @@ async function submit() {
       </div>
       <label v-if="controlChannel === 'email'">
         机构邮箱
-        <input v-model.trim="email" type="email" maxlength="254" autocomplete="email" required />
+        <input v-model.trim="email" type="email" maxlength="254" autocomplete="email" required placeholder="用于接收一次性控制验证码" />
       </label>
       <ClaimMaterials v-model="materials" />
       <label v-if="hasBinding">
@@ -153,11 +164,11 @@ async function submit() {
         <button
           v-if="conflict.kind === 'bound'"
           type="button"
-          class="console-secondary"
+          class="console-danger-outline"
           :disabled="disputeOpen"
           @click="disputeOpen = true"
         >发起绑定争议</button>
-        <RouterLink v-else :to="conflict.claimId ? { name: 'console-claim', params: { claim_id: conflict.claimId } } : { name: 'console-claims' }">
+        <RouterLink v-else class="console-secondary" :to="conflict.claimId ? { name: 'console-claim', params: { claim_id: conflict.claimId } } : { name: 'console-claims' }">
           查看已有申请
         </RouterLink>
       </div>
@@ -173,6 +184,17 @@ async function submit() {
 </template>
 
 <style scoped>
-.scholar-matches { display: grid; gap: 0.75rem; padding: 0; margin: 0; list-style: none; }
-.scholar-matches li { display: flex; align-items: center; flex-wrap: wrap; gap: 0.65rem; }
+.scholar-matches { display: grid; gap: 0.55rem; padding: 0; margin: 0; list-style: none; }
+.scholar-matches li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid #dbe7e1;
+  border-radius: 0.55rem;
+  background: #f9fcfb;
+}
+.scholar-match-info { display: grid; gap: 0.15rem; }
 </style>
