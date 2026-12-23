@@ -4,5 +4,18 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 axum.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 share-core = { path = "../share-core" }
+share-domain = { path = "../share-domain" }
+share-storage = { path = "../share-storage" }
+sqlx.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+dotenvy.workspace = true
+tokio.workspace = true
+tower.workspace = true
