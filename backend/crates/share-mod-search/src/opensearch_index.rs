@@ -97,7 +97,7 @@ impl OpenSearchIndex {
             reqwest::Client::builder()
                 .timeout(Duration::from_secs(30))
                 .connect_timeout(Duration::from_secs(5))
-                .pool_max_idle_per_host(32)
+                .pool_max_idle_per_host(128)
                 .build()
                 .expect("无法初始化 OpenSearch HTTP 客户端")
         });

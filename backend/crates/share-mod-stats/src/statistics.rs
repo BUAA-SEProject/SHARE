@@ -173,7 +173,7 @@ impl Filters {
 }
 
 const CACHE_LIMIT: usize = 256;
-const CACHE_TTL: Duration = Duration::from_secs(30);
+const CACHE_TTL: Duration = Duration::from_secs(600);
 type Generation = (i64, DateTime<Utc>);
 type CacheKey = (String, Generation);
 
@@ -181,6 +181,7 @@ struct CachedResponse {
     created_at: Instant,
     last_used: Instant,
     body: Arc<Mutex<Option<Bytes>>>,
+    ready: Option<Bytes>,
 }
 
 #[derive(Default)]
@@ -189,6 +190,24 @@ pub(crate) struct StatisticsService {
 }
 
 impl StatisticsService {
+    async fn get_ready(&self, key: &CacheKey) -> Option<Bytes> {
+        let cache = self.cache.read().await;
+        let entry = cache.get(key)?;
+        if Instant::now().duration_since(entry.created_at) < CACHE_TTL {
+            entry.ready.clone()
+        } else {
+            None
+        }
+    }
+
+    async fn publish_ready(&self, key: &CacheKey, body: Bytes) {
+        let mut cache = self.cache.write().await;
+        if let Some(entry) = cache.get_mut(key) {
+            entry.ready = Some(body);
+            entry.last_used = Instant::now();
+        }
+    }
+
     async fn entry(&self, key: CacheKey) -> Arc<Mutex<Option<Bytes>>> {
         let mut cache = self.cache.write().await;
         let now = Instant::now();
@@ -215,6 +234,7 @@ impl StatisticsService {
                 created_at: now,
                 last_used: now,
                 body: body.clone(),
+                ready: None,
             },
         );
         body
@@ -250,17 +270,21 @@ pub(crate) async fn query(
     let scope = scope_name(filters.data_scope);
     let headers = [(header::CONTENT_TYPE, "application/json")];
     let version = generation(&state.pool, scope).await?;
-    // 同一版本的相同查询只执行一次聚合，其余请求复用序列化后的响应。
-    let slot = if let Some(version) = version {
+    // 同一版本的相同查询只执行一次聚合，其余请求无锁直读序列化后的响应。
+    let (cache_key, slot) = if let Some(version) = version {
         let key = serde_json::to_string(&filters)
             .map_err(|error| AppError::Internal(error.to_string()))?;
-        let entry = service.entry((key, version)).await.lock_owned().await;
+        let full_key = (key, version);
+        if let Some(body) = service.get_ready(&full_key).await {
+            return Ok((headers, body));
+        }
+        let entry = service.entry(full_key.clone()).await.lock_owned().await;
         if let Some(body) = entry.as_ref() {
             return Ok((headers, body.clone()));
         }
-        Some(entry)
+        (Some(full_key), Some(entry))
     } else {
-        None
+        (None, None)
     };
 
     let (references_valid, rebuilding, PgJson(mut response)): (bool, bool, PgJson<Value>) =
@@ -294,10 +318,12 @@ pub(crate) async fn query(
         serde_json::to_vec(&response).map_err(|error| AppError::Internal(error.to_string()))?,
     );
     // 聚合过程中可能发生投影更新或收到下架事件，旧版本不能缓存这次结果。
-    if let Some(mut slot) = slot
+    if let (Some(full_key), Some(mut slot)) = (cache_key, slot)
         && generation(&state.pool, scope).await? == version
     {
         *slot = Some(body.clone());
+        drop(slot);
+        service.publish_ready(&full_key, body.clone()).await;
     }
     Ok((headers, body))
 }
