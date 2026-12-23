@@ -25,6 +25,7 @@ import type { SearchFormState } from './public-query'
 import {
   PublicApiError,
   searchAchievements,
+  searchOrganizations,
   searchScholars,
 } from './public-api'
 import { isCursorError, userFacingError } from './public-errors'
@@ -501,8 +502,28 @@ const totalPagesEstimate = computed(() => {
   return Math.max(1, Math.ceil(total / form.pageSize))
 })
 
+async function resolveMissingOrgLabels() {
+  const missing = form.organizationIds.filter((id) => !entityLabels.value[id])
+  if (!missing.length) return
+  try {
+    const page = await searchOrganizations('', 50)
+    const next = { ...entityLabels.value }
+    let changed = false
+    for (const org of page.items) {
+      if (missing.includes(org.id) && next[org.id] !== org.name) {
+        next[org.id] = org.name
+        changed = true
+      }
+    }
+    if (changed) entityLabels.value = next
+  } catch {
+    // Non-blocking fallback
+  }
+}
+
 onMounted(() => {
   applyRouteQueryToForm()
+  void resolveMissingOrgLabels()
   void startNewSearch()
 })
 </script>

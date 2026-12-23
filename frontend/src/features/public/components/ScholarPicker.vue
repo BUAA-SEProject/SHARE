@@ -3,6 +3,7 @@ import { computed, nextTick, ref, useId, watch } from 'vue'
 import { onClickOutside, useDebounceFn } from '@vueuse/core'
 import { Plus, User, X } from '@lucide/vue'
 import { searchScholars } from '../public-api'
+import { formatScholarAffiliations } from '../public-format'
 import type { DataScope, ScholarSelection, ScholarSummary } from '../public-types'
 
 type GraphScholarNode = { id: string; name: string }
@@ -60,7 +61,8 @@ const remoteOptions = computed<PickerScholar[]>(() =>
   results.value.map((scholar) => ({
     id: scholar.id,
     name: scholar.name,
-    detail: scholar.source_affiliation_and_years[0] ?? '公开学者门户',
+    detail:
+      formatScholarAffiliations(scholar.source_affiliation_and_years.slice(0, 1)) || '公开学者门户',
     claimState: scholar.claim_state,
   })),
 )

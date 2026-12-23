@@ -38,6 +38,7 @@ const contactMethods = {
 const session = useConsoleSession()
 const claimStatus = ref('')
 const claim = ref<Claim | null>(null)
+const scholarNames = ref<Record<string, string>>({})
 const decision = ref<Decision>('request_supplement')
 const decisionReason = ref('')
 const contactMethod = ref<keyof typeof contactMethods>('institution_public_email')
@@ -148,8 +149,35 @@ async function submitDisputeDecision() {
   }
 }
 
+async function resolveScholarNames(ids: string[]) {
+  const missing = [...new Set(ids)].filter((id) => id && !scholarNames.value[id])
+  if (!missing.length) return
+  await Promise.all(
+    missing.map(async (id) => {
+      try {
+        const res = await apiClient.GET('/scholars/{scholar_id}', {
+          params: { path: { scholar_id: id }, query: { data_scope: 'real' } },
+        })
+        if (res.data?.scholar?.name) {
+          scholarNames.value = { ...scholarNames.value, [id]: res.data.scholar.name }
+        }
+      } catch {
+        // fallback to short UUID
+      }
+    }),
+  )
+}
+
+async function reloadQueue() {
+  await page.reload(claimStatus.value)
+  void resolveScholarNames(rows.value.map((r) => r.scholar_id))
+  if (rows.value.length && (!claim.value || !rows.value.some((r) => r.id === claim.value?.id))) {
+    void openClaim(rows.value[0].id)
+  }
+}
+
 onMounted(() => {
-  void page.reload(claimStatus.value)
+  void reloadQueue()
   void loadDisputes()
 })
 
@@ -265,7 +293,7 @@ async function verifyManually() {
 
     <form
       class="flex flex-wrap items-end gap-3 rounded-[var(--radius-md)] border border-hairline bg-surface p-3"
-      @submit.prevent="page.reload(claimStatus)"
+      @submit.prevent="reloadQueue()"
     >
       <label class="min-w-[160px] space-y-1">
         <span class="text-[12px] font-medium text-ink-secondary">申请状态</span>
@@ -319,11 +347,11 @@ async function verifyManually() {
                 </span>
                 <span v-if="item.ownership_conflict" class="tag tag-danger">归属冲突</span>
               </div>
-              <div class="truncate font-mono text-[11.5px] text-ink">
-                申请 {{ item.id.slice(0, 8) }}… · 门户 {{ item.scholar_id.slice(0, 8) }}…
+              <div class="truncate text-[13px] font-medium text-ink">
+                {{ scholarNames[item.scholar_id] || `门户 ${item.scholar_id.slice(0, 8)}…` }}
               </div>
               <div class="text-[11.5px] text-ink-muted tabular-nums">
-                提交于 {{ showDate(item.created_at) }}
+                申请 {{ item.id.slice(0, 8) }}… · {{ showDate(item.created_at) }}
               </div>
             </div>
             <button

@@ -27,12 +27,27 @@ export class PublicApiError extends Error {
   }
 }
 
+function sanitizeMessage(raw: string | undefined, status: number | undefined): string {
+  const msg = raw?.trim() ?? ''
+  const looksInternal =
+    msg.includes('{"error":') ||
+    msg.includes('rejected_execution_exception') ||
+    msg.includes('point_in_time') ||
+    msg.includes('opensearch') ||
+    msg.includes('sqlx') ||
+    msg.length > 260
+  if (looksInternal || (status !== undefined && status >= 500 && (!msg || /^[\x20-\x7E]+$/.test(msg)))) {
+    return '检索服务暂时繁忙，请稍后重试。'
+  }
+  return msg || `请求失败${status ? `（HTTP ${status}）` : ''}`
+}
+
 export function errorFromEnvelope(
   envelope: ErrorResponse | undefined,
   status: number | undefined,
   requestIdHeader?: string | null,
 ): PublicApiError {
-  return new PublicApiError(envelope?.message || `请求失败${status ? `（HTTP ${status}）` : ''}`, {
+  return new PublicApiError(sanitizeMessage(envelope?.message, status), {
     code: envelope?.code,
     status,
     requestId: envelope?.request_id ?? requestIdHeader ?? undefined,

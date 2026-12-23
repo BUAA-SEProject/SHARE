@@ -432,7 +432,7 @@ export function formatGroupedOrganizations(
 }
 
 export function formatScholarAffiliations(entries: string[]): string {
-  if (!entries.length) return '未提供公开机构信息'
+  if (!entries.length) return ''
   const byOrg = new Map<string, Set<string>>()
   const plain: string[] = []
   for (const raw of entries) {
@@ -461,7 +461,7 @@ export function formatScholarAffiliations(entries: string[]): string {
   for (const org of plain) {
     if (!byOrg.has(org)) parts.push(org)
   }
-  return parts.length ? parts.join('；') : '未提供公开机构信息'
+  return parts.join('；')
 }
 
 export type ExplanationRow = { key: string; label: string; text: string }

@@ -107,6 +107,9 @@ export function handleAdmin({ path, method, body, url, role }: MockContext): Res
     const review = reviews.get(collection)
     return review && role === 'admin' ? reply(review) : missing()
   }
+  if (prefix === 'ownership-disputes' && method === 'GET') {
+    return reply({ items: [], next_cursor: null })
+  }
   if (prefix !== 'admin') return
   const read = method === 'GET'
   switch (collection) {
@@ -123,10 +126,10 @@ export function handleAdmin({ path, method, body, url, role }: MockContext): Res
         },
         pending_queues: {
           claims: 1,
+          disputes: 0,
+          changes: 1,
+          privacy: 0,
           reviews: reviews.size,
-          submissions: 1,
-          corrections: 0,
-          privacy_requests: 0,
           dead_letters: deadLetters.size,
         },
         pipeline: {
@@ -137,18 +140,25 @@ export function handleAdmin({ path, method, body, url, role }: MockContext): Res
           pending_stats_events: 0,
           failed_tasks_24h: 0,
         },
-        recent_tasks: [...tasks.values()].slice(0, 5),
+        recent_tasks: [...tasks.values()].slice(0, 5).map((t) => ({
+          ...t,
+          source_name: sources.get(t.source_id)?.name ?? '未知数据源',
+        })),
+        sources: [...sources.values()],
         generated_at: iso(),
       })
     }
-    case 'governance': {
-      if (id === 'ai-disambiguation' && read) {
-        return reply({ items: [], total: 0, next_cursor: null })
+    case 'ai': {
+      if (id === 'scholar-candidates' && read) {
+        return reply({ ai_configured: false, model: null, items: [] })
       }
-      return reply({ items: [], total: 0, next_cursor: null })
+      if (id === 'extract-awards' && !read) {
+        return reply({ used_llm: false, model: null, total: 0, ready_count: 0, records: [], jsonl: '', notice: '本地 Mock 模式未接入实时 LLM。' })
+      }
+      return reply({ items: [], total: 0 })
     }
-    case 'claim-disputes': {
-      return reply({ items: [], total: 0, next_cursor: null })
+    case 'ownership-disputes': {
+      return reply({ items: [], next_cursor: null })
     }
     case 'sources': {
       if (read) return reply(page([...sources.values()], url))

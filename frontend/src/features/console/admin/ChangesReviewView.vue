@@ -83,6 +83,20 @@ const fieldDisplayLabels: Record<string, string> = {
   name: '姓名',
 }
 
+const enumDisplayLabels: Record<string, string> = {
+  paper: '论文',
+  patent: '专利',
+  project: '项目',
+  award: '获奖',
+  article: '期刊论文',
+  journal: '期刊论文',
+  conference: '会议论文',
+  preprint: '预印本',
+  invention: '发明专利',
+  utility_model: '实用新型',
+  design: '外观设计',
+}
+
 const structuredRows = computed(() => {
   const current = record.value
   if (!current) return []
@@ -113,7 +127,12 @@ const structuredRows = computed(() => {
       }
       return
     }
-    out.push({ key: k, label: fieldDisplayLabels[k] ?? k, value: String(v) })
+    const rawStr = String(v)
+    const displayVal =
+      k === 'type' || k === 'paper_kind' || k === 'patent_kind'
+        ? (enumDisplayLabels[rawStr] ?? rawStr)
+        : rawStr
+    out.push({ key: k, label: fieldDisplayLabels[k] ?? k, value: displayVal })
   }
   for (const [key, val] of Object.entries(obj)) {
     appendEntry(key, val)

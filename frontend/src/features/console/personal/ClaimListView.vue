@@ -10,9 +10,29 @@ import InfoTip from '../../../shared/ui/InfoTip.vue'
 const account = useConsoleSession()
 const { pending, error, run } = useRequest()
 const entries = ref<Claim[]>([])
+const scholarNames = ref<Record<string, string>>({})
 const status = ref('')
 const appliedStatus = ref('')
 const cursor = ref<string | null>(null)
+
+async function resolveScholarNames(ids: string[]) {
+  const missing = [...new Set(ids)].filter((id) => id && !scholarNames.value[id])
+  if (!missing.length) return
+  await Promise.all(
+    missing.map(async (id) => {
+      try {
+        const res = await apiClient.GET('/scholars/{scholar_id}', {
+          params: { path: { scholar_id: id }, query: { data_scope: 'real' } },
+        })
+        if (res.data?.scholar?.name) {
+          scholarNames.value = { ...scholarNames.value, [id]: res.data.scholar.name }
+        }
+      } catch {
+        // fallback to short UUID
+      }
+    }),
+  )
+}
 
 async function loadMore(append = false) {
   const requestedStatus = append ? appliedStatus.value : status.value
@@ -24,6 +44,7 @@ async function loadMore(append = false) {
   entries.value = append ? [...entries.value, ...mine] : mine
   appliedStatus.value = requestedStatus
   cursor.value = page.next_cursor
+  void resolveScholarNames(mine.map((item) => item.scholar_id))
 }
 
 onMounted(() => loadMore())
@@ -59,7 +80,11 @@ onMounted(() => loadMore())
         <thead><tr><th scope="col">学者门户</th><th scope="col">状态</th><th scope="col">验证方式</th><th scope="col">提交时间</th><th scope="col">操作</th></tr></thead>
         <tbody>
           <tr v-for="entry in entries" :key="entry.id">
-            <td class="console-mono"><RouterLink :to="`/scholars/${entry.scholar_id}`">{{ entry.scholar_id }}</RouterLink></td>
+            <td>
+              <RouterLink class="font-medium text-brand hover:underline" :to="`/scholars/${entry.scholar_id}`">
+                {{ scholarNames[entry.scholar_id] || `${entry.scholar_id.slice(0, 8)}…` }}
+              </RouterLink>
+            </td>
             <td><span class="console-badge">{{ claimStatusLabel(entry.claim_status) }}</span></td>
             <td>{{ channelLabel(entry.control_channel) }}</td>
             <td>{{ new Date(entry.created_at).toLocaleString('zh-CN') }}</td>

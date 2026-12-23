@@ -78,7 +78,7 @@ function setTopN(event: Event) {
 watch(
   () => form.type,
   (type: AchievementType) => {
-    form.institutionRole = defaultOrganizationRole(type)
+    form.institutionRole = type === 'patent' ? 'applicant' : defaultOrganizationRole(type)
   },
 )
 
@@ -557,7 +557,7 @@ onMounted(() => {
       aria-label="统计筛选"
     >
       <div class="flex flex-wrap items-end gap-3">
-        <div class="min-w-[120px] flex-1 space-y-1">
+        <div class="w-[136px] space-y-1">
           <label for="stats-type" class="block text-[12px] font-medium text-ink-secondary">
             成果类型
           </label>

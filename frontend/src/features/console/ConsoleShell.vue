@@ -32,6 +32,11 @@ const { pending, error, run } = useRequest()
 const unreadCount = ref(0)
 
 const inAdmin = computed(() => route.meta.consoleAccess === 'admin')
+const isPublicAuthRoute = computed(() =>
+  ['console-login', 'console-register', 'console-activate', 'console-reset-password'].includes(
+    String(route.name ?? ''),
+  ),
+)
 const isNotificationsTab = computed(
   () => route.name === 'console-submissions' && route.query.tab === 'notifications',
 )
@@ -149,7 +154,7 @@ onUnmounted(() => window.removeEventListener('focus', refreshOnFocus))
 
       <!-- Unified Single-Sidebar Authenticated Workspace (Zero Double-Header Stack) -->
       <div
-        v-else-if="state.session"
+        v-else-if="state.session && !isPublicAuthRoute"
         class="grid grid-cols-1 gap-6 lg:grid-cols-[220px_minmax(0,1fr)]"
       >
         <aside class="lg:sticky lg:top-[68px] lg:self-start">

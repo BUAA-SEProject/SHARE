@@ -46,19 +46,19 @@ function statusBadgeClass(status: string) {
 const totalPendingReviews = computed(() => {
   const q = data.value?.pending_queues
   if (!q) return 0
-  return q.claims + q.changes + q.privacy + q.disputes
+  return (q.claims ?? 0) + (q.changes ?? 0) + (q.privacy ?? 0) + (q.disputes ?? 0)
 })
 
 const actionItems = computed(() => {
   const q = data.value?.pending_queues
   if (!q) return []
   return [
-    { label: '待审门户认领', count: q.claims, to: { name: 'console-admin-claims' }, icon: UserCheck, tone: 'brand' },
-    { label: '待审归属争议', count: q.disputes, to: { name: 'console-admin-claims', query: { tab: 'disputes' } }, icon: AlertTriangle, tone: 'warn' },
-    { label: '待审补录与更正', count: q.changes, to: { name: 'console-admin-changes' }, icon: FileCheck2, tone: 'brand' },
-    { label: '待审隐私异议', count: q.privacy, to: { name: 'console-admin-changes', query: { tab: 'privacy' } }, icon: AlertTriangle, tone: 'danger' },
-    { label: '数据质量复核队列', count: q.reviews, to: { name: 'console-admin-reviews' }, icon: Activity, tone: 'warn' },
-    { label: '邮件投递死信', count: q.dead_letters, to: { name: 'console-admin-dead-letters' }, icon: MailWarning, tone: 'danger' },
+    { label: '待审门户认领', count: q.claims ?? 0, to: { name: 'console-admin-claims' }, icon: UserCheck, tone: 'brand' },
+    { label: '待审归属争议', count: q.disputes ?? 0, to: { name: 'console-admin-claims', query: { tab: 'disputes' } }, icon: AlertTriangle, tone: 'warn' },
+    { label: '待审补录与更正', count: q.changes ?? 0, to: { name: 'console-admin-changes' }, icon: FileCheck2, tone: 'brand' },
+    { label: '待审隐私异议', count: q.privacy ?? 0, to: { name: 'console-admin-changes', query: { tab: 'privacy' } }, icon: AlertTriangle, tone: 'danger' },
+    { label: '数据质量复核队列', count: q.reviews ?? 0, to: { name: 'console-admin-reviews' }, icon: Activity, tone: 'warn' },
+    { label: '邮件投递死信', count: q.dead_letters ?? 0, to: { name: 'console-admin-dead-letters' }, icon: MailWarning, tone: 'danger' },
   ]
 })
 
@@ -266,7 +266,7 @@ onMounted(load)
                 查看全部 →
               </RouterLink>
             </div>
-            <div v-if="data.recent_tasks.length" class="console-table-wrap">
+            <div v-if="data.recent_tasks?.length" class="console-table-wrap">
               <table class="console-table">
                 <thead>
                   <tr>
@@ -315,7 +315,7 @@ onMounted(load)
                 管理来源 →
               </RouterLink>
             </div>
-            <div v-if="data.sources.length" class="divide-y divide-hairline">
+            <div v-if="data.sources?.length" class="divide-y divide-hairline">
               <div
                 v-for="src in data.sources"
                 :key="src.id"

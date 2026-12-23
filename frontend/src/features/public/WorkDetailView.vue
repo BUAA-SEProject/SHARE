@@ -672,7 +672,12 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
                   :key="`${relation.role}-${relation.id ?? 'unknown'}-${relation.name}`"
                   v-bind="
                     relation.id
-                      ? { to: { name: 'public-home', query: { organization_id: relation.id } } }
+                      ? {
+                          to: {
+                            name: 'public-home',
+                            query: { organization_id: relation.id, organization_name: relation.name },
+                          },
+                        }
                       : {}
                   "
                   class="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-hairline bg-canvas px-2.5 py-1 text-[12.5px] text-ink no-underline transition-colors hover:border-brand/40 hover:text-brand"

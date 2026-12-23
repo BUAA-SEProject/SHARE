@@ -167,7 +167,7 @@ watch(
 </script>
 
 <template>
-  <div class="max-w-3xl space-y-5">
+  <div :class="['max-w-3xl space-y-5', !session.session ? 'mx-auto' : '']">
     <article class="console-card console-stack">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="m-0 text-[15px] font-semibold text-ink">提交个人信息异议</h2>

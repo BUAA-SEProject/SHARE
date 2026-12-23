@@ -44,7 +44,7 @@ const correctionTargetId = computed(() =>
 </script>
 
 <template>
-  <section class="space-y-4">
+  <section :class="['space-y-4', !session.session ? 'mx-auto max-w-3xl' : '']">
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
       <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">
         {{ pageHeading }}

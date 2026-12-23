@@ -21,6 +21,7 @@ import {
   findDirectCollaborationPath,
   getCollaborationGraph,
   getScholarCollaboration,
+  getStatistics,
   searchOrganizations,
   searchScholars,
 } from './public-api'
@@ -187,6 +188,27 @@ function formatOverviewError(err: unknown): string {
 async function ensureOverviewOrgs() {
   if (overviewOrgs.value.length) return
   try {
+    const stats = await getStatistics({
+      statistic: 'institution_ranking',
+      type: 'paper',
+      institution_role: 'affiliation',
+      data_scope: 'real',
+      top_n: 8,
+    })
+    const topOrgs = stats.rows
+      .filter((r): r is Extract<typeof r, { kind: 'institution_ranking' }> => r.kind === 'institution_ranking')
+      .map((r) => ({ id: r.organization_id, name: r.name }))
+    if (topOrgs.length) {
+      overviewOrgs.value = topOrgs
+      if (!overviewSelectedOrgId.value) {
+        overviewSelectedOrgId.value = topOrgs[0].id
+      }
+      return
+    }
+  } catch {
+    // fallback to directory search below
+  }
+  try {
     const page = await searchOrganizations('', 8)
     overviewOrgs.value = page.items.map((o) => ({ id: o.id, name: o.name }))
     if (!overviewSelectedOrgId.value && overviewOrgs.value.length) {
@@ -207,8 +229,8 @@ async function loadOverviewGraph(orgIdOverride?: string) {
       data_scope: 'real',
       year_from: filters.yearFrom ?? overviewYear.value,
       year_to: filters.yearTo ?? overviewYear.value,
-      ...(filters.topicIds[0] ? { topic_id: filters.topicIds[0] } : {}),
-      ...(chosenOrg ? { organization_id: chosenOrg } : {}),
+      ...(filters.topicIds.length ? { topic_ids: [...filters.topicIds] } : {}),
+      ...(chosenOrg ? { organization_ids: [chosenOrg] } : {}),
     })
   } catch (err) {
     overviewGraph.value = null
@@ -251,8 +273,13 @@ const egoChartOption = computed<EChartsOption | null>(() => {
   const colById = new Map(g.collaborators.map((c) => [c.scholar_id, c]))
 
   const nodeCount = g.nodes.length
-  const dynamicRepulsion = nodeCount <= 12 ? 780 : nodeCount <= 25 ? 560 : 420
-  const dynamicEdgeLength: [number, number] = nodeCount <= 12 ? [140, 230] : [105, 190]
+  const compactViewport = typeof window !== 'undefined' && window.innerWidth < 640
+  const dynamicRepulsion = compactViewport
+    ? nodeCount <= 12 ? 320 : 220
+    : nodeCount <= 12 ? 680 : nodeCount <= 25 ? 480 : 360
+  const dynamicEdgeLength: [number, number] = compactViewport
+    ? [65, 115]
+    : nodeCount <= 12 ? [125, 200] : [95, 165]
 
   return {
     tooltip: {
@@ -280,12 +307,16 @@ const egoChartOption = computed<EChartsOption | null>(() => {
         layout: 'force',
         roam: true,
         draggable: true,
-        zoom: nodeCount <= 15 ? 1.15 : 0.96,
+        top: '12%',
+        bottom: '12%',
+        left: '12%',
+        right: '12%',
+        zoom: compactViewport ? 0.68 : nodeCount <= 15 ? 0.96 : 0.82,
         scaleLimit: { min: 0.35, max: 5 },
         force: {
           repulsion: dynamicRepulsion,
           edgeLength: dynamicEdgeLength,
-          gravity: 0.05,
+          gravity: compactViewport ? 0.14 : 0.09,
           layoutAnimation: true,
         },
         emphasis: {
@@ -361,12 +392,16 @@ const overviewChartOption = computed<EChartsOption | null>(() => {
         layout: 'force',
         roam: true,
         draggable: true,
-        zoom: nodeCount <= 25 ? 1.1 : 0.95,
+        top: '10%',
+        bottom: '10%',
+        left: '10%',
+        right: '10%',
+        zoom: nodeCount <= 25 ? 0.95 : 0.82,
         scaleLimit: { min: 0.35, max: 5 },
         force: {
-          repulsion: nodeCount <= 30 ? 480 : 280,
-          edgeLength: nodeCount <= 30 ? [95, 170] : [65, 130],
-          gravity: 0.06,
+          repulsion: nodeCount <= 30 ? 420 : 250,
+          edgeLength: nodeCount <= 30 ? [85, 150] : [60, 120],
+          gravity: 0.09,
         },
         emphasis: { focus: 'adjacency' },
         label: {
@@ -423,6 +458,7 @@ async function bootstrapDefaultScholar() {
             egoGraph.value = g
             centerSelection.value = { id: g.center_scholar.scholar_id, name: g.center_scholar.name }
             fromSelection.value = { ...centerSelection.value }
+            syncUrl()
             return
           }
         } catch {

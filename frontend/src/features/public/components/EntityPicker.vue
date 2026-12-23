@@ -202,17 +202,27 @@ function remove(id: string) {
 
 function onEscape() {
   open.value = false
+  query.value = ''
 }
 
 function onFocusOut(event: FocusEvent) {
   const nextTarget = event.relatedTarget as Node | null
   if (nextTarget && root.value?.contains(nextTarget)) return
   open.value = false
+  query.value = ''
 }
 
 onClickOutside(root, () => {
   open.value = false
+  query.value = ''
 })
+
+watch(
+  () => props.modelValue.length,
+  (len) => {
+    if (len === 0 && !open.value) query.value = ''
+  },
+)
 
 watch(
   () => props.kind,

@@ -1,4 +1,5 @@
-/* 10-web-console 过渡与局部样式（主视觉体系已迁移至 src/styles/app.css + Tailwind v4） */
+/* 10-web-console 过渡与局部样式（置于 @layer components 中，避免覆盖 Tailwind v4 @layer utilities） */
+@layer components {
 .console-shell {
   --console-bg: #f7f8f7;
   --console-panel: #ffffff;
@@ -584,7 +585,7 @@
   font-weight: 600;
 }
 
-:where(.console-shell) :is(button:not(.btn-primary, .btn-secondary, .btn-ghost, .btn-danger, .btn-danger-outline, [data-unstyled]), a.console-primary, a.console-secondary, a.console-pill-link) {
+:where(.console-shell) :is(button:not([class]), button.console-primary, button.console-secondary, button.console-danger, button.console-danger-outline, button.console-pill-link, a.console-primary, a.console-secondary, a.console-pill-link) {
   display: inline-flex;
   justify-content: center;
   align-items: center;
@@ -601,13 +602,13 @@
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
-:where(.console-shell) :is(button:not(.console-secondary, .console-danger, .console-danger-outline, .console-pill-link, .btn-primary, .btn-secondary, .btn-ghost, .btn-danger, .btn-danger-outline, [data-unstyled]), a.console-primary) {
+:where(.console-shell) :is(button:not([class]), button.console-primary, a.console-primary) {
   background: var(--console-accent);
   border: 1px solid var(--console-accent);
   color: #fff;
 }
 
-:where(.console-shell) :is(button:not(.console-secondary, .console-danger, .console-danger-outline, .console-pill-link, .btn-primary, .btn-secondary, .btn-ghost, .btn-danger, .btn-danger-outline, [data-unstyled]), a.console-primary):hover:not(:disabled) {
+:where(.console-shell) :is(button:not([class]), button.console-primary, a.console-primary):hover:not(:disabled) {
   background: var(--console-accent-strong);
   border-color: var(--console-accent-strong);
   text-decoration: none;
@@ -787,4 +788,5 @@
   .console-topbar {
     padding: 0.55rem 0.72rem;
   }
+}
 }
