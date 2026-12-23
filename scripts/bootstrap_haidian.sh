@@ -334,37 +334,53 @@ JOIN available_orgs o ON o.canonical_name = s.canonical_name
 CROSS JOIN oa_sources src
 ON CONFLICT (source_id, external_org_key) DO NOTHING;
 
--- 4. Lens 专利申请人名称变体。
+-- 4. Lens 专利与官方公开文件导入源机构名称变体。
 WITH lens_variants(canonical_name, variant) AS (
   VALUES
     ('北京航空航天大学', '北京航空航天大学'),
+    ('北京航空航天大学', '北京航空航天大学（CN）'),
     ('北京航空航天大学', '北京航空学院'),
     ('北京航空航天大学', 'Beihang University'),
     ('北京航空航天大学', 'UNIV BEIHANG'),
     ('北京航空航天大学', 'UNIV BEIJING AERONAUTICS'),
     ('北京航空航天大学', 'BEIJING UNIV AERONAUTICS'),
     ('清华大学', '清华大学'),
+    ('清华大学', '清华大学（CN）'),
     ('清华大学', 'Tsinghua University'),
     ('清华大学', 'UNIV TSINGHUA'),
     ('北京大学', '北京大学'),
+    ('北京大学', '北京大学（CN）'),
     ('北京大学', 'Peking University'),
     ('北京大学', 'UNIV PEKING'),
     ('北京理工大学', '北京理工大学'),
+    ('北京理工大学', '北京理工大学（CN）'),
     ('北京理工大学', 'Beijing Institute of Technology'),
     ('北京理工大学', 'UNIV BEIJING INST TECH'),
     ('北京邮电大学', '北京邮电大学'),
+    ('北京邮电大学', '北京邮电大学（CN）'),
     ('北京邮电大学', 'Beijing University of Posts and Telecommunications'),
     ('北京邮电大学', 'UNIV BEIJING POSTS & TELECOMM')
 ),
-lens_src AS (
-  SELECT id AS source_id FROM data_sources WHERE source_code = 'lens_patents' LIMIT 1
+name_sources AS (
+  SELECT id AS source_id FROM data_sources WHERE source_code IN ('lens_patents', 'haidian_public_files')
 )
 INSERT INTO organization_source_mappings(source_id, external_org_key, organization_id, confirmed, evidence)
-SELECT lens_src.source_id, v.variant, o.id, true, '[{"source":"bootstrap_share","basis":"Lens DocDB/CNIPA exact applicant variant"}]'::jsonb
+SELECT src.source_id, v.variant, o.id, true, '[{"source":"bootstrap_share","basis":"Exact Chinese/English institution name mapping"}]'::jsonb
 FROM lens_variants v
 JOIN (SELECT min(id) AS id, canonical_name FROM organizations WHERE status='active'
       GROUP BY canonical_name HAVING count(*)=1) o ON o.canonical_name = v.canonical_name
-CROSS JOIN lens_src
+CROSS JOIN name_sources src
+ON CONFLICT (source_id, external_org_key) DO NOTHING;
+
+-- 文件导入源同时映射其余已建档核心合作高校的中文规范名。
+WITH file_src AS (
+  SELECT id AS source_id FROM data_sources WHERE source_code = 'haidian_public_files' LIMIT 1
+)
+INSERT INTO organization_source_mappings(source_id, external_org_key, organization_id, confirmed, evidence)
+SELECT file_src.source_id, o.canonical_name, o.id, true, '[{"source":"bootstrap_share","basis":"Canonical organization name mapping for official files"}]'::jsonb
+FROM (SELECT min(id) AS id, canonical_name FROM organizations WHERE status='active'
+      GROUP BY canonical_name HAVING count(*)=1) o
+CROSS JOIN file_src
 ON CONFLICT (source_id, external_org_key) DO NOTHING;
 
 -- 5. 已核验的学术邮箱域名。

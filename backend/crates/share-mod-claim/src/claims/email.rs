@@ -72,7 +72,8 @@ async fn deliver(config: &AppConfig, target: &str, code: &str) -> Result<(), App
         return Err(unavailable());
     };
     if let Some(password) = &config.smtp_password {
-        transport = transport.credentials(Credentials::new(sender.to_owned(), password.clone()));
+        let username = config.smtp_login_username(sender);
+        transport = transport.credentials(Credentials::new(username, password.clone()));
     } else if !matches!(config.app_env.as_str(), "development" | "test") {
         return Err(unavailable());
     }

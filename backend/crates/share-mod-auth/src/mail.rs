@@ -84,6 +84,7 @@ struct Relay {
     host: String,
     port: u16,
     from: String,
+    username: String,
     password: Option<Zeroizing<String>>,
     tls: Option<(Arc<ClientConfig>, ServerName<'static>)>,
 }
@@ -164,11 +165,13 @@ impl SmtpAuthMailer {
         } else {
             None
         };
+        let username = config.smtp_login_username(&from);
         Ok(Self {
             relay: Arc::new(Relay {
                 host,
                 port,
                 from,
+                username,
                 tls,
                 password: config.smtp_password.clone().map(Zeroizing::new),
             }),
@@ -307,7 +310,7 @@ impl Relay {
             if !ext.plain {
                 return Err(io::ErrorKind::InvalidData.into());
             }
-            let plain = Zeroizing::new(format!("\0{}\0{}", self.from, password.as_str()));
+            let plain = Zeroizing::new(format!("\0{}\0{}", self.username, password.as_str()));
             let encoded = Zeroizing::new(STANDARD.encode(plain.as_bytes()));
             if "AUTH PLAIN \r\n".len() + encoded.len() <= 512 {
                 let auth = Zeroizing::new(format!("AUTH PLAIN {}", encoded.as_str()));

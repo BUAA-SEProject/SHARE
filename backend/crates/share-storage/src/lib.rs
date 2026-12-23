@@ -185,6 +185,13 @@ impl AppConfig {
         })
     }
 
+    /// 可选独立 SMTP 登录用户名（用于 Resend/SES 等用户名与发件地址分离的服务）；未配置时回退到发件地址。
+    pub fn smtp_login_username(&self, fallback_from: &str) -> String {
+        non_empty_env("SMTP_USERNAME")
+            .filter(|v| !v.contains('\0'))
+            .unwrap_or_else(|| fallback_from.to_owned())
+    }
+
     /// DI24 邮箱渠道就绪判定：须配置 SMTP 主机/端口、发件身份与回调域名；非开发/测试环境还须启用 TLS 与秘密引用。
     pub fn email_channel_ready(&self) -> bool {
         let base_ok = self.smtp_host.is_some()

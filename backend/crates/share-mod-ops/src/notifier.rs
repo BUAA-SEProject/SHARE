@@ -193,7 +193,8 @@ async fn send_message(
         if !config.smtp_tls_enabled {
             return Err("SMTP_UNAVAILABLE");
         }
-        builder = builder.credentials(Credentials::new(sender.email.to_string(), password.clone()));
+        let username = config.smtp_login_username(sender.email.as_ref());
+        builder = builder.credentials(Credentials::new(username, password.clone()));
     }
     let transport = builder.port(port).timeout(Some(SMTP_TIMEOUT)).build();
     let message = Message::builder()
