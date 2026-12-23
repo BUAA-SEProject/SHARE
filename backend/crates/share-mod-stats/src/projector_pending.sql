@@ -17,7 +17,10 @@ SELECT d.id,
                (SELECT s.data_scope FROM scholars s
                 WHERE e.object_kind = 'scholar' AND s.public_id = e.object_public_id),
                'mixed')
-       END AS rebuild_scope
+       END AS rebuild_scope,
+       e.object_kind,
+       e.object_public_id,
+       e.event_type
 FROM outbox_consumer_deliveries d JOIN outbox_events e ON e.id = d.outbox_event_id
 WHERE d.consumer_name = $1 AND d.status = 'pending' AND d.available_at <= CURRENT_TIMESTAMP
 FOR UPDATE OF d SKIP LOCKED

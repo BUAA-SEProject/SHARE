@@ -349,12 +349,53 @@ impl Task {
         }
         let mut source_envelopes = Vec::with_capacity(page.rows.len());
         let mut pending = api::pending_lens(self).into_iter();
+        let mut unarchived = Vec::new();
         for row in page.rows {
-            let (key, _) = match pending.next() {
-                Some(saved) => saved,
-                None => archive_row(raw, &row).await?,
+            match pending.next() {
+                Some((key, _)) => source_envelopes.push((row, key)),
+                None => unarchived.push(row),
+            }
+        }
+        // 并行归档原始信封以降低对象存储往返延迟，同时保持批次内原始行序。
+        let mut iter = unarchived.into_iter();
+        loop {
+            let chunk: Vec<PreparedSource> = iter.by_ref().take(8).collect();
+            if chunk.is_empty() {
+                break;
+            }
+            let mut it = chunk.into_iter();
+            let (x0, x1, x2, x3, x4, x5, x6, x7) = (
+                it.next(),
+                it.next(),
+                it.next(),
+                it.next(),
+                it.next(),
+                it.next(),
+                it.next(),
+                it.next(),
+            );
+            let put = |opt: Option<PreparedSource>| async move {
+                match opt {
+                    Some(r) => {
+                        let (k, _) = archive_row(raw, &r).await?;
+                        Ok::<_, Failure>(Some((r, k)))
+                    }
+                    None => Ok(None),
+                }
             };
-            source_envelopes.push((row, key));
+            let (r0, r1, r2, r3, r4, r5, r6, r7) = tokio::try_join!(
+                put(x0),
+                put(x1),
+                put(x2),
+                put(x3),
+                put(x4),
+                put(x5),
+                put(x6),
+                put(x7),
+            )?;
+            for item in [r0, r1, r2, r3, r4, r5, r6, r7].into_iter().flatten() {
+                source_envelopes.push(item);
+            }
         }
         Ok(Batch {
             batch_seq: seq,

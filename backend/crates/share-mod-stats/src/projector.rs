@@ -120,16 +120,17 @@ async fn refresh(pool: &PgPool) -> Result<usize, sqlx::Error> {
 
     let consumer = OutboxConsumer::StatsProjector;
     // A delivery with a legacy receipt only needs its shared status updated.
-    let pending: Vec<(i64, Option<String>)> = sqlx::query_as(include_str!("projector_pending.sql"))
-        .bind(consumer.as_str())
-        .bind(PRIORITY_VISIBILITY_TIGHTEN)
-        .bind(event_type::SCHOLAR_UPSERTED)
-        .fetch_all(&mut *tx)
-        .await?;
+    let pending: Vec<(i64, Option<String>, String, uuid::Uuid, String)> =
+        sqlx::query_as(include_str!("projector_pending.sql"))
+            .bind(consumer.as_str())
+            .bind(PRIORITY_VISIBILITY_TIGHTEN)
+            .bind(event_type::SCHOLAR_UPSERTED)
+            .fetch_all(&mut *tx)
+            .await?;
     let dirty = |scope: &str| {
         pending
             .iter()
-            .any(|(_, rebuild_scope)| rebuild_scope.as_deref() == Some(scope))
+            .any(|(_, rebuild_scope, _, _, _)| rebuild_scope.as_deref() == Some(scope))
     };
     let both = current_version.is_none() || dirty("mixed");
     let scopes: Vec<_> = ["real", "simulated"]
@@ -138,10 +139,36 @@ async fn refresh(pool: &PgPool) -> Result<usize, sqlx::Error> {
         .collect();
     if !scopes.is_empty() {
         let version = current_version.unwrap_or(0).saturating_add(1);
-        rebuild(&mut tx, scopes, version).await?;
+        let dirty_events: Vec<_> = pending
+            .iter()
+            .filter(|(_, rebuild_scope, _, _, _)| rebuild_scope.is_some())
+            .collect();
+        let has_existing_edges: bool = if current_version.is_some() {
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM coauthor_edge_evidences WHERE data_scope = ANY($1))",
+            )
+            .bind(&scopes)
+            .fetch_one(&mut *tx)
+            .await?
+        } else {
+            false
+        };
+        let incremental_ids: Option<Vec<uuid::Uuid>> = if has_existing_edges
+            && !dirty_events.is_empty()
+            && dirty_events.iter().all(|(_, _, kind, _, ev)| {
+                kind == "achievement" && ev.as_str() == event_type::ACHIEVEMENT_UPSERTED
+            }) {
+            let mut ids: Vec<uuid::Uuid> = dirty_events.iter().map(|(_, _, _, id, _)| *id).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            (ids.len() <= 2000).then_some(ids)
+        } else {
+            None
+        };
+        rebuild(&mut tx, scopes, version, incremental_ids.as_deref()).await?;
     }
 
-    let delivery_ids: Vec<_> = pending.into_iter().map(|(id, _)| id).collect();
+    let delivery_ids: Vec<_> = pending.into_iter().map(|(id, _, _, _, _)| id).collect();
     if !delivery_ids.is_empty() {
         // The frozen share-storage crate has no acknowledgement helper, so this
         // module updates its own delivery rows, as its proposal allows.
@@ -170,20 +197,44 @@ async fn rebuild(
     tx: &mut PgConnection,
     mut scopes: Vec<&str>,
     version: i64,
+    incremental_achievements: Option<&[uuid::Uuid]>,
 ) -> Result<(), sqlx::Error> {
     for delete in [
         "DELETE FROM stat_org_yearly WHERE data_scope = ANY($1)",
         "DELETE FROM stat_topic_yearly WHERE data_scope = ANY($1)",
         "DELETE FROM stat_keyword_yearly WHERE data_scope = ANY($1)",
-        "DELETE FROM coauthor_edge_evidences WHERE data_scope = ANY($1)",
     ] {
         sqlx::query(delete).bind(&scopes).execute(&mut *tx).await?;
     }
-    sqlx::query(include_str!("rebuild_projection.sql"))
-        .bind(&scopes)
-        .bind(version)
+    if let Some(ids) = incremental_achievements {
+        sqlx::query(include_str!("rebuild_stats_only.sql"))
+            .bind(&scopes)
+            .bind(version)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "DELETE FROM coauthor_edge_evidences
+             WHERE achievement_id IN (SELECT id FROM achievements WHERE public_id = ANY($1))",
+        )
+        .bind(ids)
         .execute(&mut *tx)
         .await?;
+        sqlx::query(include_str!("rebuild_coauthor_subset.sql"))
+            .bind(&scopes)
+            .bind(ids)
+            .execute(&mut *tx)
+            .await?;
+    } else {
+        sqlx::query("DELETE FROM coauthor_edge_evidences WHERE data_scope = ANY($1)")
+            .bind(&scopes)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(include_str!("rebuild_projection.sql"))
+            .bind(&scopes)
+            .bind(version)
+            .execute(&mut *tx)
+            .await?;
+    }
 
     scopes.push("mixed");
     sqlx::query(

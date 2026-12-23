@@ -161,7 +161,7 @@ fn organizations<'a>(cleaned: &'a Cleaned, raw: &'a SourceRecord) -> Vec<Organiz
                 rows.push(Organization {
                     role: "completing_organization",
                     name,
-                    key: None,
+                    key: Some(name),
                     date: day(a.announcement_date),
                 });
             }

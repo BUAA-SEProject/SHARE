@@ -236,7 +236,7 @@ async fn identity(
         "SELECT s.id,s.version,s.orcid,s.publication_status='published' AS published,m.status='active' AND s.data_scope=$3
                 AND s.publication_status IN ('candidate','published') AS usable
          FROM scholar_source_mappings m JOIN scholars s ON s.id=m.scholar_id
-         WHERE m.source_id=$1 AND m.external_author_key=$2 FOR UPDATE OF m,s")
+         WHERE m.source_id=$1 AND m.external_author_key=$2 FOR NO KEY UPDATE OF m,s")
         .bind(record.source_id).bind(key).bind(&record.data_scope).fetch_optional(&mut **tx).await?;
     if let Some(m) = mapped {
         return Ok(

@@ -10,7 +10,7 @@ use share_domain::{
     AuditResult, OutboxConsumer,
     outbox_events::{event_type, object_kind},
 };
-use share_storage::{AuditLogInput, record_audit_in_tx};
+use share_storage::AuditLogInput;
 use sqlx::Row;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -19,29 +19,49 @@ use crate::error::search_backend_unavailable;
 use crate::opensearch_index::OpenSearchIndex;
 use crate::policy::SEARCH_PROJECTOR_CONSUMER;
 
-const BATCH_LIMIT: i64 = 128;
+const BATCH_LIMIT: i64 = 512;
 
 pub async fn run_projector_tick(state: &AppState) -> Result<usize, AppError> {
     let index = OpenSearchIndex::from_config(&state.config);
+    let urgent_types = &[
+        event_type::ACHIEVEMENT_HIDDEN,
+        event_type::ACHIEVEMENT_MERGED,
+        event_type::ACHIEVEMENT_SPLIT,
+        event_type::SCHOLAR_HIDDEN,
+        event_type::SCHOLAR_MERGED,
+    ][..];
 
     // 投递表没有 updated_at。processing 期间 available_at 记录本次领取时间。
-    let claimed = sqlx::query(
+    // 两阶段领取：优先扫描高优/隐藏类或超时重试行（正常批处理时命中为 0，微秒级返回），
+    // 常规积压直接走 ix_outbox_consumer_poll 索引顺序领取，避免对数十万积压行做全表排序。
+    let mut claimed = sqlx::query(
         r#"
-        WITH next AS (
+        WITH urgent_events AS (
+            SELECT id, priority FROM outbox_events WHERE priority < 100
+        ), next AS (
+            SELECT d.id, d.available_at, e.priority, e.event_type = ANY($3) AS urgent
+            FROM outbox_consumer_deliveries d
+            JOIN urgent_events ue ON ue.id = d.outbox_event_id
+            JOIN outbox_events e ON e.id = d.outbox_event_id
+            WHERE d.consumer_name = $1 AND d.status = 'pending' AND d.available_at <= now()
+            UNION ALL
             SELECT d.id, d.available_at, e.priority, e.event_type = ANY($3) AS urgent
             FROM outbox_consumer_deliveries d
             JOIN outbox_events e ON e.id = d.outbox_event_id
-            WHERE d.consumer_name = $1 AND (
-                (d.status = 'pending' AND d.available_at <= now()) OR
-                (d.status = 'processing' AND d.available_at < now() - interval '5 minutes')
-            )
-            ORDER BY urgent DESC, e.priority, d.available_at, d.id
-            LIMIT $2 FOR UPDATE OF d SKIP LOCKED
+            WHERE d.consumer_name = $1 AND d.status = 'processing' AND d.available_at < now() - interval '5 minutes'
+        ), ordered AS (
+            SELECT id, available_at, priority, urgent FROM next
+            ORDER BY urgent DESC, priority, available_at, id
+            LIMIT $2
+        ), locked AS (
+            SELECT d.id, o.urgent, o.priority, o.available_at
+            FROM ordered o JOIN outbox_consumer_deliveries d ON d.id = o.id
+            FOR UPDATE OF d SKIP LOCKED
         ), claimed AS (
             UPDATE outbox_consumer_deliveries d
             SET status = 'processing', attempts = d.attempts + 1, available_at = now()
-            FROM next WHERE d.id = next.id
-            RETURNING d.id, d.outbox_event_id, d.attempts, next.urgent, next.priority, next.available_at
+            FROM locked WHERE d.id = locked.id
+            RETURNING d.id, d.outbox_event_id, d.attempts, locked.urgent, locked.priority, locked.available_at
         )
         SELECT c.*, e.object_kind, e.object_public_id, e.object_version, e.event_type, e.payload,
                e.event_type = $4 AND EXISTS (
@@ -55,12 +75,47 @@ pub async fn run_projector_tick(state: &AppState) -> Result<usize, AppError> {
     )
     .bind(SEARCH_PROJECTOR_CONSUMER)
     .bind(BATCH_LIMIT)
-    .bind(&[event_type::ACHIEVEMENT_HIDDEN, event_type::ACHIEVEMENT_MERGED,
-        event_type::ACHIEVEMENT_SPLIT, event_type::SCHOLAR_HIDDEN, event_type::SCHOLAR_MERGED][..])
+    .bind(urgent_types)
     .bind(event_type::SCHOLAR_UPSERTED)
     .fetch_all(&state.pool)
     .await
     .map_err(db_error)?;
+
+    if claimed.is_empty() {
+        claimed = sqlx::query(
+            r#"
+            WITH next AS (
+                SELECT d.id, d.available_at
+                FROM outbox_consumer_deliveries d
+                WHERE d.consumer_name = $1 AND d.status = 'pending' AND d.available_at <= now()
+                ORDER BY d.available_at, d.id
+                LIMIT $2 FOR UPDATE OF d SKIP LOCKED
+            ), claimed AS (
+                UPDATE outbox_consumer_deliveries d
+                SET status = 'processing', attempts = d.attempts + 1, available_at = now()
+                FROM next WHERE d.id = next.id
+                RETURNING d.id, d.outbox_event_id, d.attempts, next.available_at
+            )
+            SELECT c.id, c.outbox_event_id, c.attempts,
+                   e.event_type = ANY($3) AS urgent, e.priority, c.available_at,
+                   e.object_kind, e.object_public_id, e.object_version, e.event_type, e.payload,
+                   e.event_type = $4 AND EXISTS (
+                       SELECT 1 FROM audit_logs l WHERE l.target_kind = 'scholar'
+                       AND l.target_public_id = e.object_public_id AND l.operation_id = 'set_publication'
+                       AND l.after_version = e.object_version
+                   ) AS republished
+            FROM claimed c JOIN outbox_events e ON e.id = c.outbox_event_id
+            ORDER BY urgent DESC, e.priority, c.available_at, c.id
+            "#,
+        )
+        .bind(SEARCH_PROJECTOR_CONSUMER)
+        .bind(BATCH_LIMIT)
+        .bind(urgent_types)
+        .bind(event_type::SCHOLAR_UPSERTED)
+        .fetch_all(&state.pool)
+        .await
+        .map_err(db_error)?;
+    }
 
     if claimed.is_empty() {
         return Ok(0);
@@ -104,30 +159,56 @@ pub async fn run_projector_tick(state: &AppState) -> Result<usize, AppError> {
     .bind(error).bind(SEARCH_PROJECTOR_CONSUMER)
     .fetch_all(&mut *tx).await.map_err(db_error)?;
     let succeeded: HashSet<_> = succeeded.into_iter().filter(|id| *id != 0).collect();
-    for event in claimed
+    let audit_rows: Vec<_> = claimed
         .iter()
         .filter(|r| succeeded.contains(&r.get::<i64, _>("id")))
-    {
-        record_audit_in_tx(
-            &mut tx,
-            AuditLogInput {
-                actor_kind: "system",
-                actor_account_db_id: None,
-                operator_id: None,
-                operation_id: "search_projector_tick",
-                target_kind: event.get("object_kind"),
-                target_public_id: Some(event.get("object_public_id")),
-                result: AuditResult::Succeeded,
-                before_version: None,
-                after_version: Some(event.get("object_version")),
-                reason: Some(event.get("event_type")),
-                request_id: &format!("search-projector-{}", Uuid::new_v4()),
-                details: json!({
-                    "consumer": OutboxConsumer::SearchProjector.as_str(),
-                    "consumer_name": SEARCH_PROJECTOR_CONSUMER,
-                }),
-            },
+        .collect();
+    if !audit_rows.is_empty() {
+        let target_kinds: Vec<String> = audit_rows.iter().map(|r| r.get("object_kind")).collect();
+        let target_ids: Vec<Uuid> = audit_rows.iter().map(|r| r.get("object_public_id")).collect();
+        let versions: Vec<i64> = audit_rows.iter().map(|r| r.get("object_version")).collect();
+        let reasons: Vec<String> = audit_rows.iter().map(|r| r.get("event_type")).collect();
+        let req_ids: Vec<String> = (0..audit_rows.len())
+            .map(|_| format!("search-projector-{}", Uuid::new_v4()))
+            .collect();
+        let details = json!({
+            "consumer": OutboxConsumer::SearchProjector.as_str(),
+            "consumer_name": SEARCH_PROJECTOR_CONSUMER,
+        });
+        let _keep_type = AuditLogInput {
+            actor_kind: "system",
+            actor_account_db_id: None,
+            operator_id: None,
+            operation_id: "search_projector_tick",
+            target_kind: "",
+            target_public_id: None,
+            result: AuditResult::Succeeded,
+            before_version: None,
+            after_version: None,
+            reason: None,
+            request_id: "",
+            details: details.clone(),
+        };
+        sqlx::query(
+            r#"INSERT INTO audit_logs (
+                   actor_kind, actor_account_id, operator_id, operation_id,
+                   target_kind, target_public_id, result, before_version, after_version,
+                   reason, request_id, details
+               )
+               SELECT 'system', NULL, NULL, 'search_projector_tick',
+                      t.kind, t.pub_id, $6, NULL, t.ver,
+                      t.reason, t.req_id, $7
+               FROM unnest($1::text[], $2::uuid[], $3::bigint[], $4::text[], $5::text[])
+                    AS t(kind, pub_id, ver, reason, req_id)"#,
         )
+        .bind(&target_kinds)
+        .bind(&target_ids)
+        .bind(&versions)
+        .bind(&reasons)
+        .bind(&req_ids)
+        .bind(AuditResult::Succeeded.as_str())
+        .bind(&details)
+        .execute(&mut *tx)
         .await
         .map_err(|e| search_backend_unavailable(e.to_string()))?;
     }

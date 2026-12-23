@@ -15,3 +15,12 @@ CREATE INDEX IF NOT EXISTS idx_source_person_mappings_scholar
 
 CREATE INDEX IF NOT EXISTS idx_achievements_award_title
     ON achievements (data_scope, normalized_title) WHERE type = 'award';
+
+CREATE INDEX IF NOT EXISTS idx_outbox_events_urgent
+    ON outbox_events (priority, id) WHERE priority < 100;
+
+CREATE INDEX IF NOT EXISTS idx_outbox_deliveries_processing
+    ON outbox_consumer_deliveries (consumer_name, available_at, id) WHERE status = 'processing';
+
+CREATE INDEX IF NOT EXISTS idx_coauthor_evidences_achievement
+    ON coauthor_edge_evidences (achievement_id);
