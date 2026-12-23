@@ -4,6 +4,7 @@ services:
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
+    shm_size: 1g
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-share}
       POSTGRES_USER: ${POSTGRES_USER:-share_dev}
@@ -14,6 +15,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./infra/postgres/migrations/0001_initial_schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./infra/postgres/migrations/0002_scale_and_governance_indexes.sql:/docker-entrypoint-initdb.d/02-scale-indexes.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-share_dev} -d ${POSTGRES_DB:-share}"]
       interval: 5s
@@ -26,7 +28,7 @@ services:
     environment:
       discovery.type: single-node
       DISABLE_SECURITY_PLUGIN: "true"
-      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+      OPENSEARCH_JAVA_OPTS: "${OPENSEARCH_JAVA_OPTS:--Xms1g -Xmx1g}"
     ports:
       - "${OPENSEARCH_PORT:-9200}:9200"
     volumes:

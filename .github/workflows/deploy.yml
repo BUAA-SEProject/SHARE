@@ -1,0 +1,189 @@
+name: SHARE Production CD
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - "infra/postgres/migrations/**"
+      - "scripts/deploy/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+    inputs:
+      deploy_frontend:
+        description: "Build & deploy frontend/dist"
+        type: boolean
+        default: true
+      deploy_backend:
+        description: "Build & deploy Rust release binaries"
+        type: boolean
+        default: true
+      run_migrations:
+        description: "Apply idempotent SQL migrations (0002+)"
+        type: boolean
+        default: true
+
+concurrency:
+  group: prod-deploy-share
+  cancel-in-progress: false
+
+jobs:
+  detect-changes:
+    name: Detect Deploy Targets
+    runs-on: ubuntu-24.04
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+      backend: ${{ steps.filter.outputs.backend }}
+      migrations: ${{ steps.filter.outputs.migrations }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Determine changed components
+        id: filter
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "frontend=${{ inputs.deploy_frontend }}" >> "$GITHUB_OUTPUT"
+            echo "backend=${{ inputs.deploy_backend }}" >> "$GITHUB_OUTPUT"
+            echo "migrations=${{ inputs.run_migrations }}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          BEFORE="${{ github.event.before }}"
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "frontend=true" >> "$GITHUB_OUTPUT"
+            echo "backend=true" >> "$GITHUB_OUTPUT"
+            echo "migrations=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED=$(git diff --name-only "$BEFORE" "${{ github.sha }}")
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          FE=false; BE=false; MIG=false
+          echo "$CHANGED" | grep -q '^frontend/' && FE=true || true
+          echo "$CHANGED" | grep -q '^backend/' && BE=true || true
+          echo "$CHANGED" | grep -q '^infra/postgres/migrations/' && MIG=true || true
+          if [ "$FE" = "false" ] && [ "$BE" = "false" ] && [ "$MIG" = "false" ]; then
+            FE=true
+            BE=true
+            MIG=true
+          fi
+          echo "frontend=$FE" >> "$GITHUB_OUTPUT"
+          echo "backend=$BE" >> "$GITHUB_OUTPUT"
+          echo "migrations=$MIG" >> "$GITHUB_OUTPUT"
+
+  build-frontend:
+    name: Build Frontend Bundle
+    needs: detect-changes
+    if: needs.detect-changes.outputs.frontend == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Type-check & Vite production build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run type-check
+          npm run build
+          tar -czf ../frontend-dist.tar.gz -C dist .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend-dist.tar.gz
+          retention-days: 3
+
+  build-backend:
+    name: Build Rust Release Binaries (x86_64 Ubuntu 24.04)
+    needs: detect-changes
+    if: needs.detect-changes.outputs.backend == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend
+      - name: Build release binaries
+        working-directory: backend
+        run: |
+          cargo build --release --locked \
+            --bin share-api \
+            --bin share-collector \
+            --bin share-projector \
+            --bin set-admin-role
+          tar -czf ../backend-bins.tar.gz -C target/release \
+            share-api share-collector share-projector set-admin-role
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backend-bins
+          path: backend-bins.tar.gz
+          retention-days: 3
+
+  deploy:
+    name: Deploy to Production (share.ubaa.top)
+    needs: [detect-changes, build-frontend, build-backend]
+    if: >-
+      always() &&
+      needs.detect-changes.result == 'success' &&
+      needs.build-frontend.result != 'failure' &&
+      needs.build-frontend.result != 'cancelled' &&
+      needs.build-backend.result != 'failure' &&
+      needs.build-backend.result != 'cancelled' &&
+      (needs.detect-changes.outputs.frontend == 'true' ||
+       needs.detect-changes.outputs.backend == 'true' ||
+       needs.detect-changes.outputs.migrations == 'true')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download frontend bundle
+        if: needs.detect-changes.outputs.frontend == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: deploy-stage
+      - name: Download backend binaries
+        if: needs.detect-changes.outputs.backend == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-bins
+          path: deploy-stage
+      - name: Configure SSH key
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh deploy-stage/migrations
+          chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+          cp scripts/deploy/server_apply.sh scripts/deploy/smoke_check.sh deploy-stage/
+          cp infra/postgres/migrations/*.sql deploy-stage/migrations/
+      - name: Upload release bundle & apply on server
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          RELEASE_SHA: ${{ github.sha }}
+          APPLY_FRONTEND: ${{ needs.detect-changes.outputs.frontend }}
+          APPLY_BACKEND: ${{ needs.detect-changes.outputs.backend }}
+          APPLY_MIGRATIONS: ${{ needs.detect-changes.outputs.migrations }}
+        run: |
+          STAGE_REMOTE="/tmp/share-deploy-${RELEASE_SHA}"
+          SSH_OPTS="-i ~/.ssh/deploy_key -o BatchMode=yes -o ConnectTimeout=15"
+          ssh $SSH_OPTS "${DEPLOY_USER}@${DEPLOY_HOST}" "rm -rf '${STAGE_REMOTE}' && mkdir -p '${STAGE_REMOTE}'"
+          scp $SSH_OPTS -r deploy-stage/* "${DEPLOY_USER}@${DEPLOY_HOST}:${STAGE_REMOTE}/"
+          ssh $SSH_OPTS "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "RELEASE_SHA='${RELEASE_SHA}' APPLY_FRONTEND='${APPLY_FRONTEND}' APPLY_BACKEND='${APPLY_BACKEND}' APPLY_MIGRATIONS='${APPLY_MIGRATIONS}' bash '${STAGE_REMOTE}/server_apply.sh' '${STAGE_REMOTE}'"
+      - name: Public HTTPS post-deploy smoke test
+        run: bash scripts/deploy/smoke_check.sh "https://share.ubaa.top"
+      - name: Clean up SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

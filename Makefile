@@ -1,4 +1,4 @@
-.PHONY: help env infra-up infra-down infra-reset infra-ps db-shell init-storage init-search verify-search verify-schema check-docs check-contracts check-rust check-all
+.PHONY: help env infra-up infra-down infra-reset infra-ps db-shell init-storage init-search verify-search verify-schema check-docs check-contracts check-rust check-all smoke-prod
 
 COMPOSE := docker compose
 UV := uv
@@ -60,3 +60,6 @@ check-rust:
 	bash -lc 'set -a; [ -f .env ] && source .env; set +a; cd backend && cargo test --workspace'
 
 check-all: check-docs check-contracts check-rust
+
+smoke-prod:
+	bash scripts/deploy/smoke_check.sh https://share.ubaa.top

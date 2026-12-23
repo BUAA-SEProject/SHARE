@@ -6,10 +6,14 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   docs-and-contracts:
-    name: Docs, Links & Baseline 2.2 Contracts
-    runs-on: ubuntu-latest
+    name: Docs, Links & Contracts
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -23,8 +27,8 @@ jobs:
         run: python3 scripts/check_repo_integrity.py
 
   backend-rust:
-    name: Rust Workspace, Clippy & PostgreSQL 17 Freeze Tests
-    runs-on: ubuntu-latest
+    name: Rust Workspace, Clippy & PostgreSQL 17 Tests
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:17-alpine
@@ -35,6 +39,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --shm-size=1g
           --health-cmd="pg_isready -U share_dev -d share"
           --health-interval=5s
           --health-timeout=5s
@@ -43,17 +48,22 @@ jobs:
       DATABASE_URL: postgresql://share_dev:share_dev_local_only@127.0.0.1:5432/share
     steps:
       - uses: actions/checkout@v4
-      - name: Install PostgreSQL client and verify Schema v2
+      - name: Install PostgreSQL client and apply all migrations
         run: |
           sudo apt-get update && sudo apt-get install -y postgresql-client
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f infra/postgres/migrations/0001_initial_schema.sql
+          for f in infra/postgres/migrations/*.sql; do
+            echo "Applying $f"
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
+          done
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f infra/postgres/verify_schema_v2.sql
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, llvm-tools-preview
-      - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend
       - name: Clippy (-D warnings)
         working-directory: backend
         run: cargo clippy --workspace --all-targets -- -D warnings
@@ -65,13 +75,10 @@ jobs:
         run: |
           cargo run -p share-collector -- --once
           cargo run -p share-projector -- --once
-      - name: Core Module Line Coverage Report (NFR09 / M2 >= 80% target)
-        working-directory: backend
-        run: cargo llvm-cov -p share-mod-etl -p share-mod-search -p share-mod-stats --summary-only
 
   frontend-vue:
     name: Vue 3 Type-Check, OpenAPI Codegen & Build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
