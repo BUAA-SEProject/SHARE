@@ -18,3 +18,8 @@ pub(crate) fn normalize(text: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+
+pub(crate) fn iso_day(value: &serde_json::Value) -> Option<&str> {
+    let s = value.as_str()?;
+    (s.len() == 10 && s.parse::<NaiveDate>().is_ok_and(|d| d.to_string() == s)).then_some(s)
+}

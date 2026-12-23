@@ -288,7 +288,9 @@ pub async fn ingest(
     let raw = raw.ok_or(IngestError::InvalidState)?;
     let scope = evidence::scope_name(raw.data_scope);
     let mut d = details::project(cleaned);
-    let rows = matching::strong(tx, saved.public_id, &d, scope).await?;
+    let Some(rows) = matching::strong(tx, saved.previous_id, &d, scope).await? else {
+        return out.quarantine(tx, "ambiguous_identity", None, vec![]).await;
+    };
     let old = rows.first();
     if rows.len() > 1 {
         let candidates = rows

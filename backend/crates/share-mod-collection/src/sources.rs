@@ -125,6 +125,15 @@ impl Spec {
     }
 }
 pub(super) const SELECT: &str = "SELECT s.*, (SELECT max(finished_at) FROM collection_tasks WHERE source_id=s.id AND status='succeeded') last_success FROM data_sources s";
+pub(super) async fn get_source(a: Admin, Path(id): Path<String>) -> Result<Json<Value>> {
+    let row = sqlx::query(&format!("{SELECT} WHERE s.public_id=$1"))
+        .bind(uuid(&id)?)
+        .fetch_one(&a.state.pool)
+        .await
+        .map_err(db)?;
+    Ok(Json(view(&row, &a.state.config)))
+}
+
 pub(super) async fn lock(tx: &mut PgTx<'_>, id: Uuid) -> Result<PgRow> {
     sqlx::query(&format!("{SELECT} WHERE s.public_id=$1 FOR UPDATE OF s"))
         .bind(id)
@@ -136,22 +145,36 @@ pub(super) fn api_adapter(s: &PgRow) -> Option<&'static str> {
     if s.get::<String, _>("acquisition_method") != "api" {
         return None;
     }
-    match s.get::<String, _>("source_code").as_str() {
-        "openalex" => return Some("openalex"),
+    recognize(
+        &s.get::<String, _>("source_code"),
+        &s.get::<Vec<String>, _>("entrypoints"),
+        &s.get::<String, _>("name"),
+    )
+}
+
+fn recognize(code: &str, entries: &[String], name: &str) -> Option<&'static str> {
+    match code {
+        "openalex" | "openalex_works" => return Some("openalex"),
+        "openalex_awards" => return Some("openalex_awards"),
+        "lens_patents" => return Some("lens_patents"),
         "nsf" => return Some("nsf"),
         _ => (),
     }
-    for entry in s.get::<Vec<String>, _>("entrypoints") {
-        let Ok(url) = reqwest::Url::parse(&entry) else {
+    for entry in entries {
+        let Ok(url) = reqwest::Url::parse(entry) else {
             continue;
         };
         match url.host_str() {
+            Some("api.openalex.org") if url.path().starts_with("/awards") => {
+                return Some("openalex_awards");
+            }
             Some("api.openalex.org") => return Some("openalex"),
+            Some("api.lens.org") => return Some("lens_patents"),
             Some("api.nsf.gov") => return Some("nsf"),
             _ => (),
         }
     }
-    let name = s.get::<String, _>("name").to_ascii_lowercase();
+    let name = name.to_ascii_lowercase();
     if name.contains("openalex") {
         Some("openalex")
     } else if name.contains("nsf") {
@@ -160,20 +183,24 @@ pub(super) fn api_adapter(s: &PgRow) -> Option<&'static str> {
         None
     }
 }
-fn alex(s: &PgRow) -> bool {
-    api_adapter(s) == Some("openalex")
-}
 fn configured(s: &PgRow, cfg: &AppConfig) -> bool {
     let reference = s.get::<Option<String>, _>("credential_ref");
-    if alex(s) {
-        cfg.openalex_api_key
-            .as_deref()
-            .is_some_and(|k| !k.trim().is_empty())
-            && reference
+    match api_adapter(s) {
+        Some("openalex" | "openalex_awards") => {
+            cfg.openalex_api_key
                 .as_deref()
-                .is_none_or(|v| matches!(v, "OPENALEX_API_KEY" | "env:OPENALEX_API_KEY"))
-    } else {
-        reference.is_none()
+                .is_some_and(|k| !k.trim().is_empty())
+                && reference
+                    .as_deref()
+                    .is_none_or(|v| matches!(v, "OPENALEX_API_KEY" | "env:OPENALEX_API_KEY"))
+        }
+        Some("lens_patents") => {
+            reference
+                .as_deref()
+                .is_none_or(|v| matches!(v, "LENS_API_KEY" | "env:LENS_API_KEY"))
+                && std::env::var("LENS_API_KEY").is_ok_and(|key| !key.trim().is_empty())
+        }
+        _ => reference.is_none(),
     }
 }
 pub(super) fn ready(s: &PgRow, cfg: &AppConfig) -> Result<()> {
@@ -192,12 +219,16 @@ pub(super) fn ready(s: &PgRow, cfg: &AppConfig) -> Result<()> {
 pub(super) fn view(s: &PgRow, cfg: &AppConfig) -> Value {
     let schedule = s.get::<Value, _>("schedule");
     let enabled = s.get::<String, _>("status") == "enabled";
-    let has_credential = alex(s) || s.get::<Option<String>, _>("credential_ref").is_some();
+    let has_credential = matches!(
+        api_adapter(s),
+        Some("openalex" | "openalex_awards" | "lens_patents")
+    ) || s.get::<Option<String>, _>("credential_ref").is_some();
+    let configured = configured(s, cfg);
     json!({"id":s.get::<Uuid,_>("public_id"),"name":s.get::<String,_>("name"),"kind":s.get::<String,_>("acquisition_method"),
  "allowed_types":s.get::<Vec<String>,_>("allowed_types"),"entrypoints":s.get::<Vec<String>,_>("entrypoints"),"allowed_hosts":s.get::<Vec<String>,_>("allowed_hosts"),
- "use_basis":s.get::<String,_>("use_basis"),"credential_configured":has_credential&&configured(s,cfg),"mapping_version":s.get::<String,_>("mapping_version"),
+ "use_basis":s.get::<String,_>("use_basis"),"credential_ref":s.get::<Option<String>,_>("credential_ref"),"credential_configured":has_credential&&configured,"mapping_version":s.get::<String,_>("mapping_version"),
  "schedule":schedule,"budget":s.get::<Value,_>("budget"),"status":s.get::<String,_>("status"),"version":s.get::<i64,_>("version"),
- "stale":s.get::<bool,_>("stale"),"review_note":if has_credential&&!configured(s,cfg){Some("凭据未配置")}else{None},
+ "stale":s.get::<bool,_>("stale"),"review_note":if has_credential&&!configured{Some("凭据未配置")}else{None},
  "last_success_at":s.get::<Option<DateTime<Utc>>,_>("last_success"),"last_reviewed_at":s.get::<Option<DateTime<Utc>>,_>("last_reviewed_at"),
  "next_due_at":if enabled{due(&schedule,Utc::now())}else{None}})
 }
@@ -205,12 +236,18 @@ async fn admit(s: &PgRow, cfg: &AppConfig) -> Result<()> {
     if !configured(s, cfg) {
         return Err(invalid("缺少来源凭据"));
     }
-    if alex(s) {
-        let b = s.get::<Value, _>("budget");
-        ensure(
-            b["daily_requests"].as_u64().unwrap_or(0) >= 2
-                && b["requests_per_minute"].as_u64().unwrap_or(0) >= 2,
-        )?;
+    let adapter = api_adapter(s);
+    let minimum = match adapter {
+        Some("openalex" | "openalex_awards") => 2,
+        Some("lens_patents") => 1,
+        _ => return Ok(()),
+    };
+    let b = s.get::<Value, _>("budget");
+    ensure(
+        b["daily_requests"].as_u64().unwrap_or(0) >= minimum
+            && b["requests_per_minute"].as_u64().unwrap_or(0) >= minimum,
+    )?;
+    if adapter == Some("openalex") {
         network::verify_openalex(
             cfg,
             &s.get::<Vec<String>, _>("allowed_hosts"),
@@ -285,4 +322,30 @@ pub(super) async fn status(
     }
     sqlx::query("UPDATE data_sources SET status=$2,version=version+1,updated_at=now(),last_reviewed_at=now() WHERE public_id=$1").bind(id).bind(v.source_status).execute(&mut **tx).await.map_err(db)?;
     Ok(view(&lock(tx, id).await?, cfg))
+}
+
+#[test]
+fn api_adapter_by_code_or_entrypoint() {
+    for (code, entry, expected) in [
+        ("openalex", "https://api.openalex.org/works", "openalex"),
+        ("openalex_works", "https://api.openalex.org/", "openalex"),
+        (
+            "openalex_awards",
+            "https://api.openalex.org/awards/",
+            "openalex_awards",
+        ),
+        (
+            "lens_patents",
+            "https://api.lens.org/patent/search",
+            "lens_patents",
+        ),
+        ("nsf", "https://api.nsf.gov/services/v1/awards.json", "nsf"),
+    ] {
+        assert_eq!(recognize(code, &[], ""), Some(expected));
+        assert_eq!(recognize("custom", &[entry.into()], ""), Some(expected));
+    }
+    assert_eq!(
+        recognize("custom", &["https://api.lens.org.example.org/".into()], ""),
+        None
+    );
 }

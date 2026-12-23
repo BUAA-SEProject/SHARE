@@ -11,7 +11,13 @@ pub(crate) struct Registration {
 impl Registration {
     pub fn adapter(&self) -> &str {
         let code = self.source_code.as_str();
-        if matches!(code, "openalex" | "nsf" | "cie_award") {
+        if code == "openalex_works" {
+            return "openalex";
+        }
+        if matches!(
+            code,
+            "openalex" | "openalex_awards" | "lens_patents" | "nsf" | "cie_award"
+        ) {
             return code;
         }
         for entry in &self.entrypoints {
@@ -19,7 +25,11 @@ impl Registration {
                 continue;
             };
             match url.host_str() {
+                Some("api.openalex.org") if url.path().starts_with("/awards") => {
+                    return "openalex_awards";
+                }
                 Some("api.openalex.org") => return "openalex",
+                Some("api.lens.org") => return "lens_patents",
                 Some("api.nsf.gov") => return "nsf",
                 Some("www.cie.org.cn" | "cie.org.cn") => return "cie_award",
                 _ => (),
@@ -60,4 +70,38 @@ fn adapter_uses_registered_host_or_name_without_replacing_instance_id() {
     assert_eq!(source.adapter(), "cie_award");
     source.source_code = "openalex".into();
     assert_eq!(source.adapter(), "openalex");
+}
+
+#[test]
+fn api_codes_and_hosts_agree() {
+    let mut source = Registration {
+        source_code: "custom".into(),
+        name: "来源".into(),
+        acquisition_method: "api".into(),
+        entrypoints: vec![],
+        allowed_hosts: vec![],
+    };
+    for (code, entry, expected) in [
+        ("openalex_works", "", "openalex"),
+        (
+            "custom",
+            "https://api.openalex.org/awards",
+            "openalex_awards",
+        ),
+        (
+            "custom",
+            "https://api.lens.org/patent/search",
+            "lens_patents",
+        ),
+        (
+            "openalex_awards",
+            "https://api.openalex.org",
+            "openalex_awards",
+        ),
+        ("lens_patents", "", "lens_patents"),
+    ] {
+        source.source_code = code.into();
+        source.entrypoints = vec![entry.into()];
+        assert_eq!(source.adapter(), expected);
+    }
 }

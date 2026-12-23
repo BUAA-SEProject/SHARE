@@ -175,7 +175,7 @@ fn decode_fields(
         // API adapters preserve missing titles for per-record quarantine.
         // File input must still satisfy the full JSONL envelope.
         || (!usable(&e.title, 500)
-            && !(internal && matches!(e.source.as_str(), "openalex" | "nsf")
+            && !(internal && matches!(e.source.as_str(), "openalex" | "openalex_awards" | "lens_patents" | "nsf")
                 && !e.title.contains('\0')))
         || match &e.source_url {
             Some(url) => crate::scholar_input::public_host(url).is_none(),

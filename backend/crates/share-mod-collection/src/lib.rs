@@ -42,6 +42,7 @@ pub fn manual_source_tx_writer() -> Arc<dyn ManualSourceTxWriter> {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/admin/sources", get(pages::sources).post(save))
+        .route("/admin/sources/{source_id}", get(sources::get_source))
         .route("/admin/sources/{source_id}/status", post(status))
         .route(
             "/admin/import-files",
@@ -50,6 +51,10 @@ pub fn router() -> Router<AppState> {
         .route("/admin/import-previews", post(preview))
         .route("/admin/collection-tasks", get(pages::tasks).post(create))
         .route("/admin/collection-tasks/{task_id}", get(tasks::get_task))
+        .route(
+            "/admin/collection-tasks/{task_id}/records",
+            get(tasks::records),
+        )
         .route("/admin/collection-tasks/{task_id}/stop", post(stop))
         .route("/admin/collection-tasks/{task_id}/resume", post(resume))
 }
@@ -131,7 +136,9 @@ impl FromRequestParts<AppState> for Admin {
             String::new()
         };
         if p.uri.query().is_some()
-            && (p.method == Method::POST || p.uri.path().contains("/collection-tasks/"))
+            && (p.method == Method::POST
+                || p.uri.path().contains("/collection-tasks/")
+                || p.uri.path().contains("/sources/"))
         {
             return Err(invalid("不支持查询参数"));
         }

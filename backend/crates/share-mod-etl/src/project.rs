@@ -192,7 +192,9 @@ fn dates(row: &SourceRecord, current_year: i32) -> (SourceDate, SourceDate, bool
             f("start_on")
                 .or_else(|| f("start_date"))
                 .or_else(|| f("start_year")),
-            f("end_on").or_else(|| f("end_date")),
+            f("end_on")
+                .or_else(|| f("end_date"))
+                .or_else(|| f("end_year")),
         ),
     };
     let start = parse_project_date(first, &row.source);
@@ -398,6 +400,7 @@ pub fn clean_project(row: &SourceRecord, current_year: i32) -> Result<Project, P
     let host = match row.source.as_str() {
         "nih" => f("organization").and_then(|o| o.get("org_name")),
         "nsf" => f("awardeeName").or_else(|| f("organization")),
+        "openalex_awards" => f("host_organization").or_else(|| f("organization")),
         _ => f("organization"),
     };
     let status = text(f("status"), 20)?.unwrap_or_else(|| "unknown".into());

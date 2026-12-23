@@ -19,6 +19,7 @@ pub enum FetchError {
     Transient,
     RateLimited(Duration),
     Rejected(u16),
+    CursorExpired,
     InvalidResponse,
     PagingUnverified,
 }
@@ -38,9 +39,11 @@ pub(crate) fn response_status(
     delay: Option<&str>,
 ) -> Result<(), FetchError> {
     let json = content_type.is_some_and(|s| {
-        s.split(';')
-            .next()
-            .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json"))
+        s.split(';').next().is_some_and(|m| {
+            let mime = m.trim();
+            mime.eq_ignore_ascii_case("application/json")
+                || mime.eq_ignore_ascii_case("application/stream+json")
+        })
     });
     match status {
         200 if json => Ok(()),
@@ -125,6 +128,28 @@ pub(crate) fn public_ip(addr: IpAddr) -> bool {
 }
 
 pub(crate) async fn fetch(host: &str, url: Url) -> Result<Vec<u8>, FetchError> {
+    let client = pinned_client(host, &url).await?;
+    send(client.get(url)).await
+}
+
+pub(crate) async fn post_json(
+    host: &str,
+    url: Url,
+    bearer_token: &str,
+    body: Vec<u8>,
+) -> Result<Vec<u8>, FetchError> {
+    let client = pinned_client(host, &url).await?;
+    send(
+        client
+            .post(url)
+            .bearer_auth(bearer_token)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body),
+    )
+    .await
+}
+
+async fn pinned_client(host: &str, url: &Url) -> Result<Client, FetchError> {
     if url.scheme() != "https" || url.host_str() != Some(host) || url.port().is_some() {
         return Err(FetchError::Unregistered);
     }
@@ -144,7 +169,7 @@ pub(crate) async fn fetch(host: &str, url: Url) -> Result<Vec<u8>, FetchError> {
     }
     // Bind the HTTPS connection to the addresses just checked. Never send
     // credentials to a redirect target or a machine-configured proxy.
-    let client = Client::builder()
+    Client::builder()
         .https_only(true)
         .no_proxy()
         .redirect(redirect::Policy::none())
@@ -152,9 +177,11 @@ pub(crate) async fn fetch(host: &str, url: Url) -> Result<Vec<u8>, FetchError> {
         .resolve_to_addrs(host, &addresses)
         .timeout(Duration::from_secs(30))
         .build()
-        .map_err(|_| FetchError::Unconfigured)?;
-    let mut response = client
-        .get(url)
+        .map_err(|_| FetchError::Unconfigured)
+}
+
+async fn send(request: reqwest::RequestBuilder) -> Result<Vec<u8>, FetchError> {
+    let mut response = request
         .header(header::ACCEPT, "application/json")
         .send()
         .await

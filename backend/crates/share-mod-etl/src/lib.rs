@@ -10,14 +10,18 @@ use share_core::{
 use std::sync::Arc;
 
 mod affiliations;
+mod ai;
+mod ai_http;
 pub mod award;
 pub mod batch;
 pub mod cie;
+mod collection_http;
 mod contributor;
 mod details;
 pub mod envelope;
 pub mod evidence;
 pub mod ingest;
+pub mod lens;
 mod lineage;
 mod lineage_details;
 #[cfg(test)]
@@ -27,6 +31,7 @@ mod lineage_tests;
 mod normalize;
 pub mod nsf;
 pub mod openalex;
+pub mod openalex_awards;
 pub mod paper;
 pub mod patent;
 pub mod project;
@@ -45,10 +50,20 @@ pub const MODULE_ID: &str = "03-etl-pipeline";
 
 /// 挂载至 `/api/v1` 下的模块子路由（由 `00-foundation` 预装配，开发者只需在此添加本模块路由）。
 pub fn router() -> Router<AppState> {
-    Router::new().route(
-        "/admin/scholars",
-        axum::routing::post(scholar_http::create_scholar),
-    )
+    use axum::routing::{get, post};
+    Router::new()
+        .route("/admin/collection/lookup", get(collection_http::lookup))
+        .route("/admin/collection/estimate", post(collection_http::estimate))
+        .route("/admin/ai/extract-awards", post(ai_http::extract_awards))
+        .route(
+            "/admin/ai/scholar-candidates",
+            get(ai_http::scholar_candidates),
+        )
+        .route(
+            "/admin/ai/disambiguate-scholars",
+            post(ai_http::disambiguate_scholars),
+        )
+        .route("/admin/scholars", post(scholar_http::create_scholar))
 }
 
 /// 导出供 `06-governance-taxonomy` 通过 `state.tx_services.classification` 调用的存量重分类写入器。

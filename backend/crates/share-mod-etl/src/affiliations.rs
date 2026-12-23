@@ -139,7 +139,13 @@ fn organizations<'a>(cleaned: &'a Cleaned, raw: &'a SourceRecord) -> Vec<Organiz
                 rows.push(Organization {
                     role: "host",
                     name,
-                    key: None,
+                    key: if raw.source == "openalex_awards" {
+                        raw.source_fields
+                            .get("host_organization_id")
+                            .and_then(Value::as_str)
+                    } else {
+                        None
+                    },
                     date: day(p.start),
                 });
             }
@@ -308,6 +314,19 @@ struct Mapping {
     previous: bool,
 }
 
+fn classification_attributes(value: &Value) -> Option<(&str, &str, &str, &str)> {
+    let system = attribute(value, &["source_system", "system"], 64)?;
+    let version = attribute(value, &["source_version", "version"], 32)?;
+    let code = attribute(value, &["source_code", "code", "id"], 128)?;
+    let labels = ["display_name", "name", "label"];
+    let label = if labels.iter().any(|k| value.get(k).is_some()) {
+        attribute(value, &labels, 240)?
+    } else {
+        code
+    };
+    Some((system, version, code, label))
+}
+
 async fn classify(
     tx: &mut PgTx<'_>,
     link: &Link,
@@ -315,22 +334,10 @@ async fn classify(
     decisions: &[Value],
     result: &mut Relations,
 ) -> Result<bool, sqlx::Error> {
-    let (Some(system), Some(version), Some(code), Some(started)) = (
-        attribute(value, &["source_system", "system"], 64),
-        attribute(value, &["source_version", "version"], 32),
-        attribute(value, &["source_code", "code", "id"], 128),
-        link.started_at,
-    ) else {
+    let (Some((system, version, code, label)), Some(started)) =
+        (classification_attributes(value), link.started_at)
+    else {
         return Ok(false);
-    };
-    let labels = ["display_name", "name", "label"];
-    let label = if labels.iter().any(|k| value.get(k).is_some()) {
-        let Some(label) = attribute(value, &labels, 240) else {
-            return Ok(false);
-        };
-        label
-    } else {
-        code
     };
     // The approved interval is [approved_at, retired_at). An old task
     // keeps its snapshot even if a replacement was approved in the meantime.

@@ -142,10 +142,12 @@ fn bylines<'a>(
         }
         Cleaned::Patent(v) => ("patent", "inventor", &v.inventors),
         Cleaned::Project(v) => {
-            let role = if matches!(raw.source.as_str(), "nju_projects" | "ahpu_projects")
-                || (matches!(raw.source.as_str(), "nsf" | "nih")
-                    && !raw.fields.contains_key("persons")
-                    && !raw.source_fields.contains_key("persons"))
+            let role = if matches!(
+                raw.source.as_str(),
+                "nju_projects" | "ahpu_projects" | "openalex_awards"
+            ) || (matches!(raw.source.as_str(), "nsf" | "nih")
+                && !raw.fields.contains_key("persons")
+                && !raw.source_fields.contains_key("persons"))
             {
                 "principal_investigator"
             } else {

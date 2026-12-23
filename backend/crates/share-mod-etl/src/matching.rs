@@ -52,36 +52,86 @@ pub(super) struct Current {
     pub same_key: bool,
 }
 
-// A quarantined previous observation must not break the chain to the last
-// accepted source version. Keep governed history in the candidate set.
+// 跳过隔离版本，沿同一数据范围内的合并链找到最终记录。断链时交给人工复核。
+async fn prior_achievement(
+    tx: &mut PgTx<'_>,
+    previous: Uuid,
+    scope: &str,
+) -> Result<Option<Option<i64>>, sqlx::Error> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE prior AS (
+           SELECT old.achievement_id FROM source_records prev JOIN source_records old
+             ON old.source_id=prev.source_id AND old.source_record_key=prev.source_record_key
+            AND old.content_version<=prev.content_version AND old.achievement_id IS NOT NULL
+           WHERE prev.public_id=$1 AND old.data_scope=$2
+           ORDER BY old.content_version DESC LIMIT 1
+         ), chain AS (
+           SELECT a.id,a.merged_into_id FROM achievements a JOIN prior p ON a.id=p.achievement_id
+           WHERE a.data_scope=$2
+           UNION
+           SELECT a.id,a.merged_into_id FROM achievements a JOIN chain c ON a.id=c.merged_into_id
+           WHERE a.data_scope=$2
+         )
+         SELECT (SELECT id FROM chain WHERE merged_into_id IS NULL) FROM prior",
+    )
+    .bind(previous)
+    .bind(scope)
+    .fetch_optional(&mut **tx)
+    .await
+}
+
 pub(super) async fn strong(
     tx: &mut PgTx<'_>,
-    source: Uuid,
+    previous: Option<Uuid>,
     d: &Draft,
     scope: &str,
-) -> Result<Vec<Current>, sqlx::Error> {
+) -> Result<Option<Vec<Current>>, sqlx::Error> {
+    let prior = match previous {
+        Some(id) => prior_achievement(tx, id, scope).await?,
+        None => None,
+    };
+    if prior == Some(None) {
+        return Ok(None);
+    }
     let key = title_key(&d.title);
     sqlx::query_as(
-    "WITH prior AS (
-       SELECT old.achievement_id FROM source_records fresh JOIN source_records old
-          ON old.source_id=fresh.source_id AND old.source_record_key=fresh.source_record_key
-         AND old.content_version<fresh.content_version AND old.achievement_id IS NOT NULL
-       WHERE fresh.public_id=$1 ORDER BY old.content_version DESC LIMIT 1)
-     SELECT id,public_id,version,title,publication_status AS status,type AS kind,
-       primary_identifier AS primary_id,doi,statistical_year::int AS year,date_precision AS precision,
-       keywords,type_details AS details,COALESCE(id=(SELECT achievement_id FROM prior),false) AS same_key
-     FROM achievements
-     WHERE data_scope=$2 AND (id=(SELECT achievement_id FROM prior)
-       OR (doi=$3 AND $3 IS NOT NULL) OR (type=$4 AND primary_identifier=$5 AND $5 IS NOT NULL)
-       OR ($4='award' AND type='award' AND statistical_year=$6 AND normalized_title=left($7,500)
-         AND type_details->>'award_system'=$8 AND type_details->>'category'=$9
-         AND ((type_details->>'identifier_type'<>'local' AND $10<>'local')
-              OR (type_details->>'grade') IS NOT DISTINCT FROM $11)))
-     ORDER BY id FOR UPDATE")
-        .bind(source).bind(scope).bind(&d.doi).bind(d.kind).bind(&d.primary)
-        .bind(d.year).bind(key).bind(d.details["award_system"].as_str())
-        .bind(d.details["category"].as_str()).bind(d.details["identifier_type"].as_str())
-        .bind(d.details["grade"].as_str()).fetch_all(&mut **tx).await
+        "WITH hits AS (
+           SELECT $1::bigint AS id WHERE $1 IS NOT NULL
+           UNION
+           SELECT id FROM achievements WHERE data_scope=$2 AND doi=$3 AND doi IS NOT NULL
+             AND publication_status IN ('pending_review','published','hidden')
+           UNION
+           SELECT id FROM achievements WHERE data_scope=$2 AND type=$4
+             AND primary_identifier=$5 AND primary_identifier IS NOT NULL
+             AND publication_status IN ('pending_review','published','hidden')
+           UNION
+           SELECT id FROM achievements WHERE $4='award' AND data_scope=$2 AND type='award'
+             AND publication_status<>'merged' AND statistical_year=$6 AND normalized_title=left($7,500)
+             AND type_details->>'award_system'=$8 AND type_details->>'category'=$9
+             AND ((type_details->>'identifier_type'<>'local' AND $10<>'local')
+                  OR (type_details->>'grade') IS NOT DISTINCT FROM $11)
+         )
+         SELECT a.id,public_id,version,title,publication_status AS status,type AS kind,
+           primary_identifier AS primary_id,doi,statistical_year::int AS year,date_precision AS precision,
+           keywords,type_details AS details,COALESCE(a.id=$1,false) AS same_key
+         FROM achievements a JOIN hits ON a.id=hits.id
+         WHERE a.data_scope=$2 AND publication_status<>'merged'
+         ORDER BY a.id FOR UPDATE OF a",
+    )
+    .bind(prior.flatten())
+    .bind(scope)
+    .bind(&d.doi)
+    .bind(d.kind)
+    .bind(&d.primary)
+    .bind(d.year)
+    .bind(key)
+    .bind(d.details["award_system"].as_str())
+    .bind(d.details["category"].as_str())
+    .bind(d.details["identifier_type"].as_str())
+    .bind(d.details["grade"].as_str())
+    .fetch_all(&mut **tx)
+    .await
+    .map(Some)
 }
 
 #[derive(sqlx::FromRow)]

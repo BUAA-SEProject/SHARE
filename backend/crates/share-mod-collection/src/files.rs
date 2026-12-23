@@ -71,7 +71,7 @@ pub(super) async fn upload(
     }))
     .await
 }
-fn bucket(cfg: &AppConfig) -> Result<AmazonS3> {
+pub(super) fn bucket(cfg: &AppConfig) -> Result<AmazonS3> {
     let endpoint = cfg.s3_endpoint.as_deref().ok_or_else(unavailable)?;
     AmazonS3Builder::new()
         .with_endpoint(endpoint)

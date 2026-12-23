@@ -15,7 +15,7 @@ use sqlx::{Either, PgConnection, postgres::PgAdvisoryLock};
 use uuid::Uuid;
 
 #[path = "worker_api.rs"]
-mod api;
+pub(crate) mod api;
 #[path = "worker_files.rs"]
 mod files;
 #[path = "worker_pdf.rs"]
@@ -80,7 +80,7 @@ impl Failure {
                 FetchError::InvalidWindow => "INVALID_WINDOW",
                 FetchError::Authorization => "SOURCE_AUTHORIZATION_FAILED",
                 FetchError::Transient => "SOURCE_RETRIES_EXHAUSTED",
-                FetchError::Rejected(410) => "CURSOR_EXPIRED",
+                FetchError::CursorExpired | FetchError::Rejected(410) => "CURSOR_EXPIRED",
                 FetchError::Rejected(_) => "SOURCE_REJECTED",
                 FetchError::InvalidResponse | FetchError::PagingUnverified => {
                     "SOURCE_STRUCTURE_CHANGED"
@@ -232,6 +232,17 @@ fn cursor_value(stamp: &InputStamp, seq: i64) -> Result<Option<&str>, Failure> {
     Err(Failure::InvalidCursor)
 }
 
+async fn archive_row(
+    raw: &impl RawStore,
+    row: &PreparedSource,
+) -> Result<(String, usize), Failure> {
+    let bytes = row.private_bytes();
+    let key = format!("etl/envelopes/{}.json", sha256_hex(&bytes));
+    let size = bytes.len();
+    raw.put(&key, bytes).await?;
+    Ok((key, size))
+}
+
 impl Task {
     fn cursor(&self) -> Result<Option<&str>, Failure> {
         if self.stamp.mapping_version != self.stamp.source_mapping {
@@ -252,7 +263,7 @@ impl Task {
     ) -> Result<Page, Failure> {
         let cursor = self.cursor()?;
         if self.registration.acquisition_method == "api" && self.stamp.preview_id.is_none() {
-            return api::read(state, self, cursor).await;
+            return api::read(state, self, cursor, raw).await;
         }
         if self.registration.acquisition_method != "file" {
             return Err(Failure::InvalidInput);
@@ -337,10 +348,12 @@ impl Task {
             return Err(Failure::Scope);
         }
         let mut source_envelopes = Vec::with_capacity(page.rows.len());
+        let mut pending = api::pending_lens(self).into_iter();
         for row in page.rows {
-            let bytes = row.private_bytes();
-            let key = format!("etl/envelopes/{}.json", sha256_hex(&bytes));
-            raw.put(&key, bytes).await?;
+            let (key, _) = match pending.next() {
+                Some(saved) => saved,
+                None => archive_row(raw, &row).await?,
+            };
             source_envelopes.push((row, key));
         }
         Ok(Batch {
@@ -352,15 +365,16 @@ impl Task {
     }
 }
 
-// A successful receipt is durable across worker restarts. Do not poll an
-// API again within one second of a committed request, even on a new task.
-async fn ready(conn: &mut PgConnection, source: i64) -> Result<bool, AppError> {
+// 按来源最近一次提交的回执限速，切换任务或重启后仍然有效。
+async fn ready(conn: &mut PgConnection, source: i64, adapter: &str) -> Result<bool, AppError> {
     sqlx::query_scalar(
         "SELECT NOT EXISTS(
         SELECT 1 FROM collection_tasks t JOIN collection_batch_receipts r ON r.task_id=t.id
-        WHERE t.source_id=$1 AND r.committed_at>clock_timestamp()-interval '1 second')",
+        WHERE t.source_id=$1 AND r.committed_at>clock_timestamp()-
+          CASE WHEN $2='lens_patents' THEN interval '6500 milliseconds' ELSE interval '1 second' END)",
     )
     .bind(source)
+    .bind(adapter)
     .fetch_one(&mut *conn)
     .await
     .map_err(|_| storage_error())
@@ -381,7 +395,10 @@ async fn run(
     let Some(task) = snapshot(&mut conn, exec, source).await? else {
         return Ok(0);
     };
-    if task.registration.acquisition_method == "api" && !ready(&mut conn, source).await? {
+    if task.registration.acquisition_method == "api"
+        && api::pending_lens(&task).is_empty()
+        && !ready(&mut conn, source, task.registration.adapter()).await?
+    {
         return Ok(0);
     }
     let seq = i32::try_from(task.seq).map_err(|_| storage_error())?;

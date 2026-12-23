@@ -9,6 +9,14 @@ pub(super) fn default_scope(source: &PgRow) -> Value {
 fn query_scope(adapter: Option<&str>, now: DateTime<Utc>) -> Value {
     match adapter {
         Some("openalex") => json!({"publication_year": (now + Duration::hours(8)).year()}),
+        Some("openalex_awards") => json!({
+            "institution_ids":["I82880672","I99065089","I20231570","I125839683","I139759216"],
+            "year_from":2022,"year_to":2026
+        }),
+        Some("lens_patents") => json!({
+            "applicants":["北京航空航天大学","北京航空学院","Beihang University","UNIV BEIHANG","UNIV BEIJING AERONAUTICS","BEIJING UNIV AERONAUTICS"],
+            "year_from":2022,"year_to":2026,"granted_only":true,"jurisdictions":["CN","US"]
+        }),
         Some("nsf") => json!({"keyword": "computer science"}),
         _ => json!({}),
     }
@@ -66,6 +74,65 @@ pub(super) async fn get_task(a: Admin, Path(id): Path<String>) -> Result<Json<Va
         .map_err(db)?;
     Ok(Json(view(&row)))
 }
+pub(super) async fn records(a: Admin, Path(id): Path<String>) -> Result<Json<Value>> {
+    use object_store::{ObjectStore, path::Path as Key};
+
+    let (achievements, rejected, counts): (Value, sqlx::types::Json<Vec<Value>>, Value) = sqlx::query_as(
+        "WITH task AS (SELECT id FROM collection_tasks WHERE public_id=$1),
+         latest AS (
+            SELECT achievement_id, max(id) AS last_id FROM source_records
+            WHERE task_id=(SELECT id FROM task) AND achievement_id IS NOT NULL
+            GROUP BY achievement_id ORDER BY last_id DESC LIMIT 20
+         ), rejected AS (
+            SELECT id,source_record_key,raw_object_key,quality_status,quarantine_reason
+            FROM source_records WHERE task_id=(SELECT id FROM task) AND quarantine_reason IS NOT NULL
+         )
+         SELECT COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                    'id',a.public_id,'title',a.title,'type',a.type,'statistical_year',a.statistical_year,
+                    'publication_status',a.publication_status) ORDER BY l.last_id DESC)
+                  FROM latest l JOIN achievements a ON a.id=l.achievement_id),'[]'),
+                COALESCE((SELECT jsonb_agg(to_jsonb(r)-'id' ORDER BY id DESC)
+                  FROM (SELECT * FROM rejected ORDER BY id DESC LIMIT 20) r),'[]'),
+                COALESCE((SELECT jsonb_object_agg(quarantine_reason,n)
+                  FROM (SELECT quarantine_reason,count(*) n FROM rejected GROUP BY quarantine_reason) c),'{}')
+         FROM task",
+    )
+    .bind(uuid(&id)?)
+    .fetch_one(&a.state.pool)
+    .await
+    .map_err(db)?;
+
+    // 隔离行可能只有文件行号。只公开归档中的题名，不返回私有对象键。
+    let mut quarantined = Vec::new();
+    let store = files::bucket(&a.state.config).ok();
+    for row in rejected.0 {
+        let bytes = if let (Some(store), Some(key)) = (&store, row["raw_object_key"].as_str())
+            && let Ok(object) = store.get(&Key::from(key)).await
+        {
+            object.bytes().await.ok()
+        } else {
+            None
+        };
+        quarantined.push(quarantine_sample(&row, bytes.as_deref()));
+    }
+    Ok(Json(json!({
+        "achievements":achievements,
+        "quarantined":quarantined,
+        "quarantine_reason_counts":counts
+    })))
+}
+
+fn quarantine_sample(row: &Value, archive: Option<&[u8]>) -> Value {
+    let envelope = archive.and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok());
+    let title = envelope
+        .as_ref()
+        .and_then(|v| v["payload"]["title"].as_str());
+    json!({
+        "source_record_key":row["source_record_key"],"title":title,
+        "quality_status":row["quality_status"],"quarantine_reason":row["quarantine_reason"]
+    })
+}
+
 async fn one(tx: &mut PgTx<'_>, id: Uuid) -> Result<Value> {
     Ok(view(
         &sqlx::query(&format!("{SELECT} WHERE t.public_id=$1"))
@@ -197,6 +264,22 @@ pub(super) async fn child(tx: &mut PgTx<'_>, old: &PgRow, actor: i64) -> Result<
 mod tests {
     use super::*;
     #[test]
+    fn quarantine_samples_only_expose_the_title_from_the_archive() {
+        let row = json!({"source_record_key":"a","raw_object_key":"private",
+            "quality_status":"pending_link","quarantine_reason":"missing_application_number"});
+        let raw = json!({"payload":{"title":"专利","source_fields":{"private":1}}}).to_string();
+        assert_eq!(
+            quarantine_sample(&row, Some(raw.as_bytes())),
+            json!({
+                "source_record_key":"a","title":"专利","quality_status":"pending_link",
+                "quarantine_reason":"missing_application_number"
+            })
+        );
+        assert!(quarantine_sample(&row, None)["title"].is_null());
+        assert!(quarantine_sample(&row, Some(br#"{"payload":{"line":1}}"#))["title"].is_null());
+    }
+
+    #[test]
     fn pipeline_default_queries_use_schedule_timezone() {
         let at = "2025-12-31T16:00:00Z".parse().unwrap();
         assert_eq!(
@@ -235,4 +318,23 @@ mod tests {
             None
         );
     }
+}
+
+#[test]
+fn default_scopes_for_projects_and_patents() {
+    let now = Utc::now();
+    assert_eq!(
+        query_scope(Some("openalex_awards"), now),
+        json!({
+            "institution_ids":["I82880672","I99065089","I20231570","I125839683","I139759216"],
+            "year_from":2022,"year_to":2026
+        })
+    );
+    assert_eq!(
+        query_scope(Some("lens_patents"), now),
+        json!({
+            "applicants":["北京航空航天大学","北京航空学院","Beihang University","UNIV BEIHANG","UNIV BEIJING AERONAUTICS","BEIJING UNIV AERONAUTICS"],
+            "year_from":2022,"year_to":2026,"granted_only":true,"jurisdictions":["CN","US"]
+        })
+    );
 }

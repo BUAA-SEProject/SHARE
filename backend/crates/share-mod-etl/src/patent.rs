@@ -141,6 +141,14 @@ pub(crate) fn office_and_application(row: &SourceRecord) -> Result<(String, Stri
     Ok((country.to_owned(), number))
 }
 
+// Lens 的中国发明授权公告使用 B1 或 B2 后缀，规范文献种类统一为 B。
+pub(crate) fn lens_kind<'a>(office: &str, kind: &'a str) -> &'a str {
+    match (office, kind) {
+        ("CN", "B1" | "B2") => "B",
+        _ => kind,
+    }
+}
+
 fn announcement(row: &SourceRecord, office: &str) -> Result<(String, Option<String>), PatentError> {
     use PatentError::*;
     let single = text(row, &["publication_number_raw", "publication_number"])?;
@@ -171,6 +179,11 @@ fn announcement(row: &SourceRecord, office: &str) -> Result<(String, Option<Stri
     if digits.bytes().all(|v| v == b'0') || (row.source == "dicp_patents" && digits.len() != 9) {
         return Err(InvalidPublication);
     }
+    let kind = if row.source == "lens_patents" {
+        lens_kind(office, kind)
+    } else {
+        kind
+    };
     let supplied = text(row, &["kind_code"])?.map(str::to_ascii_uppercase);
     if !kind.is_empty() && supplied.as_deref().is_some_and(|s| s != kind) {
         return Err(Conflict);

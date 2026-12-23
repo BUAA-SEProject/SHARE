@@ -6,6 +6,22 @@ use crate::{
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+#[test]
+fn openalex_field_passes_classification_attributes() {
+    let topic = json!({"id":"https://openalex.org/T11636","code":"T11636","display_name":"主题",
+        "field":{"id":"https://openalex.org/fields/17","display_name":"计算机科学"}});
+    let page = json!({"meta":{"next_cursor":null},"results":[{
+        "id":"https://openalex.org/W1","title":"论文","type":"article",
+        "authorships":[],"topics":[topic,topic]}]});
+    let parsed = crate::openalex::parse_page(&serde_json::to_vec(&page).unwrap(), "*").unwrap();
+    let paper = clean_paper(&parsed.records[0], 2026).unwrap();
+    assert_eq!(paper.topics.len(), 1);
+    assert_eq!(
+        classification_attributes(&paper.topics[0]),
+        Some(("openalex-field", "v1", "17", "计算机科学"))
+    );
+}
+
 async fn setup(kind: &str) -> (PgPool, Uuid) {
     let pool = crate::source::store::db::pool().await;
     sqlx::raw_sql(

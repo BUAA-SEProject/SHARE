@@ -274,7 +274,7 @@ pub fn clean_paper(row: &SourceRecord, current_year: i32) -> Result<Paper, Paper
         .or_else(|| f.get("paper_kind"))
         .and_then(Value::as_str)
     {
-        Some("article" | "journal-article") => "article",
+        Some("article" | "journal-article" | "review") => "article",
         Some("proceedings-article" | "conference-paper") => "conference-paper",
         Some("preprint") => "preprint",
         None if row.source == "arxiv" => "preprint",

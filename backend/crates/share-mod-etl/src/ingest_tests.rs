@@ -554,3 +554,35 @@ async fn absent_project_status_preserves_known_value_and_decimal_amount_round_tr
         ("ongoing".into(), "9999999999999999.99".into(), "B".into())
     );
 }
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL Schema v2"]
+async fn refetch_after_two_merges_matches_one_live_doi() {
+    let (pool, task) = setup().await;
+    let mut tx = pool.begin().await.unwrap();
+    let paper = |extra: bool| {
+        let mut fields = json!({"doi":"10.1234/merged"});
+        if extra {
+            fields["publication_year"] = json!(2024);
+        }
+        article("original", "论文", fields)
+    };
+    ingest(&mut tx, task, paper(false), "raw/first")
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "UPDATE achievements SET publication_status='merged',merged_into_id=2 WHERE id=1;
+         INSERT INTO achievements(type,title,normalized_title,primary_identifier,doi,publication_status,merged_into_id)
+         SELECT type,title,normalized_title,primary_identifier,doi,'merged',3 FROM achievements WHERE id=1;
+         INSERT INTO achievements(type,title,normalized_title,primary_identifier,doi,type_details,publication_status)
+         SELECT type,title,normalized_title,primary_identifier,doi,type_details,'published' FROM achievements WHERE id=1;"
+    ).execute(&mut *tx).await.unwrap();
+    let survivor: Uuid = sqlx::query_scalar("SELECT public_id FROM achievements WHERE id=3")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let result = ingest(&mut tx, task, paper(true), "raw/second")
+        .await
+        .unwrap();
+    assert_eq!(result.achievement.unwrap().0.into_inner(), survivor);
+}
