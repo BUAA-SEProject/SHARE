@@ -34,9 +34,18 @@ pub struct IndexedScholarHit {
     pub summary: Value,
 }
 
+/// 与命中列表共用同一个 PIT 的统计量。
+#[derive(Debug, Clone, Copy)]
+pub struct SnapshotStats {
+    pub simulated_count: u64,
+    pub data_version: i64,
+    pub cutoff_at: chrono::DateTime<chrono::Utc>,
+}
+
 #[derive(Debug, Clone)]
 pub struct AchievementSearchHits {
     pub total: u64,
+    pub stats: SnapshotStats,
     pub snapshot_id: String,
     pub hits: Vec<IndexedAchievementHit>,
     pub next_search_after: Option<Vec<Value>>,
@@ -47,6 +56,7 @@ pub struct AchievementSearchHits {
 #[derive(Debug, Clone)]
 pub struct ScholarSearchHits {
     pub total: u64,
+    pub stats: SnapshotStats,
     pub snapshot_id: String,
     pub hits: Vec<IndexedScholarHit>,
     pub next_search_after: Option<Vec<Value>>,

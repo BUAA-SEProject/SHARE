@@ -21,10 +21,11 @@ fn build_worker_state(pool: sqlx::PgPool, config: AppConfig) -> AppState {
     AppState::with_tx_services(pool, config, tx_services)
 }
 
-/// 独立执行检索、统计、通知三项投影 tick（互不因前项失败而跳过后项），返回 `(总处理数, 首个错误)`。
+/// 独立执行检索、统计、认领维护与通知四项投影 tick（互不因前项失败而跳过后项），返回 `(总处理数, 首个错误)`。
 fn combine_pass_results<E>(
     search: Result<usize, E>,
     stats: Result<usize, E>,
+    claim_maintenance: Result<usize, E>,
     notify: Result<usize, E>,
     mut on_err: impl FnMut(&'static str, &E),
 ) -> (usize, Option<E>) {
@@ -33,6 +34,7 @@ fn combine_pass_results<E>(
     for (stage, res) in [
         ("search_projector", search),
         ("stats_projector", stats),
+        ("claim_maintenance", claim_maintenance),
         ("notifier", notify),
     ] {
         match res {
@@ -51,8 +53,9 @@ fn combine_pass_results<E>(
 async fn run_pass(state: &AppState) -> (usize, Option<share_core::AppError>) {
     let search = share_mod_search::run_projector_tick(state).await;
     let stats = share_mod_stats::run_projector_tick(state).await;
+    let claim_maintenance = share_mod_claim::run_claim_maintenance_tick(state).await;
     let notify = share_mod_ops::run_notifier_tick(state).await;
-    combine_pass_results(search, stats, notify, |stage, err| {
+    combine_pass_results(search, stats, claim_maintenance, notify, |stage, err| {
         tracing::error!(stage, error = %err, "share-projector tick failed");
     })
 }
@@ -120,10 +123,10 @@ mod tests {
     fn pass_isolates_failures_and_propagates_first_error_for_once_mode() {
         let mut logged = Vec::new();
         let (total, err) =
-            combine_pass_results::<&str>(Err("search_down"), Ok(3), Ok(2), |stage, _| {
+            combine_pass_results::<&str>(Err("search_down"), Ok(3), Ok(1), Ok(2), |stage, _| {
                 logged.push(stage);
             });
-        assert_eq!(total, 5, "stats and notifier must still run when search fails");
+        assert_eq!(total, 6, "stats, claim maintenance and notifier must still run when search fails");
         assert_eq!(err, Some("search_down"), "--once mode must propagate failure");
         assert_eq!(logged, vec!["search_projector"]);
     }

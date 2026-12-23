@@ -32,15 +32,9 @@ pub const PUBLIC_SCHOLAR_KEYS: &[&str] = &[
     "name",
     "aliases",
     "biography",
-    "orcid",
-    "homepage",
-    "display_topics",
-    "source_affiliation_and_years",
+    "topic_ids",
     "claim_state",
-    "portal_url",
-    "data_scope",
-    "updated_at",
-    "missing_fields",
+    "public_updated_at",
 ];
 
 /// 从可能含内部字段的对象裁剪为 PublicAchievement（AC46）。
@@ -106,7 +100,7 @@ pub fn applied_filters(query: &SearchQuery) -> Value {
         "year_to": query.year_to,
         "topic_ids": query.topic_ids,
         "organization_ids": query.organization_ids,
-        "organization_role": query.organization_role.map(|r| format!("{r:?}").to_ascii_lowercase()),
+        "organization_role": query.organization_role,
         "types": query.types.iter().map(|t| format!("{t:?}").to_ascii_lowercase()).collect::<Vec<_>>(),
         "data_scope": data_scope_wire(query.data_scope),
     })
@@ -141,6 +135,7 @@ pub fn data_scope_wire(scope: DataScope) -> &'static str {
 pub struct SearchPageParts<'a> {
     pub results: Vec<Value>,
     pub total: u64,
+    pub stats: crate::ports::SnapshotStats,
     pub page_size: i32,
     pub snapshot_id: &'a str,
     pub expires_at: DateTime<Utc>,
@@ -153,11 +148,6 @@ pub struct SearchPageParts<'a> {
 
 /// 组装检索页响应（成果 / 学者共用外壳字段）。
 pub fn search_page_response(parts: SearchPageParts<'_>) -> Value {
-    let (real_count, simulated_count) = match parts.query.data_scope {
-        DataScope::Real => (parts.total as i64, 0_i64),
-        DataScope::Simulated => (0_i64, parts.total as i64),
-        DataScope::Mixed => (parts.total as i64, 0_i64),
-    };
     json!({
         "results": parts.results,
         "total": parts.total,
@@ -168,11 +158,11 @@ pub fn search_page_response(parts: SearchPageParts<'_>) -> Value {
         "applied_filters": applied_filters(parts.query),
         "sort_explanation": sort_explanation(parts.query),
         "data_scope": data_scope_wire(parts.query.data_scope),
-        "data_version": 1,
-        "real_count": real_count,
-        "simulated_count": simulated_count,
+        "data_version": parts.stats.data_version,
+        "real_count": parts.total - parts.stats.simulated_count,
+        "simulated_count": parts.stats.simulated_count,
         "generated_at": parts.generated_at.to_rfc3339(),
-        "cutoff_at": parts.generated_at.to_rfc3339(),
+        "cutoff_at": parts.stats.cutoff_at.to_rfc3339(),
         "visibility_adjusted": parts.visibility_adjusted,
         "removed_in_page": parts.removed_in_page,
     })
@@ -181,6 +171,26 @@ pub fn search_page_response(parts: SearchPageParts<'_>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn public_scholar_matches_contract() {
+        let expected = json!({"id":Uuid::new_v4(),"name":"李","aliases":[],"biography":"",
+            "topic_ids":[Uuid::new_v4()],"claim_state":"claimed","public_updated_at":"2026-01-01T00:00:00Z"});
+        let mut raw = expected.clone();
+        for key in [
+            "homepage",
+            "orcid",
+            "display_topics",
+            "updated_at",
+            "data_scope",
+            "portal_url",
+            "missing_fields",
+            "source_affiliation_and_years",
+        ] {
+            raw[key] = json!("内部");
+        }
+        assert_eq!(strip_to_public_scholar(&raw), expected);
+    }
 
     #[test]
     fn ac46_strips_private_achievement_fields() {

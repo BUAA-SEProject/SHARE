@@ -33,6 +33,7 @@ pub mod project;
 mod reclassify;
 #[cfg(test)]
 mod reclassify_tests;
+mod registration;
 mod scholar_http;
 pub mod scholar_input;
 mod scholar_store;

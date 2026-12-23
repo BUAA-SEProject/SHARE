@@ -128,6 +128,114 @@ async fn protected(
     .map_err(|e| StorageError::from(e).into())
 }
 
+async fn approved_target_by_id(
+    tx: &mut PgTx<'_>,
+    mapping_public_id: Uuid,
+    topic: Uuid,
+) -> Result<Target, AppError> {
+    let (topic_id, edition): (i64, String) = sqlx::query_as(
+        "SELECT id,system_version FROM topics WHERE public_id=$1 AND active FOR UPDATE",
+    )
+    .bind(topic)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(StorageError::from)?
+    .ok_or_else(|| conflict("inactive or missing topic"))?;
+    sqlx::query_as(
+        "SELECT id,public_id,target_topic_id AS topic_id
+         FROM classification_mappings
+         WHERE public_id=$1 AND target_topic_id=$2 AND target_system_version=$3
+           AND status='approved' AND approved_at<=now() AND retired_at IS NULL
+         FOR SHARE",
+    )
+    .bind(mapping_public_id)
+    .bind(topic_id)
+    .bind(edition)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(StorageError::from)?
+    .ok_or_else(|| conflict("approved mapping not found for active topic"))
+}
+
+async fn apply_with_target(
+    tx: &mut PgTx<'_>,
+    achievement_public_id: Uuid,
+    target_topic_public_id: Uuid,
+    target: Target,
+    mapping_version: &str,
+) -> Result<bool, AppError> {
+    if mapping_version.trim().is_empty()
+        || mapping_version.contains('\0')
+        || mapping_version.chars().count() > 64
+    {
+        return Err(AppError::Unprocessable {
+            code: "INVALID_INPUT",
+            message: "invalid mapping version".into(),
+        });
+    }
+    let (achievement_id, version): (i64, i64) = sqlx::query_as(
+        "SELECT id,version FROM achievements WHERE public_id=$1
+           AND publication_status IN ('pending_review','published','hidden') FOR UPDATE",
+    )
+    .bind(achievement_public_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(StorageError::from)?
+    .ok_or_else(|| conflict("achievement unavailable for reclassification"))?;
+    let rows = related(tx, achievement_id, &target).await?;
+    if protected(tx, achievement_public_id, target_topic_public_id, &rows).await? {
+        return Ok(false);
+    }
+    let [old] = rows.as_slice() else {
+        return Err(conflict("expected one related classification"));
+    };
+    let previous = old
+        .mapping
+        .ok_or_else(|| conflict("classification provenance mismatch"))?;
+    if old.topic == target_topic_public_id
+        && previous == target.public_id
+        && old.mapping_version.as_deref() == Some(mapping_version)
+    {
+        return Ok(true);
+    }
+
+    let change = sqlx::query(
+        "UPDATE achievement_classifications
+         SET topic_id=$2,mapping_id=$3,mapping_version=$4
+         WHERE id=$1 AND NOT confirmed_by_human",
+    )
+    .bind(old.id)
+    .bind(target.topic_id)
+    .bind(target.id)
+    .bind(mapping_version)
+    .execute(&mut **tx)
+    .await
+    .map_err(StorageError::from)?;
+    if change.rows_affected() != 1 {
+        return Err(conflict("classification changed during reclassification"));
+    }
+    record_audit_in_tx(tx, AuditLogInput {
+        actor_kind: "system",
+        actor_account_db_id: None,
+        operator_id: None,
+        operation_id: "reclassify_records",
+        target_kind: "achievement",
+        target_public_id: Some(achievement_public_id),
+        result: AuditResult::Succeeded,
+        before_version: Some(version),
+        after_version: Some(version),
+        reason: None,
+        request_id: &Uuid::new_v4().to_string(),
+        details: json!({
+            "before": {"topic_id": old.topic, "mapping_id": previous,
+                "version_sha256": old.mapping_version.as_ref().map(|v| sha256_hex(v.as_bytes()))},
+            "after": {"topic_id": target_topic_public_id, "mapping_id": target.public_id,
+                "version_sha256": sha256_hex(mapping_version.as_bytes())}
+        }),
+    }).await?;
+    Ok(true)
+}
+
 #[async_trait::async_trait]
 impl ClassificationTxWriter for Writer {
     /// False tells governance to queue a protected manual decision for review.
@@ -139,76 +247,33 @@ impl ClassificationTxWriter for Writer {
         target_topic_public_id: Uuid,
         mapping_version: &str,
     ) -> Result<bool, AppError> {
-        if mapping_version.trim().is_empty()
-            || mapping_version.contains('\0')
-            || mapping_version.chars().count() > 64
-        {
-            return Err(AppError::Unprocessable {
-                code: "INVALID_INPUT",
-                message: "invalid mapping version".into(),
-            });
-        }
-        let (achievement_id, version): (i64, i64) = sqlx::query_as(
-            "SELECT id,version FROM achievements WHERE public_id=$1
-               AND publication_status IN ('pending_review','published','hidden') FOR UPDATE",
-        )
-        .bind(achievement_public_id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(StorageError::from)?
-        .ok_or_else(|| conflict("achievement unavailable for reclassification"))?;
         let target = approved_target(tx, target_topic_public_id).await?;
-        let rows = related(tx, achievement_id, &target).await?;
-        if protected(tx, achievement_public_id, target_topic_public_id, &rows).await? {
-            return Ok(false);
-        }
-        let [old] = rows.as_slice() else {
-            return Err(conflict("expected one related classification"));
-        };
-        let previous = old
-            .mapping
-            .ok_or_else(|| conflict("classification provenance mismatch"))?;
-        if old.topic == target_topic_public_id
-            && previous == target.public_id
-            && old.mapping_version.as_deref() == Some(mapping_version)
-        {
-            return Ok(true);
-        }
-
-        let change = sqlx::query(
-            "UPDATE achievement_classifications
-             SET topic_id=$2,mapping_id=$3,mapping_version=$4
-             WHERE id=$1 AND NOT confirmed_by_human",
+        apply_with_target(
+            tx,
+            achievement_public_id,
+            target_topic_public_id,
+            target,
+            mapping_version,
         )
-        .bind(old.id)
-        .bind(target.topic_id)
-        .bind(target.id)
-        .bind(mapping_version)
-        .execute(&mut **tx)
         .await
-        .map_err(StorageError::from)?;
-        if change.rows_affected() != 1 {
-            return Err(conflict("classification changed during reclassification"));
-        }
-        record_audit_in_tx(tx, AuditLogInput {
-            actor_kind: "system",
-            actor_account_db_id: None,
-            operator_id: None,
-            operation_id: "reclassify_records",
-            target_kind: "achievement",
-            target_public_id: Some(achievement_public_id),
-            result: AuditResult::Succeeded,
-            before_version: Some(version),
-            after_version: Some(version),
-            reason: None,
-            request_id: &Uuid::new_v4().to_string(),
-            details: json!({
-                "before": {"topic_id": old.topic, "mapping_id": previous,
-                    "version_sha256": old.mapping_version.as_ref().map(|v| sha256_hex(v.as_bytes()))},
-                "after": {"topic_id": target_topic_public_id, "mapping_id": target.public_id,
-                    "version_sha256": sha256_hex(mapping_version.as_bytes())}
-            }),
-        }).await?;
-        Ok(true)
+    }
+
+    async fn apply_reclassification_for_mapping(
+        &self,
+        tx: &mut PgTx<'_>,
+        achievement_public_id: Uuid,
+        mapping_public_id: Uuid,
+        target_topic_public_id: Uuid,
+        mapping_version: &str,
+    ) -> Result<bool, AppError> {
+        let target = approved_target_by_id(tx, mapping_public_id, target_topic_public_id).await?;
+        apply_with_target(
+            tx,
+            achievement_public_id,
+            target_topic_public_id,
+            target,
+            mapping_version,
+        )
+        .await
     }
 }

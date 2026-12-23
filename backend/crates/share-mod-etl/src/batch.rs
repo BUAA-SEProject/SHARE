@@ -381,7 +381,9 @@ pub(crate) async fn fail_on(
                 lease_token: exec.lease_token,
                 retryable,
                 error_code: code.into(),
-                error_message: message.clone(),
+                // 冻结接口没有独立的时间字段。限流时传递 RFC 3339 时间，展示文案单独生成。
+                error_message: next_allowed_at
+                    .map_or_else(|| message.clone(), |at| at.to_rfc3339()),
             },
         )
         .await?;

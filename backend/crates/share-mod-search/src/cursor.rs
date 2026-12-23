@@ -7,7 +7,7 @@ use share_core::AppError;
 
 use crate::query::{SearchMode, SearchQuery};
 
-const CURSOR_TTL: Duration = Duration::minutes(10);
+pub(crate) const CURSOR_TTL: Duration = Duration::minutes(10);
 const CURSOR_PREFIX: &str = "share-search-cursor-v1";
 
 /// 服务端游标载荷（对外不透明，仅经 `encode` / `decode` 进出）。
@@ -41,15 +41,21 @@ impl SearchCursorPayload {
 impl SearchQuery {
     /// 与游标绑定的稳定指纹（不含 `cursor` 本身）。
     pub fn fingerprint(&self) -> String {
+        self.fingerprint_for(None)
+    }
+
+    pub(crate) fn fingerprint_for(&self, scholar_id: Option<share_domain::ScholarId>) -> String {
         #[derive(Serialize)]
         struct Fingerprint<'a> {
+            operation: &'static str,
+            scholar_id: Option<uuid::Uuid>,
             mode: SearchMode,
             q: &'a str,
             year_from: Option<i32>,
             year_to: Option<i32>,
             topic_ids: Vec<String>,
             organization_ids: Vec<String>,
-            organization_role: Option<&'a str>,
+            organization_role: Option<crate::query::OrganizationRole>,
             data_scope: &'a str,
             types: Vec<&'a str>,
             sort: Option<&'a str>,
@@ -80,35 +86,26 @@ impl SearchQuery {
             })
             .collect();
 
-        let role = self.organization_role.map(|r| match r {
-            crate::query::OrganizationRole::Affiliation => "affiliation",
-            crate::query::OrganizationRole::Applicant => "applicant",
-            crate::query::OrganizationRole::Rightsholder => "rightsholder",
-            crate::query::OrganizationRole::Host => "host",
-            crate::query::OrganizationRole::Implementer => "implementer",
-            crate::query::OrganizationRole::CompletingOrganization => "completing_organization",
-        });
-
-        let scope = match self.data_scope {
-            share_domain::DataScope::Real => "real",
-            share_domain::DataScope::Simulated => "simulated",
-            share_domain::DataScope::Mixed => "mixed",
-        };
-
         let sort = self.sort.map(|s| match s {
             crate::query::SearchSort::Relevance => "relevance",
             crate::query::SearchSort::Time => "time",
         });
 
         let fp = Fingerprint {
+            operation: match (self.mode, scholar_id) {
+                (_, Some(_)) => "list_scholar_achievements",
+                (SearchMode::Scholar, None) => "search_scholars",
+                (SearchMode::Achievement, None) => "search_achievements",
+            },
+            scholar_id: scholar_id.map(|id| id.0),
             mode: self.mode,
             q: &self.q,
             year_from: self.year_from,
             year_to: self.year_to,
             topic_ids,
             organization_ids,
-            organization_role: role,
-            data_scope: scope,
+            organization_role: self.organization_role,
+            data_scope: crate::response::data_scope_wire(self.data_scope),
             types,
             sort,
             page_size: self.page_size,

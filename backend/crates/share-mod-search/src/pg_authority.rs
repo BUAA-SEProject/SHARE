@@ -28,12 +28,23 @@ fn map_db(err: sqlx::Error) -> AppError {
     search_backend_unavailable(format!("postgres authority read failed: {err}"))
 }
 
-fn parse_data_scope(raw: &str) -> DataScope {
-    match raw {
-        "simulated" => DataScope::Simulated,
-        "mixed" => DataScope::Mixed,
-        _ => DataScope::Real,
+/// 公开引用只保留 HTTPS 公网域名与路径，不带采集参数或片段。
+fn public_source_url(raw: &str) -> Option<String> {
+    let mut url = reqwest::Url::parse(raw).ok()?;
+    let host = url.domain()?.trim_end_matches('.');
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || !host.contains('.')
+        || [".local", ".localhost", ".internal"]
+            .iter()
+            .any(|suffix| host.ends_with(suffix))
+    {
+        return None;
     }
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(url.into())
 }
 
 fn achievement_status(
@@ -170,24 +181,19 @@ impl AuthorityStore for PgAuthorityStore {
         id: AchievementId,
         data_scope: DataScope,
     ) -> Result<AuthorityAchievementRecord, AppError> {
-        let scope = match data_scope {
-            DataScope::Simulated => "simulated",
-            DataScope::Mixed => "real", // Mixed 详情仍按 real 优先读；调用方主要用 real/simulated
-            DataScope::Real => "real",
-        };
         let row = sqlx::query(
             r#"
             SELECT a.id, a.public_id, a.type, a.title, a.statistical_year, a.date_precision,
-                   a.data_scope, a.type_details, a.doi, a.keywords, a.publication_status,
+                   a.data_scope, a.type_details, a.doi, a.primary_identifier, a.keywords, a.publication_status,
                    a.split_into_ids, a.updated_at,
                    r.public_id AS replacement_public_id
             FROM achievements a
             LEFT JOIN achievements r ON r.id = a.merged_into_id
-            WHERE a.public_id = $1 AND a.data_scope = $2
+            WHERE a.public_id = $1 AND ($2 = 'mixed' OR a.data_scope = $2)
             "#,
         )
         .bind(id.0)
-        .bind(scope)
+        .bind(crate::response::data_scope_wire(data_scope))
         .fetch_optional(&self.pool)
         .await
         .map_err(map_db)?
@@ -201,10 +207,12 @@ impl AuthorityStore for PgAuthorityStore {
 
         let authors = sqlx::query(
             r#"
-            SELECT raw_name, scholar_id, role_code, status
-            FROM contributions
-            WHERE achievement_id = $1
-            ORDER BY author_order NULLS LAST, id
+            SELECT c.raw_name, s.public_id AS scholar_id, c.role_code
+            FROM contributions c
+            LEFT JOIN scholars s ON s.id = c.scholar_id
+                AND c.status = 'confirmed' AND s.publication_status = 'published'
+            WHERE c.achievement_id = $1
+            ORDER BY c.author_order NULLS LAST, c.id
             "#,
         )
         .bind(db_id)
@@ -217,16 +225,7 @@ impl AuthorityStore for PgAuthorityStore {
         for a in &authors {
             let name: String = a.get("raw_name");
             authors_display.push(name.clone());
-            let cstatus: String = a.get("status");
-            if cstatus == "confirmed"
-                && let Ok(Some(sid)) = a.try_get::<Option<i64>, _>("scholar_id")
-                && let Ok(Some(sp)) = sqlx::query_scalar::<_, Uuid>(
-                    "SELECT public_id FROM scholars WHERE id = $1",
-                )
-                .bind(sid)
-                .fetch_optional(&self.pool)
-                .await
-            {
+            if let Some(sp) = a.get::<Option<Uuid>, _>("scholar_id") {
                 let role: String = a.get("role_code");
                 confirmed_scholars.push(json!({
                     "id": sp,
@@ -263,10 +262,46 @@ impl AuthorityStore for PgAuthorityStore {
         let updated_at: DateTime<Utc> = row.get("updated_at");
         let year: Option<i16> = row.try_get("statistical_year").ok().flatten();
         let doi: Option<String> = row.try_get("doi").ok().flatten();
-        let mut identifiers = serde_json::Map::new();
-        if let Some(d) = doi {
-            identifiers.insert("doi".into(), json!(d));
+        let mut identifiers = Vec::new();
+        if let Some(d) = &doi {
+            identifiers.push(json!({"doi": d}));
         }
+        if let Some(primary) = row.get::<Option<String>, _>("primary_identifier")
+            && Some(&primary) != doi.as_ref()
+        {
+            identifiers.push(json!({"primary_identifier": primary}));
+        }
+
+        let classifications: Vec<Value> = sqlx::query_scalar(
+            r#"SELECT jsonb_build_object('system', t.system, 'version', t.system_version,
+                                        'code', t.code, 'name', t.name)
+               FROM achievement_classifications ac JOIN topics t ON t.id = ac.topic_id
+               WHERE ac.achievement_id = $1 ORDER BY ac.id"#,
+        )
+        .bind(db_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_db)?;
+
+        let sources = sqlx::query(
+            r#"SELECT r.source_url, d.name, r.fetched_at
+               FROM source_records r JOIN data_sources d ON d.id = r.source_id
+               WHERE r.achievement_id = $1 ORDER BY r.fetched_at DESC, r.id"#,
+        )
+        .bind(db_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_db)?;
+        let source_refs: Vec<_> = sources
+            .iter()
+            .map(|source| {
+                let url = source
+                    .get::<Option<&str>, _>("source_url")
+                    .and_then(public_source_url);
+                json!({"public_url": url, "source_name": source.get::<&str,_>("name"),
+                   "captured_at": source.get::<DateTime<Utc>,_>("fetched_at").to_rfc3339()})
+            })
+            .collect();
 
         let body = json!({
             "id": row.get::<Uuid, _>("public_id"),
@@ -280,9 +315,9 @@ impl AuthorityStore for PgAuthorityStore {
             "authors_display": authors_display,
             "confirmed_scholars": confirmed_scholars,
             "organization_relations": organization_relations,
-            "classifications": [],
+            "classifications": classifications,
             "keywords": keywords,
-            "source_refs": [],
+            "source_refs": source_refs,
             "updated_at": updated_at.to_rfc3339(),
         });
 
@@ -300,8 +335,6 @@ impl AuthorityStore for PgAuthorityStore {
             _ => None,
         };
 
-        let _ = parse_data_scope(row.get::<String, _>("data_scope").as_str());
-
         Ok(AuthorityAchievementRecord {
             status,
             body,
@@ -315,22 +348,21 @@ impl AuthorityStore for PgAuthorityStore {
         id: ScholarId,
         data_scope: DataScope,
     ) -> Result<AuthorityScholarRecord, AppError> {
-        let scope = match data_scope {
-            DataScope::Simulated => "simulated",
-            _ => "real",
-        };
         let row = sqlx::query(
             r#"
-            SELECT s.public_id, s.name, s.aliases, s.orcid, s.biography, s.data_scope,
+            SELECT s.public_id, s.name, s.aliases, s.biography, s.display_topic_ids,
+                   CASE WHEN EXISTS (SELECT 1 FROM ownership_bindings b
+                        WHERE b.scholar_id = s.id AND b.status = 'active')
+                        THEN 'claimed' ELSE 'unclaimed' END AS claim_state,
                    s.publication_status, s.updated_at,
                    r.public_id AS replacement_public_id
             FROM scholars s
             LEFT JOIN scholars r ON r.id = s.merged_into_id
-            WHERE s.public_id = $1 AND s.data_scope = $2
+            WHERE s.public_id = $1 AND ($2 = 'mixed' OR s.data_scope = $2)
             "#,
         )
         .bind(id.0)
-        .bind(scope)
+        .bind(crate::response::data_scope_wire(data_scope))
         .fetch_optional(&self.pool)
         .await
         .map_err(map_db)?
@@ -341,22 +373,15 @@ impl AuthorityStore for PgAuthorityStore {
         let status = scholar_status(&status_raw, rep);
         let updated_at: DateTime<Utc> = row.get("updated_at");
         let aliases: Vec<String> = row.try_get("aliases").unwrap_or_default();
-        let orcid: Option<String> = row.try_get("orcid").ok().flatten();
 
         let body = json!({
             "id": row.get::<Uuid, _>("public_id"),
             "name": row.get::<String, _>("name"),
             "aliases": aliases,
             "biography": row.get::<String, _>("biography"),
-            "orcid": orcid,
-            "homepage": null,
-            "display_topics": [],
-            "source_affiliation_and_years": [],
-            "claim_state": "unclaimed",
-            "portal_url": format!("/scholars/{}", row.get::<Uuid, _>("public_id")),
-            "data_scope": row.get::<String, _>("data_scope"),
-            "updated_at": updated_at.to_rfc3339(),
-            "missing_fields": [],
+            "topic_ids": row.get::<Vec<Uuid>, _>("display_topic_ids"),
+            "claim_state": row.get::<String, _>("claim_state"),
+            "public_updated_at": updated_at.to_rfc3339(),
         });
 
         let replacement_ids = match &status {
@@ -446,11 +471,23 @@ mod tests {
             scholar_status("unknown", None),
             ScholarStatus::Hidden
         ));
+    }
 
-        assert_eq!(parse_data_scope("simulated"), DataScope::Simulated);
-        assert_eq!(parse_data_scope("mixed"), DataScope::Mixed);
-        assert_eq!(parse_data_scope("real"), DataScope::Real);
-        assert_eq!(parse_data_scope("other"), DataScope::Real);
+    #[test]
+    fn source_urls_exclude_private_locations_and_parameters() {
+        assert_eq!(
+            public_source_url("https://example.org/item?view=1#part").as_deref(),
+            Some("https://example.org/item")
+        );
+        for url in [
+            "file:///data",
+            "https://127.0.0.1/item",
+            "https://intranet.local/path",
+            "https://internal",
+            "https://user@example.org/item",
+        ] {
+            assert_eq!(public_source_url(url), None);
+        }
     }
 
     #[tokio::test]
@@ -526,6 +563,41 @@ mod tests {
             .unwrap();
         assert!(matches!(sdetail.status, ScholarStatus::Published));
         assert_eq!(sdetail.body["name"], "Cov Scholar");
+
+        assert_eq!(sdetail.body["claim_state"], "unclaimed");
+        assert_eq!(sdetail.body["topic_ids"], json!([]));
+        assert!(sdetail.body["public_updated_at"].is_string());
+        sqlx::query(
+            "INSERT INTO contributions (achievement_id,scholar_id,raw_name,role_code,status)
+            SELECT a.id,s.id,'原始署名','author','confirmed' FROM achievements a, scholars s
+            WHERE a.public_id=$1 AND s.public_id=$2",
+        )
+        .bind(pub_id)
+        .bind(scholar_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let detail = store
+            .get_achievement(AchievementId(pub_id), DataScope::Mixed)
+            .await
+            .unwrap();
+        assert_eq!(
+            detail.body["confirmed_scholars"][0]["id"],
+            json!(scholar_id)
+        );
+        sqlx::query("UPDATE scholars SET publication_status='hidden' WHERE public_id=$1")
+            .bind(scholar_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let detail = store
+            .get_achievement(AchievementId(pub_id), DataScope::Mixed)
+            .await
+            .unwrap();
+        assert_eq!(detail.body["authors_display"], json!(["原始署名"]));
+        assert_eq!(detail.body["confirmed_scholars"], json!([]));
+        sqlx::query("DELETE FROM contributions WHERE achievement_id=(SELECT id FROM achievements WHERE public_id=$1)")
+            .bind(pub_id).execute(&pool).await.unwrap();
 
         // cleanup
         let _ = sqlx::query("DELETE FROM achievements WHERE public_id = $1")

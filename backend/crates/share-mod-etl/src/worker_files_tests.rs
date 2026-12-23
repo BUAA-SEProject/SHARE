@@ -291,3 +291,81 @@ fn generated_refuses_symlinked_directories_manifest_and_data() {
         assert!(generated.read(Real, None).is_err(), "{part}");
     }
 }
+
+// 直接使用 08 的生成器，避免为跨模块测试增加 Cargo 依赖。
+#[path = "../../share-mod-ops/src/bin/gen-dataset.rs"]
+#[allow(dead_code)]
+mod generator;
+
+#[test]
+fn pipeline_generated_seed_preserves_all_rows_and_missing_applications() {
+    let root = Generated::new();
+    generator::generate_seed(&root.0.join("data/generated")).unwrap();
+    let page = dataset_at(&root.0, "real-seed-487-v1", Real, None, 500, "test", at()).unwrap();
+    assert!(page.last);
+    assert_eq!(page.rows.len(), 487);
+    assert!(
+        page.rows
+            .iter()
+            .all(|r| !matches!(r.quality(), Quality::RejectedLine(_)))
+    );
+    assert_eq!(
+        page.rows
+            .iter()
+            .filter(|r| r.quality() == Quality::MissingApplication)
+            .count(),
+        64
+    );
+}
+
+#[test]
+fn pipeline_generated_demo_normalizes_all_four_kinds_and_links_authors() {
+    let root = Generated::new();
+    let path = generator::generate_demo(&root.0.join("data/generated")).unwrap();
+    let rows = envelope::generated(
+        BufReader::new(File::open(path.join("records.jsonl")).unwrap()),
+        Simulated,
+    );
+    let mut count = 0;
+    use std::collections::{HashMap, HashSet};
+    let mut coauthors: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut institutions = HashSet::new();
+    let mut topics = HashSet::new();
+    for row in rows {
+        let row = row.unwrap();
+        let prepared = PreparedSource::from_record(&row, "v1", "test", at()).unwrap();
+        assert_eq!(prepared.quality(), Quality::Normalized);
+        if row.kind == AchievementType::Paper {
+            let paper = crate::paper::clean_paper(&row, 2026).unwrap();
+            assert!(!paper.keywords.is_empty() && !paper.topics.is_empty());
+            assert!(paper.authors.len() >= 2);
+            topics.insert(paper.topics[0]["code"].as_str().unwrap().to_owned());
+            let mut team = HashSet::new();
+            for author in paper.authors {
+                institutions.insert(author.institutions[0].name.clone());
+                assert!(!author.raw_name.ends_with(char::is_numeric));
+                assert!(team.insert(author.source_author_key.unwrap()));
+            }
+            for key in &team {
+                coauthors
+                    .entry(key.clone())
+                    .or_default()
+                    .extend(team.iter().filter(|other| *other != key).cloned());
+            }
+        }
+        count += 1;
+    }
+    assert_eq!(count, 10_000);
+    assert_eq!(institutions.len(), 100);
+    assert_eq!(topics.len(), 8);
+    assert_eq!(coauthors.len(), 1500);
+    // 从任意作者出发，沿论文合著关系应能到达整个演示网络。
+    let mut reached = HashSet::new();
+    let mut queue = VecDeque::from([coauthors.keys().next().unwrap()]);
+    while let Some(author) = queue.pop_front() {
+        if reached.insert(author) {
+            queue.extend(&coauthors[author]);
+        }
+    }
+    assert_eq!(reached.len(), coauthors.len());
+}

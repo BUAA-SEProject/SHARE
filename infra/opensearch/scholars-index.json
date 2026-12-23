@@ -36,14 +36,17 @@
       "name": { "type": "text", "analyzer": "share_cjk" },
       "aliases_exact": { "type": "keyword", "normalizer": "share_lower", "ignore_above": 256 },
       "aliases": { "type": "text", "analyzer": "share_cjk" },
+      "source_affiliation_and_years": { "type": "keyword", "index": false, "doc_values": false },
       "confirmed_works": {
         "type": "nested",
         "properties": {
           "achievement_id": { "type": "keyword" },
           "type": { "type": "keyword" },
+          "title": { "type": "text", "analyzer": "share_cjk" },
           "statistical_year": { "type": "short" },
           "topic_ids": { "type": "keyword" },
-          "affiliation_org_id": { "type": "keyword" }
+          "affiliation_org_id": { "type": "keyword" },
+          "organization_ids": { "type": "keyword" }
         }
       },
       "source_version": { "type": "long" },

@@ -435,3 +435,82 @@ async fn exhausted_api_retries_do_not_restart_and_long_limits_record_next_time()
         "next_allowed_at":"2026-12-21T00:15:01Z"})
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn pipeline_rate_limit_returns_to_scheduler_without_holding_lease() {
+    let mut pacer = crate::transport::Pacer::default();
+    pacer.defer_rate_limits = true;
+    let now = Utc::now();
+    let mut calls = 0;
+    let error = pacer
+        .request(
+            url::Url::parse("https://api.nsf.gov/").unwrap(),
+            &mut async |_| {
+                calls += 1;
+                Err(FetchError::RateLimited(Duration::from_secs(120)))
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(calls, 1);
+    let report = Failure::Fetch(error).report(now);
+    assert_eq!(report.code, "SOURCE_RATE_LIMITED");
+    assert!(report.retryable);
+    assert_eq!(
+        report.next_allowed_at,
+        Some(now + chrono::Duration::seconds(120))
+    );
+    assert!(
+        !Failure::Fetch(FetchError::RateLimited(Duration::from_secs(901)))
+            .report(now)
+            .retryable
+    );
+}
+
+#[test]
+fn pipeline_upload_metadata_must_match_preview() {
+    let file = Upload {
+        file_ref: Uuid::new_v4(),
+        object_key: "fixture".into(),
+        declared_format: "jsonl".into(),
+        sha256: "a".repeat(64),
+        byte_size: 1,
+    };
+    file.check_scope(&json!({})).unwrap();
+    file.check_scope(
+        &json!({"file_ref":file.file_ref,"sha256":file.sha256,"file_sha256":file.sha256}),
+    )
+    .unwrap();
+    assert_eq!(
+        file.check_scope(&json!({"sha256":"wrong"})),
+        Err(Failure::Integrity)
+    );
+    assert_eq!(
+        file.check_scope(&json!({"dataset_name":"demo"})),
+        Err(Failure::InvalidInput)
+    );
+}
+
+#[test]
+fn pipeline_dataset_scope_must_match_the_task() {
+    let params = json!({"dataset_name":"demo-supplement-10000-v1","data_scope":"simulated"});
+    assert!(Dataset::parse(&params, DataScope::Simulated).is_ok());
+    assert!(matches!(
+        Dataset::parse(&params, DataScope::Real),
+        Err(Failure::Scope)
+    ));
+    assert!(
+        Dataset::parse(
+            &json!({"dataset_name":"normalized-records.jsonl"}),
+            DataScope::Real
+        )
+        .is_ok()
+    );
+    assert!(
+        Dataset::parse(
+            &json!({"dataset_name":"demo","file_ref":"other"}),
+            DataScope::Simulated
+        )
+        .is_err()
+    );
+}

@@ -28,7 +28,7 @@ pub(super) fn generate_cr02(root: &Path) -> io::Result<PathBuf> {
     )
 }
 
-pub(super) fn generate_demo(root: &Path) -> io::Result<PathBuf> {
+pub(crate) fn generate_demo(root: &Path) -> io::Result<PathBuf> {
     write_dataset(
         root,
         "demo-supplement-10000-v1",
@@ -47,69 +47,110 @@ fn records<'a>(
     })
 }
 
+pub(super) fn person_name(label: &str, number: usize) -> String {
+    let family = ["林", "陈", "张", "刘", "周", "李", "孙", "吴"];
+    let given = [
+        "子涵", "明远", "安宁", "思源", "亦辰", "清扬", "若云", "嘉禾",
+    ];
+    format!(
+        "{label} {number:06} {}{}",
+        family[number % 8],
+        given[number / 8 % 8]
+    )
+}
+
 fn record(kind: &str, index: usize, namespace: &str, label: &str) -> Value {
     let id = format!("{namespace}-v1-{kind}-{index:07}");
     let year = 2015 + (index % 12);
-    let institution = format!("{label} Synthetic University {:03}", index % 100);
-    let person = format!("{label} Synthetic Person {:06}", index % 100_000);
-    let title = format!("{label} Synthetic {kind} {index:07}");
     let source_url = format!("https://example.test/share/{namespace}/{id}");
-    let field_data = match kind {
-        "paper" => json!({
-            "publication_year": year,
-            "publication_date": format!("{year}-01-01"),
-            "venue": format!("{label} Synthetic Journal"),
-            "keywords": [format!("{label} Topic {:02}", index % 20)]
-        }),
-        "patent" => json!({
-            "application_number_raw": format!("CN{year}1{index:07}"),
-            "application_date": format!("{year}-02-01")
-        }),
-        "project" => json!({
-            "project_code": format!("{label}-P-{index:07}"),
-            "start_year": year,
-            "start_date": format!("{year}-03-01"),
-            "funder": format!("{label} Synthetic Funder")
-        }),
-        "award" => json!({
-            "award_year": year,
-            "award_category": format!("{label} Synthetic Award"),
-            "grade": "first"
-        }),
-        _ => unreachable!("dataset kind is fixed by the generator"),
-    };
+    let population = if namespace == "demo" { 1500 } else { 100_000 };
+    let lead = index % population;
+    let institution = |n: usize| format!("{label} Synthetic University {:03}", n % 100);
     let mut envelope = json!({
-        "kind": kind,
-        "source": format!("{namespace}_simulated"),
-        "source_record_id": id,
-        "source_url": source_url,
-        "title": title,
-        "data_scope": "simulated",
-        "source_fields": field_data,
-        "organizations_raw": [institution],
+        "kind": kind, "source": format!("{namespace}_simulated"),
+        "source_record_id": id, "source_url": source_url,
+        "title": format!("{label} Synthetic {kind} {index:07}"),
+        "data_scope": "simulated", "organizations_raw": institution(lead),
     });
     if kind == "paper" {
+        // 相邻作者反复合作，跨团队合作者随轮次变化。每位作者的机构保持稳定。
+        let author = |n: usize| {
+            json!({
+                "id": format!("{namespace}-author-{n}"), "display_name": person_name(label, n),
+                "institutions": [{"id": format!("{namespace}-org-{}", n % 100), "display_name": institution(n)}]
+            })
+        };
+        let partner = [11, 47, 149, 317, 509, 701][(index - 1) / population % 6];
         envelope["authors"] = json!([
-            person,
-            format!("{label} Synthetic Person {:06}", (index + 1) % 100_000)
+            author(lead),
+            author((lead + 1) % population),
+            author((lead + partner) % population)
         ]);
-    } else {
-        envelope["persons"] = json!([person]);
+        let topics = [
+            "机器学习",
+            "数据管理",
+            "网络通信",
+            "计算机视觉",
+            "自然语言处理",
+            "机器人",
+            "软件工程",
+            "分布式系统",
+        ];
+        let topic = (index / 7) % topics.len();
+        envelope["source_fields"] = json!({
+            "type": "article", "doi": format!("10.5555/share-simulated.{id}"), "publication_year": year, "publication_date": format!("{year}-01-01"),
+            "venue": format!("{label} Synthetic Journal {:02}", index % 17),
+            "keywords": [topics[topic], format!("算法{:02}", index % 31), format!("应用{:02}", index % 23)],
+            "topics": [{"system":"share-simulated","version":"v1","code":format!("T{topic}"),"display_name":topics[topic]}]
+        });
+        return envelope;
     }
-    let fields = field_data
-        .as_object()
-        .expect("all source fields are objects");
-    envelope
-        .as_object_mut()
-        .expect("envelope is an object")
-        .extend(fields.clone());
+    envelope["persons"] = json!([
+        person_name(label, lead),
+        person_name(label, (lead + 1) % population)
+    ]);
+    envelope["source_fields"] = match kind {
+        "patent" => {
+            let serial = if namespace == "demo" {
+                index
+            } else {
+                1_000_000 + index
+            };
+            let application = format!("CN{year}1{serial:07}.{}", serial % 10);
+            envelope["application_number_raw"] = json!(application);
+            json!({
+                "application_number_raw": application, "publication_number_raw": format!("CN1{serial:08}B"),
+                "application_date": format!("{year}-02-01"), "grant_date": format!("{year}-11-01"),
+                "grant_evidence_url": source_url, "is_grant": true,
+                "applicant_organizations": [institution(lead)], "rightsholder_organizations": [institution(lead)]
+            })
+        }
+        "project" => {
+            let code = format!("{label}-P-{index:07}");
+            envelope["project_code"] = json!(code);
+            json!({
+                "project_code": code, "organization": institution(lead),
+                "start_year": year, "start_date": format!("{year}-03-01"),
+                "funder": format!("{label} Synthetic Funder")
+            })
+        }
+        "award" => {
+            envelope["award_year"] = json!(year);
+            json!({
+                "award_year": year, "award_category": "科技进步奖", "grade": "一等奖",
+                "award_system": format!("{label} 模拟科学技术奖"),
+                "official_entry_id": id, "release_status":"official"
+            })
+        }
+        _ => unreachable!("数据集类型固定"),
+    };
     envelope
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::dataset::write_records;
     use super::*;
-    use crate::dataset::write_records;
     use sha2::{Digest, Sha256};
 
     #[test]

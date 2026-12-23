@@ -5,7 +5,7 @@ use chrono::Utc;
 use serde_json::Value;
 use share_core::AppError;
 use share_domain::{AchievementId, AchievementStatus, DataScope, ScholarId, ScholarStatus};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use crate::cursor::{SearchCursorPayload, encode_cursor};
@@ -30,7 +30,7 @@ pub async fn search_achievements(
         .index
         .search_achievements(query, parsed, cursor)
         .await?;
-    assemble_achievement_page(services, query, hits, app_secret).await
+    assemble_achievement_page(services, query, hits, None, app_secret).await
 }
 
 pub async fn search_scholars(
@@ -55,11 +55,18 @@ pub async fn list_scholar_achievements(
     cursor: Option<&SearchCursorPayload>,
     app_secret: &str,
 ) -> Result<Value, AppError> {
+    let scholar = services
+        .authority
+        .get_scholar(scholar_id, query.data_scope)
+        .await?;
+    if scholar.status != ScholarStatus::Published {
+        return Err(not_found("学者不存在或未公开"));
+    }
     let hits = services
         .index
         .list_scholar_achievements(scholar_id, query, parsed, cursor)
         .await?;
-    assemble_achievement_page(services, query, hits, app_secret).await
+    assemble_achievement_page(services, query, hits, Some(scholar_id), app_secret).await
 }
 
 pub async fn get_achievement(
@@ -143,6 +150,7 @@ async fn assemble_achievement_page(
     services: &SearchServices,
     query: &SearchQuery,
     hits: AchievementSearchHits,
+    scholar_id: Option<ScholarId>,
     app_secret: &str,
 ) -> Result<Value, AppError> {
     let ids: Vec<AchievementId> = hits
@@ -162,15 +170,43 @@ async fn assemble_achievement_page(
             .unwrap_or(AchievementStatus::Hidden)
     });
 
-    let results: Vec<Value> = filtered
+    let mut results: Vec<Value> = filtered
         .items
         .iter()
         .map(|h| strip_summary_achievement(&h.summary))
         .collect();
 
+    // PIT 可能仍含刚隐藏的学者。保留原始署名，只移除失效的门户链接。
+    let ids: Vec<_> = results
+        .iter()
+        .filter_map(|r| r["confirmed_scholar_ids"].as_array())
+        .flatten()
+        .filter_map(public_id)
+        .map(ScholarId)
+        .collect();
+    if !ids.is_empty() {
+        let published: HashSet<_> = services
+            .authority
+            .scholar_statuses(&ids)
+            .await?
+            .into_iter()
+            .filter(|(_, status)| *status == ScholarStatus::Published)
+            .map(|(id, _)| id.0)
+            .collect();
+        for result in &mut results {
+            if let Some(links) = result
+                .get_mut("confirmed_scholar_ids")
+                .and_then(Value::as_array_mut)
+            {
+                links.retain(|value| public_id(value).is_some_and(|id| published.contains(&id)));
+            }
+        }
+    }
+
     let next_cursor = encode_next_cursor(
         app_secret,
         query,
+        scholar_id,
         &hits.snapshot_id,
         hits.next_search_after.as_ref(),
         hits.expires_at,
@@ -179,6 +215,7 @@ async fn assemble_achievement_page(
     Ok(search_page_response(SearchPageParts {
         results,
         total: hits.total,
+        stats: hits.stats,
         page_size: query.page_size,
         snapshot_id: &hits.snapshot_id,
         expires_at: hits.expires_at,
@@ -208,15 +245,44 @@ async fn assemble_scholar_page(
             .unwrap_or(ScholarStatus::Hidden)
     });
 
-    let results: Vec<Value> = filtered
+    let mut results: Vec<Value> = filtered
         .items
         .iter()
         .map(|h| clamp_representative_achievements(&h.summary))
         .collect();
 
+    // DI21 先截取快照内的两项代表成果，再批量核对，下架后不补位。
+    let ids: Vec<_> = results
+        .iter()
+        .filter_map(|r| r["representative_achievements"].as_array())
+        .flatten()
+        .filter_map(|work| public_id(&work["id"]))
+        .map(AchievementId)
+        .collect();
+    let published: HashSet<_> = services
+        .authority
+        .achievement_statuses(&ids)
+        .await?
+        .into_iter()
+        .filter(|(_, status)| *status == AchievementStatus::Published)
+        .map(|(id, _)| id.0)
+        .collect();
+    let mut removed_in_page = filtered.removed_in_page;
+    for result in &mut results {
+        if let Some(reps) = result
+            .get_mut("representative_achievements")
+            .and_then(Value::as_array_mut)
+        {
+            let before = reps.len();
+            reps.retain(|work| public_id(&work["id"]).is_some_and(|id| published.contains(&id)));
+            removed_in_page += before - reps.len();
+        }
+    }
+
     let next_cursor = encode_next_cursor(
         app_secret,
         query,
+        None,
         &hits.snapshot_id,
         hits.next_search_after.as_ref(),
         hits.expires_at,
@@ -225,15 +291,20 @@ async fn assemble_scholar_page(
     Ok(search_page_response(SearchPageParts {
         results,
         total: hits.total,
+        stats: hits.stats,
         page_size: query.page_size,
         snapshot_id: &hits.snapshot_id,
         expires_at: hits.expires_at,
         next_cursor,
         query,
-        visibility_adjusted: filtered.visibility_adjusted,
-        removed_in_page: filtered.removed_in_page,
+        visibility_adjusted: removed_in_page > 0,
+        removed_in_page,
         generated_at: Utc::now(),
     }))
+}
+
+fn public_id(value: &Value) -> Option<Uuid> {
+    value.as_str()?.parse().ok()
 }
 
 fn strip_summary_achievement(summary: &Value) -> Value {
@@ -263,6 +334,7 @@ fn clamp_representative_achievements(summary: &Value) -> Value {
 fn encode_next_cursor(
     app_secret: &str,
     query: &SearchQuery,
+    scholar_id: Option<ScholarId>,
     snapshot_id: &str,
     next_search_after: Option<&Vec<Value>>,
     expires_at: chrono::DateTime<chrono::Utc>,
@@ -273,7 +345,7 @@ fn encode_next_cursor(
     let payload = SearchCursorPayload {
         mode: query.mode,
         snapshot_id: snapshot_id.to_string(),
-        query_fingerprint: query.fingerprint(),
+        query_fingerprint: query.fingerprint_for(scholar_id),
         expires_at,
         search_after: search_after.clone(),
     };

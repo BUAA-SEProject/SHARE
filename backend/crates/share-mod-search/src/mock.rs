@@ -1,7 +1,9 @@
 //! 阶段 A 内存端口：驱动 HTTP 读路径与 AC09/AC11/AC13/AC46 自动化测，不依赖 Docker。
 
+use crate::cursor::CURSOR_TTL;
+use crate::ports::SnapshotStats;
 use async_trait::async_trait;
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use serde_json::{Value, json};
 use share_core::AppError;
 use share_domain::{
@@ -57,8 +59,8 @@ struct MockState {
     achievements: Vec<MockAchievementDoc>,
     scholars: Vec<MockScholarDoc>,
     /// snapshot_id → 冻结的成果 public_id 序列与 total
-    achievement_snapshots: HashMap<String, (Vec<Uuid>, u64)>,
-    scholar_snapshots: HashMap<String, (Vec<Uuid>, u64)>,
+    achievement_snapshots: HashMap<String, (Vec<Uuid>, SnapshotStats)>,
+    scholar_snapshots: HashMap<String, (Vec<Uuid>, SnapshotStats)>,
 }
 
 #[derive(Clone, Default)]
@@ -170,15 +172,15 @@ impl SearchIndex for InMemorySearchBackend {
     ) -> Result<AchievementSearchHits, AppError> {
         let mut g = self.inner.lock().expect("mock lock");
         let page_size = query.page_size as usize;
-        let expires_at = Utc::now() + Duration::minutes(10);
+        let expires_at = cursor.map_or_else(|| Utc::now() + CURSOR_TTL, |c| c.expires_at);
 
-        let (snapshot_id, ordered, total) = if let Some(c) = cursor {
-            let Some((ids, total)) = g.achievement_snapshots.get(&c.snapshot_id).cloned() else {
+        let (snapshot_id, ordered, stats) = if let Some(c) = cursor {
+            let Some((ids, stats)) = g.achievement_snapshots.get(&c.snapshot_id).cloned() else {
                 return Err(search_backend_unavailable(
                     "snapshot no longer available in mock index",
                 ));
             };
-            (c.snapshot_id.clone(), ids, total)
+            (c.snapshot_id.clone(), ids, stats)
         } else {
             let mut matched: Vec<&MockAchievementDoc> = g
                 .achievements
@@ -191,11 +193,18 @@ impl SearchIndex for InMemorySearchBackend {
                     .then_with(|| a.public_id.to_string().cmp(&b.public_id.to_string()))
             });
             let ordered: Vec<Uuid> = matched.iter().map(|d| d.public_id).collect();
-            let total = ordered.len() as u64;
+            let stats = SnapshotStats {
+                simulated_count: matched
+                    .iter()
+                    .filter(|d| d.data_scope == DataScope::Simulated)
+                    .count() as u64,
+                data_version: matched.len() as i64,
+                cutoff_at: expires_at - CURSOR_TTL,
+            };
             let snapshot_id = format!("mock-ach-{}", Uuid::new_v4());
             g.achievement_snapshots
-                .insert(snapshot_id.clone(), (ordered.clone(), total));
-            (snapshot_id, ordered, total)
+                .insert(snapshot_id.clone(), (ordered.clone(), stats));
+            (snapshot_id, ordered, stats)
         };
 
         let start = cursor
@@ -232,7 +241,8 @@ impl SearchIndex for InMemorySearchBackend {
         };
 
         Ok(AchievementSearchHits {
-            total,
+            total: ordered.len() as u64,
+            stats,
             snapshot_id,
             hits,
             next_search_after,
@@ -248,15 +258,15 @@ impl SearchIndex for InMemorySearchBackend {
     ) -> Result<ScholarSearchHits, AppError> {
         let mut g = self.inner.lock().expect("mock lock");
         let page_size = query.page_size as usize;
-        let expires_at = Utc::now() + Duration::minutes(10);
+        let expires_at = cursor.map_or_else(|| Utc::now() + CURSOR_TTL, |c| c.expires_at);
 
-        let (snapshot_id, ordered, total) = if let Some(c) = cursor {
-            let Some((ids, total)) = g.scholar_snapshots.get(&c.snapshot_id).cloned() else {
+        let (snapshot_id, ordered, stats) = if let Some(c) = cursor {
+            let Some((ids, stats)) = g.scholar_snapshots.get(&c.snapshot_id).cloned() else {
                 return Err(search_backend_unavailable(
                     "snapshot no longer available in mock index",
                 ));
             };
-            (c.snapshot_id.clone(), ids, total)
+            (c.snapshot_id.clone(), ids, stats)
         } else {
             let mut matched: Vec<&MockScholarDoc> = g
                 .scholars
@@ -265,11 +275,18 @@ impl SearchIndex for InMemorySearchBackend {
                 .collect();
             matched.sort_by_key(|a| a.public_id.to_string());
             let ordered: Vec<Uuid> = matched.iter().map(|d| d.public_id).collect();
-            let total = ordered.len() as u64;
+            let stats = SnapshotStats {
+                simulated_count: matched
+                    .iter()
+                    .filter(|d| d.data_scope == DataScope::Simulated)
+                    .count() as u64,
+                data_version: matched.len() as i64,
+                cutoff_at: expires_at - CURSOR_TTL,
+            };
             let snapshot_id = format!("mock-sch-{}", Uuid::new_v4());
             g.scholar_snapshots
-                .insert(snapshot_id.clone(), (ordered.clone(), total));
-            (snapshot_id, ordered, total)
+                .insert(snapshot_id.clone(), (ordered.clone(), stats));
+            (snapshot_id, ordered, stats)
         };
 
         let start = cursor
@@ -306,7 +323,8 @@ impl SearchIndex for InMemorySearchBackend {
         };
 
         Ok(ScholarSearchHits {
-            total,
+            total: ordered.len() as u64,
+            stats,
             snapshot_id,
             hits,
             next_search_after,
@@ -323,17 +341,17 @@ impl SearchIndex for InMemorySearchBackend {
     ) -> Result<AchievementSearchHits, AppError> {
         let mut g = self.inner.lock().expect("mock lock");
         let page_size = query.page_size as usize;
-        let expires_at = Utc::now() + Duration::minutes(10);
+        let expires_at = cursor.map_or_else(|| Utc::now() + CURSOR_TTL, |c| c.expires_at);
         let snap_key = format!("scholar-ach:{}", scholar_id.0);
 
-        let (snapshot_id, ordered, total) = if let Some(c) = cursor {
+        let (snapshot_id, ordered, stats) = if let Some(c) = cursor {
             let key = format!("{snap_key}:{}", c.snapshot_id);
-            let Some((ids, total)) = g.achievement_snapshots.get(&key).cloned() else {
+            let Some((ids, stats)) = g.achievement_snapshots.get(&key).cloned() else {
                 return Err(search_backend_unavailable(
                     "snapshot no longer available in mock index",
                 ));
             };
-            (c.snapshot_id.clone(), ids, total)
+            (c.snapshot_id.clone(), ids, stats)
         } else {
             let mut matched: Vec<&MockAchievementDoc> = g
                 .achievements
@@ -349,11 +367,20 @@ impl SearchIndex for InMemorySearchBackend {
                     .then_with(|| a.public_id.to_string().cmp(&b.public_id.to_string()))
             });
             let ordered: Vec<Uuid> = matched.iter().map(|d| d.public_id).collect();
-            let total = ordered.len() as u64;
+            let stats = SnapshotStats {
+                simulated_count: matched
+                    .iter()
+                    .filter(|d| d.data_scope == DataScope::Simulated)
+                    .count() as u64,
+                data_version: matched.len() as i64,
+                cutoff_at: expires_at - CURSOR_TTL,
+            };
             let snapshot_id = format!("mock-list-{}", Uuid::new_v4());
-            g.achievement_snapshots
-                .insert(format!("{snap_key}:{snapshot_id}"), (ordered.clone(), total));
-            (snapshot_id, ordered, total)
+            g.achievement_snapshots.insert(
+                format!("{snap_key}:{snapshot_id}"),
+                (ordered.clone(), stats),
+            );
+            (snapshot_id, ordered, stats)
         };
 
         let start = cursor
@@ -390,7 +417,8 @@ impl SearchIndex for InMemorySearchBackend {
         };
 
         Ok(AchievementSearchHits {
-            total,
+            total: ordered.len() as u64,
+            stats,
             snapshot_id,
             hits,
             next_search_after,

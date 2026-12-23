@@ -20,6 +20,9 @@ mod seed;
 #[path = "gen-dataset/simulated.rs"]
 mod simulated;
 
+pub(crate) use seed::generate_seed;
+pub(crate) use simulated::generate_demo;
+
 const ARCHIVE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../../docs/dev/evidence/data-source-tests/2026-10-24/normalized-records.jsonl"
@@ -153,8 +156,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         ))
     });
     let output = match command.as_deref().and_then(OsStr::to_str) {
-        Some("--generate-seed") => seed::generate_seed(&root)?,
-        Some("--generate-demo") => simulated::generate_demo(&root)?,
+        Some("--generate-seed") => generate_seed(&root)?,
+        Some("--generate-demo") => generate_demo(&root)?,
         Some("--generate-cr02") => simulated::generate_cr02(&root)?,
         _ => return Err(USAGE.into()),
     };

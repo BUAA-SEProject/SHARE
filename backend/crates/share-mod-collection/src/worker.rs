@@ -39,6 +39,44 @@ async fn leased(tx: &mut PgTx<'_>, id: TaskId, ver: i64, token: Uuid) -> Result<
 fn changed(n: u64) -> Result<()> {
     if n == 1 { Ok(()) } else { Err(conflict()) }
 }
+fn backoff(
+    code: &str,
+    message: &str,
+    retryable: bool,
+    count: i16,
+    now: DateTime<Utc>,
+) -> (bool, DateTime<Utc>) {
+    let limit = if matches!(code, "SOURCE_RATE_LIMITED" | "RATE_LIMITED") || code.contains("429") {
+        let value = message.trim().trim_start_matches("Retry-After:").trim();
+        value.parse::<DateTime<Utc>>().ok().or_else(|| {
+            let seconds = value.parse::<u32>().ok()?;
+            now.checked_add_signed(Duration::seconds(i64::from(seconds)))
+        })
+    } else {
+        None
+    };
+    let earliest = limit.unwrap_or(now).max(now);
+    let retry = retryable
+        && count < 3
+        && earliest <= now + Duration::seconds(900)
+        && ![
+            "401",
+            "403",
+            "CAPTCHA",
+            "STRUCTURE",
+            "CURSOR_EXPIRED",
+            "FORBIDDEN",
+            "UNAUTHORIZED",
+        ]
+        .iter()
+        .any(|s| code.contains(s));
+    if retry {
+        (true, earliest.max(now + Duration::seconds(2 << count)))
+    } else {
+        (false, earliest)
+    }
+}
+
 #[async_trait]
 impl CollectionTaskTxWriter for Writer {
     async fn commit_batch_progress(&self, tx: &mut PgTx<'_>, v: BatchProgressUpdate) -> Result<()> {
@@ -90,34 +128,10 @@ impl CollectionTaskTxWriter for Writer {
         } else {
             "COLLECTION_FAILED"
         };
-        let wait = if code.contains("429") || code == "RATE_LIMITED" {
-            v.error_message
-                .trim()
-                .trim_start_matches("Retry-After:")
-                .trim()
-                .parse::<i32>()
-                .unwrap_or(0)
-        } else {
-            0
-        };
-        let delay = wait.max(2 << n);
-        let retry = v.retryable
-            && n < 3
-            && delay <= 900
-            && ![
-                "401",
-                "403",
-                "CAPTCHA",
-                "STRUCTURE",
-                "CURSOR_EXPIRED",
-                "FORBIDDEN",
-                "UNAUTHORIZED",
-            ]
-            .iter()
-            .any(|s| code.contains(s));
+        let (retry, next) = backoff(code, &v.error_message, v.retryable, n, Utc::now());
         changed(sqlx::query("UPDATE collection_tasks SET status=CASE WHEN $2 THEN 'retrying' ELSE 'failed' END,finished_at=CASE WHEN $2 THEN NULL ELSE now() END,
- retry_count=retry_count+CASE WHEN $2 THEN 1 ELSE 0 END,next_attempt_at=now()+make_interval(secs=>$3::int),lease_token=NULL,lease_until=NULL,failure_code=$4,failure_message=$5,version=version+1,updated_at=now() WHERE public_id=$1 AND lease_until>clock_timestamp()")
- .bind(v.task_id.0).bind(retry).bind(if retry||wait>900{delay}else{0}).bind(code).bind(if retry{"等待重试"}else{"采集失败，请检查来源和配置"}).execute(&mut **tx).await.map_err(db)?.rows_affected())
+ retry_count=retry_count+CASE WHEN $2 THEN 1 ELSE 0 END,next_attempt_at=$3,lease_token=NULL,lease_until=NULL,failure_code=$4,failure_message=$5,version=version+1,updated_at=now() WHERE public_id=$1 AND lease_until>clock_timestamp()")
+ .bind(v.task_id.0).bind(retry).bind(next).bind(code).bind(if retry{"等待重试"}else{"采集失败，请检查来源和配置"}).execute(&mut **tx).await.map_err(db)?.rows_affected())
     }
 }
 async fn schedule(tx: &mut PgTx<'_>, cfg: &AppConfig, s: &PgRow) -> Result<()> {
@@ -158,10 +172,8 @@ async fn schedule(tx: &mut PgTx<'_>, cfg: &AppConfig, s: &PgRow) -> Result<()> {
         }
     }
     if sources::ready(s, cfg).is_err()
-        || !matches!(
-            s.get::<String, _>("acquisition_method").as_str(),
-            "api" | "html"
-        )
+        || s.get::<String, _>("acquisition_method") != "api"
+        || last.is_some_and(|r| r.get::<DateTime<Utc>, _>("next_attempt_at") > Utc::now())
     {
         return Ok(());
     }
@@ -169,14 +181,19 @@ async fn schedule(tx: &mut PgTx<'_>, cfg: &AppConfig, s: &PgRow) -> Result<()> {
         r.get::<DateTime<Utc>, _>("created_at").max(start)
     });
     if sources::due(&schedule, prev).is_some_and(|t| t <= Utc::now()) {
+        let scope = tasks::default_scope(s);
         let cursor = last
             .filter(|r| {
                 r.get::<String, _>("mapping_version") == s.get::<String, _>("mapping_version")
                     && r.get::<String, _>("data_scope") == "real"
+                    && r.get::<Value, _>("scope_params") == scope
+                    && r.get::<Option<String>, _>("failure_code").as_deref()
+                        != Some("CURSOR_EXPIRED")
             })
-            .and_then(|r| r.get::<Option<Value>, _>("cursor_state"));
-        sqlx::query("INSERT INTO collection_tasks(source_id,data_scope,mapping_version,created_by,cursor_state) SELECT $1,'real',$2,id,$3 FROM accounts WHERE status='active' AND is_admin ORDER BY id LIMIT 1 ON CONFLICT DO NOTHING")
- .bind(sid).bind(s.get::<String,_>("mapping_version")).bind(cursor).execute(&mut **tx).await.map_err(db)?;
+            .and_then(|r| r.get::<Option<Value>, _>("cursor_state"))
+            .filter(Value::is_string);
+        sqlx::query("INSERT INTO collection_tasks(source_id,data_scope,mapping_version,created_by,cursor_state,scope_params) SELECT $1,'real',$2,id,$3,$4 FROM accounts WHERE status='active' AND is_admin ORDER BY id LIMIT 1 ON CONFLICT DO NOTHING")
+ .bind(sid).bind(s.get::<String,_>("mapping_version")).bind(cursor).bind(scope).execute(&mut **tx).await.map_err(db)?;
     }
     Ok(())
 }
@@ -202,4 +219,32 @@ pub async fn run_scheduler_tick(state: &AppState) -> Result<usize> {
     tx.commit().await.map_err(db)?;
     files::cleanup(state).await?;
     Ok(total)
+}
+
+#[test]
+fn pipeline_rate_limit_uses_deadline_and_preserves_retry_budget() {
+    let now = Utc::now();
+    let backoff_at = |seconds, count, retryable| {
+        let at = now + Duration::seconds(seconds);
+        backoff(
+            "SOURCE_RATE_LIMITED",
+            &at.to_rfc3339(),
+            retryable,
+            count,
+            now,
+        )
+    };
+    assert_eq!(
+        backoff_at(120, 1, true),
+        (true, now + Duration::seconds(120))
+    );
+    assert_eq!(backoff_at(1, 2, true), (true, now + Duration::seconds(8)));
+    assert_eq!(
+        backoff_at(901, 0, false),
+        (false, now + Duration::seconds(901))
+    );
+    assert_eq!(
+        backoff_at(10, 3, true),
+        (false, now + Duration::seconds(10))
+    );
 }

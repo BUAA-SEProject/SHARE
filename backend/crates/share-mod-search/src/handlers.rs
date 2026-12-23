@@ -37,6 +37,7 @@ fn resolve_services(
 fn prepare_query(
     body: Result<Json<SearchQueryBody>, axum::extract::rejection::JsonRejection>,
     expected: SearchMode,
+    scholar_id: Option<ScholarId>,
     app_secret: &str,
 ) -> Result<(SearchQuery, Option<crate::cursor::SearchCursorPayload>), AppError> {
     let Json(body) = body.map_err(map_json_rejection)?;
@@ -48,7 +49,7 @@ fn prepare_query(
         Some(decode_cursor(
             app_secret,
             token,
-            &query.fingerprint(),
+            &query.fingerprint_for(scholar_id),
             Utc::now(),
         )?)
     } else {
@@ -64,7 +65,12 @@ pub async fn search_achievements(
     body: Result<Json<SearchQueryBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let services = resolve_services(&state, injected);
-    let (query, cursor) = prepare_query(body, SearchMode::Achievement, &state.config.app_secret)?;
+    let (query, cursor) = prepare_query(
+        body,
+        SearchMode::Achievement,
+        None,
+        &state.config.app_secret,
+    )?;
     let parsed = parse_query_text(&query.q);
     let value = service::search_achievements(
         services.as_ref(),
@@ -84,7 +90,7 @@ pub async fn search_scholars(
     body: Result<Json<SearchQueryBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let services = resolve_services(&state, injected);
-    let (query, cursor) = prepare_query(body, SearchMode::Scholar, &state.config.app_secret)?;
+    let (query, cursor) = prepare_query(body, SearchMode::Scholar, None, &state.config.app_secret)?;
     let parsed = parse_query_text(&query.q);
     let value = service::search_scholars(
         services.as_ref(),
@@ -141,7 +147,12 @@ pub async fn list_scholar_achievements(
     body: Result<Json<SearchQueryBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let services = resolve_services(&state, injected);
-    let (query, cursor) = prepare_query(body, SearchMode::Achievement, &state.config.app_secret)?;
+    let (query, cursor) = prepare_query(
+        body,
+        SearchMode::Achievement,
+        Some(ScholarId(scholar_id)),
+        &state.config.app_secret,
+    )?;
     let parsed = parse_query_text(&query.q);
     let value = service::list_scholar_achievements(
         services.as_ref(),

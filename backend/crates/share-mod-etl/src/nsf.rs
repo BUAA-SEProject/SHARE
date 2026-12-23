@@ -127,7 +127,7 @@ pub fn parse_page(bytes: &[u8], offset: u32, rpp: u32) -> Result<Page, FetchErro
 pub struct Nsf {
     query: Url,
     rpp: u32,
-    clock: Pacer,
+    pub(crate) clock: Pacer,
 }
 
 impl Nsf {

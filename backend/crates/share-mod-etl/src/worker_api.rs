@@ -220,12 +220,16 @@ pub(super) async fn read(
     cursor: Option<&str>,
 ) -> Result<Page, Failure> {
     let stamp = &task.stamp;
-    match scope(&task.source_code, stamp)? {
+    match scope(task.registration.adapter(), stamp)? {
         Query::Works(window) => {
             let position = work_position(stamp, cursor)?;
-            let mut adapter =
-                openalex::OpenAlex::new(state, &task.allowed_hosts, &task.entrypoints)
-                    .map_err(Failure::Fetch)?;
+            let mut adapter = openalex::OpenAlex::new(
+                state,
+                &task.registration.allowed_hosts,
+                &task.registration.entrypoints,
+            )
+            .map_err(Failure::Fetch)?;
+            adapter.clock.defer_rate_limits = true;
             let page = adapter
                 .read_page(window, position.token.as_deref())
                 .await
@@ -235,12 +239,13 @@ pub(super) async fn read(
         Query::Awards(keyword) => {
             let offset = nsf_offset(stamp, cursor)?;
             let mut adapter = nsf::Nsf::new(
-                &task.allowed_hosts,
-                &task.entrypoints,
+                &task.registration.allowed_hosts,
+                &task.registration.entrypoints,
                 &keyword,
                 stamp.batch_size as u32,
             )
             .map_err(Failure::Fetch)?;
+            adapter.clock.defer_rate_limits = true;
             let page = adapter.read_page(offset).await.map_err(Failure::Fetch)?;
             nsf_page(stamp, page, &task.use_basis)
         }

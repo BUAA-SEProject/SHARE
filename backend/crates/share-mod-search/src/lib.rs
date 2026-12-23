@@ -33,7 +33,7 @@ pub use policy::{
 pub use ports::{
     AchievementSearchHits, AuthorityAchievementRecord, AuthorityScholarRecord, AuthorityStore,
     IndexedAchievementHit, IndexedScholarHit, ScholarSearchHits, SearchIndex, SearchServices,
-    UnimplementedAuthorityStore, UnimplementedSearchIndex,
+    SnapshotStats, UnimplementedAuthorityStore, UnimplementedSearchIndex,
 };
 pub use query::{
     OrganizationRole, SearchMode, SearchQuery, SearchQueryBody, SearchSort,
@@ -229,7 +229,11 @@ mod tests {
             confirmed_scholar_ids: scholars.to_vec(),
             status,
             data_scope: DataScope::Real,
-            summary: ach_summary(id, title, year),
+            summary: {
+                let mut summary = ach_summary(id, title, year);
+                summary["confirmed_scholar_ids"] = json!(scholars);
+                summary
+            },
             detail_body: ach_detail(id, title, year, true),
             replacement_ids: vec![],
             public_message: None,
@@ -365,6 +369,7 @@ mod tests {
         let page2: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(page2["total"], 10);
         assert_eq!(page2["snapshot_id"], snapshot);
+        assert_eq!(page2["expires_at"], page1["expires_at"]);
         assert_eq!(page2["results"].as_array().unwrap().len(), 5);
         let order2: Vec<String> = page2["results"]
             .as_array()
@@ -396,6 +401,9 @@ mod tests {
         let s1 = Uuid::new_v4();
         let s2 = Uuid::new_v4();
 
+        let a1 = Uuid::new_v4();
+        let a2 = Uuid::new_v4();
+        let a3 = Uuid::new_v4();
         let rep = |ids: &[Uuid]| {
             ids.iter()
                 .map(|id| ach_detail(*id, "rep", 2022, false))
@@ -413,7 +421,7 @@ mod tests {
                 "id": s1,
                 "name": "Zhang Wei",
                 "source_affiliation_and_years": ["OrgA/2020"],
-                "representative_achievements": rep(&[Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()]),
+                "representative_achievements": rep(&[a2, a1, a3]),
                 "claim_state": "unclaimed",
                 "portal_url": "/scholars/s1",
                 "missing_fields": []
@@ -445,9 +453,6 @@ mod tests {
             confirmed_link_edges: vec![],
         });
 
-        let a1 = Uuid::new_v4();
-        let a2 = Uuid::new_v4();
-        let a3 = Uuid::new_v4();
         seed_achievement(
             &backend,
             a1,
@@ -514,6 +519,87 @@ mod tests {
         assert!(titles.contains(&"Work A"));
         assert!(titles.contains(&"Work B"));
         assert!(!titles.contains(&"Work C"));
+    }
+
+    #[tokio::test]
+    async fn portal_visibility_and_cursor_binding() {
+        let backend = InMemorySearchBackend::new();
+        let app = test_app_with(backend.clone().services());
+        let sid = Uuid::new_v4();
+        let portal = format!("/api/v1/scholars/{sid}/achievements/search");
+        let body = r#"{"search_query":{"mode":"achievement","page_size":1}}"#;
+        assert_eq!(
+            post_json_app(app.clone(), &portal, body).await.0,
+            StatusCode::NOT_FOUND
+        );
+        let hidden = Uuid::new_v4();
+        let visible = Uuid::new_v4();
+        for (id, status) in [
+            (hidden, AchievementStatus::Hidden),
+            (visible, AchievementStatus::Published),
+        ] {
+            seed_achievement(&backend, id, "成果", 2024, &[], &[sid], status);
+        }
+        let mut scholar = MockScholarDoc {
+            public_id: sid,
+            name: "李".into(),
+            organization_ids: vec![],
+            years: vec![],
+            status: ScholarStatus::Published,
+            data_scope: DataScope::Real,
+            summary: json!({"id":sid,"representative_achievements":[
+                {"id":hidden,"title":"隐藏"}, {"id":visible,"title":"公开"}]}),
+            detail_body: json!({}),
+            replacement_ids: vec![],
+            public_message: None,
+            confirmed_link_edges: vec![],
+        };
+        backend.upsert_scholar(scholar.clone());
+        let (_, page) = post_json_app(
+            app.clone(),
+            "/api/v1/search/scholars",
+            r#"{"search_query":{"mode":"scholar"}}"#,
+        )
+        .await;
+        let page: Value = serde_json::from_str(&page).unwrap();
+        assert_eq!(
+            page["results"][0]["representative_achievements"],
+            json!([{"id":visible,"title":"公开"}])
+        );
+        assert_eq!(page["removed_in_page"], 1);
+        assert_eq!(page["visibility_adjusted"], true);
+        let (_, page) = post_json_app(app.clone(), &portal, body).await;
+        let page: Value = serde_json::from_str(&page).unwrap();
+        assert!(page["next_cursor"].is_string());
+        let next = json!({"search_query":{"mode":"achievement","page_size":1,"cursor":page["next_cursor"]}}).to_string();
+        assert_eq!(
+            post_json_app(app.clone(), &portal, &next).await.0,
+            StatusCode::OK
+        );
+        for path in [
+            "/api/v1/search/achievements".into(),
+            format!("/api/v1/scholars/{}/achievements/search", Uuid::new_v4()),
+        ] {
+            assert_eq!(
+                post_json_app(app.clone(), &path, &next).await.0,
+                StatusCode::CONFLICT
+            );
+        }
+        scholar.status = ScholarStatus::Hidden;
+        backend.upsert_scholar(scholar);
+        assert_eq!(
+            post_json_app(app.clone(), &portal, &next).await.0,
+            StatusCode::NOT_FOUND
+        );
+        let (_, page) = post_json_app(
+            app,
+            "/api/v1/search/achievements",
+            r#"{"search_query":{"mode":"achievement"}}"#,
+        )
+        .await;
+        let page: Value = serde_json::from_str(&page).unwrap();
+        assert_eq!(page["results"][0]["confirmed_scholar_ids"], json!([]));
+        assert_eq!(page["results"][0]["authors_display"], json!(["A"]));
     }
 
     /// AC09（mock）：同名学者分行；确认前无合并边；确认后只关联指定学者。

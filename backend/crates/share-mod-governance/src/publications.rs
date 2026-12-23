@@ -322,6 +322,19 @@ pub async fn change_contribution(
             PRIORITY_NORMAL
         };
         emit(tx, Target::Achievement, row.achievement, priority, false).await?;
+        // 同步刷新受影响的已发布学者索引，防止代表成果陈旧（DI21）
+        for affected in [row.scholar, scholar].into_iter().flatten() {
+            let is_pub: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM scholars WHERE public_id=$1 AND publication_status='published')",
+            )
+            .bind(affected)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(db)?;
+            if is_pub {
+                emit(tx, Target::Scholar, affected, priority, false).await?;
+            }
+        }
     }
     admin
         .audit(

@@ -1,5 +1,19 @@
 use super::*;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Datelike, Duration, Utc};
+
+// 创建时固定查询范围，使跨年续跑和新一轮调度使用各自的查询。
+pub(super) fn default_scope(source: &PgRow) -> Value {
+    query_scope(sources::api_adapter(source), Utc::now())
+}
+
+fn query_scope(adapter: Option<&str>, now: DateTime<Utc>) -> Value {
+    match adapter {
+        Some("openalex") => json!({"publication_year": (now + Duration::hours(8)).year()}),
+        Some("nsf") => json!({"keyword": "computer science"}),
+        _ => json!({}),
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Create {
@@ -61,7 +75,7 @@ async fn one(tx: &mut PgTx<'_>, id: Uuid) -> Result<Value> {
             .map_err(db)?,
     ))
 }
-pub(super) async fn create(tx: &mut PgTx<'_>, a: &Admin, v: Create) -> Result<Value> {
+pub(super) async fn create(tx: &mut PgTx<'_>, a: &Admin, mut v: Create) -> Result<Value> {
     ensure(
         v.scope.is_object() && (1..=1000).contains(&v.batch_size) && valid(&v.mapping_version, 64),
     )?;
@@ -89,7 +103,10 @@ pub(super) async fn create(tx: &mut PgTx<'_>, a: &Admin, v: Create) -> Result<Va
             })
         }))?
     } else {
-        ensure(v.scope.get("file_ref").is_none())?
+        ensure(v.scope.get("file_ref").is_none())?;
+        if v.scope == json!({}) {
+            v.scope = default_scope(&s);
+        }
     }
     network::check_scope(
         &v.scope,
@@ -102,7 +119,9 @@ pub(super) async fn create(tx: &mut PgTx<'_>, a: &Admin, v: Create) -> Result<Va
     } else {
         None
     };
-    let id:Uuid=sqlx::query_scalar("INSERT INTO collection_tasks(source_id,preview_id,data_scope,scope_params,mapping_version,batch_size,created_by) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING public_id")
+    let id:Uuid=sqlx::query_scalar("INSERT INTO collection_tasks(source_id,preview_id,data_scope,scope_params,mapping_version,batch_size,created_by,next_attempt_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,greatest(now(),(SELECT max(next_attempt_at) FROM collection_tasks
+ WHERE source_id=$1 AND failure_code='SOURCE_RATE_LIMITED'))) RETURNING public_id")
  .bind(s.get::<i64,_>("id")).bind(pid).bind(v.data_scope).bind(v.scope).bind(v.mapping_version).bind(v.batch_size).bind(a.user.account_db_id).fetch_one(&mut **tx).await.map_err(db)?;
     one(tx, id).await
 }
@@ -158,8 +177,10 @@ fn recover(cursor: Option<Value>, expired: bool) -> Option<Value> {
     }
     if let Some(start) = at.and_then(|d| d.checked_sub_signed(Duration::days(7))) {
         state["from"] = json!(start)
-    } else {
+    } else if v.get("shard").is_some() {
         state["offset"] = json!(0)
+    } else {
+        return None;
     }
     Some(state)
 }
@@ -176,6 +197,20 @@ pub(super) async fn child(tx: &mut PgTx<'_>, old: &PgRow, actor: i64) -> Result<
 mod tests {
     use super::*;
     #[test]
+    fn pipeline_default_queries_use_schedule_timezone() {
+        let at = "2025-12-31T16:00:00Z".parse().unwrap();
+        assert_eq!(
+            query_scope(Some("openalex"), at),
+            json!({"publication_year":2026})
+        );
+        assert_eq!(
+            query_scope(Some("nsf"), at),
+            json!({"keyword":"computer science"})
+        );
+        assert_eq!(query_scope(None, at), json!({}));
+    }
+
+    #[test]
     fn ac35_watermark() {
         assert_eq!(
             recover(
@@ -188,6 +223,16 @@ mod tests {
         assert_eq!(
             recover(Some(json!({"shard":3,"offset":22})), true),
             Some(json!({"shard":3,"offset":0}))
+        );
+    }
+    #[test]
+    fn pipeline_restarts_expired_opaque_cursor_from_beginning() {
+        let cursor = Some(json!("opaque"));
+        assert_eq!(recover(cursor.clone(), false), cursor);
+        assert_eq!(recover(cursor, true), None);
+        assert_eq!(
+            recover(Some(json!({"expired":true,"offset":10})), false),
+            None
         );
     }
 }

@@ -163,7 +163,7 @@ fn registered(hosts: &[String], entrypoints: &[String]) -> bool {
 /// worker persists just the opaque next cursor, never the request URL.
 pub struct OpenAlex<'a> {
     key: &'a str,
-    clock: Pacer,
+    pub(crate) clock: Pacer,
 }
 
 impl<'a> OpenAlex<'a> {

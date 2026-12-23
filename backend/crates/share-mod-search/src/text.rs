@@ -21,7 +21,7 @@ impl ParsedQueryText {
     }
 }
 
-/// 解析检索词 `q`：先识别完整 DOI，再切词。
+/// 解析检索词 `q`：先识别完整 DOI 和 ORCID，再切词。
 pub fn parse_query_text(q: &str) -> ParsedQueryText {
     let raw = q.to_string();
     let normalized = normalize_query_string(q);
@@ -44,7 +44,10 @@ pub fn parse_query_text(q: &str) -> ParsedQueryText {
         };
     }
 
-    let terms = tokenize(&normalized);
+    let terms = match crate::rank::canonicalize_orcid(&normalized) {
+        Some(orcid) => vec![orcid],
+        None => tokenize(&normalized),
+    };
     ParsedQueryText {
         raw,
         normalized,

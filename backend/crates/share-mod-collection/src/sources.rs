@@ -132,13 +132,36 @@ pub(super) async fn lock(tx: &mut PgTx<'_>, id: Uuid) -> Result<PgRow> {
         .await
         .map_err(db)
 }
+pub(super) fn api_adapter(s: &PgRow) -> Option<&'static str> {
+    if s.get::<String, _>("acquisition_method") != "api" {
+        return None;
+    }
+    match s.get::<String, _>("source_code").as_str() {
+        "openalex" => return Some("openalex"),
+        "nsf" => return Some("nsf"),
+        _ => (),
+    }
+    for entry in s.get::<Vec<String>, _>("entrypoints") {
+        let Ok(url) = reqwest::Url::parse(&entry) else {
+            continue;
+        };
+        match url.host_str() {
+            Some("api.openalex.org") => return Some("openalex"),
+            Some("api.nsf.gov") => return Some("nsf"),
+            _ => (),
+        }
+    }
+    let name = s.get::<String, _>("name").to_ascii_lowercase();
+    if name.contains("openalex") {
+        Some("openalex")
+    } else if name.contains("nsf") {
+        Some("nsf")
+    } else {
+        None
+    }
+}
 fn alex(s: &PgRow) -> bool {
-    s.get::<String, _>("name")
-        .to_lowercase()
-        .contains("openalex")
-        || s.get::<Vec<String>, _>("allowed_hosts")
-            .iter()
-            .any(|h| h.to_lowercase().ends_with("openalex.org"))
+    api_adapter(s) == Some("openalex")
 }
 fn configured(s: &PgRow, cfg: &AppConfig) -> bool {
     let reference = s.get::<Option<String>, _>("credential_ref");
@@ -154,6 +177,9 @@ fn configured(s: &PgRow, cfg: &AppConfig) -> bool {
     }
 }
 pub(super) fn ready(s: &PgRow, cfg: &AppConfig) -> Result<()> {
+    if s.get::<String, _>("acquisition_method") == "html" {
+        return Err(invalid("暂不支持 HTML 采集任务，请使用 API 或文件来源"));
+    }
     ensure(
         s.get::<String, _>("status") == "enabled"
             && s.get::<String, _>("acquisition_method") != "manual_public",

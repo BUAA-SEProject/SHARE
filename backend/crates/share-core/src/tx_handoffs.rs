@@ -139,6 +139,24 @@ pub trait ClassificationTxWriter: Send + Sync {
         target_topic_public_id: Uuid,
         mapping_version: &str,
     ) -> Result<bool, AppError>;
+
+    /// 按显式 `mapping_public_id` 重分类（支持多来源映射到同一目标主题）；默认回退到 `apply_reclassification`。
+    async fn apply_reclassification_for_mapping(
+        &self,
+        tx: &mut PgTx<'_>,
+        achievement_public_id: Uuid,
+        _mapping_public_id: Uuid,
+        target_topic_public_id: Uuid,
+        mapping_version: &str,
+    ) -> Result<bool, AppError> {
+        self.apply_reclassification(
+            tx,
+            achievement_public_id,
+            target_topic_public_id,
+            mapping_version,
+        )
+        .await
+    }
 }
 
 /// 成果拆分分组载荷（06-governance-taxonomy -> 03-etl-pipeline，DI14 / AC22）。

@@ -18,6 +18,7 @@ const SMTP_TIMEOUT: Duration = Duration::from_secs(15);
 #[derive(sqlx::FromRow)]
 struct Job {
     id: i64,
+    delivery_id: i64,
     public_id: Uuid,
     lease_until: DateTime<Utc>,
     sequence: i32,
@@ -49,26 +50,24 @@ pub(crate) async fn tick(state: &AppState) -> Result<usize, AppError> {
 }
 
 async fn claim(state: &AppState) -> Result<Option<Job>, AppError> {
-    // The attempt owns the lease, so the worker needs only read access to the shared Outbox.
+    // 投递尝试持有租约，按尝试编号关联对应的 Outbox 记录。
     Ok(sqlx::query_as(r#"
         WITH due AS (
-            SELECT a.id, n.summary, COALESCE(prev.attempt_number, 0) AS previous_sequence
+            SELECT a.id, d.id AS delivery_id, n.summary, COALESCE(prev.attempt_number, 0) AS previous_sequence
             FROM notification_delivery_attempts a
             JOIN notifications n ON n.id = a.notification_id
             LEFT JOIN notification_delivery_attempts prev ON prev.id = a.previous_attempt_id
+            JOIN outbox_events e ON e.object_kind = $1 AND e.object_public_id = n.public_id
+                AND e.event_type = $2 AND e.payload->>'delivery_attempt_id' = a.public_id::text
+            JOIN outbox_consumer_deliveries d ON d.outbox_event_id = e.id AND d.consumer_name = $3
             WHERE a.is_latest AND a.status IN ('pending','sending') AND a.next_retry_at <= clock_timestamp()
-              AND EXISTS (
-                  SELECT 1 FROM outbox_events e
-                  JOIN outbox_consumer_deliveries d ON d.outbox_event_id = e.id
-                  WHERE e.object_kind = $1 AND e.object_public_id = n.public_id AND e.event_type = $2
-                    AND d.consumer_name = $3 AND e.payload->>'delivery_attempt_id' = a.public_id::text
-              )
+              AND d.status IN ('pending','processing')
             ORDER BY a.next_retry_at, a.id LIMIT 1 FOR UPDATE OF a SKIP LOCKED
         )
         UPDATE notification_delivery_attempts a
         SET status = 'sending', next_retry_at = clock_timestamp() + interval '1 minute'
         FROM due WHERE a.id = due.id
-        RETURNING a.id, a.public_id, a.next_retry_at AS lease_until, a.attempt_number AS sequence,
+        RETURNING a.id, due.delivery_id, a.public_id, a.next_retry_at AS lease_until, a.attempt_number AS sequence,
                   due.previous_sequence, a.recipient_account_id AS recipient_id, due.summary
     "#).bind(object_kind::NOTIFICATION).bind(event_type::NOTIFICATION_CREATED)
        .bind(OutboxConsumer::Notifier.as_str()).fetch_optional(&state.pool).await.map_err(StorageError::Db)?)
@@ -93,7 +92,8 @@ async fn finish(
             None => ("dead", Some(code), None),
         },
     };
-    sqlx::query(
+    let mut tx = state.pool.begin().await.map_err(StorageError::Db)?;
+    let next: Option<DateTime<Utc>> = sqlx::query_scalar(
         r#"
         UPDATE notification_delivery_attempts
         SET status = $3, last_error_code = $4,
@@ -101,6 +101,7 @@ async fn finish(
             attempt_number = attempt_number + CASE WHEN $5::bigint IS NULL THEN 0 ELSE 1 END,
             sent_at = CASE WHEN $3 = 'sent' THEN clock_timestamp() ELSE NULL END
         WHERE id = $1 AND next_retry_at = $2 AND status = 'sending' AND is_latest
+        RETURNING next_retry_at
     "#,
     )
     .bind(job.id)
@@ -108,9 +109,33 @@ async fn finish(
     .bind(status)
     .bind(error)
     .bind(delay)
-    .execute(&state.pool)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(StorageError::Db)?;
+    let Some(next) = next else {
+        // 租约已被其他工作进程接管。
+        return Ok(());
+    };
+    sqlx::query(
+        "UPDATE outbox_consumer_deliveries
+         SET status = $2, attempts = attempts + 1, available_at = $3,
+             processed_at = CASE WHEN $2 = 'pending' THEN NULL ELSE clock_timestamp() END,
+             last_error_code = $4, last_error_message = NULL
+         WHERE id = $1 AND consumer_name = 'notifier' AND status IN ('pending','processing')
+         RETURNING id",
+    )
+    .bind(job.delivery_id)
+    .bind(if status == "sent" {
+        "succeeded"
+    } else {
+        status
+    })
+    .bind(next)
+    .bind(error)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(StorageError::Db)?;
+    tx.commit().await.map_err(StorageError::Db)?;
     Ok(())
 }
 

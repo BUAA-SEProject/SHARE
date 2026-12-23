@@ -50,7 +50,7 @@ fn query(index: usize) -> Value {
         8 => json!({
             "id": id, "category": "portal", "method": "GET", "path": "/api/v1/scholars/{scholar_id}",
             "query": {"data_scope": "simulated"},
-            "lookup": {"name": format!("CR02 Synthetic Person {record:06}", record = record % 100_000)}
+            "lookup": {"name": super::simulated::person_name("CR02", record % 100_000)}
         }),
         _ => json!({
             "id": id, "category": "statistics", "method": "POST", "path": "/api/v1/statistics/query",

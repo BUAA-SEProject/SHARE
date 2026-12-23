@@ -288,7 +288,7 @@ pub async fn reclassify_records(
         let mut skipped = Vec::new();
         for (id, published, before) in candidates {
             let changed = admin.state.tx_services.classification
-                .apply_reclassification(tx, id, topic, &version).await?;
+                .apply_reclassification_for_mapping(tx, id, input.mapping_id, topic, &version).await?;
             if !changed {
                 skipped.push(id);
                 continue;

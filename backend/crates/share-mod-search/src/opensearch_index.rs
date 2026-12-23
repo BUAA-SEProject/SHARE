@@ -1,10 +1,12 @@
 //! 阶段 B：OpenSearch `SearchIndex`（PIT + `search_after`，对齐 ADR04 / verify-search-v2）。
 
+use crate::cursor::CURSOR_TTL;
+use crate::ports::SnapshotStats;
 use async_trait::async_trait;
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use share_core::AppError;
-use share_domain::ScholarId;
+use share_domain::{DataScope, ScholarId};
 use share_storage::AppConfig;
 use uuid::Uuid;
 
@@ -45,11 +47,16 @@ impl OpenSearchIndex {
         }
     }
 
+    fn pit_request(&self, index: &str) -> reqwest::RequestBuilder {
+        self.client.post(format!(
+            "{}/{}/_search/point_in_time?keep_alive=10m",
+            self.base_url, index
+        ))
+    }
+
     async fn open_pit(&self, index: &str) -> Result<String, AppError> {
-        let url = format!("{}/{}/_pit?keep_alive=10m", self.base_url, index);
         let resp = self
-            .client
-            .post(&url)
+            .pit_request(index)
             .send()
             .await
             .map_err(|e| search_backend_unavailable(e.to_string()))?;
@@ -91,7 +98,7 @@ impl OpenSearchIndex {
 
     fn works_query_and_sort(query: &SearchQuery, parsed: &ParsedQueryText) -> (Value, Value) {
         let mut filters = vec![
-            json!({"term": {"data_scope": data_scope_str(query.data_scope)}}),
+            scope_filter(query.data_scope),
             json!({"term": {"publication_status": "published"}}),
         ];
         if let Some(y) = query.year_from {
@@ -116,7 +123,13 @@ impl OpenSearchIndex {
         if !query.topic_ids.is_empty() {
             filters.push(json!({"terms": {"topic_ids": query.topic_ids}}));
         }
-        if !query.organization_ids.is_empty() {
+        if let Some(role) = query.organization_role {
+            let mut joint = vec![json!({"term": {"organization_roles.role": role}})];
+            if !query.organization_ids.is_empty() {
+                joint.push(json!({"terms": {"organization_roles.organization_id": query.organization_ids}}));
+            }
+            filters.push(json!({"nested": {"path": "organization_roles", "query": {"bool": {"filter": joint}}}}));
+        } else if !query.organization_ids.is_empty() {
             filters.push(json!({"terms": {"organization_ids": query.organization_ids}}));
         }
 
@@ -172,27 +185,32 @@ impl OpenSearchIndex {
 
     fn scholars_query_and_sort(query: &SearchQuery, parsed: &ParsedQueryText) -> (Value, Value) {
         let mut filters = vec![
-            json!({"term": {"data_scope": data_scope_str(query.data_scope)}}),
+            scope_filter(query.data_scope),
             json!({"term": {"publication_status": "published"}}),
         ];
-        if !query.organization_ids.is_empty() || query.year_from.is_some() || query.year_to.is_some()
-        {
-            let mut nested_must = Vec::new();
-            if !query.organization_ids.is_empty() {
-                nested_must.push(json!({
-                    "terms": {"confirmed_works.affiliation_org_id": query.organization_ids}
-                }));
-            }
-            if let Some(y) = query.year_from {
-                nested_must.push(json!({
-                    "range": {"confirmed_works.statistical_year": {"gte": y}}
-                }));
-            }
-            if let Some(y) = query.year_to {
-                nested_must.push(json!({
-                    "range": {"confirmed_works.statistical_year": {"lte": y}}
-                }));
-            }
+        let mut nested_must = Vec::new();
+        if !query.types.is_empty() {
+            nested_must.push(json!({"terms": {"confirmed_works.type": query.types}}));
+        }
+        if !query.topic_ids.is_empty() {
+            nested_must.push(json!({"terms": {"confirmed_works.topic_ids": query.topic_ids}}));
+        }
+        if !query.organization_ids.is_empty() {
+            nested_must.push(json!({
+                "terms": {"confirmed_works.affiliation_org_id": query.organization_ids}
+            }));
+        }
+        if let Some(y) = query.year_from {
+            nested_must.push(json!({
+                "range": {"confirmed_works.statistical_year": {"gte": y}}
+            }));
+        }
+        if let Some(y) = query.year_to {
+            nested_must.push(json!({
+                "range": {"confirmed_works.statistical_year": {"lte": y}}
+            }));
+        }
+        if !nested_must.is_empty() {
             filters.push(json!({
                 "nested": {
                     "path": "confirmed_works",
@@ -203,7 +221,7 @@ impl OpenSearchIndex {
 
         let must = if parsed.is_browse() {
             json!({"match_all": {}})
-        } else if let Some(orcid) = parsed.terms.iter().find(|t| t.contains('-') && t.len() >= 19) {
+        } else if let Some(orcid) = crate::rank::canonicalize_orcid(&parsed.normalized) {
             json!({"term": {"orcid": {"value": orcid, "boost": 100000.0}}})
         } else {
             let q = query.q.trim();
@@ -235,9 +253,18 @@ impl OpenSearchIndex {
         sort: Value,
         page_size: i32,
         cursor: Option<&SearchCursorPayload>,
-    ) -> Result<(String, u64, Vec<(Uuid, f64, Vec<Value>, Value)>, Option<Vec<Value>>, chrono::DateTime<Utc>), AppError>
-    {
-        let expires_at = Utc::now() + Duration::minutes(10);
+    ) -> Result<
+        (
+            String,
+            u64,
+            SnapshotStats,
+            Vec<(Uuid, f64, Vec<Value>, Value)>,
+            Option<Vec<Value>>,
+            chrono::DateTime<Utc>,
+        ),
+        AppError,
+    > {
+        let expires_at = cursor.map_or_else(|| Utc::now() + CURSOR_TTL, |c| c.expires_at);
         let (pit_id, search_after) = if let Some(c) = cursor {
             (c.snapshot_id.clone(), Some(c.search_after.clone()))
         } else {
@@ -249,26 +276,28 @@ impl OpenSearchIndex {
             "track_total_hits": true,
             "query": query_body,
             "sort": sort,
-            "pit": {"id": pit_id, "keep_alive": "10m"}
+            "pit": {"id": pit_id},
+            "aggs": {
+                "simulated": {"filter": {"term": {"data_scope": "simulated"}}},
+                "version": {"max": {"field": "source_version"}},
+                "cutoff": {"max": {"field": "updated_at"}}
+            }
         });
         if let Some(sa) = search_after {
             body["search_after"] = Value::Array(sa);
         }
 
-        let raw = self.search_raw(body).await?;
+        let mut raw = self.search_raw(body).await?;
+        let stats = snapshot_stats(&raw, expires_at - CURSOR_TTL)?;
         let total = raw
             .pointer("/hits/total/value")
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
-        let hits = raw
-            .pointer("/hits/hits")
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-
-        let mut out = Vec::new();
-        let mut next_after = None;
-        for h in &hits {
+        let hits = raw["hits"]["hits"]
+            .as_array_mut()
+            .ok_or_else(|| search_backend_unavailable("缺少检索结果列表"))?;
+        let mut out = Vec::with_capacity(hits.len());
+        for h in hits {
             let id = h
                 .pointer("/_source/public_id")
                 .and_then(|v| v.as_str())
@@ -280,18 +309,16 @@ impl OpenSearchIndex {
                 .and_then(|v| v.as_array())
                 .cloned()
                 .unwrap_or_default();
-            let source = h.get("_source").cloned().unwrap_or(Value::Null);
-            next_after = Some(sort_vals.clone());
-            out.push((id, score, sort_vals, source));
+            out.push((id, score, sort_vals, h["_source"].take()));
         }
 
-        let next = if hits.len() as i32 >= page_size {
-            next_after
+        let next = if out.len() as i32 >= page_size {
+            out.last().map(|hit| hit.2.clone())
         } else {
             None
         };
 
-        Ok((pit_id, total, out, next, expires_at))
+        Ok((pit_id, total, stats, out, next, expires_at))
     }
 
     fn achievement_summary(source: &Value) -> Value {
@@ -303,64 +330,82 @@ impl OpenSearchIndex {
             "authors_display": source.get("author_names").cloned().unwrap_or_else(|| json!([])),
             "confirmed_scholar_ids": source.get("scholar_ids").cloned().unwrap_or_else(|| json!([])),
             "organization_roles": source.get("organization_roles").cloned().unwrap_or_else(|| json!([])),
-            "source_names": [],
+            "source_names": source.get("source_names").cloned().unwrap_or_else(|| json!([])),
             "data_scope": source.get("data_scope"),
             "missing_fields": []
         })
     }
 
-    fn scholar_summary(source: &Value) -> Value {
-        let mut reps = source
-            .get("confirmed_works")
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-        reps.sort_by(|a, b| {
-            let ya = a.get("statistical_year").and_then(|v| v.as_i64()).unwrap_or(0);
-            let yb = b.get("statistical_year").and_then(|v| v.as_i64()).unwrap_or(0);
-            yb.cmp(&ya)
-        });
-        reps.truncate(2);
-        let rep_objs: Vec<Value> = reps
+    fn scholar_summary(source: &Value, query: &SearchQuery) -> Value {
+        // 投影按统计年降序、成果 ID 升序保存。机构必须是该学者本人的署名机构。
+        let works = source["confirmed_works"]
+            .as_array()
             .into_iter()
+            .flatten()
+            .filter(|w| {
+                let year = w["statistical_year"].as_i64();
+                query
+                    .year_from
+                    .is_none_or(|y| year.is_some_and(|v| v >= i64::from(y)))
+                    && query
+                        .year_to
+                        .is_none_or(|y| year.is_some_and(|v| v <= i64::from(y)))
+                    && (query.types.is_empty()
+                        || query.types.iter().any(|ty| w["type"] == json!(ty)))
+                    && (query.topic_ids.is_empty()
+                        || query.topic_ids.iter().any(|id| {
+                            w["topic_ids"]
+                                .as_array()
+                                .is_some_and(|topics| topics.contains(&json!(id)))
+                        }))
+                    && (query.organization_ids.is_empty()
+                        || query.organization_ids.iter().any(|id| {
+                            let org = &w["affiliation_org_id"];
+                            org == &json!(id)
+                                || org.as_array().is_some_and(|ids| ids.contains(&json!(id)))
+                        }))
+            });
+        let reps: Vec<_> = works
+            .take(2)
             .map(|w| {
                 json!({
-                    "id": w.get("achievement_id"),
-                    "type": w.get("type"),
-                    "title": "",
-                    "statistical_year": w.get("statistical_year"),
-                    "date_precision": "year",
-                    "data_scope": source.get("data_scope"),
-                    "type_details": {},
-                    "identifiers": {},
-                    "authors_display": [],
-                    "confirmed_scholars": [],
-                    "organization_relations": [],
-                    "classifications": [],
-                    "keywords": [],
-                    "source_refs": [],
-                    "updated_at": source.get("updated_at")
+                    "id": w["achievement_id"], "type": w["type"],
+                    "title": w["title"], "statistical_year": w["statistical_year"]
                 })
             })
             .collect();
         json!({
-            "id": source.get("public_id"),
-            "name": source.get("name"),
-            "source_affiliation_and_years": [],
-            "representative_achievements": rep_objs,
-            "claim_state": source.get("claim_state").cloned().unwrap_or_else(|| json!("unclaimed")),
-            "portal_url": format!("/scholars/{}", source.get("public_id").and_then(|v| v.as_str()).unwrap_or("")),
+            "id": source["public_id"],
+            "name": source["name"],
+            "source_affiliation_and_years": source.get("source_affiliation_and_years").cloned().unwrap_or_else(|| json!([])),
+            "representative_achievements": reps,
+            "claim_state": source["claim_state"],
+            "portal_url": format!("/scholars/{}", source["public_id"].as_str().unwrap_or("")),
             "missing_fields": []
         })
     }
 }
 
-fn data_scope_str(scope: share_domain::DataScope) -> &'static str {
+fn scope_filter(scope: DataScope) -> Value {
     match scope {
-        share_domain::DataScope::Real => "real",
-        share_domain::DataScope::Simulated => "simulated",
-        share_domain::DataScope::Mixed => "real",
+        DataScope::Mixed => json!({"terms": {"data_scope": ["real", "simulated"]}}),
+        _ => json!({"term": {"data_scope": crate::response::data_scope_wire(scope)}}),
     }
+}
+
+fn snapshot_stats(raw: &Value, opened_at: DateTime<Utc>) -> Result<SnapshotStats, AppError> {
+    let aggs = &raw["aggregations"];
+    let simulated_count = aggs["simulated"]["doc_count"]
+        .as_u64()
+        .ok_or_else(|| search_backend_unavailable("检索结果缺少模拟数据计数"))?;
+    Ok(SnapshotStats {
+        simulated_count,
+        data_version: aggs["version"]["value"].as_f64().unwrap_or_default() as i64,
+        cutoff_at: aggs["cutoff"]["value"]
+            .as_f64()
+            .and_then(|ms| DateTime::from_timestamp_millis(ms as i64))
+            .unwrap_or(opened_at),
+    })
 }
 
 #[async_trait]
@@ -375,17 +420,12 @@ impl SearchIndex for OpenSearchIndex {
             return Err(search_backend_unavailable("cursor mode mismatch"));
         }
         let (query_body, sort) = Self::works_query_and_sort(query, parsed);
-        let (snapshot_id, total, hits, next, expires_at) = self
-            .run_paged(
-                &self.works_index,
-                query_body,
-                sort,
-                query.page_size,
-                cursor,
-            )
+        let (snapshot_id, total, stats, hits, next, expires_at) = self
+            .run_paged(&self.works_index, query_body, sort, query.page_size, cursor)
             .await?;
         Ok(AchievementSearchHits {
             total,
+            stats,
             snapshot_id,
             hits: hits
                 .into_iter()
@@ -411,7 +451,7 @@ impl SearchIndex for OpenSearchIndex {
             return Err(search_backend_unavailable("cursor mode mismatch"));
         }
         let (query_body, sort) = Self::scholars_query_and_sort(query, parsed);
-        let (snapshot_id, total, hits, next, expires_at) = self
+        let (snapshot_id, total, stats, hits, next, expires_at) = self
             .run_paged(
                 &self.scholars_index,
                 query_body,
@@ -422,6 +462,7 @@ impl SearchIndex for OpenSearchIndex {
             .await?;
         Ok(ScholarSearchHits {
             total,
+            stats,
             snapshot_id,
             hits: hits
                 .into_iter()
@@ -429,7 +470,7 @@ impl SearchIndex for OpenSearchIndex {
                     public_id: id,
                     bm25,
                     search_after: sa,
-                    summary: Self::scholar_summary(&source),
+                    summary: Self::scholar_summary(&source, query),
                 })
                 .collect(),
             next_search_after: next,
@@ -451,17 +492,12 @@ impl SearchIndex for OpenSearchIndex {
         {
             filter.push(json!({"term": {"scholar_ids": scholar_id.0.to_string()}}));
         }
-        let (snapshot_id, total, hits, next, expires_at) = self
-            .run_paged(
-                &self.works_index,
-                query_body,
-                sort,
-                query.page_size,
-                cursor,
-            )
+        let (snapshot_id, total, stats, hits, next, expires_at) = self
+            .run_paged(&self.works_index, query_body, sort, query.page_size, cursor)
             .await?;
         Ok(AchievementSearchHits {
             total,
+            stats,
             snapshot_id,
             hits: hits
                 .into_iter()
@@ -479,26 +515,59 @@ impl SearchIndex for OpenSearchIndex {
 }
 
 impl OpenSearchIndex {
-    /// 投影写入 / 删除（阶段 B 投影 tick 使用）。
     pub async fn index_work_doc(&self, doc: &Value) -> Result<(), AppError> {
-        let id = doc
-            .get("public_id")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| search_backend_unavailable("work doc missing public_id"))?;
-        let url = format!("{}/{}/_doc/{}", self.base_url, self.works_index, id);
-        let resp = self
-            .client
-            .put(&url)
-            .json(doc)
-            .send()
-            .await
-            .map_err(|e| search_backend_unavailable(e.to_string()))?;
-        if !resp.status().is_success() {
-            let t = resp.text().await.unwrap_or_default();
+        self.index_doc(&self.works_index, doc).await
+    }
+
+    pub async fn index_scholar_doc(&self, doc: &Value) -> Result<(), AppError> {
+        self.index_doc(&self.scholars_index, doc).await
+    }
+
+    async fn index_doc(&self, index: &str, doc: &Value) -> Result<(), AppError> {
+        let id = doc["public_id"]
+            .as_str()
+            .ok_or_else(|| search_backend_unavailable("索引文档缺少 public_id"))?;
+        let url = format!("{}/{index}/_doc/{id}", self.base_url);
+        let put = || self.client.put(&url).json(doc).send();
+        let unavailable = |e: reqwest::Error| search_backend_unavailable(e.to_string());
+        let resp = put().await.map_err(unavailable)?;
+        if resp.status().is_success() {
+            return Ok(());
+        }
+        let status = resp.status();
+        let error = resp.text().await.unwrap_or_default();
+        // v2 索引使用严格映射。仅在缺字段时追加公开字段并重试本次写入。
+        if status != reqwest::StatusCode::BAD_REQUEST
+            || !error.contains("strict_dynamic_mapping_exception")
+        {
             return Err(search_backend_unavailable(format!(
-                "index work failed: {t}"
+                "索引写入失败 {status} {error}"
             )));
         }
+        let properties = if index == self.works_index {
+            json!({"source_names": {"type": "keyword", "index": false, "doc_values": false}})
+        } else {
+            json!({
+                "source_affiliation_and_years": {"type": "keyword", "index": false, "doc_values": false},
+                "confirmed_works": {"type": "nested", "properties": {
+                    "title": {"type": "text"},
+                    "organization_ids": {"type": "keyword"}
+                }}
+            })
+        };
+        self.client
+            .put(format!("{}/{index}/_mapping", self.base_url))
+            .json(&json!({"properties": properties}))
+            .send()
+            .await
+            .map_err(unavailable)?
+            .error_for_status()
+            .map_err(unavailable)?;
+        put()
+            .await
+            .map_err(unavailable)?
+            .error_for_status()
+            .map_err(unavailable)?;
         Ok(())
     }
 
@@ -520,28 +589,6 @@ impl OpenSearchIndex {
             let t = resp.text().await.unwrap_or_default();
             return Err(search_backend_unavailable(format!(
                 "delete work failed: {t}"
-            )));
-        }
-        Ok(())
-    }
-
-    pub async fn index_scholar_doc(&self, doc: &Value) -> Result<(), AppError> {
-        let id = doc
-            .get("public_id")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| search_backend_unavailable("scholar doc missing public_id"))?;
-        let url = format!("{}/{}/_doc/{}", self.base_url, self.scholars_index, id);
-        let resp = self
-            .client
-            .put(&url)
-            .json(doc)
-            .send()
-            .await
-            .map_err(|e| search_backend_unavailable(e.to_string()))?;
-        if !resp.status().is_success() {
-            let t = resp.text().await.unwrap_or_default();
-            return Err(search_backend_unavailable(format!(
-                "index scholar failed: {t}"
             )));
         }
         Ok(())
@@ -576,7 +623,8 @@ mod tests {
     use super::*;
     use crate::ports::SearchIndex;
     use crate::query::SearchQuery;
-    use crate::text::{ParsedQueryText, parse_query_text};
+    use crate::text::parse_query_text;
+    use chrono::Duration;
     use share_domain::ScholarId;
     use share_storage::AppConfig;
     use wiremock::matchers::{method, path_regex};
@@ -659,13 +707,51 @@ mod tests {
                 "name": "Ada Lovelace",
                 "claim_state": "unclaimed",
                 "confirmed_works": [
-                    {"achievement_id": id.to_string(), "type": "paper", "statistical_year": 2024},
+                    {"achievement_id": id.to_string(), "title":"论文标题","type": "paper", "statistical_year": 2024},
                     {"achievement_id": Uuid::new_v4().to_string(), "type": "patent", "statistical_year": 2020},
                     {"achievement_id": Uuid::new_v4().to_string(), "type": "award", "statistical_year": 2019}
                 ],
                 "updated_at": "2024-01-01T00:00:00Z"
             }
         })
+    }
+
+    #[test]
+    fn pit_request_targets_opensearch_218() {
+        let index = OpenSearchIndex::new("http://localhost:9200", "share_works", "share_scholars");
+        let request = index.pit_request(&index.works_index).build().unwrap();
+        assert_eq!(request.method(), reqwest::Method::POST);
+        assert_eq!(request.url().path(), "/share_works/_search/point_in_time");
+        assert_eq!(request.url().query(), Some("keep_alive=10m"));
+    }
+
+    #[test]
+    fn mixed_counts_and_version_cover_the_snapshot() {
+        use crate::response::{SearchPageParts, search_page_response};
+        let mut query = sample_query("scholar", "");
+        query.data_scope = DataScope::Mixed;
+        let now = Utc::now();
+        let raw = json!({"aggregations": {"simulated":{"doc_count":3},
+            "version":{"value":12.0}, "cutoff":{"value":1704067200000.0}}});
+        let stats = snapshot_stats(&raw, now).unwrap();
+        let response = search_page_response(SearchPageParts {
+            results: vec![],
+            total: 9,
+            stats,
+            page_size: 2,
+            snapshot_id: "test",
+            expires_at: now + CURSOR_TTL,
+            next_cursor: None,
+            query: &query,
+            visibility_adjusted: false,
+            removed_in_page: 0,
+            generated_at: now,
+        });
+        assert_eq!(response["data_scope"], "mixed");
+        assert_eq!(response["real_count"], 6);
+        assert_eq!(response["simulated_count"], 3);
+        assert_eq!(response["data_version"], 12);
+        assert_eq!(response["cutoff_at"], "2024-01-01T00:00:00+00:00");
     }
 
     #[test]
@@ -687,9 +773,33 @@ mod tests {
         let (browse_body, _) = OpenSearchIndex::works_query_and_sort(&browse, &browse_parsed);
         assert!(browse_body.to_string().contains("match_all"));
 
-        assert_eq!(data_scope_str(share_domain::DataScope::Real), "real");
-        assert_eq!(data_scope_str(share_domain::DataScope::Simulated), "simulated");
-        assert_eq!(data_scope_str(share_domain::DataScope::Mixed), "real");
+        assert_eq!(scope_filter(DataScope::Real)["term"]["data_scope"], "real");
+        assert_eq!(
+            scope_filter(DataScope::Simulated)["term"]["data_scope"],
+            "simulated"
+        );
+        let mut mixed = sample_query("achievement", "");
+        mixed.data_scope = share_domain::DataScope::Mixed;
+        mixed.organization_role = Some(crate::query::OrganizationRole::CompletingOrganization);
+        mixed.organization_ids = rich.organization_ids;
+        mixed.types = vec![share_domain::AchievementType::Award];
+        let (body, _) = OpenSearchIndex::works_query_and_sort(&mixed, &browse_parsed);
+        assert_eq!(
+            body["bool"]["filter"][0]["terms"]["data_scope"],
+            json!(["real", "simulated"])
+        );
+        let filters = body["bool"]["filter"].as_array().unwrap();
+        let nested = &filters.last().unwrap()["nested"];
+        assert_eq!(nested["path"], "organization_roles");
+        let joint = &nested["query"]["bool"]["filter"];
+        assert_eq!(
+            joint[0]["term"]["organization_roles.role"],
+            "completing_organization"
+        );
+        assert_eq!(
+            joint[1]["terms"]["organization_roles.organization_id"],
+            json!(mixed.organization_ids)
+        );
     }
 
     #[test]
@@ -707,17 +817,19 @@ mod tests {
         let parsed = parse_query_text(&nested.q);
         let (body, _) = OpenSearchIndex::scholars_query_and_sort(&nested, &parsed);
         assert!(body.to_string().contains("confirmed_works"));
+        assert_eq!(
+            body["bool"]["filter"][0]["terms"]["data_scope"],
+            json!(["real", "simulated"])
+        );
 
-        // 切词会拆掉 ORCID 连字符；此处直接构造整段 term 以覆盖 orcid 分支。
-        let orcid_q = sample_query("scholar", "0000-0002-1825-0097");
-        let orcid_parsed = ParsedQueryText {
-            raw: orcid_q.q.clone(),
-            normalized: "0000-0002-1825-0097".into(),
-            doi: None,
-            terms: vec!["0000-0002-1825-0097".into()],
-        };
+        let orcid_q = sample_query("scholar", "0000-0002-1825-009X");
+        let orcid_parsed = parse_query_text(&orcid_q.q);
+        assert_eq!(orcid_parsed.terms, ["0000-0002-1825-009x"]);
         let (orcid_body, _) = OpenSearchIndex::scholars_query_and_sort(&orcid_q, &orcid_parsed);
-        assert!(orcid_body.to_string().contains("orcid"));
+        assert_eq!(
+            orcid_body["bool"]["must"][0]["term"]["orcid"]["value"],
+            "0000-0002-1825-009x"
+        );
 
         let browse = sample_query("scholar", "");
         let browse_parsed = parse_query_text(&browse.q);
@@ -731,7 +843,7 @@ mod tests {
         let source = hit(id, 1.0, vec![json!(1.0), json!(id.to_string())])["_source"].clone();
         let ach = OpenSearchIndex::achievement_summary(&source);
         assert_eq!(ach["title"], "Graph Mining");
-        let sch = OpenSearchIndex::scholar_summary(&source);
+        let sch = OpenSearchIndex::scholar_summary(&source, &sample_query("scholar", ""));
         assert_eq!(
             sch["representative_achievements"]
                 .as_array()
@@ -739,7 +851,33 @@ mod tests {
                 .len(),
             2
         );
-        assert!(sch["portal_url"].as_str().unwrap().contains(&id.to_string()));
+        assert_eq!(sch["representative_achievements"][0]["title"], "论文标题");
+        assert!(
+            sch["portal_url"]
+                .as_str()
+                .unwrap()
+                .contains(&id.to_string())
+        );
+    }
+
+    #[test]
+    fn representatives_use_matching_works_beyond_the_first_twenty() {
+        let org = Uuid::new_v4();
+        let topic = Uuid::new_v4();
+        let mut works =
+            vec![json!({"type":"paper","statistical_year":2025,"affiliation_org_id":org}); 20];
+        works.push(
+            json!({"achievement_id":Uuid::new_v4(),"title":"符合筛选条件","statistical_year":2023,
+                          "type":"paper","affiliation_org_id":org,"topic_ids":[topic]}),
+        );
+        let query = serde_json::from_value(json!({"mode":"scholar","topic_ids":[topic],
+            "organization_ids":[org],"year_to":2024,"types":["paper"]}))
+        .unwrap();
+        let summary = OpenSearchIndex::scholar_summary(&json!({"confirmed_works":works}), &query);
+        assert_eq!(
+            summary["representative_achievements"][0]["title"],
+            "符合筛选条件"
+        );
     }
 
     #[test]
@@ -752,13 +890,17 @@ mod tests {
 
     async fn mount_pit_and_search(server: &MockServer, hits: Vec<Value>, total: u64) {
         Mock::given(method("POST"))
-            .and(path_regex(r".*/_pit"))
+            .and(path_regex(
+                r"^/share_(works|scholars)/_search/point_in_time$",
+            ))
+            .and(wiremock::matchers::query_param("keep_alive", "10m"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"pit_id": "pit-abc"})))
             .mount(server)
             .await;
         Mock::given(method("POST"))
-            .and(path_regex(r".*/_search"))
+            .and(path_regex(r"^/_search$"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "aggregations": {"simulated": {"doc_count": 0}, "version": {"value": 12.0}, "cutoff": {"value": 1704067200000.0}},
                 "hits": {"total": {"value": total}, "hits": hits}
             })))
             .mount(server)
@@ -805,6 +947,7 @@ mod tests {
             .await
             .expect("cursor page");
         assert_eq!(page2.snapshot_id, "pit-abc");
+        assert_eq!(page2.expires_at, cursor.expires_at);
     }
 
     #[tokio::test]
@@ -837,7 +980,10 @@ mod tests {
     async fn cursor_mode_mismatch_and_http_error_paths() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
-            .and(path_regex(r".*/_pit"))
+            .and(path_regex(
+                r"^/share_(works|scholars)/_search/point_in_time$",
+            ))
+            .and(wiremock::matchers::query_param("keep_alive", "10m"))
             .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
             .mount(&server)
             .await;
@@ -875,7 +1021,10 @@ mod tests {
     async fn pit_missing_id_and_search_raw_failure_and_bad_hit() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
-            .and(path_regex(r".*/_pit"))
+            .and(path_regex(
+                r"^/share_(works|scholars)/_search/point_in_time$",
+            ))
+            .and(wiremock::matchers::query_param("keep_alive", "10m"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
             .mount(&server)
             .await;
@@ -886,12 +1035,15 @@ mod tests {
 
         let server2 = MockServer::start().await;
         Mock::given(method("POST"))
-            .and(path_regex(r".*/_pit"))
+            .and(path_regex(
+                r"^/share_(works|scholars)/_search/point_in_time$",
+            ))
+            .and(wiremock::matchers::query_param("keep_alive", "10m"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"pit_id": "p"})))
             .mount(&server2)
             .await;
         Mock::given(method("POST"))
-            .and(path_regex(r".*/_search"))
+            .and(path_regex(r"^/_search$"))
             .respond_with(ResponseTemplate::new(400).set_body_string("bad query"))
             .mount(&server2)
             .await;
@@ -907,6 +1059,52 @@ mod tests {
         .await;
         let idx3 = OpenSearchIndex::new(server3.uri(), "share_works", "share_scholars");
         assert!(idx3.search_achievements(&q, &parsed, None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn strict_mapping_adds_missing_fields_then_retries() {
+        use wiremock::matchers::{body_partial_json, path};
+        let server = MockServer::start().await;
+        let index = OpenSearchIndex::new(server.uri(), "share_works", "share_scholars");
+        for (name, expected) in [
+            ("share_works", json!({"source_names":{"type":"keyword"}})),
+            (
+                "share_scholars",
+                json!({"confirmed_works":{"type":"nested","properties":{
+                "title":{"type":"text"},"organization_ids":{"type":"keyword"}}}}),
+            ),
+        ] {
+            let id = Uuid::new_v4();
+            let endpoint = format!("/{name}/_doc/{id}");
+            Mock::given(method("PUT"))
+                .and(path(endpoint.clone()))
+                .respond_with(
+                    ResponseTemplate::new(400).set_body_json(
+                        json!({"error":{"type":"strict_dynamic_mapping_exception"}}),
+                    ),
+                )
+                .up_to_n_times(1)
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("PUT"))
+                .and(path(format!("/{name}/_mapping")))
+                .and(body_partial_json(json!({"properties":expected})))
+                .respond_with(ResponseTemplate::new(200))
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("PUT"))
+                .and(path(endpoint))
+                .respond_with(ResponseTemplate::new(201))
+                .expect(1)
+                .mount(&server)
+                .await;
+            index
+                .index_doc(name, &json!({"public_id": id}))
+                .await
+                .unwrap();
+        }
     }
 
     #[tokio::test]

@@ -384,6 +384,28 @@ async fn smtp_retries_and_manual_retry_target_only_the_failed_recipient() {
         let state: (String, i32, i64) = sqlx::query_as(
             "SELECT status, attempt_number, round(extract(epoch from next_retry_at - now()))::bigint FROM notification_delivery_attempts WHERE public_id=$1"
         ).bind(failed_attempt).fetch_one(&pool).await.unwrap();
+        let delivery: (String, i32, bool, bool, bool) = sqlx::query_as(
+            "SELECT d.status,d.attempts,d.available_at=a.next_retry_at,
+                    d.processed_at IS NOT NULL,d.last_error_code=a.last_error_code
+             FROM notification_delivery_attempts a
+             JOIN outbox_events e ON e.payload->>'delivery_attempt_id'=a.public_id::text
+             JOIN outbox_consumer_deliveries d ON d.outbox_event_id=e.id
+             WHERE a.public_id=$1 AND d.consumer_name='notifier'",
+        )
+        .bind(failed_attempt)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            delivery,
+            (
+                state.0.clone(),
+                failures.len() as i32 + 1,
+                true,
+                state.0 == "dead",
+                true
+            )
+        );
         failures.push(state);
     }
     let router = Router::new()
@@ -437,6 +459,13 @@ async fn smtp_retries_and_manual_retry_target_only_the_failed_recipient() {
     let audit_count: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE target_public_id=$1 AND operation_id='retry_dead_letter'")
         .bind(failed_attempt).fetch_one(&pool).await.unwrap();
     let recovery_processed = share_mod_ops::run_notifier_tick(&good).await.unwrap();
+    let succeeded: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM notifications n JOIN outbox_events e ON e.object_public_id=n.public_id
+         JOIN outbox_consumer_deliveries d ON d.outbox_event_id=e.id
+         WHERE n.event_id=$1 AND d.consumer_name='notifier' AND d.status='succeeded'
+           AND d.attempts=1 AND d.processed_at IS NOT NULL AND d.last_error_code IS NULL"
+    ).bind(event).fetch_one(&pool).await.unwrap();
+    assert_eq!(succeeded, 2);
     let delivery_states: Vec<(i64, bool, String, i32)> = sqlx::query_as(
         r#"
         SELECT a.recipient_account_id, a.is_latest, a.status, a.attempt_number

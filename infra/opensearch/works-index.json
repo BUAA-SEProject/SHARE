@@ -53,6 +53,7 @@
           "role": { "type": "keyword" }
         }
       },
+      "source_names": { "type": "keyword", "index": false, "doc_values": false },
       "source_version": { "type": "long" },
       "updated_at": { "type": "date" }
     }

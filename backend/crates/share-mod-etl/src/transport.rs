@@ -59,6 +59,8 @@ pub(crate) fn response_status(
 #[derive(Default)]
 pub(crate) struct Pacer {
     next_request: Option<Instant>,
+    // 后台任务由 02 持久化限流退避，避免等待期间租约失效。
+    pub(crate) defer_rate_limits: bool,
 }
 
 impl Pacer {
@@ -78,7 +80,11 @@ impl Pacer {
             };
             let minimum = match error {
                 FetchError::Transient => Duration::ZERO,
-                FetchError::RateLimited(d) if d <= Duration::from_secs(900) => d,
+                FetchError::RateLimited(d)
+                    if !self.defer_rate_limits && d <= Duration::from_secs(900) =>
+                {
+                    d
+                }
                 _ => return Err(error),
             };
             if attempt == 3 {

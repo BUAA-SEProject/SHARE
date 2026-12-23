@@ -16,7 +16,7 @@ const ENVELOPE_FIELDS: &[&str] = &[
     "source_fields",
 ];
 
-pub(super) fn generate_seed(root: &Path) -> io::Result<PathBuf> {
+pub(crate) fn generate_seed(root: &Path) -> io::Result<PathBuf> {
     let archive = BufReader::new(File::open(ARCHIVE)?);
     let report = validate_seed(archive)?;
     report.validate_archive_size()?;
@@ -74,10 +74,6 @@ fn normalize_record(mut row: Value) -> io::Result<Value> {
     fields.insert("data_scope".into(), Value::String("real".into()));
     if missing_patent_number {
         fields.insert("application_number_raw".into(), Value::Null);
-        fields.insert(
-            "quality_status".into(),
-            Value::String("pending_link".into()),
-        );
     }
     Ok(row)
 }
@@ -172,7 +168,8 @@ mod tests {
             } else {
                 assert_eq!(result["source_fields"], original["source_fields"]);
             }
-            if result["quality_status"] == "pending_link" {
+            assert!(result.get("quality_status").is_none());
+            if result["kind"] == "patent" && result["application_number_raw"].is_null() {
                 assert_eq!(result["source"], "nhri_patents");
                 assert!(result["application_number_raw"].is_null());
                 assert_eq!(

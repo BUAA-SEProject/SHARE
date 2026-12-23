@@ -24,7 +24,7 @@ pub enum SearchSort {
 }
 
 /// 成果机构角色过滤（DI20 / DI22）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OrganizationRole {
     Affiliation,

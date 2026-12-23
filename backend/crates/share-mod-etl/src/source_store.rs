@@ -6,6 +6,14 @@ use share_domain::TaskId;
 use share_storage::PgTx;
 use uuid::Uuid;
 
+#[derive(sqlx::FromRow)]
+struct TaskSource {
+    task_id: i64,
+    source_id: i64,
+    #[sqlx(flatten)]
+    registration: crate::registration::Registration,
+}
+
 const RULE_VERSION: &str = "sp01-v1";
 
 #[derive(Debug)]
@@ -126,24 +134,30 @@ pub async fn save(
     // DI09 permits one active worker per source. A transaction-scoped lock
     // also serializes competing first inserts, where there is no row to lock.
     // Read the history in a separate statement after acquiring the lock.
-    let (task_id, source_id, registered): (i64, i64, String) = sqlx::query_as(
-        "SELECT t.id,d.id,d.source_code,
+    let TaskSource {task_id, source_id, registration} = sqlx::query_as(
+        "SELECT t.id AS task_id,d.id AS source_id,d.source_code,d.name,d.acquisition_method,d.entrypoints,d.allowed_hosts,
                 pg_advisory_xact_lock(hashtextextended('share-mod-etl:source:'||d.id::text,0))
          FROM collection_tasks t JOIN data_sources d ON d.id=t.source_id
          WHERE t.public_id=$1 AND t.status='running' AND d.status='enabled'
            AND t.data_scope=$2 AND d.use_basis=$3
-           AND ($4=ANY(d.allowed_types) OR ($4::text IS NULL AND d.acquisition_method='file'))
-           AND (d.acquisition_method='file' OR d.source_code=$5)",
+           AND ($4=ANY(d.allowed_types) OR ($4::text IS NULL AND d.acquisition_method='file'))",
     )
     .bind(task.into_inner())
     .bind(scope)
     .bind(&e.use_basis)
     .bind(kind)
-    .bind(&source.origin)
     .fetch_optional(&mut **tx)
     .await?
     .ok_or(SaveError::TaskMismatch)?;
-    let key = source.db_key(&registered);
+    let matches = match registration.acquisition_method.as_str() {
+        "file" => true,
+        "api" => registration.adapter() == source.origin,
+        _ => registration.source_code == source.origin,
+    };
+    if !matches {
+        return Err(SaveError::TaskMismatch);
+    }
+    let key = source.db_key(&registration.source_code);
     let prior: Option<(Uuid, i32, bool, String)> = sqlx::query_as(
         "SELECT public_id,content_version,payload_hash=$3 AS same,data_scope
          FROM source_records WHERE source_id=$1 AND source_record_key=$2

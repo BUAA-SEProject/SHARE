@@ -43,7 +43,8 @@ struct Source {
     public_id: Uuid,
     source_id: i64,
     content_version: i32,
-    source_code: String,
+    #[sqlx(flatten)]
+    registration: crate::registration::Registration,
     trusted: bool,
     data_scope: String,
     achievement_id: Option<i64>,
@@ -70,14 +71,15 @@ async fn context(
         (Cleaned::Award(v), AchievementType::Award) => &v.source_record_key,
         _ => return Err(sqlx::Error::RowNotFound),
     };
-    sqlx::query_as(
-        "SELECT r.public_id,r.source_id,r.content_version,d.source_code,r.data_scope,r.achievement_id,
+    let mut record: Source = sqlx::query_as(
+        "SELECT r.public_id,r.source_id,r.content_version,d.source_code,d.name,d.acquisition_method,d.entrypoints,d.allowed_hosts,r.data_scope,r.achievement_id,
             t.preview_id IS NULL AND CASE d.acquisition_method
-                WHEN 'api' THEN d.source_code=$4
+                WHEN 'api' THEN true
                 WHEN 'html' THEN d.source_code=$4
                 WHEN 'file' THEN COALESCE(CASE WHEN r.data_scope='simulated'
                     THEN btrim(t.scope_params->>'dataset_name')<>''
-                    ELSE t.scope_params->>'dataset_name' IN ('normalized-records.jsonl',
+                    ELSE (d.source_code='real_seed_487' AND t.scope_params->>'dataset_name'='real-seed-487-v1')
+                    OR t.scope_params->>'dataset_name' IN ('normalized-records.jsonl',
                     'docs/dev/evidence/data-source-tests/2026-10-24/normalized-records.jsonl')
                     END,false)
                 ELSE false END AS trusted
@@ -89,7 +91,11 @@ async fn context(
                  AND newer.source_record_key=r.source_record_key AND newer.content_version>r.content_version)
          FOR UPDATE OF r")
         .bind(source).bind(key).bind(scope_name(raw.data_scope)).bind(&raw.source)
-        .fetch_one(&mut **tx).await
+        .fetch_one(&mut **tx).await?;
+    if record.registration.acquisition_method == "api" {
+        record.trusted &= record.registration.adapter() == raw.source;
+    }
+    Ok(record)
 }
 
 struct Byline<'a> {
@@ -117,10 +123,9 @@ fn bylines<'a>(
                     .map(|p| Byline {
                         name: &p.raw_name,
                         normalized: p.normalized_name.clone(),
-                        key: p
-                            .source_author_key
-                            .as_deref()
-                            .map(|k| external_key("author", &record.source_code, raw, k)),
+                        key: p.source_author_key.as_deref().map(|k| {
+                            external_key("author", &record.registration.source_code, raw, k)
+                        }),
                         stable: raw.source != "openalex"
                             || p.source_author_key.as_deref().is_some_and(|key| {
                                 key.strip_prefix("https://openalex.org/A")
@@ -485,7 +490,7 @@ async fn organizations<'a>(
         }
         first.get_or_insert(item.name.as_str());
         if let Some(key) = item.source_id.as_deref().or(item.ror.as_deref()) {
-            let key = external_key("org", &record.source_code, raw, key);
+            let key = external_key("org", &record.registration.source_code, raw, key);
             if let Some(id) = confirmed_org(tx, record.source_id, &key).await? {
                 orgs.insert(id);
                 linked.get_or_insert((item.name.as_str(), id));

@@ -224,3 +224,27 @@ fn malformed_upstream_token_cannot_be_committed() {
         Err(Failure::Fetch(FetchError::InvalidResponse))
     ));
 }
+
+#[test]
+fn pipeline_only_resumed_first_pages_accept_legacy_restart_markers() {
+    let mut stamp = input(json!({"keyword":"computer science"}), 100);
+    assert_eq!(super::super::cursor_value(&stamp, 1), Ok(None));
+    stamp.cursor_state = Some(json!({"offset":0,"shard":3}));
+    assert_eq!(
+        super::super::cursor_value(&stamp, 1),
+        Err(Failure::InvalidCursor)
+    );
+    stamp.parent_task_id = Some(1);
+    assert_eq!(super::super::cursor_value(&stamp, 1), Ok(None));
+    assert_eq!(
+        super::super::cursor_value(&stamp, 2),
+        Err(Failure::InvalidCursor)
+    );
+    stamp.cursor_state = Some(json!({"from":"2025-01-03T00:00:00Z"}));
+    assert_eq!(super::super::cursor_value(&stamp, 1), Ok(None));
+    stamp.cursor_state = Some(json!({"offset":3}));
+    assert_eq!(
+        super::super::cursor_value(&stamp, 1),
+        Err(Failure::InvalidCursor)
+    );
+}

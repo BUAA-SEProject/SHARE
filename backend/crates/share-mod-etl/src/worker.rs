@@ -87,10 +87,11 @@ impl Failure {
                 }
             },
         };
-        // The API adapter already spent the DI09 retry budget.
+        // 瞬时故障已在适配器内完成重试。限流由调度器统一计数。
         BatchFailure {
             code,
-            retryable: self == Self::Storage,
+            retryable: self == Self::Storage
+                || matches!(self, Self::Fetch(FetchError::RateLimited(d)) if d <= std::time::Duration::from_secs(900)),
             next_allowed_at,
         }
     }
@@ -100,12 +101,10 @@ impl Failure {
 struct Task {
     #[sqlx(flatten)]
     stamp: InputStamp,
-    source_code: String,
-    acquisition_method: String,
+    #[sqlx(flatten)]
+    registration: crate::registration::Registration,
     use_basis: String,
     allowed_types: Vec<String>,
-    allowed_hosts: Vec<String>,
-    entrypoints: Vec<String>,
     seq: i64,
     cursor_matches: bool,
 }
@@ -121,7 +120,7 @@ async fn snapshot(
         "SELECT t.source_id,d.version AS source_version,t.data_scope,t.scope_params,
         t.mapping_version,d.mapping_version AS source_mapping,t.parent_task_id,
         t.preview_id,t.cursor_state,t.batch_size,
-        d.source_code,d.acquisition_method,d.use_basis,d.allowed_types,d.allowed_hosts,d.entrypoints,
+        d.source_code,d.name,d.acquisition_method,d.use_basis,d.allowed_types,d.allowed_hosts,d.entrypoints,
         COALESCE(prev.batch_seq::bigint,0)+1 AS seq,
         (prev.batch_seq IS NULL OR (prev.committed_cursor IS NOT NULL
           AND prev.committed_cursor IS NOT DISTINCT FROM t.cursor_state)) AS cursor_matches
@@ -137,10 +136,27 @@ async fn snapshot(
 
 #[derive(sqlx::FromRow)]
 struct Upload {
+    file_ref: Uuid,
     object_key: String,
     declared_format: String,
     sha256: String,
     byte_size: i64,
+}
+
+impl Upload {
+    fn check_scope(&self, params: &serde_json::Value) -> Result<(), Failure> {
+        let fields = params.as_object().ok_or(Failure::InvalidInput)?;
+        for (key, value) in fields {
+            match key.as_str() {
+                "file_ref" if *value == serde_json::json!(self.file_ref) => (),
+                "sha256" | "file_sha256" if *value == self.sha256 => (),
+                "file_ref" | "sha256" | "file_sha256" => return Err(Failure::Integrity),
+                "kind" | "year" | "years" | "allowed_types" => (),
+                _ => return Err(Failure::InvalidInput),
+            }
+        }
+        Ok(())
+    }
 }
 
 // A recovery task cannot consume the unique preview twice. Follow its
@@ -159,7 +175,7 @@ async fn original(conn: &mut PgConnection, id: TaskId) -> Result<Option<Upload>,
              AND p.mapping_version=c.mapping_version AND p.scope_params=c.scope_params
              AND c.preview_id IS NULL
         )
-        SELECT f.object_key,f.declared_format,f.sha256,f.byte_size
+        SELECT f.public_id AS file_ref,f.object_key,f.declared_format,f.sha256,f.byte_size
         FROM lineage l JOIN data_sources d ON d.id=l.source_id
         JOIN import_previews p ON p.id=l.preview_id AND p.source_id=l.source_id
           AND p.source_version=d.version AND p.mapping_version=l.mapping_version
@@ -175,6 +191,45 @@ async fn original(conn: &mut PgConnection, id: TaskId) -> Result<Option<Upload>,
 #[serde(deny_unknown_fields)]
 struct Dataset {
     dataset_name: String,
+    data_scope: Option<DataScope>,
+}
+
+impl Dataset {
+    fn parse(params: &serde_json::Value, scope: DataScope) -> Result<Self, Failure> {
+        let dataset: Self =
+            serde_json::from_value(params.clone()).map_err(|_| Failure::InvalidInput)?;
+        if dataset.data_scope.is_some_and(|value| value != scope) {
+            return Err(Failure::Scope);
+        }
+        Ok(dataset)
+    }
+}
+
+fn cursor_value(stamp: &InputStamp, seq: i64) -> Result<Option<&str>, Failure> {
+    let Some(cursor) = stamp.cursor_state.as_ref() else {
+        return Ok(None);
+    };
+    if let Some(value) = cursor.as_str().filter(|v| !v.is_empty()) {
+        return Ok(Some(value));
+    }
+    // AC35 的旧恢复标记只在子任务首批有效。当前适配器可从原查询的开头重拉。
+    if seq == 1
+        && stamp.parent_task_id.is_some()
+        && let Some(fields) = cursor.as_object()
+    {
+        let start = cursor["offset"] == 0
+            || cursor["from"]
+                .as_str()
+                .is_some_and(|s| s.parse::<DateTime<Utc>>().is_ok());
+        if start
+            && fields
+                .keys()
+                .all(|k| matches!(k.as_str(), "offset" | "from" | "shard"))
+        {
+            return Ok(None);
+        }
+    }
+    Err(Failure::InvalidCursor)
 }
 
 impl Task {
@@ -185,15 +240,7 @@ impl Task {
         if !self.cursor_matches {
             return Err(Failure::InvalidCursor);
         }
-        self.stamp
-            .cursor_state
-            .as_ref()
-            .map(|c| {
-                c.as_str()
-                    .filter(|s| !s.is_empty())
-                    .ok_or(Failure::InvalidCursor)
-            })
-            .transpose()
+        cursor_value(&self.stamp, self.seq)
     }
 
     async fn read(
@@ -204,10 +251,10 @@ impl Task {
         raw: &impl RawStore,
     ) -> Result<Page, Failure> {
         let cursor = self.cursor()?;
-        if self.acquisition_method == "api" && self.stamp.preview_id.is_none() {
+        if self.registration.acquisition_method == "api" && self.stamp.preview_id.is_none() {
             return api::read(state, self, cursor).await;
         }
-        if self.acquisition_method != "file" {
+        if self.registration.acquisition_method != "file" {
             return Err(Failure::InvalidInput);
         }
         let scope = match self.stamp.data_scope.as_str() {
@@ -221,8 +268,7 @@ impl Task {
         let at = Utc::now();
         if self.stamp.preview_id.is_none() && self.stamp.scope_params.get("dataset_name").is_some()
         {
-            let dataset: Dataset = serde_json::from_value(self.stamp.scope_params.clone())
-                .map_err(|_| Failure::InvalidInput)?;
+            let dataset = Dataset::parse(&self.stamp.scope_params, scope)?;
             // Only controlled internal datasets may use this mode. A recovery
             // can never relabel a consumed upload as a trusted seed.
             if self.stamp.parent_task_id.is_some() {
@@ -254,16 +300,14 @@ impl Task {
             .await
             .map_err(|_| Failure::Storage)?;
         }
-        if self.stamp.scope_params != serde_json::json!({}) {
-            return Err(Failure::InvalidInput);
-        }
         let upload = original(conn, id).await?.ok_or(Failure::Integrity)?;
+        upload.check_scope(&self.stamp.scope_params)?;
         let len = usize::try_from(upload.byte_size).map_err(|_| Failure::Limit)?;
         if !(1..=20 * 1024 * 1024).contains(&len) {
             return Err(Failure::Limit);
         }
         let is_pdf = upload.declared_format == "pdf";
-        if is_pdf && (scope != DataScope::Real || self.source_code != "cie_award") {
+        if is_pdf && (scope != DataScope::Real || self.registration.adapter() != "cie_award") {
             return Err(Failure::Scope);
         }
         let bytes = raw.get(&upload.object_key, len).await?;
@@ -337,7 +381,7 @@ async fn run(
     let Some(task) = snapshot(&mut conn, exec, source).await? else {
         return Ok(0);
     };
-    if task.acquisition_method == "api" && !ready(&mut conn, source).await? {
+    if task.registration.acquisition_method == "api" && !ready(&mut conn, source).await? {
         return Ok(0);
     }
     let seq = i32::try_from(task.seq).map_err(|_| storage_error())?;
