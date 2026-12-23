@@ -394,7 +394,10 @@ export function formatShortVersion(version: string | number | null | undefined):
   return text.length > 10 ? `v${text.slice(0, 8)}…` : `v${text}`
 }
 
-export function formatGroupedOrganizations(roles: Record<string, unknown>[]): string {
+export function formatGroupedOrganizations(
+  roles: Record<string, unknown>[],
+  maxPerRole = 5,
+): string {
   const byRole = new Map<string, string[]>()
   for (const role of roles) {
     const roleKey = typeof role.role === 'string' ? role.role : ''
@@ -420,7 +423,11 @@ export function formatGroupedOrganizations(roles: Record<string, unknown>[]): st
     }
   }
   return [...byRole.entries()]
-    .map(([roleLabel, names]) => `${roleLabel}：${names.join('、')}`)
+    .map(([roleLabel, names]) =>
+      names.length > maxPerRole
+        ? `${roleLabel}：${names.slice(0, maxPerRole).join('、')} 等 ${names.length} 家`
+        : `${roleLabel}：${names.join('、')}`,
+    )
     .join(' ｜ ')
 }
 

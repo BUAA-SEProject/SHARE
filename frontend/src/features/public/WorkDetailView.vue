@@ -291,6 +291,26 @@ const classifications = computed(() => result.value?.achievement?.classification
 const keywords = computed(() => result.value?.achievement?.keywords ?? [])
 const authors = computed(() => result.value?.achievement?.authors_display ?? [])
 
+const authorsExpanded = ref(false)
+const scholarsExpanded = ref(false)
+const orgsExpanded = ref(false)
+
+const visibleAuthors = computed(() =>
+  authorsExpanded.value ? authors.value : authors.value.slice(0, 12),
+)
+const visibleConfirmedScholars = computed(() =>
+  scholarsExpanded.value ? confirmedScholars.value : confirmedScholars.value.slice(0, 12),
+)
+const visibleOrganizations = computed(() =>
+  orgsExpanded.value ? organizationRelations.value : organizationRelations.value.slice(0, 8),
+)
+
+watch(achievementId, () => {
+  authorsExpanded.value = false
+  scholarsExpanded.value = false
+  orgsExpanded.value = false
+})
+
 function roleLabel(role: OrganizationRole): string {
   return organizationRoleLabels[role] ?? role
 }
@@ -432,12 +452,23 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
                 {{ achievement.title }}
               </h1>
 
-              <p
+              <div
                 v-if="achievement.authors_display.length"
-                class="mt-2.5 mb-0 text-[14px] text-ink-secondary"
+                class="mt-2.5 text-[14px] text-ink-secondary"
               >
-                {{ achievement.authors_display.join('、') }}
-              </p>
+                <span>{{ visibleAuthors.join('、') }}</span>
+                <span v-if="!authorsExpanded && achievement.authors_display.length > 12" class="text-ink-muted">
+                  等 {{ achievement.authors_display.length }} 位作者
+                </span>
+                <button
+                  v-if="achievement.authors_display.length > 12"
+                  type="button"
+                  class="ml-2 text-[12.5px] font-medium text-brand hover:underline"
+                  @click="authorsExpanded = !authorsExpanded"
+                >
+                  {{ authorsExpanded ? '收起' : `展开全部 ${achievement.authors_display.length} 位` }}
+                </button>
+              </div>
 
               <div class="mt-3 flex flex-wrap items-center gap-3 text-[12px] text-ink-muted">
                 <span>
@@ -560,13 +591,24 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
 
             <!-- Confirmed Scholars -->
             <section v-if="confirmedScholars.length" class="border-b border-hairline px-6 py-5">
-              <h2 class="m-0 mb-3 flex items-center gap-1.5 text-[14px] font-semibold text-ink">
-                <UserCheck class="h-4 w-4 text-brand" />
-                <span>已确认人员</span>
-              </h2>
+              <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 class="m-0 flex items-center gap-1.5 text-[14px] font-semibold text-ink">
+                  <UserCheck class="h-4 w-4 text-brand" />
+                  <span>已确认人员</span>
+                  <span class="text-[12px] font-normal text-ink-muted tabular-nums">（{{ confirmedScholars.length }} 位）</span>
+                </h2>
+                <button
+                  v-if="confirmedScholars.length > 12"
+                  type="button"
+                  class="btn-ghost btn-sm text-brand"
+                  @click="scholarsExpanded = !scholarsExpanded"
+                >
+                  {{ scholarsExpanded ? '收起列表' : `展开全部 ${confirmedScholars.length} 位` }}
+                </button>
+              </div>
               <div class="flex flex-wrap gap-2">
                 <RouterLink
-                  v-for="scholar in confirmedScholars"
+                  v-for="scholar in visibleConfirmedScholars"
                   :key="`${scholar.id}-${scholar.role}`"
                   :to="{
                     name: 'scholar-detail',
@@ -591,14 +633,25 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
 
             <!-- Organization Relations -->
             <section v-if="organizationRelations.length" class="border-b border-hairline px-6 py-5">
-              <h2 class="m-0 mb-3 flex items-center gap-1.5 text-[14px] font-semibold text-ink">
-                <Building2 class="h-4 w-4 text-ink-muted" />
-                <span>机构与角色</span>
-              </h2>
+              <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 class="m-0 flex items-center gap-1.5 text-[14px] font-semibold text-ink">
+                  <Building2 class="h-4 w-4 text-ink-muted" />
+                  <span>机构与角色</span>
+                  <span class="text-[12px] font-normal text-ink-muted tabular-nums">（{{ organizationRelations.length }} 家）</span>
+                </h2>
+                <button
+                  v-if="organizationRelations.length > 8"
+                  type="button"
+                  class="btn-ghost btn-sm text-brand"
+                  @click="orgsExpanded = !orgsExpanded"
+                >
+                  {{ orgsExpanded ? '收起列表' : `展开全部 ${organizationRelations.length} 家` }}
+                </button>
+              </div>
               <div class="flex flex-wrap gap-2">
                 <component
                   :is="relation.id ? RouterLink : 'span'"
-                  v-for="relation in organizationRelations"
+                  v-for="relation in visibleOrganizations"
                   :key="`${relation.role}-${relation.id ?? 'unknown'}-${relation.name}`"
                   v-bind="
                     relation.id

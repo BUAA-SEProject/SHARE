@@ -163,6 +163,10 @@ const egoChartOption = computed<EChartsOption | null>(() => {
   const weightByNode = new Map<string, number>()
   for (const c of g.collaborators) weightByNode.set(c.scholar_id, c.collaboration_count)
 
+  const nodeCount = g.nodes.length
+  const dynamicRepulsion = nodeCount <= 12 ? 680 : nodeCount <= 25 ? 480 : 340
+  const dynamicEdgeLength: [number, number] = nodeCount <= 12 ? [130, 220] : [95, 175]
+
   return {
     tooltip: {
       trigger: 'item',
@@ -176,27 +180,45 @@ const egoChartOption = computed<EChartsOption | null>(() => {
         layout: 'force',
         roam: true,
         draggable: true,
-        force: { repulsion: 260, edgeLength: [70, 150], gravity: 0.1 },
+        zoom: nodeCount <= 15 ? 1.2 : 1.0,
+        scaleLimit: { min: 0.35, max: 5 },
+        force: {
+          repulsion: dynamicRepulsion,
+          edgeLength: dynamicEdgeLength,
+          gravity: 0.05,
+          layoutAnimation: true,
+        },
+        emphasis: {
+          focus: 'adjacency',
+          lineStyle: { width: 4 },
+        },
         label: {
           show: true,
           position: 'right',
-          fontSize: 11.5,
+          distance: 6,
+          fontSize: 12.5,
           color: '#111816',
         },
-        lineStyle: { color: '#cbd5d1', curveness: 0.08, opacity: 0.78 },
+        lineStyle: { color: '#cbd5d1', curveness: 0.08, opacity: 0.8 },
         data: g.nodes.map((n) => {
           const isCenter = n.id === centerId
           const count = weightByNode.get(n.id) ?? 1
           return {
             id: n.id,
             name: n.name,
-            symbolSize: isCenter ? 32 : Math.min(24, 12 + count * 2),
+            symbolSize: isCenter ? 44 : Math.min(34, 20 + count * 3),
             itemStyle: {
-              color: isCenter ? '#0f5142' : '#4f7a6c',
+              color: isCenter ? '#0f5142' : '#3d7a68',
               borderColor: '#ffffff',
-              borderWidth: isCenter ? 2.5 : 1.5,
+              borderWidth: isCenter ? 3 : 2,
+              shadowBlur: isCenter ? 12 : 4,
+              shadowColor: 'rgba(15, 81, 66, 0.22)',
             },
-            label: { show: isCenter || g.nodes.length <= 28, fontWeight: isCenter ? 700 : 400 },
+            label: {
+              show: isCenter || g.nodes.length <= 32,
+              fontWeight: isCenter ? 700 : 500,
+              fontSize: isCenter ? 13.5 : 12,
+            },
           }
         }),
         links: g.edges.map((e) => ({
@@ -204,7 +226,7 @@ const egoChartOption = computed<EChartsOption | null>(() => {
           target: e.target_id,
           value: e.weight,
           lineStyle: {
-            width: Math.min(5, 1 + e.weight * 0.6),
+            width: Math.min(5.5, 1.5 + e.weight * 0.7),
             color: e.source_id === centerId || e.target_id === centerId ? '#0f5142' : '#cbd5d1',
           },
         })),
@@ -216,6 +238,7 @@ const egoChartOption = computed<EChartsOption | null>(() => {
 const overviewChartOption = computed<EChartsOption | null>(() => {
   const g = overviewGraph.value
   if (!g || !g.nodes.length) return null
+  const nodeCount = g.nodes.length
   return {
     tooltip: {
       trigger: 'item',
@@ -229,20 +252,27 @@ const overviewChartOption = computed<EChartsOption | null>(() => {
         layout: 'force',
         roam: true,
         draggable: true,
-        force: { repulsion: 180, edgeLength: [50, 120], gravity: 0.12 },
-        label: { show: g.nodes.length <= 26, position: 'right', fontSize: 11, color: '#111816' },
-        lineStyle: { color: '#cbd5d1', opacity: 0.65 },
+        zoom: nodeCount <= 25 ? 1.15 : 1.0,
+        scaleLimit: { min: 0.35, max: 5 },
+        force: {
+          repulsion: nodeCount <= 30 ? 480 : 280,
+          edgeLength: nodeCount <= 30 ? [95, 170] : [65, 130],
+          gravity: 0.06,
+        },
+        emphasis: { focus: 'adjacency' },
+        label: { show: g.nodes.length <= 36, position: 'right', distance: 5, fontSize: 12, color: '#111816' },
+        lineStyle: { color: '#cbd5d1', opacity: 0.7 },
         data: g.nodes.map((n) => ({
           id: n.id,
           name: n.name,
-          symbolSize: Math.min(26, 10 + Math.sqrt(n.degree) * 3),
-          itemStyle: { color: '#0f5142', borderColor: '#ffffff', borderWidth: 1.5 },
+          symbolSize: Math.min(34, 16 + Math.sqrt(n.degree) * 4),
+          itemStyle: { color: '#0f5142', borderColor: '#ffffff', borderWidth: 2 },
         })),
         links: g.edges.map((e) => ({
           source: e.source_id,
           target: e.target_id,
           value: e.weight,
-          lineStyle: { width: Math.min(4, 1 + e.weight * 0.4) },
+          lineStyle: { width: Math.min(4.5, 1.2 + e.weight * 0.5) },
         })),
       },
     ],
@@ -418,11 +448,17 @@ onMounted(() => {
         </aside>
 
         <!-- Right Interactive Ego Graph -->
-        <div class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4 lg:col-span-8">
-          <div v-if="egoChartOption" class="h-[560px]">
-            <EChartPanel :option="egoChartOption" @chart-click="onEgoNodeClick" />
+        <div class="rounded-[var(--radius-md)] border border-hairline bg-surface p-2 lg:col-span-8">
+          <div v-if="egoChartOption" class="h-[calc(100dvh-185px)] min-h-[580px] w-full">
+            <EChartPanel
+              :option="egoChartOption"
+              height="100%"
+              show-zoom-controls
+              aria-label="学者合作关系网络图"
+              @chart-click="onEgoNodeClick"
+            />
           </div>
-          <div v-else class="flex h-[440px] flex-col items-center justify-center gap-2 text-center">
+          <div v-else class="flex h-[calc(100dvh-185px)] min-h-[520px] flex-col items-center justify-center gap-2 text-center">
             <User class="h-9 w-9 text-ink-muted/60" />
             <strong class="text-[14.5px] text-ink">在左侧搜索任意学者，秒级展开其学术合作圈</strong>
             <p class="m-0 max-w-md text-[13px] text-ink-muted">
@@ -543,8 +579,13 @@ onMounted(() => {
           </div>
         </div>
 
-        <div v-else-if="overviewChartOption" class="h-[560px]">
-          <EChartPanel :option="overviewChartOption" />
+        <div v-else-if="overviewChartOption" class="h-[calc(100dvh-225px)] min-h-[580px] w-full">
+          <EChartPanel
+            :option="overviewChartOption"
+            height="100%"
+            show-zoom-controls
+            aria-label="范围合作网络总览图"
+          />
         </div>
         <div v-else-if="!overviewLoading" class="py-12 text-center text-[13px] text-ink-muted">
           当前筛选条件下暂无合作网络数据。

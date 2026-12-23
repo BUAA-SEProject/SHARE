@@ -399,7 +399,9 @@ function organizationSummary(roles: Record<string, unknown>[]): string {
 }
 
 function authorLine(summary: AchievementSummary): string {
-  return summary.authors_display.length ? summary.authors_display.join('、') : '未提供作者署名'
+  const list = summary.authors_display
+  if (!list.length) return '未提供作者署名'
+  return list.length > 8 ? `${list.slice(0, 8).join('、')} 等 ${list.length} 位作者` : list.join('、')
 }
 
 function representativeTitle(item: Record<string, unknown>): string {
