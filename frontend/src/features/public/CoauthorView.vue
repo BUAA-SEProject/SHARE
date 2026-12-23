@@ -201,7 +201,8 @@ async function ensureOverviewOrgs() {
     if (topOrgs.length) {
       overviewOrgs.value = topOrgs
       if (!overviewSelectedOrgId.value) {
-        overviewSelectedOrgId.value = topOrgs[0].id
+        const buaa = topOrgs.find((o) => o.name.includes('北京航空航天大学'))
+        overviewSelectedOrgId.value = (buaa ?? topOrgs[0]).id
       }
       return
     }
@@ -222,19 +223,39 @@ async function ensureOverviewOrgs() {
 async function loadOverviewGraph(orgIdOverride?: string) {
   await ensureOverviewOrgs()
   const chosenOrg = orgIdOverride ?? filters.orgIds[0] ?? overviewSelectedOrgId.value
+  const allowAutoFallback = !orgIdOverride && !filters.orgIds.length
+  const candidates = allowAutoFallback
+    ? [
+        ...(chosenOrg ? [chosenOrg] : []),
+        ...overviewOrgs.value.map((o) => o.id).filter((id) => id !== chosenOrg),
+      ]
+    : [chosenOrg]
+
   overviewLoading.value = true
   overviewError.value = ''
   try {
-    overviewGraph.value = await getCollaborationGraph({
-      data_scope: 'real',
-      year_from: filters.yearFrom ?? overviewYear.value,
-      year_to: filters.yearTo ?? overviewYear.value,
-      ...(filters.topicIds.length ? { topic_ids: [...filters.topicIds] } : {}),
-      ...(chosenOrg ? { organization_ids: [chosenOrg] } : {}),
-    })
-  } catch (err) {
+    let lastErr: unknown = null
+    for (const orgId of candidates) {
+      try {
+        overviewGraph.value = await getCollaborationGraph({
+          data_scope: 'real',
+          year_from: filters.yearFrom ?? overviewYear.value,
+          year_to: filters.yearTo ?? overviewYear.value,
+          ...(filters.topicIds.length ? { topic_ids: [...filters.topicIds] } : {}),
+          ...(orgId ? { organization_ids: [orgId] } : {}),
+        })
+        if (orgId) overviewSelectedOrgId.value = orgId
+        return
+      } catch (err) {
+        lastErr = err
+        const isTooLarge =
+          err instanceof PublicApiError &&
+          (err.code === 'RANGE_TOO_LARGE' || err.message.includes('5000'))
+        if (!allowAutoFallback || !isTooLarge) break
+      }
+    }
     overviewGraph.value = null
-    overviewError.value = formatOverviewError(err)
+    overviewError.value = formatOverviewError(lastErr)
   } finally {
     overviewLoading.value = false
   }

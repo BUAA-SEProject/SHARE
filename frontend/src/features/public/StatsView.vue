@@ -619,7 +619,7 @@ onMounted(() => {
           </select>
         </div>
 
-        <div v-if="showRoleSelector" class="min-w-[130px] flex-1 space-y-1">
+        <div v-if="showRoleSelector" class="w-[136px] space-y-1">
           <label for="stats-role" class="block text-[12px] font-medium text-ink-secondary">
             机构角色
           </label>
@@ -630,7 +630,7 @@ onMounted(() => {
           </select>
         </div>
 
-        <div v-if="form.statistic === 'topic_distribution'" class="min-w-[140px] flex-1 space-y-1">
+        <div v-if="form.statistic === 'topic_distribution'" class="w-[180px] space-y-1">
           <label for="stats-system" class="block text-[12px] font-medium text-ink-secondary">
             分类体系
           </label>
@@ -643,7 +643,7 @@ onMounted(() => {
 
         <button
           type="button"
-          class="btn-secondary shrink-0"
+          class="btn-secondary ml-auto shrink-0"
           @click="advancedOpen = !advancedOpen"
         >
           <SlidersHorizontal class="h-3.5 w-3.5" />
