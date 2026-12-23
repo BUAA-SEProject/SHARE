@@ -1423,8 +1423,19 @@ dependencies = [
 name = "share-mod-governance"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "axum",
+ "chrono",
+ "dotenvy",
+ "serde",
+ "serde_json",
  "share-core",
+ "share-domain",
+ "share-storage",
+ "sqlx",
+ "tokio",
+ "tower",
+ "uuid",
 ]
 
 [[package]]
