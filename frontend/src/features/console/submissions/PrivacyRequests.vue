@@ -5,6 +5,7 @@ import type { components, paths } from '../../../api/generated/schema'
 import { expectData, useMutation, useRequest } from '../console-api'
 import { useConsoleSession } from '../session'
 import MaterialFields from './MaterialFields.vue'
+import InfoTip from '../../../shared/ui/InfoTip.vue'
 import { changeStates, cleanMaterials, displayTime, emptyMaterial, uuidPattern } from './records'
 
 type CreateBody = paths['/privacy-requests']['post']['requestBody']['content']['application/json']
@@ -128,65 +129,69 @@ watch(() => props.scholarId, (id) => {
 
 <template>
   <article class="console-card console-stack">
-    <h2>提交个人信息异议</h2>
-    <p class="console-muted">本人或代理人可提交异议。代理人请在理由中说明授权情况。身份依据限公开材料，请勿提交身份证件、人脸照片或私人通信。</p>
-    <div class="console-card console-card--soft console-stack" style="padding: 0.85rem 1rem">
+    <div class="flex items-center gap-1.5">
+      <h2 class="m-0 text-[15px] font-semibold text-ink">提交个人信息异议</h2>
+      <InfoTip text="本人或代理人可提交异议。代理人请在理由中说明授权情况。身份依据限公开材料，请勿提交身份证件、人脸照片或私人通信。" />
+    </div>
+    <div class="console-stack border-b border-hairline pb-4">
       <div class="console-filter-bar">
         <label class="console-filter-grow">
           按学者姓名查找（选填，辅助填入下方学者 ID）
-          <input v-model="scholarKeyword" placeholder="输入学者姓名搜索公开门户" @keydown.enter.prevent="findScholars" />
+          <input v-model="scholarKeyword" class="field-input" placeholder="输入学者姓名搜索公开门户" @keydown.enter.prevent="findScholars" />
         </label>
         <div class="console-actions">
-          <button type="button" class="console-secondary" :disabled="searchingScholar || !scholarKeyword.trim()" @click="findScholars">
+          <button type="button" class="btn-secondary" :disabled="searchingScholar || !scholarKeyword.trim()" @click="findScholars">
             {{ searchingScholar ? '查找中…' : '查找学者' }}
           </button>
         </div>
       </div>
-      <div v-if="scholarMatches.length" class="console-stack" style="gap: 0.4rem">
-        <div v-for="item in scholarMatches" :key="item.id" class="console-section-heading" style="align-items: center; padding: 0.35rem 0; border-top: 1px solid #e1ebe6">
-          <span><strong>{{ item.name }}</strong> <span class="console-muted console-mono">({{ item.id.slice(0, 8) }}…)</span></span>
-          <button type="button" class="console-pill-link" @click="form.scholar_id = item.id">选用此学者</button>
+      <div v-if="scholarMatches.length" class="divide-y divide-hairline rounded-[var(--radius-sm)] border border-hairline bg-canvas/50 px-3">
+        <div v-for="item in scholarMatches" :key="item.id" class="flex items-center justify-between gap-3 py-2 text-[13px]">
+          <span><strong class="font-medium text-ink">{{ item.name }}</strong> <span class="console-muted console-mono">({{ item.id.slice(0, 8) }}…)</span></span>
+          <button type="button" class="btn-secondary btn-sm" @click="form.scholar_id = item.id">选用此学者</button>
         </div>
       </div>
     </div>
     <form class="console-form console-stack" @submit.prevent="submit">
-      <fieldset :disabled="submitting" class="console-stack">
+      <fieldset :disabled="submitting" class="min-w-0 border-t-0 pt-0">
         <legend>异议信息</legend>
+        <div class="console-stack pt-1">
         <div class="console-grid">
-          <label>学者 ID <input v-model.trim="form.scholar_id" required :pattern="uuidPattern" placeholder="可从上方查找填入 UUID" /></label>
+          <label>学者 ID <input v-model.trim="form.scholar_id" class="field-input font-mono text-[12.5px]" required :pattern="uuidPattern" placeholder="可从上方查找填入 UUID" /></label>
           <label>
             异议类型
-            <select v-model="form.privacy_request_type">
+            <select v-model="form.privacy_request_type" class="field-select">
               <option value="hide_portal">不愿公开门户</option>
               <option value="correct_profile">更正个人信息</option>
               <option value="other">其他个人信息异议</option>
             </select>
           </label>
-          <label>联系邮箱 <input v-model.trim="form.contact_email" type="email" required maxlength="254" autocomplete="email" /></label>
+          <label>联系邮箱 <input v-model.trim="form.contact_email" class="field-input" type="email" required maxlength="254" autocomplete="email" /></label>
           <label>
             身份核实渠道
-            <select v-model="form.control_channel">
+            <select v-model="form.control_channel" class="field-select">
               <option value="email">机构邮箱</option>
               <option value="orcid">ORCID</option>
               <option value="manual">人工核实</option>
             </select>
           </label>
         </div>
-        <label>异议理由 <textarea v-model.trim="form.reason" required rows="3" maxlength="1000" /></label>
+        <label>异议理由 <textarea v-model.trim="form.reason" class="field-textarea" required rows="3" maxlength="1000" /></label>
         <MaterialFields v-model="form.materials" />
         <p v-if="submitError" class="console-error" role="alert">{{ submitError }}</p>
-        <div><button type="submit">{{ submitting ? '正在提交…' : '提交异议' }}</button></div>
+        <div class="border-t border-hairline pt-3"><button type="submit" class="btn-primary">{{ submitting ? '正在提交…' : '提交异议' }}</button></div>
+        </div>
       </fieldset>
     </form>
   </article>
 
   <article class="console-card console-stack">
-    <h2>异议处理与撤回</h2>
+    <h2 class="m-0 text-[15px] font-semibold text-ink">异议处理与撤回</h2>
     <p v-if="notice" class="console-notice" role="status">{{ notice }}</p>
     <form v-if="session.session" class="console-filter-bar" @submit.prevent="load">
-      <label class="console-filter-grow">查询异议编号 <input v-model.trim="requestIdInput" required :pattern="uuidPattern" placeholder="输入已提交的异议单号 UUID" /></label>
+      <label class="console-filter-grow">查询异议编号 <input v-model.trim="requestIdInput" class="field-input font-mono text-[12.5px]" required :pattern="uuidPattern" placeholder="输入已提交的异议单号 UUID" /></label>
       <div class="console-actions">
-        <button type="submit" class="console-secondary" :disabled="loading || withdrawing">{{ loading ? '正在查询…' : '查询本人异议' }}</button>
+        <button type="submit" class="btn-secondary" :disabled="loading || withdrawing">{{ loading ? '正在查询…' : '查询本人异议' }}</button>
       </div>
     </form>
     <p v-if="detailError" class="console-error" role="alert">{{ detailError }}</p>
@@ -199,23 +204,27 @@ watch(() => props.scholarId, (id) => {
       <dt v-if="receipt.reason">理由</dt><dd v-if="receipt.reason">{{ receipt.reason }}</dd>
     </dl>
     <form class="console-form console-stack" @submit.prevent="withdraw">
-      <fieldset :disabled="withdrawing || loading" class="console-stack">
-        <legend>撤回待审核异议</legend>
-        <div class="console-grid">
-          <label>需要撤回的异议编号 <input v-model.trim="withdrawId" required :pattern="uuidPattern" /></label>
-          <label>异议当前版本 <input v-model.number="withdrawVersion" type="number" min="1" step="1" required /></label>
+      <fieldset :disabled="withdrawing || loading" class="min-w-0">
+        <legend class="inline-flex items-center gap-1.5">
+          <span>撤回待审核异议</span>
+          <InfoTip text="匿名提交者用发往已验证联系邮箱的令牌撤回，本人登录提交的异议可直接撤回。" />
+        </legend>
+        <div class="console-stack pt-1">
+        <div class="console-grid console-grid--3">
+          <label>需要撤回的异议编号 <input v-model.trim="withdrawId" class="field-input font-mono text-[12.5px]" required :pattern="uuidPattern" /></label>
+          <label>异议当前版本 <input v-model.number="withdrawVersion" class="field-input tabular-nums" type="number" min="1" step="1" required /></label>
+          <label>
+            匿名提交撤回令牌
+            <input v-model.trim="withdrawToken" class="field-input" type="password" minlength="16" maxlength="128" :required="!session.session" autocomplete="off" placeholder="已登录本人提交可留空" />
+          </label>
         </div>
-        <label>
-          匿名提交时的一次性撤回令牌
-          <input v-model.trim="withdrawToken" type="password" minlength="16" maxlength="128" :required="!session.session" autocomplete="off" />
-        </label>
-        <p class="console-muted">匿名提交者用发往已验证联系邮箱的令牌撤回，本人登录提交的异议可直接撤回。</p>
-        <label>撤回理由（选填） <textarea v-model.trim="withdrawReason" rows="2" maxlength="1000" /></label>
+        <label>撤回理由（选填） <textarea v-model.trim="withdrawReason" class="field-textarea" rows="2" maxlength="1000" /></label>
         <p v-if="withdrawError" class="console-error" role="alert">{{ withdrawError }}</p>
-        <div>
-          <button type="submit" class="console-danger-outline" :disabled="Boolean(activeReceipt && activeReceipt.status !== 'submitted')">
+        <div class="border-t border-hairline pt-3">
+          <button type="submit" class="btn-danger-outline" :disabled="Boolean(activeReceipt && activeReceipt.status !== 'submitted')">
             {{ withdrawing ? '正在撤回…' : '撤回异议' }}
           </button>
+        </div>
         </div>
       </fieldset>
     </form>

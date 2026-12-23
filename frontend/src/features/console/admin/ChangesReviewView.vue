@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { FileCheck2, RefreshCw, Search, ShieldAlert, X } from '@lucide/vue'
 import CopyChip from '../../../shared/ui/CopyChip.vue'
 import EmptyState from '../../../shared/ui/EmptyState.vue'
+import InfoTip from '../../../shared/ui/InfoTip.vue'
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation, useRequest } from '../console-api'
 import { useConsoleSession } from '../session'
@@ -177,11 +178,9 @@ async function decidePrivacy() {
 
 <template>
   <section class="space-y-5">
-    <header class="border-b border-hairline pb-3">
-      <h1 class="m-0 text-[20px] font-semibold tracking-tight text-ink">补录、更正与隐私</h1>
-      <p class="mt-0.5 mb-0 text-[13px] text-ink-secondary">
-        审核科研人员提交的成果补录与信息更正申请，并按异议单号独立调阅处理隐私异议。
-      </p>
+    <header class="flex items-center gap-2 border-b border-hairline pb-3">
+      <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">补录、更正与隐私</h1>
+      <InfoTip text="审核成果补录与信息更正申请；隐私异议按单号独立调阅处理。" label="审核说明" />
     </header>
 
     <!-- Filter Bar -->

@@ -16,6 +16,7 @@ import {
 import { apiClient } from '../../api/client'
 import { expectData } from './console-api'
 import { useConsoleSession } from './session'
+import InfoTip from '../../shared/ui/InfoTip.vue'
 
 const route = useRoute()
 const state = useConsoleSession()
@@ -46,25 +47,23 @@ watch(
 <template>
   <div class="space-y-5">
     <!-- Clean Editorial Header Row -->
-    <div class="flex flex-wrap items-center justify-between gap-4 border-b border-hairline pb-4">
-      <div>
-        <div class="mb-1 flex items-center gap-2">
-          <span class="tag tag-brand">
-            {{ state.session ? (state.isAdmin ? '治理与科研双角色' : '科研人员') : '访客入口' }}
-          </span>
-        </div>
-        <h1 class="m-0 text-[22px] font-semibold tracking-tight text-ink">
+    <div class="flex flex-wrap items-center justify-between gap-4 border-b border-hairline pb-3.5">
+      <div class="flex items-center gap-2.5">
+        <h1 class="m-0 text-[20px] font-semibold tracking-tight text-ink">
           {{ state.session ? `${state.session.account.display_name}的工作台` : '科研人员工作台' }}
         </h1>
-        <p class="mt-1 mb-0 text-[13px] text-ink-secondary">
-          {{
+        <span class="tag tag-brand">
+          {{ state.session ? (state.isAdmin ? '治理与科研' : '科研人员') : '访客入口' }}
+        </span>
+        <InfoTip
+          :text="
             state.session
               ? state.isAdmin
                 ? '统一处理数据裁决、实体治理、采集流水线以及个人学者门户事务。'
                 : '管理已认领的学者门户，办理成果补录与更正，并跟踪站内审核进度。'
               : '登录后可认领学者门户、维护公开资料与成果条目，或直接免登录提交隐私异议。'
-          }}
-        </p>
+          "
+        />
       </div>
 
       <div class="flex flex-wrap items-center gap-2">

@@ -15,6 +15,7 @@ import {
 } from '@lucide/vue'
 import EntityPicker from './components/EntityPicker.vue'
 import EmptyState from '../../shared/ui/EmptyState.vue'
+import InfoTip from '../../shared/ui/InfoTip.vue'
 import { useScopeStore, parseDataScope } from '../../shared/scope'
 import {
   defaultSearchForm,
@@ -78,7 +79,6 @@ const filtersOpenMobile = ref(false)
 const initialEntityLabels = ref<Record<string, string>>({})
 let loadSequence = 0
 
-const scopeChoices: DataScope[] = ['real', 'simulated', 'mixed']
 const pageSizeChoices = [10, 20, 50]
 const sortChoices: SortMode[] = ['relevance', 'time']
 const modeChoices: Array<{ value: SearchMode; label: string }> = [
@@ -422,279 +422,269 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <!-- Compact Editorial Search Bar (Zero Hero Bloat) -->
-    <form
-      class="rounded-[var(--radius-md)] border border-hairline bg-surface p-3 shadow-xs"
-      aria-label="公开检索条件"
-      @submit.prevent="startNewSearch"
-    >
-      <div class="flex flex-col gap-2.5 md:flex-row md:items-center">
-        <!-- Mode Switch -->
-        <div
-          class="inline-flex shrink-0 rounded-[var(--radius-sm)] border border-hairline bg-subtle p-0.5"
-          role="group"
-          aria-label="检索模式"
+  <form
+    class="space-y-3"
+    aria-label="公开检索条件"
+    @submit.prevent="startNewSearch"
+  >
+    <!-- Single-row Frameless Search Header -->
+    <div class="flex flex-col gap-2 md:flex-row md:items-center">
+      <!-- Mode Switch -->
+      <div
+        class="inline-flex shrink-0 rounded-[var(--radius-sm)] border border-hairline bg-surface p-0.5"
+        role="group"
+        aria-label="检索模式"
+      >
+        <button
+          v-for="choice in modeChoices"
+          :key="choice.value"
+          type="button"
+          :aria-pressed="form.mode === choice.value"
+          :disabled="loading"
+          :class="[
+            'inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-[4px] px-3 text-[13px] font-medium leading-none transition-colors',
+            form.mode === choice.value
+              ? 'bg-brand-soft text-brand-ink'
+              : 'text-ink-secondary hover:text-ink',
+          ]"
+          @click="switchMode(choice.value)"
         >
-          <button
-            v-for="choice in modeChoices"
-            :key="choice.value"
-            type="button"
-            :aria-pressed="form.mode === choice.value"
-            :disabled="loading"
-            :class="[
-              'inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] px-3 py-1.5 text-[13px] font-medium transition-colors',
-              form.mode === choice.value
-                ? 'bg-surface text-brand shadow-xs'
-                : 'text-ink-secondary hover:text-ink',
-            ]"
-            @click="switchMode(choice.value)"
-          >
-            <BookOpen v-if="choice.value === 'achievement'" class="h-3.5 w-3.5" />
-            <Users v-else class="h-3.5 w-3.5" />
-            <span>{{ choice.label }}</span>
-          </button>
-        </div>
-
-        <!-- Primary Search Input -->
-        <div class="relative flex-1">
-          <label class="sr-only" for="public-search-q">
-            {{ form.mode === 'scholar' ? '学者姓名、别名或关键词' : '关键词、题名或 DOI' }}
-          </label>
-          <Search
-            class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted"
-          />
-          <input
-            id="public-search-q"
-            v-model="form.q"
-            type="search"
-            maxlength="200"
-            autocomplete="off"
-            :placeholder="
-              form.mode === 'scholar'
-                ? '输入学者姓名、别名或关键词（如 Robillard、林知远）…'
-                : '输入题名、关键词、DOI、专利号或项目批准号；留空浏览全部…'
-            "
-            class="field-input h-9 pl-9 pr-3 text-[13.5px]"
-            @input="validationError = ''"
-          />
-        </div>
-
-        <!-- Submit & Reset -->
-        <div class="flex shrink-0 items-center gap-2">
-          <button class="btn-primary h-9 px-4" type="submit" :disabled="loading">
-            {{ loading ? '检索中…' : '开始检索' }}
-          </button>
-          <button
-            class="btn-secondary h-9"
-            type="button"
-            :disabled="loading"
-            @click="resetFilters"
-          >
-            <RotateCcw class="h-3.5 w-3.5" />
-            <span>清除条件</span>
-          </button>
-          <button
-            type="button"
-            class="btn-secondary h-9 lg:hidden"
-            :aria-expanded="filtersOpenMobile"
-            @click="filtersOpenMobile = !filtersOpenMobile"
-          >
-            <SlidersHorizontal class="h-3.5 w-3.5" />
-            <span>筛选</span>
-            <span v-if="activeFilterCount" class="tag tag-brand px-1.5 py-0 text-[11px]">
-              {{ activeFilterCount }}
-            </span>
-          </button>
-        </div>
+          <BookOpen v-if="choice.value === 'achievement'" class="h-3.5 w-3.5" />
+          <Users v-else class="h-3.5 w-3.5" />
+          <span>{{ choice.label }}</span>
+        </button>
       </div>
 
-      <p
-        v-if="validationError"
-        class="mt-2.5 mb-0 rounded-[var(--radius-sm)] border border-sem-danger/25 bg-sem-danger-bg px-3 py-2 text-[12.5px] text-sem-danger"
-        role="alert"
-      >
-        {{ validationError }}
-      </p>
-      <p
-        v-if="filtersDirty"
-        class="mt-2.5 mb-0 flex items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-sem-warn/25 bg-sem-warn-bg px-3 py-1.5 text-[12.5px] text-sem-warn"
-        role="status"
-      >
-        <span>筛选条件已修改，点击“开始检索”应用最新条件。</span>
-        <button type="submit" class="btn-secondary btn-sm">立即刷新</button>
-      </p>
+      <!-- Primary Search Input -->
+      <div class="relative flex-1">
+        <label class="sr-only" for="public-search-q">
+          {{ form.mode === 'scholar' ? '学者姓名、别名或关键词' : '关键词、题名或 DOI' }}
+        </label>
+        <Search
+          class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted"
+        />
+        <input
+          id="public-search-q"
+          v-model="form.q"
+          type="search"
+          maxlength="200"
+          autocomplete="off"
+          :placeholder="
+            form.mode === 'scholar'
+              ? '搜索学者姓名、别名或关键词…'
+              : '搜索题名、关键词、DOI、专利号或项目号…'
+          "
+          class="field-input h-[36px] pl-9 pr-3 text-[13.5px]"
+          @input="validationError = ''"
+        />
+      </div>
 
-      <!-- Main Split Workspace: Left Facet Sidebar (260px) + Right Academic Result Stream -->
-      <div class="mt-4 grid grid-cols-1 gap-6 border-t border-hairline pt-4 lg:grid-cols-[256px_minmax(0,1fr)]">
-        <!-- Left Facet Sidebar -->
-        <aside
-          :class="[
-            'space-y-4 lg:sticky lg:top-[68px] lg:block lg:self-start lg:border-r lg:border-hairline lg:pr-5',
-            filtersOpenMobile ? 'block' : 'hidden',
-          ]"
-          aria-label="筛选分面"
+      <!-- Submit & Reset -->
+      <div class="flex shrink-0 items-center gap-2">
+        <button class="btn-primary h-[36px] px-4" type="submit" :disabled="loading">
+          {{ loading ? '检索中…' : '开始检索' }}
+        </button>
+        <button
+          class="btn-secondary h-[36px]"
+          type="button"
+          :disabled="loading"
+          @click="resetFilters"
         >
-          <div class="flex items-center justify-between">
-            <span class="flex items-center gap-1.5 text-[12px] font-semibold tracking-wide text-ink-muted uppercase">
-              <SlidersHorizontal class="h-3.5 w-3.5" />
-              <span>分面筛选</span>
-            </span>
-            <button
-              v-if="activeFilterCount > 0"
-              type="button"
-              class="cursor-pointer border-0 bg-transparent p-0 text-[12px] font-medium text-brand hover:underline"
-              @click="resetFilters"
+          <RotateCcw class="h-3.5 w-3.5" />
+          <span>清除条件</span>
+        </button>
+        <button
+          type="button"
+          class="btn-secondary h-[36px] lg:hidden"
+          :aria-expanded="filtersOpenMobile"
+          @click="filtersOpenMobile = !filtersOpenMobile"
+        >
+          <SlidersHorizontal class="h-3.5 w-3.5" />
+          <span>筛选</span>
+          <span v-if="activeFilterCount" class="tag tag-brand px-1.5 text-[11px]">
+            {{ activeFilterCount }}
+          </span>
+        </button>
+      </div>
+    </div>
+
+    <p
+      v-if="validationError"
+      class="m-0 rounded-[var(--radius-sm)] border border-sem-danger/25 bg-sem-danger-bg px-3 py-2 text-[12.5px] text-sem-danger"
+      role="alert"
+    >
+      {{ validationError }}
+    </p>
+    <p
+      v-if="filtersDirty"
+      class="m-0 flex items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-sem-warn/25 bg-sem-warn-bg px-3 py-1.5 text-[12.5px] text-sem-warn"
+      role="status"
+    >
+      <span>筛选条件已变更</span>
+      <button type="submit" class="btn-secondary btn-sm">立即刷新</button>
+    </p>
+
+    <!-- Single-Layer 2-Column Workspace (Primer / Linear style — zero outer double-box) -->
+    <div class="grid grid-cols-1 gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
+      <!-- Left Facet Sidebar (sits directly on canvas, zero nested box) -->
+      <aside
+        :class="[
+          'space-y-4 pt-1 lg:sticky lg:top-[64px] lg:block lg:self-start',
+          filtersOpenMobile ? 'block' : 'hidden',
+        ]"
+        aria-label="筛选分面"
+      >
+        <div class="flex items-center justify-between">
+          <span class="flex items-center gap-1.5 text-[11.5px] font-semibold tracking-wider text-ink-muted uppercase">
+            <SlidersHorizontal class="h-3 w-3" />
+            <span>分面筛选</span>
+          </span>
+          <button
+            v-if="activeFilterCount > 0"
+            type="button"
+            class="cursor-pointer border-0 bg-transparent p-0 text-[12px] font-medium text-brand hover:underline"
+            @click="resetFilters"
+          >
+            重置
+          </button>
+        </div>
+
+        <!-- Achievement Types -->
+        <fieldset v-if="form.mode === 'achievement'" class="m-0 border-0 p-0">
+          <legend class="mb-1.5 text-[12.5px] font-medium text-ink">成果类型</legend>
+          <div class="grid grid-cols-2 gap-1.5">
+            <label
+              v-for="type in achievementTypeOrder"
+              :key="type"
+              :class="[
+                'flex h-[32px] cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] border px-2.5 text-[12.5px] leading-none transition-colors',
+                form.types.includes(type)
+                  ? 'border-brand/40 bg-brand-soft font-medium text-brand-ink'
+                  : 'border-hairline bg-surface text-ink-secondary hover:border-border-strong hover:text-ink',
+              ]"
             >
-              重置
-            </button>
-          </div>
-
-          <!-- Achievement Types -->
-          <fieldset v-if="form.mode === 'achievement'" class="m-0 border-0 p-0">
-            <legend class="mb-2 text-[12.5px] font-medium text-ink">成果类型</legend>
-            <div class="grid grid-cols-2 gap-1.5">
-              <label
-                v-for="type in achievementTypeOrder"
-                :key="type"
-                :class="[
-                  'flex cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] border px-2.5 py-1.5 text-[12.5px] transition-colors',
-                  form.types.includes(type)
-                    ? 'border-brand/40 bg-brand-soft font-medium text-brand-ink'
-                    : 'border-hairline bg-canvas/60 text-ink-secondary hover:border-border-strong hover:text-ink',
-                ]"
-              >
-                <input
-                  v-model="form.types"
-                  type="checkbox"
-                  :value="type"
-                  class="accent-brand"
-                />
-                <span>{{ achievementTypeLabels[type] }}</span>
-              </label>
-            </div>
-          </fieldset>
-
-          <!-- Year Range -->
-          <div class="space-y-1.5">
-            <span class="block text-[12.5px] font-medium text-ink">发表 / 统计年份</span>
-            <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
               <input
-                id="public-year-from"
-                type="number"
-                inputmode="numeric"
-                min="1000"
-                max="9999"
-                placeholder="起始年"
-                aria-label="起始年份"
-                class="field-input tabular-nums"
-                :value="form.yearFrom ?? ''"
-                @input="setYear('yearFrom', $event)"
+                v-model="form.types"
+                type="checkbox"
+                :value="type"
+                class="m-0 h-3.5 w-3.5 shrink-0 accent-brand"
               />
-              <span class="text-ink-muted">—</span>
-              <input
-                id="public-year-to"
-                type="number"
-                inputmode="numeric"
-                min="1000"
-                max="9999"
-                placeholder="结束年"
-                aria-label="结束年份"
-                class="field-input tabular-nums"
-                :value="form.yearTo ?? ''"
-                @input="setYear('yearTo', $event)"
-              />
-            </div>
-          </div>
-
-          <!-- Topic Facet -->
-          <EntityPicker
-            v-model="form.topicIds"
-            kind="topics"
-            label="领域（可选）"
-            placeholder="搜索主题或学科…"
-            :initial-labels="initialEntityLabels"
-          />
-
-          <!-- Organization Facet -->
-          <EntityPicker
-            v-model="form.organizationIds"
-            kind="organizations"
-            :label="form.mode === 'scholar' ? '人员署名机构（可选）' : '成果机构（可选）'"
-            placeholder="搜索机构名称…"
-            :initial-labels="initialEntityLabels"
-          />
-
-          <!-- Organization Role (contextual) -->
-          <div v-if="form.mode === 'achievement'" class="space-y-1">
-            <label for="public-organization-role" class="block text-[12.5px] font-medium text-ink">
-              成果机构角色
+              <span>{{ achievementTypeLabels[type] }}</span>
             </label>
-            <select
-              id="public-organization-role"
-              v-model="form.organizationRole"
-              :disabled="roleDisabled"
-              class="field-select"
-            >
-              <option value="">由成果类型自动判定</option>
-              <option v-for="role in roleOptions" :key="role" :value="role">
-                {{ organizationRoleLabels[role] }}
+          </div>
+        </fieldset>
+
+        <!-- Year Range -->
+        <div class="space-y-1.5">
+          <span class="block text-[12.5px] font-medium text-ink">年份范围</span>
+          <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
+            <input
+              id="public-year-from"
+              type="number"
+              inputmode="numeric"
+              min="1000"
+              max="9999"
+              placeholder="起始年"
+              aria-label="起始年份"
+              class="field-input tabular-nums"
+              :value="form.yearFrom ?? ''"
+              @input="setYear('yearFrom', $event)"
+            />
+            <span class="text-ink-muted">—</span>
+            <input
+              id="public-year-to"
+              type="number"
+              inputmode="numeric"
+              min="1000"
+              max="9999"
+              placeholder="结束年"
+              aria-label="结束年份"
+              class="field-input tabular-nums"
+              :value="form.yearTo ?? ''"
+              @input="setYear('yearTo', $event)"
+            />
+          </div>
+        </div>
+
+        <!-- Topic Facet -->
+        <EntityPicker
+          v-model="form.topicIds"
+          kind="topics"
+          label="领域"
+          placeholder="搜索主题或学科…"
+          :initial-labels="initialEntityLabels"
+        />
+
+        <!-- Organization Facet -->
+        <EntityPicker
+          v-model="form.organizationIds"
+          kind="organizations"
+          :label="form.mode === 'scholar' ? '署名机构' : '成果机构'"
+          placeholder="搜索机构名称…"
+          :initial-labels="initialEntityLabels"
+        />
+
+        <!-- Organization Role (with InfoTip instead of inline microcopy) -->
+        <div v-if="form.mode === 'achievement'" class="space-y-1">
+          <div class="flex items-center justify-between gap-1">
+            <label for="public-organization-role" class="text-[12.5px] font-medium text-ink">
+              机构角色
+            </label>
+            <InfoTip v-if="selectedRoleNote" :text="selectedRoleNote" label="机构角色说明" />
+          </div>
+          <select
+            id="public-organization-role"
+            v-model="form.organizationRole"
+            :disabled="roleDisabled"
+            class="field-select"
+          >
+            <option value="">自动判定</option>
+            <option v-for="role in roleOptions" :key="role" :value="role">
+              {{ organizationRoleLabels[role] }}
+            </option>
+          </select>
+        </div>
+
+        <!-- Sort & Page Size (data_scope is controlled by the unified topbar ScopeSwitch) -->
+        <div class="grid grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] gap-2 border-t border-hairline pt-3">
+          <div class="space-y-1">
+            <label for="public-sort" class="block text-[12.5px] font-medium text-ink">
+              排序
+            </label>
+            <select id="public-sort" v-model="form.sort" class="field-select">
+              <option v-for="sort in sortChoices" :key="sort" :value="sort">
+                {{ sortLabels[sort] }}
               </option>
             </select>
-            <span v-if="selectedRoleNote" class="block text-[11.5px] text-ink-muted">
-              {{ selectedRoleNote }}
-            </span>
           </div>
-
-          <!-- Data Scope & Sort & Page Size -->
-          <div class="space-y-3 border-t border-hairline pt-3">
-            <div class="space-y-1">
-              <label for="public-data-scope" class="block text-[12.5px] font-medium text-ink">
-                数据范围
-              </label>
-              <select id="public-data-scope" v-model="form.dataScope" class="field-select">
-                <option v-for="scope in scopeChoices" :key="scope" :value="scope">
-                  {{ dataScopeLabels[scope] }}
-                </option>
-              </select>
-            </div>
-
-            <div class="grid grid-cols-2 gap-2">
-              <div class="space-y-1">
-                <label for="public-sort" class="block text-[12.5px] font-medium text-ink">
-                  排序方式
-                </label>
-                <select id="public-sort" v-model="form.sort" class="field-select">
-                  <option v-for="sort in sortChoices" :key="sort" :value="sort">
-                    {{ sortLabels[sort] }}
-                  </option>
-                </select>
-              </div>
-              <div class="space-y-1">
-                <label for="public-page-size" class="block text-[12.5px] font-medium text-ink">
-                  每页条数
-                </label>
-                <select
-                  id="public-page-size"
-                  :value="form.pageSize"
-                  class="field-select tabular-nums"
-                  @change="setPageSize"
-                >
-                  <option v-for="size in pageSizeChoices" :key="size" :value="size">
-                    {{ size }} 条
-                  </option>
-                </select>
-              </div>
-            </div>
+          <div class="space-y-1">
+            <label for="public-page-size" class="block text-[12.5px] font-medium text-ink">
+              每页
+            </label>
+            <select
+              id="public-page-size"
+              :value="form.pageSize"
+              class="field-select tabular-nums"
+              @change="setPageSize"
+            >
+              <option v-for="size in pageSizeChoices" :key="size" :value="size">
+                {{ size }} 条
+              </option>
+            </select>
           </div>
+        </div>
 
-          <button class="btn-primary w-full" type="submit" :disabled="loading">
-            应用筛选
-          </button>
-        </aside>
+        <button class="btn-primary w-full" type="submit" :disabled="loading">
+          应用筛选
+        </button>
+      </aside>
 
-        <!-- Right Main Result Stream -->
-        <div ref="resultRegion" class="min-w-0 space-y-3" aria-live="polite">
+      <!-- Right Main Editorial Surface (Single Clean Surface, Hairline Rows) -->
+      <div
+        ref="resultRegion"
+        class="min-w-0 rounded-[var(--radius-md)] border border-hairline bg-surface px-5 py-4"
+        aria-live="polite"
+      >
           <!-- Error State -->
           <div
             v-if="loadError"
@@ -727,16 +717,20 @@ onMounted(() => {
 
           <!-- Results Loaded -->
           <template v-else-if="currentResult">
-            <!-- Slim Summary Header -->
+            <!-- Slim Single-Row Result Meta Header -->
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2.5">
-              <div class="flex flex-wrap items-baseline gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <h2 class="m-0 text-[15px] font-semibold text-ink">
                   {{ activeMode === 'achievement' ? '成果结果' : '学者结果' }}
                 </h2>
                 <span class="text-[12.5px] text-ink-secondary tabular-nums">
                   共 <strong class="font-semibold text-ink">{{ formatNumber(currentResult.total) }}</strong> 条 ·
-                  第 {{ pageNumber }} 页 · 每页 {{ currentResult.page_size }} 条
+                  第 {{ pageNumber }} 页
                 </span>
+                <InfoTip
+                  :text="`快照有效至 ${formatDateTime(currentResult.expires_at)} · 统计截止 ${formatDateTime(currentResult.cutoff_at)} · 数据版本 ${formatShortVersion(currentResult.data_version)}`"
+                  label="查看快照与版本信息"
+                />
               </div>
 
               <div class="public-meta-strip flex flex-wrap items-center gap-2 text-[12px] text-ink-muted">
@@ -752,60 +746,13 @@ onMounted(() => {
                 >
                   {{ scopeLabel(currentResult.data_scope) }}
                 </span>
-                <span class="tabular-nums">真实 {{ formatNumber(currentResult.real_count) }}</span>
-                <span aria-hidden="true">·</span>
-                <span class="tabular-nums">模拟 {{ formatNumber(currentResult.simulated_count) }}</span>
-                <span
-                  class="hidden font-mono text-[11.5px] sm:inline"
-                  :title="`完整数据版本：v${currentResult.data_version}`"
-                >
-                  {{ formatShortVersion(currentResult.data_version) }}
+                <span class="hidden tabular-nums sm:inline">
+                  真实 {{ formatNumber(currentResult.real_count) }} / 模拟 {{ formatNumber(currentResult.simulated_count) }}
                 </span>
-              </div>
-            </div>
 
-            <!-- Active Filter Chips + Compact Disclosures -->
-            <div class="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-              <div class="flex flex-wrap items-center gap-1.5">
-                <span
-                  v-for="t in form.types"
-                  :key="t"
-                  class="inline-flex items-center gap-1 rounded bg-brand-soft px-2 py-0.5 font-medium text-brand-ink"
-                >
-                  {{ achievementTypeLabels[t] }}
-                  <button
-                    type="button"
-                    class="cursor-pointer border-0 bg-transparent p-0 text-brand-ink/70 hover:text-brand-ink"
-                    :aria-label="`移除 ${achievementTypeLabels[t]}`"
-                    @click="removeTypeFilter(t)"
-                  >
-                    <X class="h-3 w-3" />
-                  </button>
-                </span>
-                <span
-                  v-if="form.yearFrom !== null || form.yearTo !== null"
-                  class="inline-flex items-center gap-1 rounded bg-brand-soft px-2 py-0.5 font-medium text-brand-ink tabular-nums"
-                >
-                  年份：{{ form.yearFrom ?? '不限' }}–{{ form.yearTo ?? '不限' }}
-                  <button
-                    type="button"
-                    class="cursor-pointer border-0 bg-transparent p-0 text-brand-ink/70 hover:text-brand-ink"
-                    aria-label="清除年份范围"
-                    @click="clearYears"
-                  >
-                    <X class="h-3 w-3" />
-                  </button>
-                </span>
-                <span class="text-ink-muted">
-                  快照有效至 {{ formatDateTime(currentResult.expires_at) }} · 截止
-                  {{ formatDateTime(currentResult.cutoff_at) }}
-                </span>
-              </div>
-
-              <div class="flex flex-wrap items-center gap-2">
                 <details class="public-sort-box group relative">
                   <summary
-                    class="inline-flex cursor-pointer list-none items-center gap-1 rounded border border-hairline bg-canvas px-2 py-0.5 text-[11.5px] font-medium text-ink-secondary hover:border-border-strong hover:text-ink"
+                    class="inline-flex h-6 cursor-pointer list-none items-center gap-1 rounded-[var(--radius-xs)] border border-hairline bg-canvas px-2 text-[11.5px] font-medium leading-none text-ink-secondary hover:border-border-strong hover:text-ink"
                   >
                     <Info class="h-3 w-3" />
                     <span>{{ sortExplanationText() }}</span>
@@ -831,7 +778,7 @@ onMounted(() => {
 
                 <details class="group relative">
                   <summary
-                    class="inline-flex cursor-pointer list-none items-center gap-1 rounded border border-hairline bg-canvas px-2 py-0.5 text-[11.5px] font-medium text-ink-secondary hover:border-border-strong hover:text-ink"
+                    class="inline-flex h-6 cursor-pointer list-none items-center gap-1 rounded-[var(--radius-xs)] border border-hairline bg-canvas px-2 text-[11.5px] font-medium leading-none text-ink-secondary hover:border-border-strong hover:text-ink"
                   >
                     <span>生效筛选</span>
                   </summary>
@@ -856,6 +803,42 @@ onMounted(() => {
               </div>
             </div>
 
+            <!-- Active Filter Chips (only shown when filters exist) -->
+            <div
+              v-if="form.types.length || form.yearFrom !== null || form.yearTo !== null"
+              class="mt-2.5 flex flex-wrap items-center gap-1.5 text-[12px]"
+            >
+              <span
+                v-for="t in form.types"
+                :key="t"
+                class="inline-flex h-6 items-center gap-1 rounded bg-brand-soft px-2 font-medium leading-none text-brand-ink"
+              >
+                {{ achievementTypeLabels[t] }}
+                <button
+                  type="button"
+                  class="cursor-pointer border-0 bg-transparent p-0 text-brand-ink/70 hover:text-brand-ink"
+                  :aria-label="`移除 ${achievementTypeLabels[t]}`"
+                  @click="removeTypeFilter(t)"
+                >
+                  <X class="h-3 w-3" />
+                </button>
+              </span>
+              <span
+                v-if="form.yearFrom !== null || form.yearTo !== null"
+                class="inline-flex h-6 items-center gap-1 rounded bg-brand-soft px-2 font-medium leading-none text-brand-ink tabular-nums"
+              >
+                年份：{{ form.yearFrom ?? '不限' }}–{{ form.yearTo ?? '不限' }}
+                <button
+                  type="button"
+                  class="cursor-pointer border-0 bg-transparent p-0 text-brand-ink/70 hover:text-brand-ink"
+                  aria-label="清除年份范围"
+                  @click="clearYears"
+                >
+                  <X class="h-3 w-3" />
+                </button>
+              </span>
+            </div>
+
             <p
               v-if="currentResult.visibility_adjusted"
               class="m-0 rounded-[var(--radius-sm)] border border-sem-warn/25 bg-sem-warn-bg px-3 py-2 text-[12.5px] text-sem-warn"
@@ -873,7 +856,7 @@ onMounted(() => {
               <article
                 v-for="item in achievementResult.results"
                 :key="item.id"
-                class="public-result-card group py-3.5 first:pt-1"
+                class="public-result-card group py-3 first:pt-2.5"
               >
                 <div class="mb-1 flex flex-wrap items-center gap-1.5 text-[12px]">
                   <span class="tag tag-brand">{{ typeLabel(item.type) }}</span>
@@ -1101,12 +1084,11 @@ onMounted(() => {
                 </button>
               </div>
             </div>
-            <p class="m-0 text-[11.5px] text-ink-muted">
+            <p v-if="pageNumber > 1" class="mt-2 mb-0 text-[11.5px] text-ink-muted">
               游标只支持在同一查询快照内向后翻页；修改筛选条件后点击“开始检索”可建立新快照。
             </p>
           </template>
         </div>
       </div>
-    </form>
-  </div>
+  </form>
 </template>

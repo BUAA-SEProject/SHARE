@@ -4,6 +4,7 @@ import { apiClient } from '../../../api/client'
 import { expectData, useMutation } from '../console-api'
 import { showDate, useAdminPage, type Schemas } from './admin-data'
 import PipelineStepper from './PipelineStepper.vue'
+import InfoTip from '../../../shared/ui/InfoTip.vue'
 
 type Attempt = Schemas['Resp_DeliveryAttempt']
 const page = useAdminPage<Attempt>(async (cursor) => expectData(await apiClient.GET('/admin/delivery-dead-letters', {
@@ -42,13 +43,13 @@ async function retry() {
 <template>
   <section class="console-stack">
     <PipelineStepper active="dead-letters" />
-    <header class="console-section-heading">
-      <div class="console-heading-copy">
-        <h1>投递死信</h1>
-        <p>查看异步邮件投递失败原因，并在邮件服务恢复后为同一事件与收件人重新排队。</p>
+    <header class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
+      <div class="flex items-center gap-1.5">
+        <h1 class="m-0 text-[18px] font-semibold tracking-tight text-ink">投递死信</h1>
+        <InfoTip text="查看异步邮件投递失败原因，并在邮件服务恢复后为同一事件与收件人重新排队。" />
       </div>
       <div class="console-actions">
-        <button class="console-secondary" :disabled="pending || writing" @click="page.reload(undefined)">刷新</button>
+        <button class="btn-secondary" :disabled="pending || writing" @click="page.reload(undefined)">刷新</button>
       </div>
     </header>
     <section class="console-card console-stack">

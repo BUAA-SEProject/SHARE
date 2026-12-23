@@ -11,6 +11,7 @@ import {
   UserCircle2,
 } from '@lucide/vue'
 import EmptyState from '../../../shared/ui/EmptyState.vue'
+import InfoTip from '../../../shared/ui/InfoTip.vue'
 import { API_BASE_URL, apiClient } from '../../../api/client'
 import type { components } from '../../../api/generated/schema'
 import { expectData, mockEnabled, useMutation, useRequest } from '../console-api'
@@ -262,12 +263,10 @@ async function release() {
 
 <template>
   <section class="space-y-5">
-    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-4">
-      <div>
-        <h1 class="m-0 text-[20px] font-semibold tracking-tight text-ink">我的学者门户</h1>
-        <p class="mt-0.5 mb-0 text-[13px] text-ink-secondary">
-          维护已绑定门户的公开简介、研究主题与代表成果展示顺序。
-        </p>
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
+      <div class="flex items-center gap-2">
+        <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">我的学者门户</h1>
+        <InfoTip text="维护已绑定门户的公开简介、研究主题与代表成果展示顺序。" label="门户维护说明" />
       </div>
       <RouterLink
         :class="bindings.length ? 'btn-secondary' : 'btn-primary'"

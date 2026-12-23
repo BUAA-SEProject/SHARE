@@ -4,6 +4,7 @@ import { RouterLink } from 'vue-router'
 import { ExternalLink, RefreshCw, Search, UserCheck, X } from '@lucide/vue'
 import CopyChip from '../../../shared/ui/CopyChip.vue'
 import EmptyState from '../../../shared/ui/EmptyState.vue'
+import InfoTip from '../../../shared/ui/InfoTip.vue'
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation, useRequest } from '../console-api'
 import { useConsoleSession } from '../session'
@@ -211,11 +212,9 @@ async function verifyManually() {
 
 <template>
   <section class="space-y-4">
-    <header class="border-b border-hairline pb-3">
-      <h1 class="m-0 text-[20px] font-semibold tracking-tight text-ink">门户认领审核</h1>
-      <p class="mt-0.5 mb-0 text-[13px] text-ink-secondary">
-        核验申请人的公开材料、控制证明与门户归属状态，右侧直接作出独立裁决。
-      </p>
+    <header class="flex items-center gap-2 border-b border-hairline pb-3">
+      <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">门户认领审核</h1>
+      <InfoTip text="核验申请人的公开材料、控制证明与门户归属状态，在右侧直接作出独立裁决。" label="认领审核说明" />
     </header>
 
     <form

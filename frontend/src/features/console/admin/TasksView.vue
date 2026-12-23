@@ -6,6 +6,7 @@ import { expectData, useMutation, useRequest } from '../console-api'
 import { showDate, useAdminPage, uuidPattern, type Schemas } from './admin-data'
 import { parseJsonObject } from './admin-editors'
 import PipelineStepper from './PipelineStepper.vue'
+import InfoTip from '../../../shared/ui/InfoTip.vue'
 
 type Task = Schemas['Resp_CollectionTask']
 type Source = Schemas['Resp_DataSource']
@@ -164,33 +165,33 @@ onUnmounted(() => window.clearInterval(timer))
 <template>
   <section class="console-stack">
     <PipelineStepper active="tasks" />
-    <header class="console-section-heading">
-      <div class="console-heading-copy">
-        <h1>采集任务</h1>
-        <p>按来源与状态查看任务执行记录、处理计数和成果发布进度。</p>
+    <header class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
+      <div class="flex items-center gap-1.5">
+        <h1 class="m-0 text-[18px] font-semibold tracking-tight text-ink">采集任务</h1>
+        <InfoTip text="按来源与状态查看任务执行记录、处理计数和成果发布进度。" />
       </div>
       <div class="console-actions">
-        <RouterLink class="console-secondary" :to="{ name: 'console-admin-import' }">创建文件导入任务</RouterLink>
+        <RouterLink class="btn-secondary" :to="{ name: 'console-admin-import' }">创建文件导入任务</RouterLink>
       </div>
     </header>
     <details class="console-card">
-      <summary>创建 API 或网页采集任务</summary>
-      <form class="console-form" style="margin-top: 0.75rem" @submit.prevent="createTask">
+      <summary class="text-[13.5px] font-semibold text-ink">创建 API 或网页采集任务</summary>
+      <form class="console-form mt-3" @submit.prevent="createTask">
         <p v-if="sourceError" class="console-error" role="alert">{{ sourceError }}</p>
-        <div class="console-grid">
+        <div class="console-grid console-grid--3">
           <label>已启用来源
-            <select v-model="form.sourceId" required :disabled="loadingSources || creating">
+            <select v-model="form.sourceId" class="field-select" required :disabled="loadingSources || creating">
               <option value="" disabled>选择来源</option>
               <option v-for="source in networkSources" :key="source.id" :value="source.id">{{ source.name }} · {{ source.mapping_version }}</option>
             </select>
           </label>
-          <label>数据范围<select v-model="form.dataScope"><option value="real">真实数据</option><option value="simulated">模拟数据</option></select></label>
-          <label>批次大小<input v-model.number="form.batchSize" type="number" min="1" max="1000" required></label>
+          <label>数据范围<select v-model="form.dataScope" class="field-select"><option value="real">真实数据</option><option value="simulated">模拟数据</option></select></label>
+          <label>批次大小<input v-model.number="form.batchSize" class="field-input tabular-nums" type="number" min="1" max="1000" required></label>
         </div>
-        <label>来源专用采集范围（JSON 对象）<textarea v-model="form.scope" required rows="3" spellcheck="false"></textarea></label>
+        <label>来源专用采集范围（JSON 对象）<textarea v-model="form.scope" class="field-textarea font-mono text-[12px]" required rows="3" spellcheck="false"></textarea></label>
         <div class="console-actions">
-          <button :disabled="changingTask || !form.sourceId">创建采集任务</button>
-          <button v-if="sourceCursor" type="button" class="console-secondary" :disabled="loadingSources" @click="sources.more">加载更多来源</button>
+          <button class="btn-primary" :disabled="changingTask || !form.sourceId">创建采集任务</button>
+          <button v-if="sourceCursor" type="button" class="btn-secondary" :disabled="loadingSources" @click="sources.more">加载更多来源</button>
         </div>
         <p v-if="createError" class="console-error" role="alert">{{ createError }}</p>
       </form>
@@ -198,13 +199,13 @@ onUnmounted(() => window.clearInterval(timer))
     <section class="console-card console-stack">
       <form class="console-filter-bar" @submit.prevent="reload">
         <label>数据来源（选填）
-          <select v-model="filterSource">
+          <select v-model="filterSource" class="field-select">
             <option value="">全部来源</option>
             <option v-for="source in sourceRows" :key="source.id" :value="source.id">{{ source.name }}</option>
           </select>
         </label>
-        <label>任务状态<select v-model="filterStatus"><option value="">全部状态</option><option v-for="state in states" :key="state">{{ state }}</option></select></label>
-        <div class="console-actions"><button :disabled="pending">查询任务</button></div>
+        <label>任务状态<select v-model="filterStatus" class="field-select"><option value="">全部状态</option><option v-for="state in states" :key="state">{{ state }}</option></select></label>
+        <div class="console-actions"><button class="btn-primary" :disabled="pending">查询任务</button></div>
       </form>
       <p v-if="error" class="console-error" role="alert">{{ error }}</p>
       <p v-else-if="pending && !rows.length" role="status" class="console-muted">正在加载任务…</p>

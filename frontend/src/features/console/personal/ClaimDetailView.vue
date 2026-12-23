@@ -190,15 +190,17 @@ async function withdraw(current: Claim) {
 </script>
 
 <template>
-  <section class="console-stack">
-    <div class="console-section-heading">
-      <h1>门户认领详情</h1>
-      <RouterLink to="/console/claims">我的认领</RouterLink>
+  <section class="console-stack max-w-4xl">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
+      <h1 class="m-0 text-[18px] font-semibold tracking-tight text-ink">门户认领详情</h1>
+      <div class="console-actions">
+        <button type="button" class="btn-secondary" :disabled="loading || pending" @click="loadClaim">刷新状态</button>
+        <RouterLink class="btn-secondary" to="/console/claims">我的认领</RouterLink>
+      </div>
     </div>
     <p v-if="loading && !claim" class="console-muted" role="status">正在读取申请…</p>
     <p v-if="loadError || error || formError" class="console-error" role="alert">{{ formError || error || loadError }}</p>
     <p v-if="notice" class="console-notice" role="status">{{ notice }}</p>
-    <div class="console-actions"><button type="button" class="console-secondary" :disabled="loading || pending" @click="loadClaim">刷新状态</button></div>
     <template v-if="claim">
       <div class="console-card console-stack">
         <h2>申请进度</h2>
@@ -257,7 +259,7 @@ async function withdraw(current: Claim) {
         <h2>补充认领材料</h2>
         <p class="console-muted">更改验证方式或关联材料后，需要重新进行身份验证。</p>
         <label>身份验证方式
-          <select v-model="controlChannel" aria-label="身份验证方式" required>
+          <select v-model="controlChannel" class="field-select" aria-label="身份验证方式" required>
             <option v-for="channel in channels" :key="channel.value" :value="channel.value">{{ channel.label }}</option>
           </select>
         </label>

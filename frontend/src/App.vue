@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useMagicKeys, whenever } from '@vueuse/core'
+import { TooltipProvider } from 'reka-ui'
 import { Toaster } from 'vue-sonner'
 import {
   BarChart3,
@@ -95,6 +96,7 @@ whenever(
 </script>
 
 <template>
+  <TooltipProvider :delay-duration="180">
   <div
     class="share-shell flex min-h-dvh flex-col bg-canvas text-ink"
     :style="{ '--share-header-offset': showScopeBanner ? '82px' : '52px' }"
@@ -265,4 +267,5 @@ whenever(
 
     <Toaster position="bottom-right" :toast-options="{ class: 'text-[13px]' }" />
   </div>
+  </TooltipProvider>
 </template>

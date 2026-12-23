@@ -220,7 +220,7 @@ watch(
           :aria-expanded="open"
           :placeholder="selectedChips.length ? '继续搜索…' : placeholder"
           autocomplete="off"
-          class="min-w-[60px] flex-1 border-0 bg-transparent px-1 py-0.5 text-[12.5px] text-ink placeholder:text-ink-muted focus:outline-none"
+          class="min-w-[96px] flex-1 border-0 bg-transparent px-1 py-0.5 text-[12.5px] leading-normal text-ink placeholder:text-ink-muted focus:outline-none"
           @focus="openPicker"
           @input="handleInput"
           @keydown.esc.stop="onEscape"

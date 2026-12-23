@@ -9,7 +9,6 @@ import {
   ChevronRight,
   ExternalLink,
   FileText,
-  Filter,
   GitBranch,
   RefreshCw,
   SlidersHorizontal,
@@ -20,6 +19,7 @@ import EChartPanel from './components/EChartPanel.vue'
 import EntityPicker from './components/EntityPicker.vue'
 import EvidenceDrawer from './components/EvidenceDrawer.vue'
 import ScholarPicker from './components/ScholarPicker.vue'
+import InfoTip from '../../shared/ui/InfoTip.vue'
 import { useScopeStore, parseDataScope } from '../../shared/scope'
 import {
   PublicApiError,
@@ -248,9 +248,16 @@ function buildChartOption(value: GraphResult, path: PathResult | null): EChartsO
   )
   const pathActive = pathNodeIds.size > 0
   const focusedMode = pathActive && focusPathOnly.value && value.nodes.length <= 32
-  const showAllLabels = value.nodes.length <= 42
+  const showAllLabels = !pathActive && value.nodes.length <= 22
 
-  const nodes = value.nodes.map((node) => {
+  // Put shortest-path nodes FIRST so ECharts hideOverlap ALWAYS prioritizes path labels over background nodes
+  const orderedNodes = [...value.nodes].sort((a, b) => {
+    const aPath = pathNodeIds.has(a.id) ? 0 : 1
+    const bPath = pathNodeIds.has(b.id) ? 0 : 1
+    return aPath - bPath || b.degree - a.degree
+  })
+
+  const nodes = orderedNodes.map((node) => {
     const onPath = pathNodeIds.has(node.id)
     const baseSize =
       value.nodes.length > 80
@@ -261,6 +268,7 @@ function buildChartOption(value: GraphResult, path: PathResult | null): EChartsO
       nodeId: node.id,
       rawName: node.name,
       value: node.degree,
+      z: onPath ? 10 : 2,
       symbolSize: Math.min(44, onPath ? Math.max(26, baseSize + 9) : baseSize),
       itemStyle: {
         color: onPath ? '#ea580c' : pathActive ? '#9bb8ac' : '#0f5142',
@@ -268,18 +276,18 @@ function buildChartOption(value: GraphResult, path: PathResult | null): EChartsO
         borderWidth: onPath ? 3 : 1.5,
         shadowBlur: onPath ? 14 : 0,
         shadowColor: onPath ? 'rgba(234, 88, 12, 0.45)' : 'transparent',
-        opacity: pathActive && !onPath ? 0.52 : 1,
+        opacity: pathActive && !onPath ? 0.48 : 1,
       },
       label: {
         show: showAllLabels || onPath,
         position: (onPath ? 'top' : 'bottom') as 'top' | 'bottom',
-        distance: onPath ? 10 : 5,
+        distance: onPath ? 12 : 7,
         color: onPath ? '#9a3412' : '#111816',
         fontWeight: onPath ? 700 : 500,
         fontSize: onPath ? 12 : 10.5,
-        backgroundColor: onPath ? 'rgba(255, 247, 237, 0.96)' : 'transparent',
-        padding: onPath ? [3, 6] : 0,
-        borderRadius: onPath ? 4 : 0,
+        backgroundColor: onPath ? 'rgba(255, 247, 237, 0.96)' : 'rgba(255, 255, 255, 0.85)',
+        padding: onPath ? [3, 6] : [1, 4],
+        borderRadius: 4,
       },
     }
   })
@@ -340,12 +348,12 @@ function buildChartOption(value: GraphResult, path: PathResult | null): EChartsO
         type: 'graph',
         layout: 'force',
         roam: true,
-        zoom: value.nodes.length > 80 ? 0.72 : 0.95,
+        zoom: value.nodes.length > 80 ? 0.72 : focusedMode ? 0.82 : 0.92,
         draggable: true,
-        left: panelOpen.value ? 340 : 48,
-        right: 48,
-        top: 64,
-        bottom: 48,
+        left: panelOpen.value ? 360 : 56,
+        right: 56,
+        top: 112,
+        bottom: 72,
         selectedMode: false,
         data: nodes,
         links,
@@ -363,7 +371,7 @@ function buildChartOption(value: GraphResult, path: PathResult | null): EChartsO
           fontSize: 11,
           color: '#111816',
         },
-        labelLayout: { hideOverlap: !focusedMode },
+        labelLayout: { hideOverlap: true, moveOverlap: 'shiftY' },
         lineStyle: { curveness: 0.08, color: '#8cb0a2', opacity: 0.65 },
         emphasis: {
           focus: 'adjacency',
@@ -373,14 +381,14 @@ function buildChartOption(value: GraphResult, path: PathResult | null): EChartsO
         force: {
           repulsion:
             value.nodes.length > 80
-              ? 110
+              ? 135
               : focusedMode
-                ? 520
+                ? 650
                 : value.nodes.length <= 16
-                  ? 380
-                  : 250,
-          edgeLength: value.nodes.length > 80 ? [44, 86] : focusedMode ? [150, 210] : [90, 155],
-          gravity: value.nodes.length > 80 ? 0.18 : 0.06,
+                  ? 420
+                  : 290,
+          edgeLength: value.nodes.length > 80 ? [50, 96] : focusedMode ? [175, 240] : [100, 165],
+          gravity: value.nodes.length > 80 ? 0.16 : 0.05,
         },
       },
     ],
@@ -653,10 +661,11 @@ onMounted(() => {
       aria-label="合作网络探索面板"
     >
       <!-- Panel Header -->
-      <div class="flex items-center justify-between gap-2 border-b border-hairline px-4 py-3">
-        <div class="flex items-center gap-2">
+      <div class="flex items-center justify-between gap-2 border-b border-hairline px-4 py-2.5">
+        <div class="flex items-center gap-1.5">
           <GitBranch class="h-4 w-4 text-brand" />
-          <h1 class="m-0 text-[14.5px] font-semibold text-ink">合作网络与最短路径</h1>
+          <h1 class="m-0 text-[14.5px] font-semibold text-ink">合作网络</h1>
+          <InfoTip text="滚轮缩放画布；点击节点可设为起终点或查看门户；点击连边查看合著论文证据。" label="交互提示" side="right" />
         </div>
         <button
           type="button"
@@ -972,14 +981,6 @@ onMounted(() => {
             </button>
           </div>
         </section>
-      </div>
-
-      <!-- Compact Footer Tip -->
-      <div class="border-t border-hairline bg-canvas/80 px-4 py-2 text-[11.5px] text-ink-muted">
-        <span class="inline-flex items-center gap-1">
-          <Filter class="h-3 w-3" />
-          <span>滚轮缩放画布 · 点节点设起终点 · 点连边查论文证据</span>
-        </span>
       </div>
     </aside>
 

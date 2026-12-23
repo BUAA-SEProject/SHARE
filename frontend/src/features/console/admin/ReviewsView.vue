@@ -4,6 +4,7 @@ import { RouterLink } from 'vue-router'
 import { AlertTriangle, ExternalLink, RefreshCw, Search, X } from '@lucide/vue'
 import CopyChip from '../../../shared/ui/CopyChip.vue'
 import EmptyState from '../../../shared/ui/EmptyState.vue'
+import InfoTip from '../../../shared/ui/InfoTip.vue'
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation, useRequest } from '../console-api'
 import { useConsoleSession } from '../session'
@@ -341,13 +342,9 @@ async function resolve() {
 
 <template>
   <section class="space-y-4">
-    <header class="flex flex-wrap items-end justify-between gap-3 border-b border-hairline pb-3">
-      <div>
-        <h1 class="m-0 text-[20px] font-semibold tracking-tight text-ink">复核队列</h1>
-        <p class="mt-0.5 mb-0 text-[13px] text-ink-secondary">
-          左队列右裁决分屏：对照目标对象上下文、来源证据与候选冲突，连续完成裁决。
-        </p>
-      </div>
+    <header class="flex items-center gap-2 border-b border-hairline pb-3">
+      <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">复核队列</h1>
+      <InfoTip text="左队列右裁决分屏：对照目标对象上下文、来源证据与候选冲突，连续完成裁决。" label="复核队列说明" />
     </header>
 
     <!-- Compact Filter Bar -->
@@ -660,12 +657,14 @@ async function resolve() {
             <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <label
                 v-if="review.source_record_version > 0 && review.source_record_ids.length"
-                class="block space-y-1"
+                class="block min-w-0 space-y-1"
               >
                 <span class="text-[12.5px] font-medium text-ink">证据来源记录</span>
-                <select v-model="evidenceSource" class="field-select font-mono text-[12px]">
+                <select v-model="evidenceSource" class="field-select min-w-0 truncate font-mono text-[12px]">
                   <option value="">使用公开链接</option>
-                  <option v-for="id in review.source_record_ids" :key="id" :value="id">{{ id }}</option>
+                  <option v-for="id in review.source_record_ids" :key="id" :value="id" :title="id">
+                    {{ id.length > 18 ? `${id.slice(0, 14)}…${id.slice(-4)}` : id }}
+                  </option>
                 </select>
               </label>
               <label v-if="!evidenceSource" class="block space-y-1">

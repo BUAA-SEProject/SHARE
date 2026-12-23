@@ -5,6 +5,7 @@ import { apiClient, generateIdempotencyKey, uploadImportFile, type DeclaredImpor
 import { expectData, useMutation } from '../console-api'
 import { showDate, useAdminPage, type Schemas } from './admin-data'
 import PipelineStepper from './PipelineStepper.vue'
+import InfoTip from '../../../shared/ui/InfoTip.vue'
 
 type Source = Schemas['Resp_DataSource']
 type Preview = Schemas['Resp_ImportPreview']
@@ -156,31 +157,31 @@ async function createTask() {
 <template>
   <section class="console-stack">
     <PipelineStepper active="import" />
-    <header class="console-section-heading">
-      <div class="console-heading-copy">
-        <h1>离线导入</h1>
-        <p>上传 UTF-8 JSONL 或文本型 PDF，确认最多 20 条预览记录后创建采集任务。</p>
+    <header class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
+      <div class="flex items-center gap-1.5">
+        <h1 class="m-0 text-[18px] font-semibold tracking-tight text-ink">离线导入</h1>
+        <InfoTip text="上传 UTF-8 JSONL 或文本型 PDF，确认最多 20 条预览记录后创建采集任务。" />
       </div>
       <div class="console-actions">
-        <button type="button" class="console-secondary" @click="downloadJsonlTemplate">下载 JSONL 示例模板</button>
-        <RouterLink class="console-pill-link" :to="{ name: 'console-admin-tasks' }">查看采集任务</RouterLink>
+        <button type="button" class="btn-secondary" @click="downloadJsonlTemplate">下载 JSONL 示例模板</button>
+        <RouterLink class="btn-secondary" :to="{ name: 'console-admin-tasks' }">查看采集任务</RouterLink>
       </div>
     </header>
     <form class="console-card console-form" @submit.prevent="createPreview">
-      <h2>上传与预览</h2>
+      <h2 class="m-0 text-[15px] font-semibold text-ink">上传与预览</h2>
       <p v-if="sourceError" class="console-error" role="alert">{{ sourceError }}</p>
-      <div class="console-grid">
+      <div class="console-grid console-grid--3">
         <label>已启用的文件来源
-          <select v-model="sourceId" required :disabled="busy || loadingSources">
+          <select v-model="sourceId" class="field-select" required :disabled="busy || loadingSources">
             <option value="" disabled>选择来源</option>
             <option v-for="item in fileSources" :key="item.id" :value="item.id">{{ item.name }} · {{ item.mapping_version }}</option>
           </select>
         </label>
         <label>文件格式
-          <select v-model="format" :disabled="busy"><option value="jsonl">JSONL</option><option value="pdf">文本型 PDF</option></select>
+          <select v-model="format" class="field-select" :disabled="busy"><option value="jsonl">JSONL</option><option value="pdf">文本型 PDF</option></select>
         </label>
         <label>数据范围
-          <select v-model="dataScope" :disabled="busy"><option value="real">真实数据</option><option value="simulated">模拟数据</option></select>
+          <select v-model="dataScope" class="field-select" :disabled="busy"><option value="real">真实数据</option><option value="simulated">模拟数据</option></select>
         </label>
       </div>
       <label class="import-dropzone">
@@ -240,32 +241,34 @@ async function createTask() {
 
 <style scoped>
 .import-dropzone {
-  padding: 0.95rem 1.05rem;
-  border: 1px dashed #9ebdb0;
-  border-radius: 0.62rem;
-  background: #f8fbf9;
+  padding: 14px 16px;
+  border: 1px dashed #cbd3ce;
+  border-radius: 8px;
+  background: #f7f8f7;
 }
 .import-dropzone input[type="file"] {
-  margin-top: 0.35rem;
-  padding: 0.38rem 0.5rem;
-  background: #fff;
-  border: 1px solid #cddcd5;
-  border-radius: 0.46rem;
+  margin-top: 6px;
+  padding: 5px 8px;
+  background: #ffffff;
+  border: 1px solid #cbd3ce;
+  border-radius: 6px;
   color: var(--console-muted);
 }
 .import-dropzone input[type="file"]::file-selector-button {
-  margin-right: 0.7rem;
-  padding: 0.35rem 0.78rem;
-  border: 1px solid #aec9bd;
-  border-radius: 0.4rem;
-  background: #edf6f1;
-  color: #145342;
+  margin-right: 10px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid #cbd3ce;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #111816;
   font: inherit;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
 }
 .import-dropzone input[type="file"]::file-selector-button:hover {
-  background: #deeee7;
-  border-color: #8bb5a4;
+  background: #f1f3f2;
+  border-color: #aeb8b3;
 }
 </style>

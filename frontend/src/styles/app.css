@@ -98,6 +98,7 @@
   color: #ffffff;
   font-size: 13px;
   font-weight: 500;
+  line-height: 1;
   text-decoration: none;
   cursor: pointer;
   white-space: nowrap;
@@ -127,6 +128,7 @@
   color: var(--color-ink);
   font-size: 13px;
   font-weight: 500;
+  line-height: 1;
   text-decoration: none;
   cursor: pointer;
   white-space: nowrap;
@@ -156,6 +158,7 @@
   color: var(--color-ink-secondary);
   font-size: 13px;
   font-weight: 500;
+  line-height: 1;
   text-decoration: none;
   cursor: pointer;
   white-space: nowrap;
@@ -180,6 +183,7 @@
   color: #ffffff;
   font-size: 13px;
   font-weight: 500;
+  line-height: 1;
   text-decoration: none;
   cursor: pointer;
   white-space: nowrap;
@@ -209,6 +213,7 @@
   color: var(--color-sem-danger);
   font-size: 13px;
   font-weight: 500;
+  line-height: 1;
   text-decoration: none;
   cursor: pointer;
   white-space: nowrap;
@@ -226,23 +231,122 @@
   font-size: 12px;
 }
 
-/* Form controls — crisp, uniform height */
+/* Form controls — crisp, uniform height, optical centering & custom select chevron */
 .field-input,
 .field-select,
 .field-textarea {
   width: 100%;
+  min-width: 0;
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
-  background: var(--color-surface);
+  background-color: var(--color-surface);
   color: var(--color-ink);
   font-size: 13px;
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+  font-weight: 400;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
 }
 
-.field-input,
-.field-select {
+.field-input {
   height: 34px;
+  min-height: 34px;
   padding: 0 10px;
+  line-height: normal;
+}
+
+.field-select {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 30px 0 10px;
+  line-height: 32px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%234a5954' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 14px 14px;
+}
+
+.field-select::picker-icon {
+  display: none;
+}
+
+@supports (appearance: base-select) {
+  .field-select,
+  .field-select::picker(select) {
+    appearance: base-select;
+  }
+
+  .field-select {
+    align-items: center;
+    justify-content: flex-start;
+    line-height: 1;
+  }
+
+  .field-select::picker-icon {
+    display: none;
+  }
+
+  .field-select::picker(select) {
+    margin-block: 4px;
+    padding: 4px;
+    border: 1px solid var(--color-hairline);
+    border-radius: var(--radius-md);
+    background-color: var(--color-surface);
+    color: var(--color-ink);
+    box-shadow: var(--shadow-float);
+    min-width: anchor-size(width);
+    max-height: 280px;
+    overflow-y: auto;
+  }
+
+  .field-select option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 5px;
+    color: var(--color-ink);
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.4;
+    cursor: pointer;
+    transition: background-color 100ms ease, color 100ms ease;
+  }
+
+  .field-select option:hover {
+    background-color: var(--color-subtle);
+  }
+
+  .field-select option:checked {
+    background-color: var(--color-brand-soft);
+    color: var(--color-brand-ink);
+    font-weight: 500;
+  }
+
+  .field-select option:disabled {
+    color: var(--color-ink-muted);
+    cursor: not-allowed;
+  }
+
+  .field-select option::checkmark {
+    order: 1;
+    margin-left: auto;
+    color: var(--color-brand);
+    font-size: 12px;
+  }
+}
+
+.field-input:hover:not(:disabled),
+.field-select:hover:not(:disabled),
+.field-textarea:hover:not(:disabled) {
+  border-color: #9fb0a9;
 }
 
 .field-textarea {
@@ -263,22 +367,25 @@
 .field-input:disabled,
 .field-select:disabled,
 .field-textarea:disabled {
-  background: var(--color-subtle);
+  background-color: var(--color-subtle);
   color: var(--color-ink-muted);
   cursor: not-allowed;
 }
 
-/* Status pills — restrained academic tags */
+/* Status pills — optically centered academic tags */
 .tag {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  padding: 2px 8px;
+  height: 22px;
+  padding: 0 8px;
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 500;
-  line-height: 1.45;
+  line-height: 1;
   white-space: nowrap;
+  vertical-align: middle;
 }
 
 .tag-neutral {

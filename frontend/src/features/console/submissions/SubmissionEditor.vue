@@ -182,29 +182,30 @@ async function save() {
       <span>成果补录需要先绑定本人学者门户，当前表单处于只读预览状态。</span>
       <RouterLink class="console-secondary" to="/console/claims/new">发起门户认领</RouterLink>
     </div>
-    <fieldset :disabled="pending || !bindings.length" class="console-stack">
+    <fieldset :disabled="pending || !bindings.length" class="min-w-0">
       <legend>成果信息</legend>
+      <div class="console-stack pt-1">
       <div class="console-grid">
         <label>
           关联门户
-          <select v-model="scholarId" required>
+          <select v-model="scholarId" class="field-select" required>
             <option value="" disabled>选择已绑定的学者门户</option>
             <option v-for="binding in bindings" :key="binding.id" :value="binding.scholar_id">{{ binding.scholar_id }}</option>
           </select>
         </label>
         <label>
           成果类型
-          <select :value="form.type" @change="changeType">
+          <select :value="form.type" class="field-select" @change="changeType">
             <option v-for="(label, value) in achievementTypes" :key="value" :value="value">{{ label }}</option>
           </select>
         </label>
       </div>
-      <label>题名 <input v-model.trim="form.title" required maxlength="500" /></label>
-      <div class="console-grid">
-        <label>统计年份 <input v-model.number="form.statistical_year" type="number" min="1000" max="9999" step="1" /></label>
+      <label>题名 <input v-model.trim="form.title" class="field-input" required maxlength="500" /></label>
+      <div class="console-grid console-grid--3">
+        <label>统计年份 <input v-model.number="form.statistical_year" class="field-input tabular-nums" type="number" min="1000" max="9999" step="1" /></label>
         <label>
           日期精度
-          <select v-model="form.date_precision" :disabled="typeof form.statistical_year !== 'number'">
+          <select v-model="form.date_precision" class="field-select" :disabled="typeof form.statistical_year !== 'number'">
             <option value="unknown">未知</option>
             <option value="year">年</option>
             <option value="month">月</option>
@@ -213,7 +214,7 @@ async function save() {
         </label>
         <label>
           数据范围
-          <select v-model="form.data_scope">
+          <select v-model="form.data_scope" class="field-select">
             <option value="real">真实</option>
             <option value="simulated">模拟</option>
           </select>
@@ -224,47 +225,47 @@ async function save() {
         <div class="console-grid">
           <label>
             论文类别
-            <select v-model="form.type_details.paper_kind">
+            <select v-model="form.type_details.paper_kind" class="field-select">
               <option value="article">期刊论文</option>
               <option value="conference-paper">会议论文</option>
               <option value="preprint">预印本</option>
             </select>
           </label>
-          <label>DOI <input v-model.trim="form.type_details.doi" maxlength="255" /></label>
-          <label>发表刊物或会议 <input v-model.trim="form.type_details.venue" maxlength="500" /></label>
-          <label>发表日期 <input v-model="form.type_details.published_on" type="date" /></label>
+          <label>DOI <input v-model.trim="form.type_details.doi" class="field-input font-mono text-[12.5px]" maxlength="255" /></label>
+          <label>发表刊物或会议 <input v-model.trim="form.type_details.venue" class="field-input" maxlength="500" /></label>
+          <label>发表日期 <input v-model="form.type_details.published_on" class="field-input" type="date" /></label>
         </div>
-        <label>开放获取链接 <input v-model.trim="form.type_details.open_access_url" type="url" :pattern="httpsPattern" maxlength="2048" /></label>
-        <label>摘要 <textarea v-model.trim="form.type_details.abstract" rows="3" maxlength="20000" /></label>
+        <label>开放获取链接 <input v-model.trim="form.type_details.open_access_url" class="field-input" type="url" :pattern="httpsPattern" maxlength="2048" /></label>
+        <label>摘要 <textarea v-model.trim="form.type_details.abstract" class="field-textarea" rows="3" maxlength="20000" /></label>
       </template>
       <template v-else-if="form.type_details.type === 'patent'">
-        <div class="console-grid">
-          <label>专利局代码 <input v-model.trim="form.type_details.office" required pattern="[A-Za-z]{2}" maxlength="2" placeholder="例如 CN" /></label>
-          <label>申请号 <input v-model.trim="form.type_details.application_number" required maxlength="64" /></label>
+        <div class="console-grid console-grid--3">
+          <label>专利局代码 <input v-model.trim="form.type_details.office" class="field-input" required pattern="[A-Za-z]{2}" maxlength="2" placeholder="例如 CN" /></label>
+          <label>申请号 <input v-model.trim="form.type_details.application_number" class="field-input font-mono text-[12.5px]" required maxlength="64" /></label>
           <label>
             专利类别
-            <select v-model="form.type_details.patent_kind">
+            <select v-model="form.type_details.patent_kind" class="field-select">
               <option value="unknown">未知</option>
               <option value="invention">发明</option>
               <option value="utility_model">实用新型</option>
               <option value="design">外观设计</option>
             </select>
           </label>
-          <label>法律状态 <input v-model.trim="form.type_details.legal_status" maxlength="200" /></label>
-          <label>申请日期 <input v-model="form.type_details.applied_on" type="date" /></label>
-          <label>授权日期 <input v-model="form.type_details.granted_on" type="date" /></label>
+          <label>法律状态 <input v-model.trim="form.type_details.legal_status" class="field-input" maxlength="200" /></label>
+          <label>申请日期 <input v-model="form.type_details.applied_on" class="field-input" type="date" /></label>
+          <label>授权日期 <input v-model="form.type_details.granted_on" class="field-input" type="date" /></label>
         </div>
-        <label>公开号（每行一个） <textarea v-model.trim="publicationNumbers" required rows="2" /></label>
-        <label>授权依据 <input v-model.trim="form.type_details.grant_evidence_url" type="url" required :pattern="httpsPattern" maxlength="2048" /></label>
+        <label>公开号（每行一个） <textarea v-model.trim="publicationNumbers" class="field-textarea font-mono text-[12px]" required rows="2" /></label>
+        <label>授权依据 <input v-model.trim="form.type_details.grant_evidence_url" class="field-input" type="url" required :pattern="httpsPattern" maxlength="2048" /></label>
       </template>
       <template v-else-if="form.type_details.type === 'project'">
         <div class="console-grid">
-          <label>资助机构 <input v-model.trim="form.type_details.funder" required maxlength="300" /></label>
-          <label>批准号 <input v-model.trim="form.type_details.approval_number" required maxlength="128" /></label>
-          <label>计划或项目类别 <input v-model.trim="form.type_details.program" maxlength="300" /></label>
+          <label>资助机构 <input v-model.trim="form.type_details.funder" class="field-input" required maxlength="300" /></label>
+          <label>批准号 <input v-model.trim="form.type_details.approval_number" class="field-input font-mono text-[12.5px]" required maxlength="128" /></label>
+          <label>计划或项目类别 <input v-model.trim="form.type_details.program" class="field-input" maxlength="300" /></label>
           <label>
             项目状态
-            <select v-model="form.type_details.status">
+            <select v-model="form.type_details.status" class="field-select">
               <option value="unknown">未知</option>
               <option value="planned">计划中</option>
               <option value="ongoing">进行中</option>
@@ -272,70 +273,73 @@ async function save() {
               <option value="terminated">已终止</option>
             </select>
           </label>
-          <label>开始日期 <input v-model="form.type_details.start_on" type="date" /></label>
-          <label>结束日期 <input v-model="form.type_details.end_on" type="date" /></label>
-          <label>资助金额 <input v-model.number="form.type_details.amount" type="number" min="0" step="any" /></label>
-          <label>币种 <input v-model.trim="form.type_details.currency" pattern="[A-Za-z]{3}" maxlength="3" placeholder="例如 CNY" /></label>
+          <label>开始日期 <input v-model="form.type_details.start_on" class="field-input" type="date" /></label>
+          <label>结束日期 <input v-model="form.type_details.end_on" class="field-input" type="date" /></label>
+          <label>资助金额 <input v-model.number="form.type_details.amount" class="field-input tabular-nums" type="number" min="0" step="any" /></label>
+          <label>币种 <input v-model.trim="form.type_details.currency" class="field-input" pattern="[A-Za-z]{3}" maxlength="3" placeholder="例如 CNY" /></label>
         </div>
       </template>
       <template v-else>
         <div class="console-grid">
-          <label>获奖体系 <input v-model.trim="form.type_details.award_system" required maxlength="300" /></label>
-          <label>获奖年度 <input v-model.number="form.type_details.award_year" type="number" required min="1000" max="9999" step="1" /></label>
-          <label>奖种 <input v-model.trim="form.type_details.category" required maxlength="200" /></label>
-          <label>等级 <input v-model.trim="form.type_details.grade" maxlength="100" /></label>
-          <label>正式名单标识 <input v-model.trim="form.type_details.official_entry_id" maxlength="200" /></label>
-          <label>名单局部序号 <input v-model.trim="form.type_details.local_sequence" maxlength="100" /></label>
-          <label>发布机构 <input v-model.trim="form.type_details.issuer" maxlength="300" /></label>
-          <label>公示日期 <input v-model="form.type_details.announcement_date" type="date" /></label>
+          <label>获奖体系 <input v-model.trim="form.type_details.award_system" class="field-input" required maxlength="300" /></label>
+          <label>获奖年度 <input v-model.number="form.type_details.award_year" class="field-input tabular-nums" type="number" required min="1000" max="9999" step="1" /></label>
+          <label>奖种 <input v-model.trim="form.type_details.category" class="field-input" required maxlength="200" /></label>
+          <label>等级 <input v-model.trim="form.type_details.grade" class="field-input" maxlength="100" /></label>
+          <label>正式名单标识 <input v-model.trim="form.type_details.official_entry_id" class="field-input font-mono text-[12.5px]" maxlength="200" /></label>
+          <label>名单局部序号 <input v-model.trim="form.type_details.local_sequence" class="field-input" maxlength="100" /></label>
+          <label>发布机构 <input v-model.trim="form.type_details.issuer" class="field-input" maxlength="300" /></label>
+          <label>公示日期 <input v-model="form.type_details.announcement_date" class="field-input" type="date" /></label>
         </div>
-        <label>官方公示链接 <input v-model.trim="form.type_details.announcement_url" type="url" required :pattern="httpsPattern" maxlength="2048" /></label>
+        <label>官方公示链接 <input v-model.trim="form.type_details.announcement_url" class="field-input" type="url" required :pattern="httpsPattern" maxlength="2048" /></label>
       </template>
       <label>
         公开来源
-        <input v-model.trim="form.source_url" type="url" :pattern="httpsPattern" required maxlength="2048" />
+        <input v-model.trim="form.source_url" class="field-input" type="url" :pattern="httpsPattern" required maxlength="2048" />
       </label>
       <p v-if="form.type_details.type === 'paper' && !form.type_details.doi" class="console-muted">未填写 DOI 时，公开来源须能唯一定位论文详情。</p>
-      <label>来源说明 <textarea v-model.trim="form.source_explanation" required rows="2" maxlength="1000" /></label>
-      <details class="console-stack">
-        <summary>关键词、人员与机构</summary>
-        <label>关键词（每行一个） <textarea v-model.trim="keywords" rows="2" /></label>
-        <ul v-if="form.people.length">
+      <label>来源说明 <textarea v-model.trim="form.source_explanation" class="field-textarea" required rows="2" maxlength="1000" /></label>
+      <details class="console-stack border-t border-hairline pt-3">
+        <summary class="text-[13px] font-semibold text-ink">关键词、人员与机构</summary>
+        <label class="mt-2">关键词（每行一个） <textarea v-model.trim="keywords" class="field-textarea" rows="2" /></label>
+        <ul v-if="form.people.length" class="m-0 space-y-1.5 pl-4 text-[13px]">
           <li v-for="(person, index) in form.people" :key="index">
             {{ person.name }} · {{ personRoles[form.type][person.role] }}
-            <button type="button" class="console-secondary" @click="form.people.splice(index, 1)">移除</button>
+            <button type="button" class="btn-secondary btn-sm ml-2" @click="form.people.splice(index, 1)">移除</button>
           </li>
         </ul>
         <div class="console-grid">
-          <label>新增人员（每行一人） <textarea v-model.trim="personNames" rows="2" /></label>
-          <label>
-            新增人员角色
-            <select v-model="addedPeopleRole" :required="!!personNames">
-              <option :value="undefined">请选择</option>
-              <option v-for="(label, value) in personRoles[form.type]" :key="value" :value="value">{{ label }}</option>
-            </select>
-          </label>
+          <div class="console-stack">
+            <label>
+              新增人员角色
+              <select v-model="addedPeopleRole" class="field-select" :required="!!personNames">
+                <option :value="undefined">请选择</option>
+                <option v-for="(label, value) in personRoles[form.type]" :key="value" :value="value">{{ label }}</option>
+              </select>
+            </label>
+            <label>新增人员（每行一人） <textarea v-model.trim="personNames" class="field-textarea" rows="2" /></label>
+          </div>
+          <div class="console-stack">
+            <label>
+              新增机构角色
+              <select v-model="addedOrganizationRole" class="field-select" :required="!!organizationNames">
+                <option :value="undefined">请选择</option>
+                <option v-for="(label, value) in organizationRoles[form.type]" :key="value" :value="value">{{ label }}</option>
+              </select>
+            </label>
+            <label>新增机构（每行一个） <textarea v-model.trim="organizationNames" class="field-textarea" rows="2" /></label>
+          </div>
         </div>
-        <ul v-if="form.organizations.length">
+        <ul v-if="form.organizations.length" class="m-0 space-y-1.5 pl-4 text-[13px]">
           <li v-for="(organization, index) in form.organizations" :key="index">
             {{ organization.display_name }} · {{ organizationRoles[form.type][organization.role] }}
-            <button type="button" class="console-secondary" @click="form.organizations.splice(index, 1)">移除</button>
+            <button type="button" class="btn-secondary btn-sm ml-2" @click="form.organizations.splice(index, 1)">移除</button>
           </li>
         </ul>
-        <div class="console-grid">
-          <label>新增机构（每行一个） <textarea v-model.trim="organizationNames" rows="2" /></label>
-          <label>
-            新增机构角色
-            <select v-model="addedOrganizationRole" :required="!!organizationNames">
-              <option :value="undefined">请选择</option>
-              <option v-for="(label, value) in organizationRoles[form.type]" :key="value" :value="value">{{ label }}</option>
-            </select>
-          </label>
-        </div>
       </details>
       <MaterialFields v-model="materials" />
       <p v-if="error" class="console-error" role="alert">{{ error }}</p>
-      <div><button type="submit">{{ pending ? '正在保存…' : '保存补录草稿' }}</button></div>
+      <div class="border-t border-hairline pt-3"><button type="submit" class="btn-primary">{{ pending ? '正在保存…' : '保存补录草稿' }}</button></div>
+      </div>
     </fieldset>
   </form>
 </template>

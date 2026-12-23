@@ -4,6 +4,7 @@ import { apiClient } from '../../../api/client'
 import { expectData, useMutation } from '../console-api'
 import { showDate, splitEntries, useAdminPage, type Schemas } from './admin-data'
 import PipelineStepper from './PipelineStepper.vue'
+import InfoTip from '../../../shared/ui/InfoTip.vue'
 
 type Source = Schemas['Resp_DataSource']
 type SourceSpec = Schemas['SourceSpec']
@@ -107,14 +108,14 @@ async function updateStatus() {
 <template>
   <section class="console-stack">
     <PipelineStepper active="sources" />
-    <header class="console-section-heading">
-      <div class="console-heading-copy">
-        <h1>数据来源</h1>
-        <p>管理已登记数据来源的启停状态，并登记新来源的取得方式、使用依据与采集预算。</p>
+    <header class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
+      <div class="flex items-center gap-1.5">
+        <h1 class="m-0 text-[18px] font-semibold tracking-tight text-ink">数据来源</h1>
+        <InfoTip text="管理已登记数据来源的启停状态，并登记新来源的取得方式、使用依据与采集预算。" />
       </div>
       <div class="console-actions">
-        <button type="button" class="console-secondary" :disabled="pending" @click="page.reload(undefined)">刷新</button>
-        <button type="button" @click="scrollToRegister">登记新来源</button>
+        <button type="button" class="btn-secondary" :disabled="pending" @click="page.reload(undefined)">刷新</button>
+        <button type="button" class="btn-primary" @click="scrollToRegister">登记新来源</button>
       </div>
     </header>
     <div v-if="writeError" class="console-error" role="alert">{{ writeError }}</div>
@@ -153,7 +154,7 @@ async function updateStatus() {
         <button type="button" class="console-secondary" :disabled="writing" @click="selected = null">关闭</button>
       </div>
       <div class="console-grid">
-        <label>目标状态<select v-model="status"><option v-for="(label, value) in statuses" :key="value" :value="value">{{ label }}</option></select></label>
+        <label>目标状态<select v-model="status" class="field-select"><option v-for="(label, value) in statuses" :key="value" :value="value">{{ label }}</option></select></label>
       </div>
       <label>操作理由<textarea v-model.trim="statusReason" required maxlength="1000" rows="2"></textarea></label>
       <p v-if="status !== 'enabled'" class="console-warning">停用或阻断来源时，服务端会请求停止关联任务，并保留已提交批次。</p>
@@ -163,33 +164,35 @@ async function updateStatus() {
       </div>
     </form>
     <form ref="registerFormEl" class="console-card console-form" @submit.prevent="register">
-      <div class="console-heading-copy">
-        <h2>登记来源</h2>
-        <p class="console-muted">新来源登记后可在上方列表中随时切换启用、停用或阻断状态。</p>
+      <div class="flex items-center gap-1.5">
+        <h2 class="m-0 text-[15px] font-semibold text-ink">登记来源</h2>
+        <InfoTip text="新来源登记后可在上方列表中随时切换启用、停用或阻断状态。" />
       </div>
-      <div class="console-grid">
-        <label>名称<input v-model.trim="form.name" required maxlength="200" placeholder="例如：OpenAlex 公开索引"></label>
-        <label>取得方式<select v-model="form.kind"><option v-for="(label, value) in kinds" :key="value" :value="value">{{ label }}</option></select></label>
-        <label>映射版本<input v-model.trim="form.mapping" required maxlength="64" placeholder="例如：v1"></label>
-        <label>部署配置引用（选填）<input v-model.trim="form.credentialRef" maxlength="200" autocomplete="off" placeholder="环境变量或密钥引用名"></label>
+      <div class="console-grid console-grid--4">
+        <label>名称<input v-model.trim="form.name" class="field-input" required maxlength="200" placeholder="例如：OpenAlex 公开索引"></label>
+        <label>取得方式<select v-model="form.kind" class="field-select"><option v-for="(label, value) in kinds" :key="value" :value="value">{{ label }}</option></select></label>
+        <label>映射版本<input v-model.trim="form.mapping" class="field-input" required maxlength="64" placeholder="例如：v1"></label>
+        <label>部署配置引用（选填）<input v-model.trim="form.credentialRef" class="field-input" maxlength="200" autocomplete="off" placeholder="环境变量或密钥引用名"></label>
       </div>
       <fieldset>
         <legend>允许采集的成果类型</legend>
-        <div class="console-actions">
+        <div class="console-actions pt-1">
           <label v-for="(label, value) in workTypes" :key="value"><input v-model="form.types" type="checkbox" :value="value"> {{ label }}</label>
         </div>
       </fieldset>
       <div class="console-grid">
-        <label>HTTPS 入口（每行一个）<textarea v-model="form.entrypoints" rows="2" placeholder="https://api.example.org/works"></textarea></label>
-        <label>允许的域名（每行一个）<textarea v-model="form.hosts" rows="2" placeholder="api.example.org"></textarea></label>
-        <label>公开使用依据<textarea v-model.trim="form.useBasis" required maxlength="2000" rows="2" placeholder="说明公开协议或授权来源"></textarea></label>
-        <label>登记理由<textarea v-model.trim="form.reason" required maxlength="1000" rows="2"></textarea></label>
-        <label>调度表达式（选填，Asia/Shanghai）<input v-model.trim="form.cron" maxlength="100" placeholder="例如：0 3 * * *"></label>
-        <label>每分钟请求数<input v-model.number="form.perMinute" type="number" required min="1"></label>
-        <label>每日请求数<input v-model.number="form.perDay" type="number" required min="1"></label>
-        <label>超时秒数<input v-model.number="form.timeout" type="number" required min="1" max="120"></label>
+        <label>HTTPS 入口（每行一个）<textarea v-model="form.entrypoints" class="field-textarea" rows="2" placeholder="https://api.example.org/works"></textarea></label>
+        <label>允许的域名（每行一个）<textarea v-model="form.hosts" class="field-textarea" rows="2" placeholder="api.example.org"></textarea></label>
+        <label>公开使用依据<textarea v-model.trim="form.useBasis" class="field-textarea" required maxlength="2000" rows="2" placeholder="说明公开协议或授权来源"></textarea></label>
+        <label>登记理由<textarea v-model.trim="form.reason" class="field-textarea" required maxlength="1000" rows="2"></textarea></label>
       </div>
-      <div class="console-actions"><button :disabled="writing">登记来源</button></div>
+      <div class="console-grid console-grid--4">
+        <label>调度表达式（选填，Asia/Shanghai）<input v-model.trim="form.cron" class="field-input" maxlength="100" placeholder="例如：0 3 * * *"></label>
+        <label>每分钟请求数<input v-model.number="form.perMinute" class="field-input tabular-nums" type="number" required min="1"></label>
+        <label>每日请求数<input v-model.number="form.perDay" class="field-input tabular-nums" type="number" required min="1"></label>
+        <label>超时秒数<input v-model.number="form.timeout" class="field-input tabular-nums" type="number" required min="1" max="120"></label>
+      </div>
+      <div class="console-actions border-t border-hairline pt-3"><button class="btn-primary" :disabled="writing">登记来源</button></div>
     </form>
   </section>
 </template>

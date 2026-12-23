@@ -25,7 +25,7 @@ const mockDemoLinks = [
 
 <template>
   <div class="public-layout flex min-h-[calc(100dvh-52px)] flex-col">
-    <div :class="isCanvasPage ? 'flex-1' : 'mx-auto w-full max-w-[1440px] flex-1 px-4 py-5 lg:px-6'">
+    <div :class="isCanvasPage ? 'flex-1' : 'mx-auto w-full max-w-[1440px] flex-1 px-4 py-3.5 lg:px-6'">
       <RouterView />
 
       <details
@@ -48,14 +48,11 @@ const mockDemoLinks = [
 
     <footer
       v-if="!isCanvasPage"
-      class="border-t border-hairline bg-surface/60 px-4 py-3 text-[12px] text-ink-muted lg:px-6"
+      class="border-t border-hairline px-4 py-2.5 text-[11.5px] text-ink-muted lg:px-6"
     >
-      <div class="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2">
-        <span>SHARE 学术成果分享平台 · 公开检索仅展示当前已发布且公开可读的规范成果</span>
-        <span class="flex items-center gap-2">
-          <span v-if="mockEnabled" class="tag tag-warn">本地 Mock</span>
-          <span>数据口径、查询快照与统计截止时间随结果展示</span>
-        </span>
+      <div class="mx-auto flex max-w-[1440px] items-center justify-between gap-2">
+        <span>SHARE · 公开学术成果平台</span>
+        <span v-if="mockEnabled" class="tag tag-warn">本地 Mock</span>
       </div>
     </footer>
   </div>

@@ -16,6 +16,7 @@ import {
 } from '@lucide/vue'
 import CopyChip from '../../shared/ui/CopyChip.vue'
 import EmptyState from '../../shared/ui/EmptyState.vue'
+import InfoTip from '../../shared/ui/InfoTip.vue'
 import { useScopeStore } from '../../shared/scope'
 import { useConsoleSession } from '../console/session'
 import { getAchievement, PublicApiError } from './public-api'
@@ -628,11 +629,11 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
 
             <!-- Raw Authors Provenance -->
             <section v-if="authors.length" class="px-6 py-4">
-              <h2 class="m-0 mb-1.5 text-[13px] font-semibold text-ink-muted">原始署名</h2>
+              <div class="mb-1.5 flex items-center gap-1.5">
+                <h2 class="m-0 text-[13px] font-semibold text-ink-muted">原始署名</h2>
+                <InfoTip text="原始署名保留来源记录原貌用于溯源；规范学者关联以上方“已确认人员”为准。" label="原始署名说明" />
+              </div>
               <p class="m-0 text-[13px] text-ink-secondary">{{ authors.join('、') }}</p>
-              <p class="mt-1 mb-0 text-[12px] text-ink-muted">
-                原始署名用于来源溯源；已确认人员以上方“已确认人员”为准。
-              </p>
             </section>
           </article>
 

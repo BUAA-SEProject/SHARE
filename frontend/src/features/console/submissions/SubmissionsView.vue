@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { Bell, FileEdit, FilePlus2, ShieldAlert } from '@lucide/vue'
+import InfoTip from '../../../shared/ui/InfoTip.vue'
 import { useConsoleSession } from '../session'
 import ChangeRequests from './ChangeRequests.vue'
 import NotificationsView from './NotificationsView.vue'
@@ -40,23 +41,24 @@ const correctionTargetId = computed(() =>
 
 <template>
   <section class="space-y-4">
-    <div class="flex flex-wrap items-end justify-between gap-3 border-b border-hairline pb-4">
-      <div>
-        <h1 class="m-0 text-[20px] font-semibold tracking-tight text-ink">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
+      <div class="flex items-center gap-2">
+        <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">
           {{ session.session ? '业务办理与通知' : '个人信息异议' }}
         </h1>
-        <p class="mt-0.5 mb-0 text-[13px] text-ink-secondary">
-          {{
+        <InfoTip
+          :text="
             session.session
               ? '提交成果补录、信息更正与隐私异议，并查看站内审核通知。'
               : '无需登录即可提交或凭令牌撤回个人信息异议；登录后可办理成果补录与信息更正。'
-          }}
-        </p>
+          "
+          label="业务办理说明"
+        />
       </div>
 
       <nav
         v-if="session.session"
-        class="inline-flex flex-wrap rounded-[var(--radius-sm)] border border-hairline bg-subtle p-0.5"
+        class="inline-flex h-[34px] flex-wrap items-center rounded-[var(--radius-sm)] border border-hairline bg-subtle p-0.5"
         aria-label="申请与通知"
       >
         <RouterLink
@@ -65,7 +67,7 @@ const correctionTargetId = computed(() =>
           :to="{ path: '/console/submissions', query: { tab: key } }"
           :aria-current="tab === key ? 'page' : undefined"
           :class="[
-            'inline-flex items-center gap-1.5 rounded-[4px] px-3 py-1.5 text-[13px] font-medium no-underline transition-colors',
+            'inline-flex h-full items-center gap-1.5 rounded-[4px] px-3 text-[13px] font-medium leading-none no-underline transition-colors',
             tab === key
               ? 'bg-surface text-brand shadow-xs'
               : 'text-ink-secondary hover:text-ink',

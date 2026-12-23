@@ -87,15 +87,17 @@ void loadPage()
 
 <template>
   <article class="console-card console-stack">
-    <div class="console-section-heading">
-      <h2>站内通知</h2>
-      <span v-if="unreadCount !== undefined" class="console-badge" :class="unreadCount > 0 ? 'console-badge--warning' : 'console-badge--muted'">
-        {{ unreadCount }} 条未读
-      </span>
-    </div>
-    <div class="console-actions">
-      <label><input v-model="unreadOnly" type="checkbox" :disabled="pending || marking" @change="filterPage" /> 仅显示未读</label>
-      <button type="button" class="console-secondary" :disabled="pending || marking" @click="loadPage">刷新通知</button>
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2">
+        <h2 class="m-0 text-[15px] font-semibold text-ink">站内通知</h2>
+        <span v-if="unreadCount !== undefined" class="console-badge" :class="unreadCount > 0 ? 'console-badge--warning' : 'console-badge--muted'">
+          {{ unreadCount }} 条未读
+        </span>
+      </div>
+      <div class="console-actions">
+        <label><input v-model="unreadOnly" type="checkbox" :disabled="pending || marking" @change="filterPage" /> 仅显示未读</label>
+        <button type="button" class="btn-secondary btn-sm" :disabled="pending || marking" @click="loadPage">刷新通知</button>
+      </div>
     </div>
     <p v-if="error" class="console-error" role="alert">{{ error }}</p>
     <p v-if="markError" class="console-error" role="alert">{{ markError }}</p>

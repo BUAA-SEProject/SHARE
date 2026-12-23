@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { useDebounceFn } from '@vueuse/core'
 import type { EChartsOption } from 'echarts'
 import {
-  ArrowUpRight,
   BarChart3,
   Building2,
   RefreshCw,
@@ -14,6 +13,7 @@ import {
 import EChartPanel from './components/EChartPanel.vue'
 import EntityPicker from './components/EntityPicker.vue'
 import EmptyState from '../../shared/ui/EmptyState.vue'
+import InfoTip from '../../shared/ui/InfoTip.vue'
 import { useScopeStore, parseDataScope } from '../../shared/scope'
 import { PublicApiError, getStatistics } from './public-api'
 import { isViewRebuildingError, userFacingError } from './public-errors'
@@ -524,16 +524,14 @@ onMounted(() => {
   <div class="space-y-4">
     <!-- Slim Page Header + Metric Segmented Switch -->
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h1 class="m-0 text-[20px] font-semibold tracking-tight text-ink">统计洞察</h1>
-        <p class="mt-0.5 mb-0 text-[12.5px] text-ink-secondary">
-          筛选条件变更即时更新图表；点击柱条或折线可直接下钻至检索列表。
-        </p>
+      <div class="flex items-center gap-2">
+        <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">统计洞察</h1>
+        <InfoTip text="筛选条件变更后自动刷新；点击机构/领域柱条或热词折线可直接下钻至检索列表。" label="统计洞察说明" />
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
         <div
-          class="inline-flex rounded-[var(--radius-sm)] border border-hairline bg-subtle p-0.5"
+          class="inline-flex h-[34px] items-center rounded-[var(--radius-sm)] border border-hairline bg-subtle p-0.5"
           role="group"
           aria-label="统计指标"
         >
@@ -543,7 +541,7 @@ onMounted(() => {
             type="button"
             :aria-pressed="form.statistic === choice.value"
             :class="[
-              'inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] px-3 py-1.5 text-[13px] font-medium transition-colors',
+              'inline-flex h-full cursor-pointer items-center gap-1.5 rounded-[4px] px-3 text-[13px] font-medium leading-none transition-colors',
               form.statistic === choice.value
                 ? 'bg-surface text-brand shadow-xs'
                 : 'text-ink-secondary hover:text-ink',
@@ -558,7 +556,7 @@ onMounted(() => {
         </div>
 
         <button
-          class="btn-secondary h-9"
+          class="btn-secondary"
           type="button"
           :disabled="loading"
           @click="applyFilters"
@@ -788,12 +786,13 @@ onMounted(() => {
 
       <!-- Chart Card -->
       <section class="rounded-[var(--radius-md)] border border-hairline bg-surface p-5">
-        <div class="mb-3 flex flex-wrap items-start justify-between gap-2 border-b border-hairline pb-3">
-          <div>
-            <h2 class="m-0 text-[15.5px] font-semibold text-ink">
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2.5">
+          <div class="flex items-center gap-2">
+            <h2 class="m-0 text-[15px] font-semibold text-ink">
               {{ statisticLabelOf(result.statistic) }}
             </h2>
-            <p class="mt-0.5 mb-0 text-[12.5px] text-ink-secondary">{{ chartSubtitle }}</p>
+            <span class="text-[12px] text-ink-muted">{{ chartSubtitle }}</span>
+            <InfoTip :text="chartFootnote" label="统计口径与交互说明" />
           </div>
           <div class="flex flex-wrap items-center gap-2 text-[12px] text-ink-muted">
             <span
@@ -804,8 +803,10 @@ onMounted(() => {
             >
               {{ scopeLabel(result.data_scope) }}
             </span>
-            <span class="tabular-nums">截止 {{ formatDateTime(result.cutoff_at) }}</span>
-            <span class="font-mono text-[11.5px]">{{ formatShortVersion(result.data_version) }}</span>
+            <InfoTip
+              :text="`统计截止 ${formatDateTime(result.cutoff_at)} · 生成于 ${formatDateTime(result.generated_at)} · 数据版本 ${formatShortVersion(result.data_version)}`"
+              label="查看数据版本与截止时间"
+            />
           </div>
         </div>
 
@@ -850,14 +851,11 @@ onMounted(() => {
           @chart-click="onChartClick"
         />
 
-        <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-muted">
-          <span class="inline-flex items-center gap-1">
-            <ArrowUpRight class="h-3.5 w-3.5 text-brand" />
-            <span>{{ chartFootnote }}</span>
-          </span>
-          <span v-if="result.has_more && result.statistic !== 'keyword_trend'">
-            当前仅展示前 {{ form.topN }} 项
-          </span>
+        <div
+          v-if="result.has_more && result.statistic !== 'keyword_trend'"
+          class="mt-2 text-right text-[11.5px] text-ink-muted"
+        >
+          仅展示前 {{ form.topN }} 项
         </div>
 
         <details

@@ -7,6 +7,7 @@ import { expectData, useMutation, useRequest } from '../console-api'
 import { useConsoleSession } from '../session'
 import ClaimMaterials from './ClaimMaterials.vue'
 import OwnershipDisputeForm from './OwnershipDisputeForm.vue'
+import InfoTip from '../../../shared/ui/InfoTip.vue'
 import { availableChannels, cleanedMaterials, emptyMaterial, validMaterials, validUuid, type Channel, type Material } from './claims'
 
 const route = useRoute()
@@ -102,22 +103,22 @@ async function submit() {
 </script>
 
 <template>
-  <section class="console-stack">
-    <div class="console-section-heading">
-      <div class="console-heading-copy">
-        <h1>发起门户认领</h1>
-        <p>先按姓名查找目标公开学者门户，再选择身份验证方式并补充公开佐证材料。</p>
+  <section class="console-stack max-w-4xl">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
+      <div class="flex items-center gap-1.5">
+        <h1 class="m-0 text-[18px] font-semibold tracking-tight text-ink">发起门户认领</h1>
+        <InfoTip text="先按姓名查找目标公开学者门户，再选择身份验证方式并补充公开佐证材料。" />
       </div>
-      <RouterLink class="console-secondary" to="/console/claims">我的认领</RouterLink>
+      <RouterLink class="btn-secondary" to="/console/claims">我的认领</RouterLink>
     </div>
     <form class="console-card console-stack" @submit.prevent="search">
       <div class="console-filter-bar">
         <label class="console-filter-grow">
           按姓名查找公开学者门户
-          <input v-model="name" maxlength="200" required placeholder="输入学者姓名、英文名或别名（例如：Robillard）" />
+          <input v-model="name" class="field-input" maxlength="200" required placeholder="输入学者姓名、英文名或别名（例如：Robillard）" />
         </label>
         <div class="console-actions">
-          <button type="submit" class="console-secondary" :disabled="searching">{{ searching ? '查找中…' : '查找门户' }}</button>
+          <button type="submit" class="btn-secondary" :disabled="searching">{{ searching ? '查找中…' : '查找门户' }}</button>
         </div>
       </div>
       <p v-if="searchError" class="console-error" role="alert">{{ searchError }}</p>
@@ -141,11 +142,11 @@ async function submit() {
       <div class="console-grid">
         <label>
           学者门户 ID
-          <input v-model.trim="scholarId" required maxlength="36" autocomplete="off" placeholder="可从上方搜索选择或粘贴 UUID" />
+          <input v-model.trim="scholarId" class="field-input font-mono text-[12.5px]" required maxlength="36" autocomplete="off" placeholder="可从上方搜索选择或粘贴 UUID" />
         </label>
         <label>
           身份验证方式
-          <select v-model="controlChannel" aria-label="身份验证方式" required>
+          <select v-model="controlChannel" class="field-select" aria-label="身份验证方式" required>
             <option v-for="channel in channels" :key="channel.value" :value="channel.value">{{ channel.label }}</option>
           </select>
         </label>

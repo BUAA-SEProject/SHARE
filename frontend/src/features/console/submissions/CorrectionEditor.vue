@@ -5,6 +5,7 @@ import type { components } from '../../../api/generated/schema'
 import { expectData, useMutation, useRequest } from '../console-api'
 import { useConsoleSession } from '../session'
 import MaterialFields from './MaterialFields.vue'
+import InfoTip from '../../../shared/ui/InfoTip.vue'
 import { cleanMaterials, copyMaterials, lines, uuidPattern, validPublicLink } from './records'
 
 type Schema = components['schemas']
@@ -145,73 +146,84 @@ async function save() {
       <span>提交更正需要先绑定本人学者门户，当前表单处于只读预览状态。</span>
       <RouterLink class="console-secondary" to="/console/claims/new">发起门户认领</RouterLink>
     </div>
-    <fieldset :disabled="pending || !bindings.length" class="console-stack">
+    <fieldset :disabled="pending || !bindings.length" class="min-w-0">
       <legend>更正对象</legend>
+      <div class="console-stack pt-1">
       <div v-if="targetType === 'achievement' && bindings.length" class="console-filter-bar">
         <label class="console-filter-grow">
           按题名查找成果（选填，辅助填入成果 ID）
-          <input v-model="workKeyword" placeholder="输入论文/专利/项目/获奖题名关键词" @keydown.enter.prevent="findAchievement" />
+          <input v-model="workKeyword" class="field-input" placeholder="输入论文/专利/项目/获奖题名关键词" @keydown.enter.prevent="findAchievement" />
         </label>
         <div class="console-actions">
-          <button type="button" class="console-secondary" :disabled="searchingWorks || !workKeyword.trim()" @click="findAchievement">
+          <button type="button" class="btn-secondary" :disabled="searchingWorks || !workKeyword.trim()" @click="findAchievement">
             {{ searchingWorks ? '查找中…' : '查找成果' }}
           </button>
         </div>
       </div>
-      <div v-if="targetType === 'achievement' && workMatches.length" class="console-stack" style="gap: 0.4rem">
-        <div v-for="work in workMatches" :key="work.id" class="console-card console-card--soft console-section-heading" style="padding: 0.55rem 0.75rem; align-items: center">
-          <span class="console-muted" style="color: var(--console-text)">{{ work.title }}</span>
-          <button type="button" class="console-pill-link" @click="targetId = work.id">填入此成果 ID</button>
+      <div v-if="targetType === 'achievement' && workMatches.length" class="divide-y divide-hairline rounded-[var(--radius-sm)] border border-hairline bg-canvas/50 px-3">
+        <div v-for="work in workMatches" :key="work.id" class="flex items-center justify-between gap-3 py-2 text-[13px]">
+          <span class="text-ink">{{ work.title }}</span>
+          <button type="button" class="btn-secondary btn-sm shrink-0" @click="targetId = work.id">填入此成果 ID</button>
         </div>
       </div>
-      <div class="console-grid">
+      <div class="console-grid console-grid--3">
         <label>
           对象类型
-          <select v-model="targetType" @change="resetTarget">
+          <select v-model="targetType" class="field-select" @change="resetTarget">
             <option value="achievement">关联本人门户的成果</option>
             <option value="scholar">本人门户</option>
           </select>
         </label>
         <label v-if="targetType === 'scholar'">
           {{ targetName }}
-          <select v-model="targetId" required>
+          <select v-model="targetId" class="field-select font-mono text-[12.5px]" required>
             <option value="" disabled>选择已绑定的学者门户</option>
             <option v-for="binding in bindings" :key="binding.id" :value="binding.scholar_id">{{ binding.scholar_id }}</option>
           </select>
         </label>
         <label v-else>
           {{ targetName }}
-          <input v-model.trim="targetId" required :pattern="uuidPattern" />
+          <input v-model.trim="targetId" class="field-input font-mono text-[12.5px]" required :pattern="uuidPattern" />
         </label>
-        <label>目标数据版本 <input v-model.number="targetVersion" type="number" required min="1" step="1" /></label>
-      </div>
-      <p class="console-muted">核对目标的当前版本与字段值后填写。身份标识、人员或机构关联及分类异议须走治理复核。</p>
-      <fieldset v-for="(row, index) in rows" :key="index" class="console-stack">
-        <legend>更正字段 {{ index + 1 }}</legend>
         <label>
-          字段
-          <select v-model="row.field" required @change="row.current = ''; row.proposed = ''; row.evidence = undefined">
-            <option value="" disabled>选择字段</option>
-            <option v-for="(field, key) in availableFields" :key="key" :value="key"
-              :disabled="rows.some((other, rowIndex) => rowIndex !== index && other.field === key)"
-            >{{ field.label }}</option>
-          </select>
+          <span class="inline-flex items-center gap-1">
+            <span>目标数据版本</span>
+            <InfoTip text="核对目标的当前版本与字段值后填写。身份标识、人员或机构关联及分类异议须走治理复核。" />
+          </span>
+          <input v-model.number="targetVersion" class="field-input tabular-nums" type="number" required min="1" step="1" />
         </label>
-        <p v-if="availableFields[row.field]?.kind === 'list'" class="console-muted">每行填写一项。</p>
+      </div>
+      <fieldset v-for="(row, index) in rows" :key="index" class="min-w-0">
+        <legend>更正字段 {{ index + 1 }}</legend>
+        <div class="console-stack pt-1">
         <div class="console-grid">
-          <label>当前值 <textarea v-model="row.current" :required="availableFields[row.field]?.required" rows="2" /></label>
-          <label>建议值 <textarea v-model="row.proposed" :required="availableFields[row.field]?.required" rows="2" /></label>
+          <label>
+            字段
+            <select v-model="row.field" class="field-select" required @change="row.current = ''; row.proposed = ''; row.evidence = undefined">
+              <option value="" disabled>选择字段</option>
+              <option v-for="(field, key) in availableFields" :key="key" :value="key"
+                :disabled="rows.some((other, rowIndex) => rowIndex !== index && other.field === key)"
+              >{{ field.label }}</option>
+            </select>
+          </label>
+        </div>
+        <p v-if="availableFields[row.field]?.kind === 'list'" class="console-muted m-0">每行填写一项。</p>
+        <div class="console-grid">
+          <label>当前值 <textarea v-model="row.current" class="field-textarea" :required="availableFields[row.field]?.required" rows="2" /></label>
+          <label>建议值 <textarea v-model="row.proposed" class="field-textarea" :required="availableFields[row.field]?.required" rows="2" /></label>
         </div>
         <div v-if="rows.length > 1">
-          <button type="button" class="console-secondary" @click="rows.splice(index, 1)">删除字段 {{ index + 1 }}</button>
+          <button type="button" class="btn-secondary btn-sm" @click="rows.splice(index, 1)">删除字段 {{ index + 1 }}</button>
+        </div>
         </div>
       </fieldset>
       <div v-if="rows.length < Object.keys(availableFields).length">
-        <button type="button" class="console-secondary" @click="rows.push({ field: '', current: '', proposed: '' })">添加更正字段</button>
+        <button type="button" class="btn-secondary btn-sm" @click="rows.push({ field: '', current: '', proposed: '' })">添加更正字段</button>
       </div>
       <MaterialFields v-model="materials" />
       <p v-if="error" class="console-error" role="alert">{{ error }}</p>
-      <div><button type="submit">{{ pending ? '正在保存…' : '保存更正草稿' }}</button></div>
+      <div class="border-t border-hairline pt-3"><button type="submit" class="btn-primary">{{ pending ? '正在保存…' : '保存更正草稿' }}</button></div>
+      </div>
     </fieldset>
   </form>
 </template>

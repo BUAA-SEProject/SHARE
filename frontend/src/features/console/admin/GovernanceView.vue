@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from '@lucide/vue'
 import CopyChip from '../../../shared/ui/CopyChip.vue'
+import InfoTip from '../../../shared/ui/InfoTip.vue'
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation, useRequest } from '../console-api'
 import { parseIds, uuidPattern, type Schemas } from './admin-data'
@@ -381,12 +382,10 @@ onMounted(() => {
 
 <template>
   <section class="space-y-5">
-    <header class="flex flex-wrap items-end justify-between gap-3 border-b border-hairline pb-3">
-      <div>
-        <h1 class="m-0 text-[20px] font-semibold tracking-tight text-ink">对象治理</h1>
-        <p class="mt-0.5 mb-0 text-[13px] text-ink-secondary">
-          通过对象检索直接点选实体并排对比，完成重复合并、按证据拆分或字段覆盖清除。
-        </p>
+    <header class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
+      <div class="flex items-center gap-2">
+        <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">对象治理</h1>
+        <InfoTip text="通过上方对象查找直接点选实体并排对比，完成重复合并、按证据拆分或字段覆盖清除。" label="对象治理说明" />
       </div>
       <div class="flex flex-wrap items-center gap-1.5">
         <a class="btn-secondary btn-sm" href="#gov-merge">
@@ -406,11 +405,9 @@ onMounted(() => {
 
     <!-- Visual Entity Finder -->
     <section class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4 space-y-3">
-      <div>
-        <h2 class="m-0 text-[14.5px] font-semibold text-ink">对象快速查找助手</h2>
-        <p class="mt-0.5 mb-0 text-[12.5px] text-ink-muted">
-          按姓名、题名或机构名搜索实体并一键填入下方操作，无需手工抄录 UUID。
-        </p>
+      <div class="flex items-center gap-1.5">
+        <h2 class="m-0 text-[14px] font-semibold text-ink">对象快速查找助手</h2>
+        <InfoTip text="按姓名、题名或机构名搜索实体并一键填入下方合并、拆分或清覆盖表单。" label="对象查找说明" />
       </div>
       <form class="flex flex-wrap items-end gap-2.5" @submit.prevent="searchEntities">
         <label class="w-36 space-y-1">

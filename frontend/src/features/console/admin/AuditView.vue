@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { Eye, RotateCcw, ScrollText, Search } from '@lucide/vue'
 import CopyChip from '../../../shared/ui/CopyChip.vue'
 import EmptyState from '../../../shared/ui/EmptyState.vue'
+import InfoTip from '../../../shared/ui/InfoTip.vue'
 import SlideDrawer from '../../../shared/ui/SlideDrawer.vue'
 import { apiClient } from '../../../api/client'
 import { expectData } from '../console-api'
@@ -137,42 +138,37 @@ onMounted(() => {
 
 <template>
   <section class="space-y-4">
-    <header class="border-b border-hairline pb-3">
-      <h1 class="m-0 text-[20px] font-semibold tracking-tight text-ink">审计时间线</h1>
-      <p class="mt-0.5 mb-0 text-[13px] text-ink-secondary">
-        默认聚焦人工与治理变更事件；系统投影心跳（*_tick）可按需展开，点击任意事件滑出技术溯源抽屉。
-      </p>
+    <header class="flex items-center gap-2 border-b border-hairline pb-3">
+      <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">审计时间线</h1>
+      <InfoTip text="默认聚焦人工与治理变更事件；系统投影心跳（*_tick）可按需展开，点击查看详情滑出技术溯源抽屉。" label="审计时间线说明" />
     </header>
 
     <section class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4 space-y-3">
       <form class="space-y-3" @submit.prevent="reload">
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <label class="block space-y-1">
-            <span class="text-[12px] font-medium text-ink-secondary">开始时间</span>
+          <label class="space-y-0">
+            <span class="block text-[12px] leading-4 font-medium text-ink-secondary">开始时间</span>
             <input v-model="form.start" type="datetime-local" :max="form.end" required class="field-input" />
           </label>
-          <label class="block space-y-1">
-            <span class="text-[12px] font-medium text-ink-secondary">结束时间</span>
+          <label class="space-y-0">
+            <span class="block text-[12px] leading-4 font-medium text-ink-secondary">结束时间</span>
             <input v-model="form.end" type="datetime-local" :min="form.start" required class="field-input" />
           </label>
-          <label class="block space-y-1">
-            <span class="text-[12px] font-medium text-ink-secondary">操作类型（选填）</span>
+          <label class="space-y-0">
+            <span class="block text-[12px] leading-4 font-medium text-ink-secondary">操作类型（选填）</span>
             <input
               v-model.trim="form.action"
               list="audit-action-suggestions"
               placeholder="例如：login / claim_decision"
               class="field-input"
             />
-            <datalist id="audit-action-suggestions">
-              <option v-for="(label, key) in actionLabels" :key="key" :value="key">{{ label }}</option>
-            </datalist>
           </label>
-          <label class="block space-y-1">
-            <span class="text-[12px] font-medium text-ink-secondary">操作人 ID（选填）</span>
+          <label class="space-y-0">
+            <span class="block text-[12px] leading-4 font-medium text-ink-secondary">操作人 ID（选填）</span>
             <input v-model.trim="form.actor" :pattern="uuidPattern" placeholder="输入操作人 UUID" class="field-input font-mono text-[12px]" />
           </label>
-          <label class="block space-y-1">
-            <span class="text-[12px] font-medium text-ink-secondary">目标 ID（选填）</span>
+          <label class="space-y-0">
+            <span class="block text-[12px] leading-4 font-medium text-ink-secondary">目标 ID（选填）</span>
             <input v-model.trim="form.target" :pattern="uuidPattern" placeholder="输入目标对象 UUID" class="field-input font-mono text-[12px]" />
           </label>
           <div class="flex items-end gap-2">
@@ -186,6 +182,9 @@ onMounted(() => {
             </button>
           </div>
         </div>
+        <datalist id="audit-action-suggestions">
+          <option v-for="(label, key) in actionLabels" :key="key" :value="key">{{ label }}</option>
+        </datalist>
 
         <div class="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-2.5 text-[12.5px]">
           <div class="flex flex-wrap items-center gap-1.5">

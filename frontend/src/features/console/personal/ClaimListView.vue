@@ -5,6 +5,7 @@ import { apiClient } from '../../../api/client'
 import { expectData, useRequest } from '../console-api'
 import { useConsoleSession } from '../session'
 import { claimStatusLabel, claimStatuses, channelLabel, type Claim } from './claims'
+import InfoTip from '../../../shared/ui/InfoTip.vue'
 
 const account = useConsoleSession()
 const { pending, error, run } = useRequest()
@@ -30,21 +31,21 @@ onMounted(() => loadMore())
 
 <template>
   <section class="console-stack">
-    <div class="console-section-heading">
-      <div class="console-heading-copy">
-        <h1>我的门户认领</h1>
-        <p>查看已发起的学者门户认领申请、核验状态与审核进度。</p>
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
+      <div class="flex items-center gap-1.5">
+        <h1 class="m-0 text-[18px] font-semibold tracking-tight text-ink">我的门户认领</h1>
+        <InfoTip text="查看已发起的学者门户认领申请、核验状态与审核进度。" />
       </div>
-      <RouterLink class="console-primary" to="/console/claims/new">发起新认领</RouterLink>
+      <RouterLink class="btn-primary" to="/console/claims/new">发起新认领</RouterLink>
     </div>
     <form class="console-card console-filter-bar" @submit.prevent="loadMore()">
       <label>申请状态
-        <select v-model="status">
+        <select v-model="status" class="field-select">
           <option value="">全部状态</option>
           <option v-for="(label, value) in claimStatuses" :key="value" :value="value">{{ label }}</option>
         </select>
       </label>
-      <div class="console-actions"><button type="submit" class="console-secondary" :disabled="pending">查询</button></div>
+      <div class="console-actions"><button type="submit" class="btn-secondary" :disabled="pending">查询</button></div>
     </form>
     <p v-if="error" role="alert" class="console-error">{{ error }}</p>
     <p v-else-if="pending && !entries.length" role="status" class="console-muted">正在读取申请…</p>

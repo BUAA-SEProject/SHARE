@@ -119,20 +119,20 @@ void loadPage()
 
 <template>
   <article class="console-card console-stack">
-    <div class="console-section-heading">
-      <h2>{{ label }}</h2>
-      <button type="button" :disabled="detailPending || updatePending" @click="beginDraft">新建{{ label }}</button>
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h2 class="m-0 text-[15px] font-semibold text-ink">{{ label }}</h2>
+      <button type="button" class="btn-primary" :disabled="detailPending || updatePending" @click="beginDraft">新建{{ label }}</button>
     </div>
     <div class="console-filter-bar">
       <label>
         筛选状态
-        <select v-model="status" :disabled="pending" @change="filterPage">
+        <select v-model="status" class="field-select" :disabled="pending" @change="filterPage">
           <option value="">所有状态</option>
           <option v-for="(state, key) in changeStates" :key="key" :value="key">{{ state }}</option>
         </select>
       </label>
       <div class="console-actions">
-        <button type="button" class="console-secondary" :disabled="pending" @click="loadPage">刷新列表</button>
+        <button type="button" class="btn-secondary" :disabled="pending" @click="loadPage">刷新列表</button>
       </div>
     </div>
     <p v-if="error" class="console-error" role="alert">{{ error }}</p>
