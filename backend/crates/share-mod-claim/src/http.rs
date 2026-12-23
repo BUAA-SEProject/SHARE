@@ -4,7 +4,7 @@ use axum::{
         FromRequest, FromRequestParts, Path, Query, Request, State, rejection::QueryRejection,
     },
     http::{Method, StatusCode, request::Parts},
-    routing::{get, patch, post},
+    routing::{get, post},
 };
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
@@ -34,7 +34,7 @@ pub(super) fn router() -> Router<AppState> {
     Router::new()
         .route("/claims/{claim_id}/email-challenges", post(send_code))
         .route("/claims/{claim_id}/email-verifications", post(verify_code))
-        .route("/scholars/{scholar_id}/portal", patch(edit_portal))
+        .route("/scholars/{scholar_id}/portal", get(get_portal).patch(edit_portal))
         .route(
             "/scholars/{scholar_id}/binding/release",
             post(release_binding),
@@ -228,6 +228,19 @@ async fn owned_portal(
         return Err(AppError::Forbidden("需要当前门户的有效绑定".into()));
     }
     Ok(id)
+}
+
+async fn get_portal(
+    State(state): State<AppState>,
+    Auth(context): Auth,
+    Path(path): Path<String>,
+) -> Reply {
+    let id = owned_portal(&state, &context, path).await?;
+    let mut tx = state.pool.begin().await.map_err(StorageError::from)?;
+    let writer = ClaimWriter::new(&state, &context)?;
+    let view = writer.get_portal(&mut tx, id).await?;
+    tx.commit().await.map_err(StorageError::from)?;
+    Ok((StatusCode::OK, Json(view)))
 }
 
 async fn edit_portal(

@@ -545,7 +545,12 @@ impl OpenSearchIndex {
             )));
         }
         let properties = if index == self.works_index {
-            json!({"source_names": {"type": "keyword", "index": false, "doc_values": false}})
+            json!({
+                "source_names": {"type": "keyword", "index": false, "doc_values": false},
+                "organization_roles": {"type": "nested", "properties": {
+                    "name": {"type": "keyword", "index": false, "doc_values": false}
+                }}
+            })
         } else {
             json!({
                 "source_affiliation_and_years": {"type": "keyword", "index": false, "doc_values": false},

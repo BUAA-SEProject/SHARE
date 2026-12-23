@@ -100,10 +100,14 @@ export async function uploadImportFile(params: {
  * ORCID OAuth 启动入口必须使用浏览器顶层导航（`GET /api/v1/claims/{claim_id}/orcid/start` 返回 302），
  * 不能通过 `fetch` / `apiClient` 后台拉取，避免跨源交互页无法跳转。
  */
-export function buildOrcidStartUrl(claimId: string): string {
-  return `${API_BASE_URL}/claims/${encodeURIComponent(claimId)}/orcid/start`
+export function buildOrcidStartUrl(claimId: string, evidenceVersion?: number): string {
+  const base = `${API_BASE_URL}/claims/${encodeURIComponent(claimId)}/orcid/start`
+  if (evidenceVersion !== undefined) {
+    return `${base}?evidence_version=${encodeURIComponent(String(evidenceVersion))}`
+  }
+  return base
 }
 
-export function startOrcidNavigation(claimId: string): void {
-  window.location.assign(buildOrcidStartUrl(claimId))
+export function startOrcidNavigation(claimId: string, evidenceVersion?: number): void {
+  window.location.assign(buildOrcidStartUrl(claimId, evidenceVersion))
 }

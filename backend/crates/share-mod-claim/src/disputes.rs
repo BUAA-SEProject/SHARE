@@ -132,6 +132,52 @@ pub(super) fn router() -> Router<AppState> {
             "/admin/ownership-disputes/{dispute_id}/decision",
             post(decide),
         )
+        .route(
+            "/scholars/{scholar_id}/binding-status",
+            get(binding_status),
+        )
+}
+
+async fn binding_status(
+    State(state): State<AppState>,
+    context: crate::http::Auth,
+    Path(path): Path<String>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    let actor = context.0.require_session()?;
+    let scholar_id = Uuid::parse_str(&path)
+        .ok()
+        .filter(|id| id.to_string() == path)
+        .ok_or_else(|| AppError::Unprocessable {
+            code: "INVALID_INPUT",
+            message: "无效的学者标识".into(),
+        })?;
+    let row: Option<(Uuid, i64, i64)> = sqlx::query_as(
+        "SELECT b.public_id, b.version, b.account_id
+         FROM ownership_bindings b
+         JOIN scholars s ON s.id = b.scholar_id
+         WHERE s.public_id = $1 AND s.publication_status = 'published' AND b.status = 'active'",
+    )
+    .bind(scholar_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(StorageError::from)?;
+    let body = match row {
+        Some((binding_id, version, owner_id)) => json!({
+            "scholar_id": scholar_id,
+            "has_active_binding": true,
+            "binding_id": binding_id,
+            "binding_version": version,
+            "is_current_account_owner": owner_id == actor.account_db_id,
+        }),
+        None => json!({
+            "scholar_id": scholar_id,
+            "has_active_binding": false,
+            "binding_id": null,
+            "binding_version": null,
+            "is_current_account_owner": false,
+        }),
+    };
+    Ok((StatusCode::OK, Json(body)))
 }
 
 async fn row(tx: &mut PgTx<'_>, id: Uuid) -> Result<DisputeView, AppError> {

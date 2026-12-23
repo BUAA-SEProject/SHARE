@@ -202,21 +202,32 @@ function detailQuery(scope: string) {
 }
 
 function organizationSummary(roles: Record<string, unknown>[]): string {
-  return roles
-    .map((role) => {
-      const roleKey = typeof role.role === 'string' ? role.role : ''
-      const roleLabel = roleKey
-        ? (organizationRoleLabels[roleKey as OrganizationRole] ?? fieldLabel(roleKey))
-        : '机构'
-      const name =
-        typeof role.name === 'string' && role.name
-          ? role.name
-          : typeof role.id === 'string'
-            ? shortUuid(role.id)
-            : '未命名机构'
-      return `${roleLabel}：${name}`
-    })
-    .join('；')
+  const seen = new Set<string>()
+  const parts: string[] = []
+  for (const role of roles) {
+    const roleKey = typeof role.role === 'string' ? role.role : ''
+    const roleLabel = roleKey
+      ? (organizationRoleLabels[roleKey as OrganizationRole] ?? fieldLabel(roleKey))
+      : '机构'
+    const idVal =
+      typeof role.id === 'string' && role.id
+        ? role.id
+        : typeof role.organization_id === 'string' && role.organization_id
+          ? role.organization_id
+          : ''
+    const name =
+      typeof role.name === 'string' && role.name
+        ? role.name
+        : idVal
+          ? shortUuid(idVal)
+          : '待核验机构'
+    const label = `${roleLabel}：${name}`
+    if (!seen.has(label)) {
+      seen.add(label)
+      parts.push(label)
+    }
+  }
+  return parts.join('；')
 }
 
 function authorLine(summary: AchievementSummary): string {

@@ -50,7 +50,8 @@
         "type": "nested",
         "properties": {
           "organization_id": { "type": "keyword" },
-          "role": { "type": "keyword" }
+          "role": { "type": "keyword" },
+          "name": { "type": "keyword", "index": false, "doc_values": false }
         }
       },
       "source_names": { "type": "keyword", "index": false, "doc_values": false },

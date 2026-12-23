@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { apiClient, buildOrcidStartUrl } from '../../../api/client'
+import { apiClient, startOrcidNavigation } from '../../../api/client'
 import type { components } from '../../../api/generated/schema'
 import { expectData, mockEnabled, useMutation, useRequest } from '../console-api'
 import { useConsoleSession } from '../session'
@@ -146,9 +146,7 @@ async function navigateOrcid(current: Claim) {
     }
     return
   }
-  // The frozen URL builder omits the version required by OpenAPI; preserve top-level navigation.
-  const query = new URLSearchParams({ evidence_version: String(current.evidence_version) })
-  window.location.assign(`${buildOrcidStartUrl(current.id)}?${query}`)
+  startOrcidNavigation(current.id, current.evidence_version)
 }
 
 async function supplement(current: Claim) {

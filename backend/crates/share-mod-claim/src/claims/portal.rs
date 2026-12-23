@@ -84,6 +84,16 @@ async fn source_refs(tx: &mut PgTx<'_>, scholar_id: i64) -> Result<Vec<Value>, A
 }
 
 impl ClaimWriter<'_> {
+    pub async fn get_portal(
+        &self,
+        tx: &mut PgTx<'_>,
+        id: ScholarId,
+    ) -> Result<Value, AppError> {
+        let row = portal(tx, id, self.actor.account_db_id).await?;
+        let refs = source_refs(tx, row.id).await?;
+        Ok(scholar_view(row, refs, "claimed".into()))
+    }
+
     pub async fn edit_portal(
         &self,
         tx: &mut PgTx<'_>,

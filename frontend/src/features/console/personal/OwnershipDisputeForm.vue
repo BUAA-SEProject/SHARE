@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { apiClient } from '../../../api/client'
+import { API_BASE_URL, apiClient } from '../../../api/client'
 import type { components } from '../../../api/generated/schema'
 import { expectData, mockEnabled, useMutation, useRequest } from '../console-api'
 import { useConsoleSession } from '../session'
@@ -18,16 +18,28 @@ const reason = ref('')
 const bindingVersion = ref<number | null>(null)
 const formError = ref('')
 const receipt = ref<components['schemas']['Resp_OwnershipDispute'] | null>(null)
-const canSubmit = computed(() => mockEnabled && account.session !== null && bindingVersion.value !== null)
+const canSubmit = computed(() => account.session !== null && bindingVersion.value !== null)
 
 onMounted(async () => {
-  // A live binding version must come from an agreed backend contract.
   if (import.meta.env.DEV && mockEnabled) {
     const version = await readBinding(async () => {
       const { mockDisputeBindingVersion } = await import('../mock/claims')
       return mockDisputeBindingVersion(props.scholarId)
     })
     if (version !== undefined && Number.isSafeInteger(version) && version > 0) bindingVersion.value = version
+    return
+  }
+  const version = await readBinding(async () => {
+    const resp = await fetch(`${API_BASE_URL}/scholars/${encodeURIComponent(props.scholarId)}/binding-status`, {
+      credentials: 'include',
+    })
+    if (!resp.ok) return null
+    const data = await resp.json() as { has_active_binding?: boolean; binding_version?: number | null; is_current_account_owner?: boolean }
+    if (!data.has_active_binding || data.is_current_account_owner) return null
+    return typeof data.binding_version === 'number' ? data.binding_version : null
+  })
+  if (typeof version === 'number' && Number.isSafeInteger(version) && version > 0) {
+    bindingVersion.value = version
   }
 })
 

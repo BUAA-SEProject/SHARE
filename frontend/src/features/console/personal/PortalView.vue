@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { apiClient } from '../../../api/client'
+import { API_BASE_URL, apiClient } from '../../../api/client'
 import type { components } from '../../../api/generated/schema'
-import { expectData, useMutation, useRequest } from '../console-api'
+import { expectData, mockEnabled, useMutation, useRequest } from '../console-api'
 import { useConsoleSession } from '../session'
 
 type PublicScholar = components['schemas']['PublicScholar']
@@ -80,6 +80,26 @@ async function getAchievements(id: string, append = false) {
 }
 
 async function loadPortal(id: string) {
+  if (!mockEnabled) {
+    const ownerPortal = await run(async () => {
+      const resp = await fetch(`${API_BASE_URL}/scholars/${encodeURIComponent(id)}/portal`, {
+        credentials: 'include',
+      })
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => null)
+        throw new Error(err?.message ?? `读取门户失败（HTTP ${resp.status}）`)
+      }
+      return (await resp.json()) as PortalSnapshot
+    })
+    if (!ownerPortal || scholarId.value !== id) return
+    scholar.value = ownerPortal
+    redirect.value = ''
+    if (hasPortalSnapshot(ownerPortal)) {
+      applySnapshot(ownerPortal)
+      await Promise.all([getTopics(), getAchievements(id)])
+    }
+    return
+  }
   const result = await run(async () => expectData(await apiClient.GET('/scholars/{scholar_id}', {
     params: { path: { scholar_id: id }, query: { data_scope: 'mixed' } },
   })))

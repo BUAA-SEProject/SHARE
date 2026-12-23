@@ -322,7 +322,11 @@ async fn load_work_doc(pool: &sqlx::PgPool, public_id: Uuid) -> Result<Option<Va
     .map_err(|e| search_backend_unavailable(e.to_string()))?;
 
     let roles: Vec<Value> = sqlx::query_scalar(
-        r#"SELECT jsonb_build_object('organization_id', o.public_id, 'role', ao.role_code)
+        r#"SELECT jsonb_build_object(
+               'organization_id', o.public_id,
+               'role', ao.role_code,
+               'name', COALESCE(o.canonical_name, ao.raw_organization_name)
+           )
            FROM achievement_organizations ao LEFT JOIN organizations o ON o.id = ao.organization_id
            WHERE ao.achievement_id = $1 ORDER BY ao.id"#,
     )
