@@ -420,5 +420,18 @@ async function submit() {
         </RouterLink>
       </div>
     </section>
+
+    <div
+      v-if="mode === 'login'"
+      class="mt-4 flex items-center justify-between gap-2 rounded-[var(--radius-md)] border border-hairline bg-surface/70 px-4 py-2.5 text-[12.5px] text-ink-secondary"
+    >
+      <span>仅需撤回或更正个人公开信息？</span>
+      <RouterLink
+        class="shrink-0 font-medium text-brand no-underline hover:underline"
+        :to="{ name: 'console-submissions', query: { tab: 'privacy' } }"
+      >
+        免登录隐私异议 →
+      </RouterLink>
+    </div>
   </div>
 </template>

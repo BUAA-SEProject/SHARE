@@ -18,7 +18,6 @@ import {
   LogOut,
   MailWarning,
   ScrollText,
-  ShieldAlert,
   UserCheck,
   UserCircle2,
 } from '@lucide/vue'
@@ -34,11 +33,6 @@ const { pending, error, run } = useRequest()
 const unreadCount = ref(0)
 
 const inAdmin = computed(() => route.meta.consoleAccess === 'admin')
-const isAuthPage = computed(() =>
-  ['console-login', 'console-register', 'console-activate', 'console-reset'].includes(
-    String(route.name),
-  ),
-)
 
 const adminGroups = [
   {
@@ -120,8 +114,8 @@ onUnmounted(() => window.removeEventListener('focus', refreshOnFocus))
 
 <template>
   <div class="console-shell min-h-[calc(100dvh-52px)] bg-canvas">
-    <!-- Secondary Console Sub-header (clean, compact, 1-line) -->
-    <div class="border-b border-hairline bg-surface">
+    <!-- Secondary Console Sub-header (only when signed in; unauthenticated pages stay single-header clean) -->
+    <div v-if="state.session" class="border-b border-hairline bg-surface">
       <div class="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-2 lg:px-6">
         <div class="flex flex-wrap items-center gap-3">
           <RouterLink
@@ -148,71 +142,34 @@ onUnmounted(() => window.removeEventListener('focus', refreshOnFocus))
               概览
             </RouterLink>
 
-            <template v-if="state.session">
-              <RouterLink
-                :to="{ name: 'console-claims' }"
-                :class="[
-                  'inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-2.5 py-1 text-[13px] font-medium no-underline transition-colors',
-                  route.path.startsWith('/console/claims')
-                    ? 'bg-brand-soft text-brand-ink'
-                    : 'text-ink-secondary hover:bg-subtle hover:text-ink',
-                ]"
-              >
-                <UserCheck class="h-3.5 w-3.5" />
-                <span>门户认领</span>
-              </RouterLink>
-
-              <RouterLink
-                :to="{ name: 'console-portal' }"
-                :class="[
-                  'inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-2.5 py-1 text-[13px] font-medium no-underline transition-colors',
-                  route.name === 'console-portal'
-                    ? 'bg-brand-soft text-brand-ink'
-                    : 'text-ink-secondary hover:bg-subtle hover:text-ink',
-                ]"
-              >
-                <UserCircle2 class="h-3.5 w-3.5" />
-                <span>我的门户</span>
-              </RouterLink>
-
-              <RouterLink
-                :to="{ name: 'console-submissions' }"
-                :class="[
-                  'inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-2.5 py-1 text-[13px] font-medium no-underline transition-colors',
-                  route.name === 'console-submissions'
-                    ? 'bg-brand-soft text-brand-ink'
-                    : 'text-ink-secondary hover:bg-subtle hover:text-ink',
-                ]"
-              >
-                <Inbox class="h-3.5 w-3.5" />
-                <span>业务办理</span>
-                <span
-                  v-if="unreadCount > 0"
-                  class="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-sem-danger px-1 font-mono text-[10.5px] font-semibold text-white tabular-nums"
-                  aria-hidden="true"
-                >
-                  {{ unreadCount > 99 ? '99+' : unreadCount }}
-                </span>
-              </RouterLink>
-
-              <RouterLink
-                v-if="state.isAdmin"
-                to="/console/admin"
-                :class="[
-                  'inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-2.5 py-1 text-[13px] font-medium no-underline transition-colors',
-                  inAdmin
-                    ? 'bg-brand text-white'
-                    : 'text-ink-secondary hover:bg-subtle hover:text-ink',
-                ]"
-              >
-                <ListChecks class="h-3.5 w-3.5" />
-                <span>管理后台</span>
-              </RouterLink>
-            </template>
+            <RouterLink
+              :to="{ name: 'console-claims' }"
+              :class="[
+                'inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-2.5 py-1 text-[13px] font-medium no-underline transition-colors',
+                route.path.startsWith('/console/claims')
+                  ? 'bg-brand-soft text-brand-ink'
+                  : 'text-ink-secondary hover:bg-subtle hover:text-ink',
+              ]"
+            >
+              <UserCheck class="h-3.5 w-3.5" />
+              <span>门户认领</span>
+            </RouterLink>
 
             <RouterLink
-              v-else
-              :to="{ name: 'console-submissions', query: { tab: 'privacy' } }"
+              :to="{ name: 'console-portal' }"
+              :class="[
+                'inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-2.5 py-1 text-[13px] font-medium no-underline transition-colors',
+                route.name === 'console-portal'
+                  ? 'bg-brand-soft text-brand-ink'
+                  : 'text-ink-secondary hover:bg-subtle hover:text-ink',
+              ]"
+            >
+              <UserCircle2 class="h-3.5 w-3.5" />
+              <span>我的门户</span>
+            </RouterLink>
+
+            <RouterLink
+              :to="{ name: 'console-submissions' }"
               :class="[
                 'inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-2.5 py-1 text-[13px] font-medium no-underline transition-colors',
                 route.name === 'console-submissions'
@@ -220,13 +177,34 @@ onUnmounted(() => window.removeEventListener('focus', refreshOnFocus))
                   : 'text-ink-secondary hover:bg-subtle hover:text-ink',
               ]"
             >
-              <ShieldAlert class="h-3.5 w-3.5" />
-              <span>隐私异议</span>
+              <Inbox class="h-3.5 w-3.5" />
+              <span>业务办理</span>
+              <span
+                v-if="unreadCount > 0"
+                class="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-sem-danger px-1 font-mono text-[10.5px] font-semibold text-white tabular-nums"
+                aria-hidden="true"
+              >
+                {{ unreadCount > 99 ? '99+' : unreadCount }}
+              </span>
+            </RouterLink>
+
+            <RouterLink
+              v-if="state.isAdmin"
+              to="/console/admin"
+              :class="[
+                'inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-2.5 py-1 text-[13px] font-medium no-underline transition-colors',
+                inAdmin
+                  ? 'bg-brand text-white'
+                  : 'text-ink-secondary hover:bg-subtle hover:text-ink',
+              ]"
+            >
+              <ListChecks class="h-3.5 w-3.5" />
+              <span>管理后台</span>
             </RouterLink>
           </nav>
         </div>
 
-        <div v-if="state.session" class="flex flex-wrap items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <RouterLink
             :to="{ name: 'console-submissions', query: { tab: 'notifications' } }"
             class="btn-ghost btn-sm relative h-7 w-7 p-0"
@@ -241,7 +219,6 @@ onUnmounted(() => window.removeEventListener('focus', refreshOnFocus))
             />
           </RouterLink>
 
-          <span class="text-[12.5px] font-medium text-ink">{{ state.session.account.display_name }}</span>
           <span class="tag tag-neutral">{{ state.isAdmin ? '管理员' : '科研人员' }}</span>
 
           <RouterLink
@@ -262,13 +239,6 @@ onUnmounted(() => window.removeEventListener('focus', refreshOnFocus))
             <span>退出</span>
           </button>
         </div>
-        <RouterLink
-          v-else-if="!isAuthPage"
-          class="btn-primary btn-sm"
-          :to="{ name: 'console-login' }"
-        >
-          登录
-        </RouterLink>
       </div>
     </div>
 

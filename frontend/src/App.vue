@@ -190,16 +190,16 @@ whenever(
           </template>
           <template v-else>
             <RouterLink
-              :to="{ name: 'console-home' }"
+              :to="{ name: 'console-login' }"
               :class="[
                 'btn-sm inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border px-3 text-[12.5px] font-medium no-underline transition-colors',
                 inConsole
-                  ? 'border-brand bg-brand text-white'
+                  ? 'border-hairline bg-subtle text-ink-secondary'
                   : 'border-border-strong bg-surface text-ink hover:bg-subtle',
               ]"
             >
               <LogIn class="h-3.5 w-3.5" />
-              <span>工作台与登录</span>
+              <span>登录</span>
             </RouterLink>
           </template>
         </div>
