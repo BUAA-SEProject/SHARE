@@ -3,6 +3,7 @@ import { nextTick, onMounted, reactive, ref } from 'vue'
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation } from '../console-api'
 import { showDate, splitEntries, useAdminPage, type Schemas } from './admin-data'
+import PipelineStepper from './PipelineStepper.vue'
 
 type Source = Schemas['Resp_DataSource']
 type SourceSpec = Schemas['SourceSpec']
@@ -105,6 +106,7 @@ async function updateStatus() {
 
 <template>
   <section class="console-stack">
+    <PipelineStepper active="sources" />
     <header class="console-section-heading">
       <div class="console-heading-copy">
         <h1>数据来源</h1>

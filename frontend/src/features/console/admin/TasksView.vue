@@ -5,6 +5,7 @@ import { apiClient } from '../../../api/client'
 import { expectData, useMutation, useRequest } from '../console-api'
 import { showDate, useAdminPage, uuidPattern, type Schemas } from './admin-data'
 import { parseJsonObject } from './admin-editors'
+import PipelineStepper from './PipelineStepper.vue'
 
 type Task = Schemas['Resp_CollectionTask']
 type Source = Schemas['Resp_DataSource']
@@ -162,6 +163,7 @@ onUnmounted(() => window.clearInterval(timer))
 
 <template>
   <section class="console-stack">
+    <PipelineStepper active="tasks" />
     <header class="console-section-heading">
       <div class="console-heading-copy">
         <h1>采集任务</h1>

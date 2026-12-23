@@ -1,7 +1,21 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import {
+  BadgeCheck,
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
+  Info,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  Users,
+  X,
+} from '@lucide/vue'
 import EntityPicker from './components/EntityPicker.vue'
+import EmptyState from '../../shared/ui/EmptyState.vue'
+import { useScopeStore, parseDataScope } from '../../shared/scope'
 import {
   defaultSearchForm,
   buildSearchQuery,
@@ -35,6 +49,7 @@ import {
 import type {
   AchievementSearchResult,
   AchievementSummary,
+  AchievementType,
   DataScope,
   OrganizationRole,
   ScholarSearchResult,
@@ -43,6 +58,10 @@ import type {
 } from './public-types'
 
 type SearchMode = 'achievement' | 'scholar'
+
+const route = useRoute()
+const router = useRouter()
+const scopeStore = useScopeStore()
 
 const form = reactive<SearchFormState>(defaultSearchForm())
 const activeMode = ref<SearchMode>('achievement')
@@ -55,6 +74,8 @@ const hasSearched = ref(false)
 const validationError = ref('')
 const loadError = ref<PublicApiError | null>(null)
 const resultRegion = ref<HTMLElement | null>(null)
+const filtersOpenMobile = ref(false)
+const initialEntityLabels = ref<Record<string, string>>({})
 let loadSequence = 0
 
 const scopeChoices: DataScope[] = ['real', 'simulated', 'mixed']
@@ -81,13 +102,26 @@ const currentQueryKey = computed(() => {
 })
 const activeQueryKey = computed(() => (lastQuery.value ? JSON.stringify(lastQuery.value) : ''))
 const filtersDirty = computed(
-  () => hasSearched.value && currentQueryKey.value !== '' && currentQueryKey.value !== activeQueryKey.value,
+  () =>
+    hasSearched.value &&
+    currentQueryKey.value !== '' &&
+    currentQueryKey.value !== activeQueryKey.value,
 )
+const activeFilterCount = computed(() => {
+  let count = 0
+  if (form.types.length) count += form.types.length
+  if (form.yearFrom !== null || form.yearTo !== null) count += 1
+  if (form.topicIds.length) count += form.topicIds.length
+  if (form.organizationIds.length) count += form.organizationIds.length
+  if (form.organizationRole) count += 1
+  return count
+})
+
 const selectedRoleNote = computed(() =>
   form.mode === 'scholar'
-    ? '学者机构过滤按人员署名机构关系，不使用成果机构角色。'
+    ? '学者按人员署名机构过滤。'
     : roleDisabled.value
-      ? '指定机构角色时只能保留一个成果类型；当前由成果类型自动判定。'
+      ? '单选一种成果类型时可指定机构角色。'
       : '',
 )
 
@@ -96,8 +130,7 @@ function scopeLabel(scope: string): string {
 }
 
 function sortExplanationText(): string {
-  if (activeMode.value === 'achievement') return '成果排序依据'
-  return '学者排序依据'
+  return activeMode.value === 'achievement' ? '成果排序依据' : '学者排序依据'
 }
 
 function sortedFilters() {
@@ -109,6 +142,100 @@ watch(sortedFilters, () => {
     form.organizationRole = ''
   }
 })
+
+// Sync global topbar ScopeSwitch -> Home form & re-run
+watch(
+  () => scopeStore.dataScope,
+  (next) => {
+    if (form.dataScope !== next) {
+      form.dataScope = next
+      if (hasSearched.value && !loading.value) {
+        void startNewSearch()
+      }
+    }
+  },
+)
+
+// Sync Home form dataScope -> global ScopeSwitch
+watch(
+  () => form.dataScope,
+  (next) => {
+    if (scopeStore.dataScope !== next) {
+      scopeStore.setScope(next)
+    }
+  },
+)
+
+function applyRouteQueryToForm(): boolean {
+  let changed = false
+  const rawQ = Array.isArray(route.query.q) ? route.query.q[0] : route.query.q
+  if (typeof rawQ === 'string' && rawQ !== form.q) {
+    form.q = rawQ
+    changed = true
+  }
+  const rawScope = parseDataScope(
+    Array.isArray(route.query.data_scope) ? route.query.data_scope[0] : route.query.data_scope,
+  )
+  if (rawScope && rawScope !== form.dataScope) {
+    form.dataScope = rawScope
+    scopeStore.setScope(rawScope)
+    changed = true
+  } else if (!rawScope && scopeStore.dataScope !== form.dataScope) {
+    form.dataScope = scopeStore.dataScope
+    changed = true
+  }
+  const rawOrg = Array.isArray(route.query.organization_id)
+    ? route.query.organization_id[0]
+    : route.query.organization_id
+  const rawOrgName = Array.isArray(route.query.organization_name)
+    ? route.query.organization_name[0]
+    : route.query.organization_name
+  if (typeof rawOrg === 'string' && rawOrg && !form.organizationIds.includes(rawOrg)) {
+    form.organizationIds = [rawOrg]
+    if (typeof rawOrgName === 'string' && rawOrgName) {
+      initialEntityLabels.value = { ...initialEntityLabels.value, [rawOrg]: rawOrgName }
+    }
+    changed = true
+  }
+  const rawTopic = Array.isArray(route.query.topic_id)
+    ? route.query.topic_id[0]
+    : route.query.topic_id
+  const rawTopicName = Array.isArray(route.query.topic_name)
+    ? route.query.topic_name[0]
+    : route.query.topic_name
+  if (typeof rawTopic === 'string' && rawTopic && !form.topicIds.includes(rawTopic)) {
+    form.topicIds = [rawTopic]
+    if (typeof rawTopicName === 'string' && rawTopicName) {
+      initialEntityLabels.value = { ...initialEntityLabels.value, [rawTopic]: rawTopicName }
+    }
+    changed = true
+  }
+  const rawType = Array.isArray(route.query.type) ? route.query.type[0] : route.query.type
+  if (
+    rawType &&
+    (['paper', 'patent', 'project', 'award'] as string[]).includes(rawType) &&
+    !form.types.includes(rawType as AchievementType)
+  ) {
+    form.types = [rawType as AchievementType]
+    changed = true
+  }
+  const rawMode = Array.isArray(route.query.mode) ? route.query.mode[0] : route.query.mode
+  if ((rawMode === 'achievement' || rawMode === 'scholar') && form.mode !== rawMode) {
+    form.mode = rawMode
+    changed = true
+  }
+  return changed
+}
+
+watch(
+  () => route.query,
+  () => {
+    if (route.name !== 'public-home') return
+    if (applyRouteQueryToForm() && hasSearched.value) {
+      void startNewSearch()
+    }
+  },
+)
 
 function setYear(field: 'yearFrom' | 'yearTo', event: Event) {
   const input = event.target as HTMLInputElement
@@ -172,7 +299,6 @@ async function startNewSearch() {
   scholarResult.value = null
   loadError.value = null
   await loadPage(null)
-  requestAnimationFrame(() => resultRegion.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }))
 }
 
 async function switchMode(mode: SearchMode) {
@@ -191,7 +317,9 @@ async function nextPage() {
   const success = await loadPage(cursor)
   if (success) {
     cursorHistory.value = [...cursorHistory.value, cursor]
-    requestAnimationFrame(() => resultRegion.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+    requestAnimationFrame(() =>
+      resultRegion.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+    )
   }
 }
 
@@ -201,7 +329,9 @@ async function previousPage() {
   const success = await loadPage(targetCursor)
   if (success) {
     cursorHistory.value = cursorHistory.value.slice(0, -1)
-    requestAnimationFrame(() => resultRegion.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+    requestAnimationFrame(() =>
+      resultRegion.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+    )
   }
 }
 
@@ -210,22 +340,44 @@ async function firstPage() {
   const success = await loadPage(null)
   if (success) {
     cursorHistory.value = [null]
-    requestAnimationFrame(() => resultRegion.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+    requestAnimationFrame(() =>
+      resultRegion.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+    )
   }
 }
 
-function inferScholarScope(item: ScholarSummary, resultScope: string): 'real' | 'simulated' | null {
+function inferScholarScope(
+  item: ScholarSummary,
+  resultScope: string,
+): 'real' | 'simulated' | null {
   if (resultScope === 'real' || resultScope === 'simulated') return resultScope
   if (/^Demo\s+\d+/i.test(item.name)) return 'simulated'
-  if (item.source_affiliation_and_years.some((entry) => /Demo Synthetic/i.test(entry))) return 'simulated'
+  if (item.source_affiliation_and_years.some((entry) => /Demo Synthetic/i.test(entry))) {
+    return 'simulated'
+  }
   return 'real'
 }
 
 async function resetFilters() {
   Object.assign(form, defaultSearchForm())
+  scopeStore.setScope('real')
   validationError.value = ''
   loadError.value = null
+  if (Object.keys(route.query).length) {
+    await router.replace({ name: 'public-home', query: {} })
+  }
   await startNewSearch()
+}
+
+function removeTypeFilter(t: AchievementType) {
+  form.types = form.types.filter((x) => x !== t)
+  void startNewSearch()
+}
+
+function clearYears() {
+  form.yearFrom = null
+  form.yearTo = null
+  void startNewSearch()
 }
 
 function detailQuery(scope: string) {
@@ -264,408 +416,697 @@ function missingFieldsNote(fields: string[]): string {
 }
 
 onMounted(() => {
+  applyRouteQueryToForm()
   void startNewSearch()
 })
 </script>
 
 <template>
-  <section class="public-hero">
-    <div class="public-hero-copy">
-      <span class="public-hero-eyebrow">学术发现 · SHARE</span>
-      <h1>从公开成果出发，找到可信的学术连接</h1>
-      <p>
-        检索论文、专利、项目与获奖，浏览公开学者门户；每一次结果均附带数据范围、
-        查询快照与排序说明，真实数据与模拟数据明确区分。
-      </p>
-      <div class="public-meta-strip">
-        <span class="public-badge public-badge--real">真实数据</span>
-        <span class="public-badge public-badge--simulated">模拟数据</span>
-        <span class="public-badge public-badge--mixed">混合浏览</span>
-        <span>公开检索无需登录</span>
-      </div>
-    </div>
-  </section>
-
-  <form class="public-card public-stack" aria-label="公开检索条件" @submit.prevent="startNewSearch">
-    <div class="public-section-heading">
-      <div>
-        <h2>公开检索</h2>
-        <p class="public-small">选择成果或学者，输入 DOI、题名、姓名或关键词；留空可直接浏览。</p>
-      </div>
-      <div class="public-segmented" role="group" aria-label="检索模式">
-        <button
-          v-for="choice in modeChoices"
-          :key="choice.value"
-          type="button"
-          :class="{ 'is-active': form.mode === choice.value }"
-          :aria-pressed="form.mode === choice.value"
-          :disabled="loading"
-          @click="switchMode(choice.value)"
+  <div class="space-y-4">
+    <!-- Compact Editorial Search Bar (Zero Hero Bloat) -->
+    <form
+      class="rounded-[var(--radius-md)] border border-hairline bg-surface p-3 shadow-xs"
+      aria-label="公开检索条件"
+      @submit.prevent="startNewSearch"
+    >
+      <div class="flex flex-col gap-2.5 md:flex-row md:items-center">
+        <!-- Mode Switch -->
+        <div
+          class="inline-flex shrink-0 rounded-[var(--radius-sm)] border border-hairline bg-subtle p-0.5"
+          role="group"
+          aria-label="检索模式"
         >
-          {{ choice.label }}
-        </button>
-      </div>
-    </div>
+          <button
+            v-for="choice in modeChoices"
+            :key="choice.value"
+            type="button"
+            :aria-pressed="form.mode === choice.value"
+            :disabled="loading"
+            :class="[
+              'inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] px-3 py-1.5 text-[13px] font-medium transition-colors',
+              form.mode === choice.value
+                ? 'bg-surface text-brand shadow-xs'
+                : 'text-ink-secondary hover:text-ink',
+            ]"
+            @click="switchMode(choice.value)"
+          >
+            <BookOpen v-if="choice.value === 'achievement'" class="h-3.5 w-3.5" />
+            <Users v-else class="h-3.5 w-3.5" />
+            <span>{{ choice.label }}</span>
+          </button>
+        </div>
 
-    <div class="public-search-bar">
-      <label class="public-field" for="public-search-q">
-        <span>{{ form.mode === 'scholar' ? '学者姓名、别名或关键词' : '关键词、题名或 DOI' }}</span>
-      </label>
-      <div class="public-search-row">
-        <input
-          id="public-search-q"
-          v-model="form.q"
-          type="search"
-          maxlength="200"
-          autocomplete="off"
-          :placeholder="form.mode === 'scholar' ? '例如：Robillard、Demo 000001' : '输入 DOI、题名或关键词；留空为浏览全部'"
-          @input="validationError = ''"
-        />
-        <div class="public-actions">
-          <button class="public-button" type="submit" :disabled="loading">
+        <!-- Primary Search Input -->
+        <div class="relative flex-1">
+          <label class="sr-only" for="public-search-q">
+            {{ form.mode === 'scholar' ? '学者姓名、别名或关键词' : '关键词、题名或 DOI' }}
+          </label>
+          <Search
+            class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted"
+          />
+          <input
+            id="public-search-q"
+            v-model="form.q"
+            type="search"
+            maxlength="200"
+            autocomplete="off"
+            :placeholder="
+              form.mode === 'scholar'
+                ? '输入学者姓名、别名或关键词（如 Robillard、林知远）…'
+                : '输入题名、关键词、DOI、专利号或项目批准号；留空浏览全部…'
+            "
+            class="field-input h-9 pl-9 pr-3 text-[13.5px]"
+            @input="validationError = ''"
+          />
+        </div>
+
+        <!-- Submit & Reset -->
+        <div class="flex shrink-0 items-center gap-2">
+          <button class="btn-primary h-9 px-4" type="submit" :disabled="loading">
             {{ loading ? '检索中…' : '开始检索' }}
           </button>
-          <button class="public-button-secondary" type="button" :disabled="loading" @click="resetFilters">
-            清除条件
+          <button
+            class="btn-secondary h-9"
+            type="button"
+            :disabled="loading"
+            @click="resetFilters"
+          >
+            <RotateCcw class="h-3.5 w-3.5" />
+            <span>清除条件</span>
           </button>
-        </div>
-      </div>
-      <span class="public-label-note">关键词最长 200 字符；支持精确 DOI、题名及学者姓名匹配。</span>
-    </div>
-
-    <p v-if="validationError" class="public-error" role="alert">{{ validationError }}</p>
-    <p v-if="filtersDirty" class="public-alert public-alert--warning" role="status">
-      筛选条件已修改，点击“开始检索”刷新结果；当前列表仍对应上一次查询。
-    </p>
-
-    <div class="public-filter-grid public-filter-grid--4">
-      <fieldset v-if="form.mode === 'achievement'" class="public-field" style="grid-column: 1 / -1">
-        <legend class="public-sr-only">成果类型</legend>
-        <span>成果类型</span>
-        <div class="public-chip-group">
-          <label v-for="type in achievementTypeOrder" :key="type" class="public-choice">
-            <input v-model="form.types" type="checkbox" :value="type" />
-            <span>{{ achievementTypeLabels[type] }}</span>
-          </label>
-        </div>
-        <span class="public-label-note">多选时取并集；全不选表示浏览全部四类成果。</span>
-      </fieldset>
-
-      <div class="public-field">
-        <label for="public-data-scope">数据范围</label>
-        <select id="public-data-scope" v-model="form.dataScope">
-          <option v-for="scope in scopeChoices" :key="scope" :value="scope">{{ dataScopeLabels[scope] }}</option>
-        </select>
-        <span class="public-label-note">模拟数据需显式选择。</span>
-      </div>
-
-      <div class="public-field">
-        <label for="public-sort">排序方式</label>
-        <select id="public-sort" v-model="form.sort">
-          <option v-for="sort in sortChoices" :key="sort" :value="sort">{{ sortLabels[sort] }}</option>
-        </select>
-        <span class="public-label-note">可展开结果区查看排序依据。</span>
-      </div>
-
-      <div class="public-field">
-        <label for="public-year-from">起始年份</label>
-        <input
-          id="public-year-from"
-          type="number"
-          inputmode="numeric"
-          min="1000"
-          max="9999"
-          placeholder="不限制"
-          :value="form.yearFrom ?? ''"
-          @input="setYear('yearFrom', $event)"
-        />
-      </div>
-
-      <div class="public-field">
-        <label for="public-year-to">结束年份</label>
-        <input
-          id="public-year-to"
-          type="number"
-          inputmode="numeric"
-          min="1000"
-          max="9999"
-          placeholder="不限制"
-          :value="form.yearTo ?? ''"
-          @input="setYear('yearTo', $event)"
-        />
-      </div>
-
-      <div class="public-field">
-        <label for="public-page-size">每页条数</label>
-        <select id="public-page-size" :value="form.pageSize" @change="setPageSize">
-          <option v-for="size in pageSizeChoices" :key="size" :value="size">{{ size }} 条</option>
-        </select>
-        <span class="public-label-note">单页最多展示 50 条。</span>
-      </div>
-
-      <div v-if="form.mode === 'achievement'" class="public-field">
-        <label for="public-organization-role">成果机构角色</label>
-        <select
-          id="public-organization-role"
-          v-model="form.organizationRole"
-          :disabled="roleDisabled"
-        >
-          <option value="">由成果类型自动判定</option>
-          <option v-for="role in roleOptions" :key="role" :value="role">
-            {{ organizationRoleLabels[role] }}
-          </option>
-        </select>
-        <span v-if="selectedRoleNote" class="public-label-note">{{ selectedRoleNote }}</span>
-      </div>
-
-      <EntityPicker
-        v-model="form.topicIds"
-        kind="topics"
-        label="领域（可选）"
-        hint="多选取并集，最多 20 项。"
-        placeholder="搜索主题或学科名称"
-      />
-
-      <EntityPicker
-        v-model="form.organizationIds"
-        kind="organizations"
-        :label="form.mode === 'scholar' ? '人员署名机构（可选）' : '成果机构（可选）'"
-        :hint="form.mode === 'scholar' ? '按人员历史署名机构过滤。' : '按成果关联机构过滤。'"
-        placeholder="搜索已确认机构名称"
-      />
-    </div>
-  </form>
-
-  <section
-    v-if="loadError"
-    ref="resultRegion"
-    class="public-card public-error"
-    role="alert"
-    aria-live="assertive"
-  >
-    <h2>检索未完成</h2>
-    <p>{{ userFacingError(loadError) }}</p>
-    <p v-if="isCursorError(loadError)" class="public-small">
-      查询快照已失效或参数已变化，请重新执行一次检索以获取新的游标。
-    </p>
-    <div class="public-actions">
-      <button class="public-button" type="button" @click="startNewSearch">重新检索</button>
-    </div>
-  </section>
-
-  <section v-else-if="loading && !currentResult" class="public-loading" role="status">
-    正在检索公开数据…
-  </section>
-
-  <section
-    v-else-if="currentResult"
-    ref="resultRegion"
-    class="public-stack"
-    aria-live="polite"
-  >
-    <div class="public-card public-stack">
-      <div class="public-section-heading">
-        <div>
-          <h2>{{ activeMode === 'achievement' ? '成果结果' : '学者结果' }}</h2>
-          <p class="public-small">
-            共 {{ formatNumber(currentResult.total) }} 条 · 第 {{ pageNumber }} 页 · 每页
-            {{ currentResult.page_size }} 条
-          </p>
-        </div>
-        <div class="public-meta-strip">
-          <span class="public-badge" :class="`public-badge--${currentResult.data_scope}`">
-            {{ scopeLabel(currentResult.data_scope) }}
-          </span>
-          <span>真实 {{ formatNumber(currentResult.real_count) }}</span>
-          <span>模拟 {{ formatNumber(currentResult.simulated_count) }}</span>
-          <span :title="`完整数据版本：v${currentResult.data_version}`">数据版本 {{ formatShortVersion(currentResult.data_version) }}</span>
+          <button
+            type="button"
+            class="btn-secondary h-9 lg:hidden"
+            :aria-expanded="filtersOpenMobile"
+            @click="filtersOpenMobile = !filtersOpenMobile"
+          >
+            <SlidersHorizontal class="h-3.5 w-3.5" />
+            <span>筛选</span>
+            <span v-if="activeFilterCount" class="tag tag-brand px-1.5 py-0 text-[11px]">
+              {{ activeFilterCount }}
+            </span>
+          </button>
         </div>
       </div>
 
       <p
-        v-if="currentResult.visibility_adjusted"
-        class="public-alert public-alert--warning"
+        v-if="validationError"
+        class="mt-2.5 mb-0 rounded-[var(--radius-sm)] border border-sem-danger/25 bg-sem-danger-bg px-3 py-2 text-[12.5px] text-sem-danger"
+        role="alert"
+      >
+        {{ validationError }}
+      </p>
+      <p
+        v-if="filtersDirty"
+        class="mt-2.5 mb-0 flex items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-sem-warn/25 bg-sem-warn-bg px-3 py-1.5 text-[12.5px] text-sem-warn"
         role="status"
       >
-        部分已下架条目已隐藏：本页有 {{ currentResult.removed_in_page }} 项已下架，总数按查询时刻计算。
+        <span>筛选条件已修改，点击“开始检索”应用最新条件。</span>
+        <button type="submit" class="btn-secondary btn-sm">立即刷新</button>
       </p>
 
-      <div class="public-snapshot">
-        <span>查询快照有效期至 <time :datetime="currentResult.expires_at">{{ formatDateTime(currentResult.expires_at) }}</time></span>
-        <span>统计截止 <time :datetime="currentResult.cutoff_at">{{ formatDateTime(currentResult.cutoff_at) }}</time></span>
-        <span>生成于 {{ formatDateTime(currentResult.generated_at) }}</span>
-      </div>
-
-      <div class="public-grid" style="align-items: start">
-        <details class="public-sort-box">
-          <summary>{{ sortExplanationText() }}</summary>
-          <dl v-if="explanationRows(currentResult.sort_explanation, activeMode).length" class="public-kv">
-            <template v-for="row in explanationRows(currentResult.sort_explanation, activeMode)" :key="row.key">
-              <dt>{{ row.label }}</dt>
-              <dd>{{ row.text }}</dd>
-            </template>
-          </dl>
-          <p v-else class="public-small">服务端未返回额外排序解释。</p>
-        </details>
-
-        <details class="public-sort-box">
-          <summary>生效筛选</summary>
-          <dl v-if="explanationRows(currentResult.applied_filters, activeMode).length" class="public-kv">
-            <template v-for="row in explanationRows(currentResult.applied_filters, activeMode)" :key="row.key">
-              <dt>{{ row.label }}</dt>
-              <dd>{{ row.text }}</dd>
-            </template>
-          </dl>
-          <p v-else class="public-small">本次查询没有附加筛选。</p>
-        </details>
-      </div>
-    </div>
-
-    <div
-      v-if="activeMode === 'achievement' && achievementResult"
-      class="public-result-list"
-      aria-label="成果检索结果"
-    >
-      <article
-        v-for="item in achievementResult.results"
-        :key="item.id"
-        class="public-result-card"
-      >
-        <div class="public-result-header">
-          <h3 class="public-result-title">
-            <RouterLink
-              :to="{ name: 'work-detail', params: { id: item.id }, query: detailQuery(achievementResult.data_scope) }"
+      <!-- Main Split Workspace: Left Facet Sidebar (260px) + Right Academic Result Stream -->
+      <div class="mt-4 grid grid-cols-1 gap-6 border-t border-hairline pt-4 lg:grid-cols-[256px_minmax(0,1fr)]">
+        <!-- Left Facet Sidebar -->
+        <aside
+          :class="[
+            'space-y-4 lg:sticky lg:top-[68px] lg:block lg:self-start lg:border-r lg:border-hairline lg:pr-5',
+            filtersOpenMobile ? 'block' : 'hidden',
+          ]"
+          aria-label="筛选分面"
+        >
+          <div class="flex items-center justify-between">
+            <span class="flex items-center gap-1.5 text-[12px] font-semibold tracking-wide text-ink-muted uppercase">
+              <SlidersHorizontal class="h-3.5 w-3.5" />
+              <span>分面筛选</span>
+            </span>
+            <button
+              v-if="activeFilterCount > 0"
+              type="button"
+              class="cursor-pointer border-0 bg-transparent p-0 text-[12px] font-medium text-brand hover:underline"
+              @click="resetFilters"
             >
-              {{ item.title }}
-            </RouterLink>
-          </h3>
-          <div class="public-meta-strip">
-            <span class="public-badge">{{ typeLabel(item.type) }}</span>
-            <span class="public-badge" :class="`public-badge--${item.data_scope}`">{{ scopeLabel(item.data_scope) }}</span>
-            <span>{{ formatYear(item.statistical_year) }}</span>
+              重置
+            </button>
           </div>
-        </div>
-        <p class="public-result-authors">{{ authorLine(item) }}</p>
-        <p v-if="item.organization_roles.length" class="public-small">
-          {{ organizationSummary(item.organization_roles) }}
-        </p>
-        <div class="public-tags">
-          <span v-if="item.confirmed_scholar_ids.length" class="public-tag">
-            已确认学者 {{ item.confirmed_scholar_ids.length }} 位
-          </span>
-          <span
-            v-for="source in item.source_names"
-            :key="source"
-            class="public-tag"
-            :title="source"
+
+          <!-- Achievement Types -->
+          <fieldset v-if="form.mode === 'achievement'" class="m-0 border-0 p-0">
+            <legend class="mb-2 text-[12.5px] font-medium text-ink">成果类型</legend>
+            <div class="grid grid-cols-2 gap-1.5">
+              <label
+                v-for="type in achievementTypeOrder"
+                :key="type"
+                :class="[
+                  'flex cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] border px-2.5 py-1.5 text-[12.5px] transition-colors',
+                  form.types.includes(type)
+                    ? 'border-brand/40 bg-brand-soft font-medium text-brand-ink'
+                    : 'border-hairline bg-canvas/60 text-ink-secondary hover:border-border-strong hover:text-ink',
+                ]"
+              >
+                <input
+                  v-model="form.types"
+                  type="checkbox"
+                  :value="type"
+                  class="accent-brand"
+                />
+                <span>{{ achievementTypeLabels[type] }}</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <!-- Year Range -->
+          <div class="space-y-1.5">
+            <span class="block text-[12.5px] font-medium text-ink">发表 / 统计年份</span>
+            <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
+              <input
+                id="public-year-from"
+                type="number"
+                inputmode="numeric"
+                min="1000"
+                max="9999"
+                placeholder="起始年"
+                aria-label="起始年份"
+                class="field-input tabular-nums"
+                :value="form.yearFrom ?? ''"
+                @input="setYear('yearFrom', $event)"
+              />
+              <span class="text-ink-muted">—</span>
+              <input
+                id="public-year-to"
+                type="number"
+                inputmode="numeric"
+                min="1000"
+                max="9999"
+                placeholder="结束年"
+                aria-label="结束年份"
+                class="field-input tabular-nums"
+                :value="form.yearTo ?? ''"
+                @input="setYear('yearTo', $event)"
+              />
+            </div>
+          </div>
+
+          <!-- Topic Facet -->
+          <EntityPicker
+            v-model="form.topicIds"
+            kind="topics"
+            label="领域（可选）"
+            placeholder="搜索主题或学科…"
+            :initial-labels="initialEntityLabels"
+          />
+
+          <!-- Organization Facet -->
+          <EntityPicker
+            v-model="form.organizationIds"
+            kind="organizations"
+            :label="form.mode === 'scholar' ? '人员署名机构（可选）' : '成果机构（可选）'"
+            placeholder="搜索机构名称…"
+            :initial-labels="initialEntityLabels"
+          />
+
+          <!-- Organization Role (contextual) -->
+          <div v-if="form.mode === 'achievement'" class="space-y-1">
+            <label for="public-organization-role" class="block text-[12.5px] font-medium text-ink">
+              成果机构角色
+            </label>
+            <select
+              id="public-organization-role"
+              v-model="form.organizationRole"
+              :disabled="roleDisabled"
+              class="field-select"
+            >
+              <option value="">由成果类型自动判定</option>
+              <option v-for="role in roleOptions" :key="role" :value="role">
+                {{ organizationRoleLabels[role] }}
+              </option>
+            </select>
+            <span v-if="selectedRoleNote" class="block text-[11.5px] text-ink-muted">
+              {{ selectedRoleNote }}
+            </span>
+          </div>
+
+          <!-- Data Scope & Sort & Page Size -->
+          <div class="space-y-3 border-t border-hairline pt-3">
+            <div class="space-y-1">
+              <label for="public-data-scope" class="block text-[12.5px] font-medium text-ink">
+                数据范围
+              </label>
+              <select id="public-data-scope" v-model="form.dataScope" class="field-select">
+                <option v-for="scope in scopeChoices" :key="scope" :value="scope">
+                  {{ dataScopeLabels[scope] }}
+                </option>
+              </select>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <div class="space-y-1">
+                <label for="public-sort" class="block text-[12.5px] font-medium text-ink">
+                  排序方式
+                </label>
+                <select id="public-sort" v-model="form.sort" class="field-select">
+                  <option v-for="sort in sortChoices" :key="sort" :value="sort">
+                    {{ sortLabels[sort] }}
+                  </option>
+                </select>
+              </div>
+              <div class="space-y-1">
+                <label for="public-page-size" class="block text-[12.5px] font-medium text-ink">
+                  每页条数
+                </label>
+                <select
+                  id="public-page-size"
+                  :value="form.pageSize"
+                  class="field-select tabular-nums"
+                  @change="setPageSize"
+                >
+                  <option v-for="size in pageSizeChoices" :key="size" :value="size">
+                    {{ size }} 条
+                  </option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <button class="btn-primary w-full" type="submit" :disabled="loading">
+            应用筛选
+          </button>
+        </aside>
+
+        <!-- Right Main Result Stream -->
+        <div ref="resultRegion" class="min-w-0 space-y-3" aria-live="polite">
+          <!-- Error State -->
+          <div
+            v-if="loadError"
+            class="rounded-[var(--radius-md)] border border-sem-danger/30 bg-sem-danger-bg p-5"
+            role="alert"
           >
-            {{ formatSourceName(source) }}
-          </span>
-          <span v-if="missingFieldsNote(item.missing_fields)" class="public-tag">
-            {{ missingFieldsNote(item.missing_fields) }}
-          </span>
-        </div>
-      </article>
-    </div>
-
-    <div
-      v-else-if="activeMode === 'scholar' && scholarResult"
-      class="public-result-list"
-      aria-label="学者检索结果"
-    >
-      <article v-for="item in scholarResult.results" :key="item.id" class="public-result-card">
-        <div class="public-result-header">
-          <h3 class="public-result-title">
-            <RouterLink
-              :to="{ name: 'scholar-detail', params: { id: item.id }, query: detailQuery(scholarResult.data_scope) }"
-              :title="`学者标识：${item.id}`"
-            >
-              {{ item.name }}
-            </RouterLink>
-          </h3>
-          <div class="public-meta-strip">
-            <span
-              v-if="inferScholarScope(item, scholarResult.data_scope)"
-              class="public-badge"
-              :class="`public-badge--${inferScholarScope(item, scholarResult.data_scope)}`"
-            >
-              {{ scopeLabel(inferScholarScope(item, scholarResult.data_scope)!) }}
-            </span>
-            <span class="public-badge" :class="item.claim_state === 'claimed' ? 'public-badge--success' : 'public-badge--muted'">
-              {{ item.claim_state === 'claimed' ? '已认领门户' : '待认领门户' }}
-            </span>
+            <h2 class="m-0 text-[15px] font-semibold text-sem-danger">检索未完成</h2>
+            <p class="mt-1 mb-0 text-[13px] text-sem-danger">{{ userFacingError(loadError) }}</p>
+            <p v-if="isCursorError(loadError)" class="mt-1 mb-0 text-[12px] text-ink-secondary">
+              查询快照已失效或参数已变化，请重新执行一次检索以获取新的游标。
+            </p>
+            <button class="btn-primary btn-sm mt-3" type="button" @click="startNewSearch">
+              重新检索
+            </button>
           </div>
-        </div>
-        <p class="public-result-authors">{{ scholarSummaryAffiliation(item) }}</p>
-        <p v-if="item.representative_achievements.length" class="public-small">
-          代表成果：
-          <span v-for="(achievement, index) in item.representative_achievements" :key="String(achievement.id ?? index)">
-            <RouterLink
-              v-if="representativePath(achievement, scholarResult.data_scope)"
-              :to="representativePath(achievement, scholarResult.data_scope) ?? { name: 'public-home' }"
+
+          <!-- Initial Loading Skeleton -->
+          <div v-else-if="loading && !currentResult" class="space-y-3" role="status">
+            <div class="h-8 w-64 animate-pulse rounded bg-subtle" />
+            <div
+              v-for="n in 5"
+              :key="n"
+              class="space-y-2 border-b border-hairline py-3.5"
             >
-              {{ representativeTitle(achievement) }}
-            </RouterLink>
-            <span v-else>{{ representativeTitle(achievement) }}</span>
-            <span v-if="index + 1 < item.representative_achievements.length">；</span>
-          </span>
-        </p>
-        <div v-if="missingFieldsNote(item.missing_fields)" class="public-tags">
-          <span class="public-tag">{{ missingFieldsNote(item.missing_fields) }}</span>
+              <div class="h-3.5 w-32 animate-pulse rounded bg-subtle" />
+              <div class="h-5 w-4/5 animate-pulse rounded bg-subtle" />
+              <div class="h-3.5 w-1/2 animate-pulse rounded bg-subtle" />
+            </div>
+          </div>
+
+          <!-- Results Loaded -->
+          <template v-else-if="currentResult">
+            <!-- Slim Summary Header -->
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2.5">
+              <div class="flex flex-wrap items-baseline gap-2">
+                <h2 class="m-0 text-[15px] font-semibold text-ink">
+                  {{ activeMode === 'achievement' ? '成果结果' : '学者结果' }}
+                </h2>
+                <span class="text-[12.5px] text-ink-secondary tabular-nums">
+                  共 <strong class="font-semibold text-ink">{{ formatNumber(currentResult.total) }}</strong> 条 ·
+                  第 {{ pageNumber }} 页 · 每页 {{ currentResult.page_size }} 条
+                </span>
+              </div>
+
+              <div class="public-meta-strip flex flex-wrap items-center gap-2 text-[12px] text-ink-muted">
+                <span
+                  :class="[
+                    'tag',
+                    currentResult.data_scope === 'real'
+                      ? 'public-badge--real tag-success'
+                      : currentResult.data_scope === 'simulated'
+                        ? 'public-badge--simulated tag-warn'
+                        : 'public-badge--mixed tag-info',
+                  ]"
+                >
+                  {{ scopeLabel(currentResult.data_scope) }}
+                </span>
+                <span class="tabular-nums">真实 {{ formatNumber(currentResult.real_count) }}</span>
+                <span aria-hidden="true">·</span>
+                <span class="tabular-nums">模拟 {{ formatNumber(currentResult.simulated_count) }}</span>
+                <span
+                  class="hidden font-mono text-[11.5px] sm:inline"
+                  :title="`完整数据版本：v${currentResult.data_version}`"
+                >
+                  {{ formatShortVersion(currentResult.data_version) }}
+                </span>
+              </div>
+            </div>
+
+            <!-- Active Filter Chips + Compact Disclosures -->
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span
+                  v-for="t in form.types"
+                  :key="t"
+                  class="inline-flex items-center gap-1 rounded bg-brand-soft px-2 py-0.5 font-medium text-brand-ink"
+                >
+                  {{ achievementTypeLabels[t] }}
+                  <button
+                    type="button"
+                    class="cursor-pointer border-0 bg-transparent p-0 text-brand-ink/70 hover:text-brand-ink"
+                    :aria-label="`移除 ${achievementTypeLabels[t]}`"
+                    @click="removeTypeFilter(t)"
+                  >
+                    <X class="h-3 w-3" />
+                  </button>
+                </span>
+                <span
+                  v-if="form.yearFrom !== null || form.yearTo !== null"
+                  class="inline-flex items-center gap-1 rounded bg-brand-soft px-2 py-0.5 font-medium text-brand-ink tabular-nums"
+                >
+                  年份：{{ form.yearFrom ?? '不限' }}–{{ form.yearTo ?? '不限' }}
+                  <button
+                    type="button"
+                    class="cursor-pointer border-0 bg-transparent p-0 text-brand-ink/70 hover:text-brand-ink"
+                    aria-label="清除年份范围"
+                    @click="clearYears"
+                  >
+                    <X class="h-3 w-3" />
+                  </button>
+                </span>
+                <span class="text-ink-muted">
+                  快照有效至 {{ formatDateTime(currentResult.expires_at) }} · 截止
+                  {{ formatDateTime(currentResult.cutoff_at) }}
+                </span>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <details class="public-sort-box group relative">
+                  <summary
+                    class="inline-flex cursor-pointer list-none items-center gap-1 rounded border border-hairline bg-canvas px-2 py-0.5 text-[11.5px] font-medium text-ink-secondary hover:border-border-strong hover:text-ink"
+                  >
+                    <Info class="h-3 w-3" />
+                    <span>{{ sortExplanationText() }}</span>
+                  </summary>
+                  <div
+                    class="mt-1.5 rounded-[var(--radius-md)] border border-hairline bg-surface p-3 text-[12px] shadow-xs lg:absolute lg:right-0 lg:z-20 lg:w-[360px] lg:shadow-[var(--shadow-float)]"
+                  >
+                    <dl
+                      v-if="explanationRows(currentResult.sort_explanation, activeMode).length"
+                      class="m-0 grid grid-cols-[88px_1fr] gap-x-2 gap-y-1.5"
+                    >
+                      <template
+                        v-for="row in explanationRows(currentResult.sort_explanation, activeMode)"
+                        :key="row.key"
+                      >
+                        <dt class="font-medium text-ink-muted">{{ row.label }}</dt>
+                        <dd class="m-0 text-ink">{{ row.text }}</dd>
+                      </template>
+                    </dl>
+                    <p v-else class="m-0 text-ink-muted">服务端未返回额外排序解释。</p>
+                  </div>
+                </details>
+
+                <details class="group relative">
+                  <summary
+                    class="inline-flex cursor-pointer list-none items-center gap-1 rounded border border-hairline bg-canvas px-2 py-0.5 text-[11.5px] font-medium text-ink-secondary hover:border-border-strong hover:text-ink"
+                  >
+                    <span>生效筛选</span>
+                  </summary>
+                  <div
+                    class="mt-1.5 rounded-[var(--radius-md)] border border-hairline bg-surface p-3 text-[12px] shadow-xs lg:absolute lg:right-0 lg:z-20 lg:w-[320px] lg:shadow-[var(--shadow-float)]"
+                  >
+                    <dl
+                      v-if="explanationRows(currentResult.applied_filters, activeMode).length"
+                      class="m-0 grid grid-cols-[88px_1fr] gap-x-2 gap-y-1.5"
+                    >
+                      <template
+                        v-for="row in explanationRows(currentResult.applied_filters, activeMode)"
+                        :key="row.key"
+                      >
+                        <dt class="font-medium text-ink-muted">{{ row.label }}</dt>
+                        <dd class="m-0 text-ink">{{ row.text }}</dd>
+                      </template>
+                    </dl>
+                    <p v-else class="m-0 text-ink-muted">本次查询没有附加筛选。</p>
+                  </div>
+                </details>
+              </div>
+            </div>
+
+            <p
+              v-if="currentResult.visibility_adjusted"
+              class="m-0 rounded-[var(--radius-sm)] border border-sem-warn/25 bg-sem-warn-bg px-3 py-2 text-[12.5px] text-sem-warn"
+              role="status"
+            >
+              部分已下架条目已隐藏：本页有 {{ currentResult.removed_in_page }} 项已下架，总数按查询时刻计算。
+            </p>
+
+            <!-- Achievement Editorial Index List -->
+            <div
+              v-if="activeMode === 'achievement' && achievementResult && achievementResult.results.length"
+              class="divide-y divide-hairline"
+              aria-label="成果检索结果"
+            >
+              <article
+                v-for="item in achievementResult.results"
+                :key="item.id"
+                class="public-result-card group py-3.5 first:pt-1"
+              >
+                <div class="mb-1 flex flex-wrap items-center gap-1.5 text-[12px]">
+                  <span class="tag tag-brand">{{ typeLabel(item.type) }}</span>
+                  <span
+                    :class="[
+                      'tag',
+                      item.data_scope === 'real' ? 'tag-success' : 'tag-warn',
+                    ]"
+                  >
+                    {{ scopeLabel(item.data_scope) }}
+                  </span>
+                  <span class="font-mono text-[12px] text-ink-muted tabular-nums">
+                    {{ formatYear(item.statistical_year) }}
+                  </span>
+                  <span
+                    v-if="item.confirmed_scholar_ids.length"
+                    class="text-ink-muted tabular-nums"
+                  >
+                    · 已确认学者 {{ item.confirmed_scholar_ids.length }} 位
+                  </span>
+                </div>
+
+                <h3 class="m-0 text-[15.5px] font-semibold leading-snug text-ink">
+                  <RouterLink
+                    :to="{
+                      name: 'work-detail',
+                      params: { id: item.id },
+                      query: detailQuery(achievementResult.data_scope),
+                    }"
+                    class="text-ink no-underline transition-colors hover:text-brand hover:underline"
+                  >
+                    {{ item.title }}
+                  </RouterLink>
+                </h3>
+
+                <p class="mt-1 mb-0 text-[13px] text-ink-secondary">
+                  {{ authorLine(item) }}
+                </p>
+
+                <p
+                  v-if="item.organization_roles.length"
+                  class="mt-0.5 mb-0 text-[12.5px] text-ink-muted"
+                >
+                  {{ organizationSummary(item.organization_roles) }}
+                </p>
+
+                <div
+                  v-if="item.source_names.length || missingFieldsNote(item.missing_fields)"
+                  class="mt-2 flex flex-wrap items-center gap-1.5"
+                >
+                  <span
+                    v-for="source in item.source_names"
+                    :key="source"
+                    class="rounded bg-subtle px-2 py-0.5 text-[11.5px] text-ink-secondary"
+                    :title="source"
+                  >
+                    {{ formatSourceName(source) }}
+                  </span>
+                  <span
+                    v-if="missingFieldsNote(item.missing_fields)"
+                    class="rounded bg-sem-warn-bg px-2 py-0.5 text-[11.5px] text-sem-warn"
+                  >
+                    {{ missingFieldsNote(item.missing_fields) }}
+                  </span>
+                </div>
+              </article>
+            </div>
+
+            <!-- Scholar Editorial Index List -->
+            <div
+              v-else-if="activeMode === 'scholar' && scholarResult && scholarResult.results.length"
+              class="divide-y divide-hairline"
+              aria-label="学者检索结果"
+            >
+              <article
+                v-for="item in scholarResult.results"
+                :key="item.id"
+                class="public-result-card group py-3.5 first:pt-1"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h3 class="m-0 text-[15.5px] font-semibold leading-snug text-ink">
+                      <RouterLink
+                        :to="{
+                          name: 'scholar-detail',
+                          params: { id: item.id },
+                          query: detailQuery(scholarResult.data_scope),
+                        }"
+                        :title="`学者标识：${item.id}`"
+                        class="text-ink no-underline transition-colors hover:text-brand hover:underline"
+                      >
+                        {{ item.name }}
+                      </RouterLink>
+                    </h3>
+                    <span
+                      v-if="item.claim_state === 'claimed'"
+                      class="tag tag-success"
+                    >
+                      <BadgeCheck class="h-3 w-3" />
+                      <span>已认领门户</span>
+                    </span>
+                    <span v-else class="tag tag-neutral">待认领门户</span>
+                    <span
+                      v-if="inferScholarScope(item, scholarResult.data_scope)"
+                      :class="[
+                        'tag',
+                        inferScholarScope(item, scholarResult.data_scope) === 'real'
+                          ? 'tag-success'
+                          : 'tag-warn',
+                      ]"
+                    >
+                      {{ scopeLabel(inferScholarScope(item, scholarResult.data_scope)!) }}
+                    </span>
+                  </div>
+
+                  <RouterLink
+                    :to="{
+                      name: 'coauthor',
+                      query: {
+                        data_scope: scholarResult.data_scope,
+                        scholar_id: item.id,
+                        scholar_name: item.name,
+                      },
+                    }"
+                    class="text-[12px] font-medium text-brand no-underline hover:underline"
+                  >
+                    合作网络 →
+                  </RouterLink>
+                </div>
+
+                <p class="mt-1 mb-0 text-[13px] text-ink-secondary">
+                  {{ scholarSummaryAffiliation(item) }}
+                </p>
+
+                <p
+                  v-if="item.representative_achievements.length"
+                  class="mt-1.5 mb-0 text-[12.5px] text-ink-muted"
+                >
+                  <span class="font-medium text-ink-secondary">代表成果：</span>
+                  <span
+                    v-for="(achievement, index) in item.representative_achievements"
+                    :key="String(achievement.id ?? index)"
+                  >
+                    <RouterLink
+                      v-if="representativePath(achievement, scholarResult.data_scope)"
+                      :to="
+                        representativePath(achievement, scholarResult.data_scope) ?? {
+                          name: 'public-home',
+                        }
+                      "
+                      class="text-ink-secondary underline-offset-2 hover:text-brand hover:underline"
+                    >
+                      {{ representativeTitle(achievement) }}
+                    </RouterLink>
+                    <span v-else>{{ representativeTitle(achievement) }}</span>
+                    <span v-if="index + 1 < item.representative_achievements.length">；</span>
+                  </span>
+                </p>
+
+                <div v-if="missingFieldsNote(item.missing_fields)" class="mt-1.5">
+                  <span class="rounded bg-sem-warn-bg px-2 py-0.5 text-[11.5px] text-sem-warn">
+                    {{ missingFieldsNote(item.missing_fields) }}
+                  </span>
+                </div>
+              </article>
+            </div>
+
+            <!-- Empty Result -->
+            <EmptyState
+              v-else
+              title="没有符合当前条件的公开结果"
+              description="可以放宽年份范围、切换全局数据口径，或清除筛选条件后重新检索。"
+            >
+              <template #actions>
+                <button
+                  class="btn-secondary"
+                  type="button"
+                  :disabled="loading"
+                  @click="resetFilters"
+                >
+                  清除全部条件
+                </button>
+              </template>
+            </EmptyState>
+
+            <div v-if="loading" class="text-[12.5px] text-ink-muted" role="status">
+              正在加载当前页…
+            </div>
+
+            <!-- Clean Pagination Bar -->
+            <div class="flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-3">
+              <span class="text-[12.5px] text-ink-muted tabular-nums">
+                第 {{ pageNumber }} 页 · 本页 {{ currentResult.results.length }} 条 · 共
+                {{ formatNumber(currentResult.total) }} 条
+              </span>
+
+              <div class="flex items-center gap-2">
+                <button
+                  v-if="pageNumber > 2"
+                  class="btn-ghost btn-sm"
+                  type="button"
+                  :disabled="loading"
+                  @click="firstPage"
+                >
+                  回到第 1 页
+                </button>
+                <button
+                  v-if="pageNumber > 1"
+                  class="btn-secondary btn-sm"
+                  type="button"
+                  :disabled="loading"
+                  @click="previousPage"
+                >
+                  <ChevronLeft class="h-3.5 w-3.5" />
+                  <span>上一页</span>
+                </button>
+                <button
+                  class="btn-secondary btn-sm"
+                  type="button"
+                  :disabled="loading || !currentResult.next_cursor"
+                  @click="nextPage"
+                >
+                  <span>下一页</span>
+                  <ChevronRight class="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+            <p class="m-0 text-[11.5px] text-ink-muted">
+              游标只支持在同一查询快照内向后翻页；修改筛选条件后点击“开始检索”可建立新快照。
+            </p>
+          </template>
         </div>
-      </article>
-    </div>
-
-    <div v-if="loading" class="public-small" role="status">正在加载当前页…</div>
-
-    <div v-if="!currentResult.results.length" class="public-empty">
-      <strong>没有符合当前条件的公开结果</strong>
-      <p>可以放宽年份或数据范围，或清除筛选条件后重新检索。</p>
-      <button class="public-button-secondary" type="button" :disabled="loading" @click="resetFilters">
-        清除全部条件
-      </button>
-    </div>
-
-    <div class="public-pager">
-      <span class="public-pager-info">
-        第 {{ pageNumber }} 页 · 本页 {{ currentResult.results.length }} 条 · 共
-        {{ formatNumber(currentResult.total) }} 条
-      </span>
-      <div class="public-actions">
-        <button
-          v-if="pageNumber > 2"
-          class="public-button-ghost"
-          type="button"
-          :disabled="loading"
-          @click="firstPage"
-        >
-          回到第 1 页
-        </button>
-        <button
-          class="public-button-secondary"
-          type="button"
-          :disabled="loading || pageNumber <= 1"
-          @click="previousPage"
-        >
-          上一页
-        </button>
-        <button
-          class="public-button-secondary"
-          type="button"
-          :disabled="loading || !currentResult.next_cursor"
-          @click="nextPage"
-        >
-          下一页
-        </button>
       </div>
-    </div>
-    <p class="public-small">
-      翻页保持在同一查询快照内；修改筛选条件后点击“开始检索”可建立新快照。
-    </p>
-  </section>
-
-  <section v-else-if="hasSearched" class="public-empty">
-    <strong>当前没有可展示的数据</strong>
-    <p>请调整检索条件或数据范围后重试。</p>
-  </section>
+    </form>
+  </div>
 </template>

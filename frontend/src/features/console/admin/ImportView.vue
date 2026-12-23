@@ -4,6 +4,7 @@ import { RouterLink } from 'vue-router'
 import { apiClient, generateIdempotencyKey, uploadImportFile, type DeclaredImportFormat } from '../../../api/client'
 import { expectData, useMutation } from '../console-api'
 import { showDate, useAdminPage, type Schemas } from './admin-data'
+import PipelineStepper from './PipelineStepper.vue'
 
 type Source = Schemas['Resp_DataSource']
 type Preview = Schemas['Resp_ImportPreview']
@@ -154,6 +155,7 @@ async function createTask() {
 
 <template>
   <section class="console-stack">
+    <PipelineStepper active="import" />
     <header class="console-section-heading">
       <div class="console-heading-copy">
         <h1>离线导入</h1>

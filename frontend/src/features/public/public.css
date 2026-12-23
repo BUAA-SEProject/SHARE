@@ -1,123 +1,23 @@
-/* 09-web-public 公共视觉与组件样式。仅使用原生 CSS，不引入 UI 组件库。 */
-.share-shell:has(.public-layout) {
-  --pub-bg: #f3f7f4;
+/* 09-web-public 过渡与局部样式（主视觉体系已迁移至 src/styles/app.css + Tailwind v4） */
+.public-layout {
+  --pub-bg: #f7f8f7;
   --pub-panel: #ffffff;
-  --pub-text: #172f29;
-  --pub-muted: #556b63;
-  --pub-accent: #176650;
-  --pub-accent-strong: #0d4939;
-  --pub-line: #d5e2dc;
-  --pub-soft: #e8f2ed;
-  --pub-warm: #b37a2d;
-  --pub-warm-soft: #fbf1df;
-  --pub-danger: #8b2e28;
-  --pub-danger-soft: #fff0ee;
-  margin: -8px;
-  min-height: 100dvh;
+  --pub-text: #111816;
+  --pub-muted: #4a5954;
+  --pub-accent: #0f5142;
+  --pub-accent-strong: #0a3d31;
+  --pub-line: #e4e8e6;
+  --pub-soft: #e6f2ee;
+  --pub-warm: #9a5b00;
+  --pub-warm-soft: #fef4e6;
+  --pub-danger: #b42318;
+  --pub-danger-soft: #fdecec;
   background: var(--pub-bg);
   color: var(--pub-text);
-  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-  line-height: 1.58;
-}
-
-.share-shell:has(.public-layout) > header {
-  position: sticky;
-  top: 0;
-  z-index: 40;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.55rem 1rem;
-  padding: 0.68rem max(1rem, calc((100vw - 82rem) / 2));
-  background: linear-gradient(90deg, #0f3630 0%, #14453c 100%);
-  color: #fff;
-  box-shadow: 0 2px 12px -4px rgba(8, 30, 25, 0.35);
-}
-
-.share-shell:has(.public-layout) > header .share-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.55rem;
-  color: #fff;
-  text-decoration: none;
-}
-
-.share-shell:has(.public-layout) > header .share-brand:hover {
-  text-decoration: none;
-  opacity: 0.94;
-}
-
-.share-shell:has(.public-layout) > header .share-brand-mark {
-  display: inline-grid;
-  place-items: center;
-  width: 1.65rem;
-  height: 1.65rem;
-  border-radius: 0.42rem;
-  background: linear-gradient(135deg, #d79f4a, #b37a2d);
-  color: #0e2c26;
-  font-size: 0.92rem;
-  font-weight: 800;
-  letter-spacing: 0;
-}
-
-.share-shell:has(.public-layout) > header strong {
-  font-size: 1rem;
-  letter-spacing: 0.03em;
-}
-
-.share-shell:has(.public-layout) > header nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-}
-
-.share-shell:has(.public-layout) > header nav a {
-  padding: 0.32rem 0.78rem;
-  border-radius: 999px;
-  color: #cfe8e0;
-  font-size: 0.9rem;
-  font-weight: 600;
-  text-decoration: none;
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-
-.share-shell:has(.public-layout) > header nav a:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
-  text-decoration: none;
-}
-
-.share-shell:has(.public-layout) > header nav a.is-active {
-  background: rgba(255, 255, 255, 0.2);
-  color: #fff;
-}
-
-.public-layout,
-.public-layout * {
-  box-sizing: border-box;
-}
-
-.public-layout {
-  min-height: calc(100dvh - 56px);
-  background:
-    radial-gradient(circle at 6% 0%, rgba(23, 102, 80, 0.08), transparent 24rem),
-    radial-gradient(circle at 94% 10%, rgba(179, 122, 45, 0.07), transparent 22rem),
-    var(--pub-bg);
 }
 
 .public-layout a {
-  color: var(--pub-accent);
   text-underline-offset: 0.18em;
-}
-
-.public-layout a:hover {
-  text-decoration-thickness: 0.12em;
-}
-
-.public-layout :focus-visible {
-  outline: 2px solid #1d8769;
-  outline-offset: 3px;
 }
 
 .public-topbar {

@@ -1,9 +1,20 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { useDebounceFn } from '@vueuse/core'
 import type { EChartsOption } from 'echarts'
+import {
+  ArrowUpRight,
+  BarChart3,
+  Building2,
+  RefreshCw,
+  SlidersHorizontal,
+  TrendingUp,
+} from '@lucide/vue'
 import EChartPanel from './components/EChartPanel.vue'
 import EntityPicker from './components/EntityPicker.vue'
+import EmptyState from '../../shared/ui/EmptyState.vue'
+import { useScopeStore, parseDataScope } from '../../shared/scope'
 import { PublicApiError, getStatistics } from './public-api'
 import { isViewRebuildingError, userFacingError } from './public-errors'
 import {
@@ -36,13 +47,18 @@ import type {
 } from './public-types'
 
 const route = useRoute()
+const router = useRouter()
+const scopeStore = useScopeStore()
+
 const form = reactive<StatisticsFormState>(defaultStatisticsForm())
 const result = ref<StatisticsResult | null>(null)
 const loading = ref(false)
 const error = ref<PublicApiError | null>(null)
 const validationError = ref('')
 const lastQuery = ref<StatisticsQuery | null>(null)
+const advancedOpen = ref(false)
 let requestSequence = 0
+let mounted = false
 
 const statisticChoices: Array<{ value: StatisticsName; label: string }> = [
   { value: 'institution_ranking', label: '机构排名' },
@@ -55,14 +71,6 @@ const topicSystemChoices: TopicSystem[] = ['topic', 'moe-2022']
 const topNChoices = [10, 20, 50]
 
 const roleOptions = computed(() => rolesForAchievementType(form.type))
-const currentQueryKey = computed(() => {
-  if (statisticsFormErrors(form).length) return ''
-  return JSON.stringify(buildStatisticsQuery(form))
-})
-const activeQueryKey = computed(() => (lastQuery.value ? JSON.stringify(lastQuery.value) : ''))
-const filtersDirty = computed(
-  () => activeQueryKey.value !== '' && currentQueryKey.value !== '' && currentQueryKey.value !== activeQueryKey.value,
-)
 
 function setYear(field: 'yearFrom' | 'yearTo', event: Event) {
   const input = event.target as HTMLInputElement
@@ -96,7 +104,22 @@ function sortedInstitutionRows(value: StatisticsResult) {
         row.kind === 'institution_ranking',
     )
     .slice()
-    .sort((left, right) => right.count - left.count || left.rank - right.rank || left.name.localeCompare(right.name, 'zh-CN'))
+    .sort(
+      (left, right) =>
+        right.count - left.count ||
+        left.rank - right.rank ||
+        left.name.localeCompare(right.name, 'zh-CN'),
+    )
+}
+
+function sortedTopicRows(value: StatisticsResult) {
+  return value.rows
+    .filter(
+      (row): row is Extract<StatisticsResult['rows'][number], { kind: 'topic_distribution' }> =>
+        row.kind === 'topic_distribution',
+    )
+    .slice()
+    .sort((left, right) => right.count - left.count || left.name.localeCompare(right.name, 'zh-CN'))
 }
 
 function chartOptionFor(value: StatisticsResult): EChartsOption | null {
@@ -110,73 +133,88 @@ function chartOptionFor(value: StatisticsResult): EChartsOption | null {
         axisPointer: { type: 'shadow' },
         formatter: (params: unknown) => {
           const item = Array.isArray(params) ? params[0] : params
-          const idx = typeof (item as { dataIndex?: number })?.dataIndex === 'number' ? (item as { dataIndex: number }).dataIndex : -1
+          const idx =
+            typeof (item as { dataIndex?: number })?.dataIndex === 'number'
+              ? (item as { dataIndex: number }).dataIndex
+              : -1
           const row = rows[idx]
           if (!row) return ''
-          return `<strong>#${row.rank} ${row.name}</strong><br/>成果数：${formatNumber(row.count)}`
+          return `<strong>#${row.rank} ${row.name}</strong><br/>成果数：${formatNumber(row.count)}<br/><span style="color:#6e7d77;font-size:11px">点击柱条查看该机构成果</span>`
         },
       },
-      grid: { left: 14, right: 44, top: 16, bottom: 20, containLabel: true },
+      grid: { left: 14, right: 48, top: 14, bottom: 18, containLabel: true },
       xAxis: {
         type: 'value',
         minInterval: 1,
-        splitLine: { lineStyle: { color: '#e5eee9' } },
-        axisLabel: { color: '#5b7169' },
+        splitLine: { lineStyle: { color: '#e4e8e6' } },
+        axisLabel: { color: '#6e7d77' },
       },
       yAxis: {
         type: 'category',
         inverse: true,
         data: rows.map((row) => truncateLabel(`#${row.rank} ${row.name}`, 44)),
-        axisLabel: { color: '#214537', width: 270, overflow: 'truncate', fontSize: 12 },
+        axisLabel: { color: '#111816', width: 270, overflow: 'truncate', fontSize: 12 },
         axisTick: { show: false },
+        axisLine: { lineStyle: { color: '#e4e8e6' } },
       },
       series: [
         {
           name: '成果数',
           type: 'bar',
-          barMaxWidth: 24,
-          data: rows.map((row) => row.count),
-          itemStyle: { color: '#176650', borderRadius: [0, 4, 4, 0] },
-          label: { show: true, position: 'right', color: '#274f40', fontWeight: 600 },
+          cursor: 'pointer',
+          barMaxWidth: 22,
+          data: rows.map((row) => ({ value: row.count, orgId: row.organization_id, orgName: row.name })),
+          itemStyle: { color: '#0f5142', borderRadius: [0, 4, 4, 0] },
+          emphasis: { itemStyle: { color: '#0a3d31' } },
+          label: { show: true, position: 'right', color: '#111816', fontWeight: 600 },
         },
       ],
     }
   }
 
   if (value.statistic === 'topic_distribution') {
-    const rows = value.rows
-      .filter(
-        (row): row is Extract<StatisticsResult['rows'][number], { kind: 'topic_distribution' }> =>
-          row.kind === 'topic_distribution',
-      )
-      .slice()
-      .sort((left, right) => right.count - left.count || left.name.localeCompare(right.name, 'zh-CN'))
+    const rows = sortedTopicRows(value)
     if (!rows.length) return null
     return {
       aria: { enabled: true },
-      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-      grid: { left: 14, right: 44, top: 16, bottom: 20, containLabel: true },
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
+        formatter: (params: unknown) => {
+          const item = Array.isArray(params) ? params[0] : params
+          const idx =
+            typeof (item as { dataIndex?: number })?.dataIndex === 'number'
+              ? (item as { dataIndex: number }).dataIndex
+              : -1
+          const row = rows[idx]
+          if (!row) return ''
+          return `<strong>${row.name}</strong><br/>成果数：${formatNumber(row.count)}<br/><span style="color:#6e7d77;font-size:11px">点击柱条查看该领域成果</span>`
+        },
+      },
+      grid: { left: 14, right: 48, top: 14, bottom: 18, containLabel: true },
       xAxis: {
         type: 'value',
         minInterval: 1,
-        splitLine: { lineStyle: { color: '#e5eee9' } },
-        axisLabel: { color: '#5b7169' },
+        splitLine: { lineStyle: { color: '#e4e8e6' } },
+        axisLabel: { color: '#6e7d77' },
       },
       yAxis: {
         type: 'category',
         inverse: true,
         data: rows.map((row) => truncateLabel(row.name, 40)),
-        axisLabel: { color: '#214537', width: 240, overflow: 'truncate', fontSize: 12 },
+        axisLabel: { color: '#111816', width: 240, overflow: 'truncate', fontSize: 12 },
         axisTick: { show: false },
+        axisLine: { lineStyle: { color: '#e4e8e6' } },
       },
       series: [
         {
           name: '成果数',
           type: 'bar',
-          barMaxWidth: 26,
-          data: rows.map((row) => row.count),
-          itemStyle: { color: '#b37a2d', borderRadius: [0, 4, 4, 0] },
-          label: { show: true, position: 'right', color: '#6e4c20', fontWeight: 600 },
+          cursor: 'pointer',
+          barMaxWidth: 24,
+          data: rows.map((row) => ({ value: row.count, topicId: row.topic_id, topicName: row.name })),
+          itemStyle: { color: '#9a5b00', borderRadius: [0, 4, 4, 0] },
+          label: { show: true, position: 'right', color: '#6b4200', fontWeight: 600 },
         },
       ],
     }
@@ -196,33 +234,43 @@ function chartOptionFor(value: StatisticsResult): EChartsOption | null {
     .map(([keyword]) => keyword)
   const counts = new Map<string, number>()
   for (const row of rows) counts.set(`${row.keyword}|${row.year}`, row.count)
-  const palette = ['#176650', '#b37a2d', '#44678a', '#8a4f6d', '#5e7d45', '#8a6438', '#4d7890', '#7b5a8f']
+  const palette = [
+    '#0f5142',
+    '#9a5b00',
+    '#1d4ed8',
+    '#8a4f6d',
+    '#4d7c0f',
+    '#b45309',
+    '#0369a1',
+    '#6d28d9',
+  ]
   return {
     aria: { enabled: true },
     tooltip: { trigger: 'axis' },
-    legend: { type: 'scroll', bottom: 0, textStyle: { color: '#456155' } },
+    legend: { type: 'scroll', bottom: 0, textStyle: { color: '#4a5954' } },
     color: palette,
-    grid: { left: 14, right: 40, top: 26, bottom: 62, containLabel: true },
+    grid: { left: 14, right: 40, top: 24, bottom: 58, containLabel: true },
     xAxis: {
       type: 'category',
       boundaryGap: false,
       data: years.map((year) => `${year} 年`),
-      axisLabel: { color: '#5b7169' },
+      axisLabel: { color: '#6e7d77' },
     },
     yAxis: {
       type: 'value',
       minInterval: 1,
       name: '成果数',
-      nameTextStyle: { color: '#5b7169' },
-      splitLine: { lineStyle: { color: '#e5eee9' } },
-      axisLabel: { color: '#5b7169' },
+      nameTextStyle: { color: '#6e7d77' },
+      splitLine: { lineStyle: { color: '#e4e8e6' } },
+      axisLabel: { color: '#6e7d77' },
     },
     series: topKeywords.map((keyword) => ({
       name: keyword,
       type: 'line',
+      cursor: 'pointer',
       data: years.map((year) => counts.get(`${keyword}|${year}`) ?? null),
       connectNulls: false,
-      symbolSize: 5,
+      symbolSize: 6,
       lineStyle: { width: 2 },
       emphasis: { focus: 'series' },
     })),
@@ -239,11 +287,11 @@ const chartHeight = computed(() => {
   if (!value) return '24rem'
   if (value.statistic === 'institution_ranking') {
     const count = value.rows.filter((r) => r.kind === 'institution_ranking').length
-    return `${Math.max(22, Math.min(44, count * 2.05))}rem`
+    return `${Math.max(20, Math.min(44, count * 2.05))}rem`
   }
   if (value.statistic === 'topic_distribution') {
     const count = value.rows.filter((r) => r.kind === 'topic_distribution').length
-    return `${Math.max(20, Math.min(36, count * 2.4))}rem`
+    return `${Math.max(18, Math.min(36, count * 2.3))}rem`
   }
   return '25rem'
 })
@@ -251,21 +299,61 @@ const chartHeight = computed(() => {
 const chartFootnote = computed(() => {
   const stat = result.value?.statistic
   if (stat === 'institution_ranking') {
-    return '统计仅包含当前范围内的已发布成果；机构计数按成果去重，多机构合著成果会分别计入对应机构。'
+    return '点击任意机构柱条可直接下钻检索该机构成果；多机构合著成果按机构去重分别计入。'
   }
   if (stat === 'topic_distribution') {
-    return '统计仅包含当前范围内的已发布成果；不同分类体系独立统计，不作等价合并。'
+    return '点击任意领域柱条可直接下钻检索该领域成果；不同分类体系独立统计，不作等价合并。'
   }
-  return '统计仅包含当前范围内的已发布成果；折线展示年度总量最高的 8 个关键词走势。'
+  return '点击折线上的关键词数据点可直接检索相关成果；图中展示年度总量最高的 8 个热词走势。'
 })
+
+function onChartClick(payload: unknown) {
+  const value = result.value
+  if (!value) return
+  const ev = payload as { seriesName?: string; data?: Record<string, unknown> } | null
+  if (!ev) return
+
+  if (value.statistic === 'institution_ranking' && typeof ev.data?.orgId === 'string') {
+    void router.push({
+      name: 'public-home',
+      query: {
+        organization_id: ev.data.orgId,
+        ...(typeof ev.data.orgName === 'string' ? { organization_name: ev.data.orgName } : {}),
+        type: form.type,
+        data_scope: form.dataScope,
+      },
+    })
+  } else if (value.statistic === 'topic_distribution' && typeof ev.data?.topicId === 'string') {
+    void router.push({
+      name: 'public-home',
+      query: {
+        topic_id: ev.data.topicId,
+        ...(typeof ev.data.topicName === 'string' ? { topic_name: ev.data.topicName } : {}),
+        type: form.type,
+        data_scope: form.dataScope,
+      },
+    })
+  } else if (value.statistic === 'keyword_trend' && typeof ev.seriesName === 'string') {
+    void router.push({
+      name: 'public-home',
+      query: {
+        q: ev.seriesName,
+        type: form.type,
+        data_scope: form.dataScope,
+      },
+    })
+  }
+}
 
 async function quickSwitchToSimulated() {
   form.dataScope = 'simulated'
+  scopeStore.setScope('simulated')
   await applyFilters()
 }
 
 async function quickSwitchToRealAwards() {
   form.dataScope = 'real'
+  scopeStore.setScope('real')
   form.type = 'award'
   await applyFilters()
 }
@@ -288,14 +376,12 @@ const chartTable = computed<ChartTable | null>(() => {
   if (value.statistic === 'topic_distribution') {
     return {
       columns: ['领域', '体系', '版本', '成果数'],
-      rows: value.rows
-        .filter((row) => row.kind === 'topic_distribution')
-        .map((row) => [
-          row.name,
-          topicSystemLabels[row.system] ?? row.system,
-          row.system_version,
-          formatNumber(row.count),
-        ]),
+      rows: sortedTopicRows(value).map((row) => [
+        row.name,
+        topicSystemLabels[row.system] ?? row.system,
+        row.system_version,
+        formatNumber(row.count),
+      ]),
     }
   }
   return {
@@ -316,26 +402,31 @@ function statisticLabelOf(statistic: string): string {
   return statisticLabels[statistic as StatisticsName] ?? statistic
 }
 
-const chartTitle = computed(() => (result.value ? statisticLabelOf(result.value.statistic) : '统计图表'))
+const chartTitle = computed(() =>
+  result.value ? statisticLabelOf(result.value.statistic) : '统计图表',
+)
 const chartSubtitle = computed(() => {
   const value = result.value
   if (!value) return ''
   if (value.statistic === 'institution_ranking') {
     const row = value.rows.find((item) => item.kind === 'institution_ranking')
-    return row ? `机构角色：${organizationRoleLabels[row.role] ?? row.role}` : '当前筛选下没有可排名的机构'
+    return row
+      ? `机构角色：${organizationRoleLabels[row.role] ?? row.role}`
+      : '当前筛选下暂无已映射的标准机构排名'
   }
   if (value.statistic === 'topic_distribution') {
     const row = value.rows.find((item) => item.kind === 'topic_distribution')
-    return row ? `${topicSystemLabels[row.system] ?? row.system} · ${row.system_version}` : '当前筛选下没有领域分布数据'
+    return row
+      ? `${topicSystemLabels[row.system] ?? row.system} · ${row.system_version}`
+      : '当前筛选下没有领域分布数据'
   }
-  return `按年度展示关键词命中成果数；图中展示总量最高的 8 个热词。${value.keyword_coverage === null ? '当前范围没有关键词覆盖数据。' : ''}`
+  return `按年度展示关键词命中成果数，支持点击折线下钻检索。`
 })
 
 async function fetchStatistics(query: StatisticsQuery) {
   const sequence = ++requestSequence
   loading.value = true
   error.value = null
-  result.value = null
   lastQuery.value = query
   try {
     const response = await getStatistics(query)
@@ -352,7 +443,6 @@ async function fetchStatistics(query: StatisticsQuery) {
 }
 
 async function applyFilters() {
-  if (loading.value) return
   const errors = statisticsFormErrors(form)
   validationError.value = errors.join(' ')
   if (errors.length) return
@@ -360,8 +450,13 @@ async function applyFilters() {
   await fetchStatistics(query)
 }
 
+const scheduleAutoRefresh = useDebounceFn(() => {
+  if (!mounted) return
+  void applyFilters()
+}, 280)
+
 async function selectStatistic(statistic: StatisticsName) {
-  if (loading.value || form.statistic === statistic) return
+  if (form.statistic === statistic) return
   form.statistic = statistic
   validationError.value = ''
   await applyFilters()
@@ -372,266 +467,440 @@ async function retry() {
     await applyFilters()
     return
   }
-  const query = lastQuery.value
-  await fetchStatistics(query)
+  await fetchStatistics(lastQuery.value)
 }
 
+// Sync global topbar ScopeSwitch <-> Stats form
+watch(
+  () => scopeStore.dataScope,
+  (next) => {
+    if (form.dataScope !== next) {
+      form.dataScope = next
+    }
+  },
+)
+
+watch(
+  () => form.dataScope,
+  (next) => {
+    if (scopeStore.dataScope !== next) {
+      scopeStore.setScope(next)
+    }
+  },
+)
+
+// Auto-reactive refresh when any filter changes
+watch(
+  () => [
+    form.dataScope,
+    form.type,
+    form.yearFrom,
+    form.yearTo,
+    form.topN,
+    form.institutionRole,
+    form.topicSystem,
+    form.topicIds.join(','),
+    form.organizationIds.join(','),
+  ],
+  () => {
+    scheduleAutoRefresh()
+  },
+)
+
 onMounted(() => {
-  const scopeParam = route.query.data_scope
-  if (scopeParam === 'real' || scopeParam === 'simulated' || scopeParam === 'mixed') {
+  const scopeParam = parseDataScope(route.query.data_scope)
+  if (scopeParam) {
     form.dataScope = scopeParam
+    scopeStore.setScope(scopeParam)
+  } else {
+    form.dataScope = scopeStore.dataScope
   }
+  mounted = true
   void applyFilters()
 })
 </script>
 
 <template>
-  <section class="public-hero">
-    <div class="public-hero-copy">
-      <span class="public-hero-eyebrow">数据洞察 · SHARE</span>
-      <h1>统计仪表盘</h1>
-      <p>
-        查看机构排名、领域分布与热词趋势。每项统计均标注数据范围、真实与模拟构成、
-        未知年份与机构缺失量，以及统计截止时间。
-      </p>
-    </div>
-  </section>
-
-  <section class="public-card public-stack" aria-label="统计筛选">
-    <div class="public-section-heading">
+  <div class="space-y-4">
+    <!-- Slim Page Header + Metric Segmented Switch -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h2>统计指标与筛选</h2>
-        <p class="public-small">切换指标会立即重新查询；调整筛选条件后点击右侧“更新图表”。</p>
+        <h1 class="m-0 text-[20px] font-semibold tracking-tight text-ink">统计洞察</h1>
+        <p class="mt-0.5 mb-0 text-[12.5px] text-ink-secondary">
+          筛选条件变更即时更新图表；点击柱条或折线可直接下钻至检索列表。
+        </p>
       </div>
-      <div class="public-actions">
-        <div class="public-segmented" role="group" aria-label="统计指标">
+
+      <div class="flex flex-wrap items-center gap-2">
+        <div
+          class="inline-flex rounded-[var(--radius-sm)] border border-hairline bg-subtle p-0.5"
+          role="group"
+          aria-label="统计指标"
+        >
           <button
             v-for="choice in statisticChoices"
             :key="choice.value"
             type="button"
-            :class="{ 'is-active': form.statistic === choice.value }"
             :aria-pressed="form.statistic === choice.value"
-            :disabled="loading"
+            :class="[
+              'inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] px-3 py-1.5 text-[13px] font-medium transition-colors',
+              form.statistic === choice.value
+                ? 'bg-surface text-brand shadow-xs'
+                : 'text-ink-secondary hover:text-ink',
+            ]"
             @click="selectStatistic(choice.value)"
           >
-            {{ choice.label }}
+            <Building2 v-if="choice.value === 'institution_ranking'" class="h-3.5 w-3.5" />
+            <BarChart3 v-else-if="choice.value === 'topic_distribution'" class="h-3.5 w-3.5" />
+            <TrendingUp v-else class="h-3.5 w-3.5" />
+            <span>{{ choice.label }}</span>
           </button>
         </div>
-        <button class="public-button" type="button" :disabled="loading" @click="applyFilters">
-          {{ loading ? '正在统计…' : '更新图表' }}
+
+        <button
+          class="btn-secondary h-9"
+          type="button"
+          :disabled="loading"
+          @click="applyFilters"
+        >
+          <RefreshCw :class="['h-3.5 w-3.5', loading ? 'animate-spin' : '']" />
+          <span>更新图表</span>
         </button>
       </div>
     </div>
 
-    <div class="public-filter-grid public-filter-grid--4">
-      <div class="public-field">
-        <label for="stats-scope">数据范围</label>
-        <select id="stats-scope" v-model="form.dataScope">
-          <option v-for="scope in scopeChoices" :key="scope" :value="scope">{{ dataScopeLabels[scope] }}</option>
-        </select>
-      </div>
-      <div class="public-field">
-        <label for="stats-type">成果类型</label>
-        <select id="stats-type" v-model="form.type">
-          <option v-for="type in typeChoices" :key="type" :value="type">{{ achievementTypeLabels[type] }}</option>
-        </select>
-      </div>
-      <div class="public-field">
-        <label for="stats-year-from">起始年份</label>
-        <input
-          id="stats-year-from"
-          type="number"
-          inputmode="numeric"
-          min="1000"
-          max="9999"
-          placeholder="不限制"
-          :value="form.yearFrom ?? ''"
-          @input="setYear('yearFrom', $event)"
-        />
-      </div>
-      <div class="public-field">
-        <label for="stats-year-to">结束年份</label>
-        <input
-          id="stats-year-to"
-          type="number"
-          inputmode="numeric"
-          min="1000"
-          max="9999"
-          placeholder="不限制"
-          :value="form.yearTo ?? ''"
-          @input="setYear('yearTo', $event)"
-        />
-      </div>
-      <div class="public-field">
-        <label for="stats-top-n">返回条数</label>
-        <select id="stats-top-n" :value="form.topN" @change="setTopN">
-          <option v-for="size in topNChoices" :key="size" :value="size">{{ size }} 条</option>
-        </select>
-      </div>
-      <div v-if="form.statistic === 'institution_ranking'" class="public-field">
-        <label for="stats-role">机构角色</label>
-        <select id="stats-role" v-model="form.institutionRole">
-          <option v-for="role in roleOptions" :key="role" :value="role">{{ organizationRoleLabels[role] }}</option>
-        </select>
-        <span class="public-label-note">论文默认署名机构；专利默认权利人。</span>
-      </div>
-      <div v-if="form.statistic === 'topic_distribution'" class="public-field">
-        <label for="stats-system">分类体系</label>
-        <select id="stats-system" v-model="form.topicSystem">
-          <option v-for="system in topicSystemChoices" :key="system" :value="system">
-            {{ topicSystemLabels[system] }}
-          </option>
-        </select>
-        <span class="public-label-note">不同体系分别统计，不作合并。</span>
-      </div>
-      <EntityPicker
-        v-model="form.topicIds"
-        kind="topics"
-        label="领域（可选）"
-        hint="支持平台主题或教育部学科，最多 20 项。"
-        placeholder="搜索主题或学科名称"
-      />
-      <EntityPicker
-        v-model="form.organizationIds"
-        kind="organizations"
-        label="机构（可选）"
-        placeholder="搜索已确认机构名称"
-        hint="按当前统计角色对成果去重。"
-      />
-    </div>
+    <!-- Compact Reactive Filter Bar -->
+    <section
+      class="rounded-[var(--radius-md)] border border-hairline bg-surface p-3.5"
+      aria-label="统计筛选"
+    >
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <div class="space-y-1">
+          <label for="stats-scope" class="block text-[12px] font-medium text-ink-secondary">
+            数据范围
+          </label>
+          <select id="stats-scope" v-model="form.dataScope" class="field-select">
+            <option v-for="scope in scopeChoices" :key="scope" :value="scope">
+              {{ dataScopeLabels[scope] }}
+            </option>
+          </select>
+        </div>
 
-    <p v-if="validationError" class="public-error" role="alert">{{ validationError }}</p>
-    <p v-if="filtersDirty" class="public-alert public-alert--warning" role="status">
-      筛选条件已修改，点击右上角“更新图表”应用最新筛选。
-    </p>
-  </section>
+        <div class="space-y-1">
+          <label for="stats-type" class="block text-[12px] font-medium text-ink-secondary">
+            成果类型
+          </label>
+          <select id="stats-type" v-model="form.type" class="field-select">
+            <option v-for="type in typeChoices" :key="type" :value="type">
+              {{ achievementTypeLabels[type] }}
+            </option>
+          </select>
+        </div>
 
-  <section v-if="loading" class="public-loading" role="status">正在读取统计视图…</section>
+        <div class="space-y-1">
+          <label for="stats-year-from" class="block text-[12px] font-medium text-ink-secondary">
+            起始年份
+          </label>
+          <input
+            id="stats-year-from"
+            type="number"
+            inputmode="numeric"
+            min="1000"
+            max="9999"
+            placeholder="不限"
+            class="field-input tabular-nums"
+            :value="form.yearFrom ?? ''"
+            @input="setYear('yearFrom', $event)"
+          />
+        </div>
 
-  <section v-else-if="error" class="public-card public-stack" role="alert">
-    <div v-if="isViewRebuildingError(error)" class="public-stack">
-      <h2>统计视图正在重建</h2>
-      <p class="public-rebuilding" role="status">
-        受影响分片的统计正在重建，暂时不展示旧聚合结果。请稍后重试；未受影响的统计查询仍可继续。
-      </p>
-    </div>
-    <template v-else>
-      <h2>统计查询未完成</h2>
-      <p class="public-error">{{ userFacingError(error) }}</p>
-    </template>
-    <div class="public-actions">
-      <button class="public-button" type="button" @click="retry">重试当前查询</button>
-    </div>
-  </section>
+        <div class="space-y-1">
+          <label for="stats-year-to" class="block text-[12px] font-medium text-ink-secondary">
+            结束年份
+          </label>
+          <input
+            id="stats-year-to"
+            type="number"
+            inputmode="numeric"
+            min="1000"
+            max="9999"
+            placeholder="不限"
+            class="field-input tabular-nums"
+            :value="form.yearTo ?? ''"
+            @input="setYear('yearTo', $event)"
+          />
+        </div>
 
-  <template v-else-if="result">
-    <section class="public-card public-stack">
-      <div class="public-section-heading">
-        <div>
-          <h2>{{ statisticLabelOf(result.statistic) }}</h2>
-          <p class="public-small">{{ chartSubtitle }}</p>
-        </div>
-        <div class="public-meta-strip">
-          <span class="public-badge" :class="`public-badge--${result.data_scope}`">
-            {{ scopeLabel(result.data_scope) }}
-          </span>
-          <span :title="`完整数据版本：v${result.data_version}`">数据版本 {{ formatShortVersion(result.data_version) }}</span>
-        </div>
-      </div>
-
-      <div class="public-stat-grid">
-        <div class="public-stat-card">
-          <span>统计成果总数</span>
-          <strong>{{ formatNumber(result.total_achievements) }}</strong>
-        </div>
-        <div class="public-stat-card">
-          <span>真实数据</span>
-          <strong>{{ formatNumber(result.real_count) }}</strong>
-        </div>
-        <div class="public-stat-card">
-          <span>模拟数据</span>
-          <strong>{{ formatNumber(result.simulated_count) }}</strong>
-        </div>
-        <div class="public-stat-card">
-          <span>未知年份</span>
-          <strong>{{ formatNumber(result.unknown_year_count) }}</strong>
-        </div>
-        <div class="public-stat-card">
-          <span>未知机构</span>
-          <strong>{{ formatNumber(result.unknown_organization_count) }}</strong>
-        </div>
-        <div v-if="result.statistic === 'keyword_trend'" class="public-stat-card">
-          <span>关键词覆盖率</span>
-          <strong>{{ formatPercent(result.keyword_coverage) }}</strong>
-        </div>
-      </div>
-
-      <div class="public-meta-strip">
-        <span>统计截止 <time :datetime="result.cutoff_at">{{ formatDateTime(result.cutoff_at) }}</time></span>
-        <span>生成于 {{ formatDateTime(result.generated_at) }}</span>
-        <span v-if="result.affected_partitions_rebuilt_at">
-          受影响分片重建于 {{ formatDateTime(result.affected_partitions_rebuilt_at) }}
-        </span>
-        <span v-if="result.has_more && result.statistic !== 'keyword_trend'">仅展示前 {{ form.topN }} 项，仍有更多未展示。</span>
-      </div>
-
-      <div
-        v-if="!result.rows.length && result.statistic === 'institution_ranking' && result.unknown_organization_count > 0"
-        class="public-alert public-alert--warning"
-        role="status"
-      >
-        <strong>当前筛选下的 {{ formatNumber(result.unknown_organization_count) }} 项成果尚未归一至标准机构字典</strong>
-        <p class="public-small">
-          公开检索页会保留原始署名机构文本供查阅；统计看板仅聚合已确认的标准机构实体。你可以切换查看已完成标准机构映射的模拟基准数据或真实获奖数据。
-        </p>
-        <div class="public-actions">
-          <button type="button" class="public-button-secondary" @click="quickSwitchToSimulated">
-            查看模拟数据机构排名
-          </button>
-          <button
-            v-if="form.dataScope === 'real' && form.type !== 'award'"
-            type="button"
-            class="public-button-ghost"
-            @click="quickSwitchToRealAwards"
+        <div class="space-y-1">
+          <label for="stats-top-n" class="block text-[12px] font-medium text-ink-secondary">
+            返回条数
+          </label>
+          <select
+            id="stats-top-n"
+            :value="form.topN"
+            class="field-select tabular-nums"
+            @change="setTopN"
           >
-            查看真实获奖机构排名
+            <option v-for="size in topNChoices" :key="size" :value="size">{{ size }} 条</option>
+          </select>
+        </div>
+
+        <div v-if="form.statistic === 'institution_ranking'" class="space-y-1">
+          <label for="stats-role" class="block text-[12px] font-medium text-ink-secondary">
+            机构角色
+          </label>
+          <select id="stats-role" v-model="form.institutionRole" class="field-select">
+            <option v-for="role in roleOptions" :key="role" :value="role">
+              {{ organizationRoleLabels[role] }}
+            </option>
+          </select>
+        </div>
+
+        <div v-else-if="form.statistic === 'topic_distribution'" class="space-y-1">
+          <label for="stats-system" class="block text-[12px] font-medium text-ink-secondary">
+            分类体系
+          </label>
+          <select id="stats-system" v-model="form.topicSystem" class="field-select">
+            <option v-for="system in topicSystemChoices" :key="system" :value="system">
+              {{ topicSystemLabels[system] }}
+            </option>
+          </select>
+        </div>
+
+        <div v-else class="flex items-end">
+          <button
+            type="button"
+            class="btn-secondary w-full"
+            @click="advancedOpen = !advancedOpen"
+          >
+            <SlidersHorizontal class="h-3.5 w-3.5" />
+            <span>{{ advancedOpen ? '收起高级筛选' : '领域 / 机构筛选' }}</span>
           </button>
         </div>
       </div>
 
-      <EChartPanel
-        v-else
-        :option="chartOption"
-        :empty="!result.rows.length"
-        :empty-text="'当前筛选下暂无可展示的统计行'"
-        :aria-label="`${chartTitle}统计图`"
-        :height="chartHeight"
-      />
+      <!-- Toggleable Entity Pickers for Non-Keyword Tabs too -->
+      <div class="mt-2.5 flex items-center justify-between border-t border-hairline/70 pt-2.5">
+        <button
+          v-if="form.statistic !== 'keyword_trend'"
+          type="button"
+          class="inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-[12px] font-medium text-ink-secondary hover:text-brand"
+          @click="advancedOpen = !advancedOpen"
+        >
+          <SlidersHorizontal class="h-3.5 w-3.5" />
+          <span>{{ advancedOpen ? '收起领域与机构筛选' : '按指定领域或机构进一步过滤' }}</span>
+        </button>
+        <span v-else class="text-[12px] text-ink-muted">按年度统计热词出现频次与覆盖率</span>
+        <span v-if="loading" class="text-[12px] text-brand" role="status">同步统计中…</span>
+      </div>
 
-      <p class="public-small">{{ chartFootnote }}</p>
+      <div v-show="advancedOpen" class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+        <EntityPicker
+          v-model="form.topicIds"
+          kind="topics"
+          label="领域（可选）"
+          placeholder="搜索主题或学科名称…"
+        />
+        <EntityPicker
+          v-model="form.organizationIds"
+          kind="organizations"
+          label="机构（可选）"
+          placeholder="搜索已确认机构名称…"
+        />
+      </div>
 
-      <details v-if="chartTable && chartTable.rows.length" class="public-sort-box">
-        <summary>查看当前统计明细（{{ chartTable.rows.length }} 行）</summary>
-        <div class="public-table-wrap" style="margin-top: 0.55rem">
-          <table class="public-table">
-            <thead>
-              <tr>
-                <th v-for="column in chartTable.columns" :key="column">{{ column }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(row, rowIndex) in chartTable.rows" :key="rowIndex">
-                <td v-for="(cell, cellIndex) in row" :key="`${rowIndex}-${cellIndex}`">{{ cell }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </details>
+      <p
+        v-if="validationError"
+        class="mt-2.5 mb-0 rounded-[var(--radius-sm)] border border-sem-danger/25 bg-sem-danger-bg px-3 py-1.5 text-[12.5px] text-sem-danger"
+        role="alert"
+      >
+        {{ validationError }}
+      </p>
     </section>
-  </template>
 
-  <section v-else class="public-empty">
-    <strong>尚未获得统计结果</strong>
-    <p>请调整筛选条件后更新图表。</p>
-  </section>
+    <!-- Error State -->
+    <section
+      v-if="error"
+      class="rounded-[var(--radius-md)] border border-sem-danger/30 bg-surface p-6"
+      role="alert"
+    >
+      <h2 class="m-0 text-[16px] font-semibold text-ink">
+        {{ isViewRebuildingError(error) ? '统计视图正在重建' : '统计查询未完成' }}
+      </h2>
+      <p class="mt-1.5 mb-4 text-[13px] text-ink-secondary">
+        {{
+          isViewRebuildingError(error)
+            ? '受影响分片的统计正在重建，暂时不展示旧聚合结果。请稍后重试。'
+            : userFacingError(error)
+        }}
+      </p>
+      <button class="btn-primary btn-sm" type="button" @click="retry">重试当前查询</button>
+    </section>
+
+    <!-- Main KPI Strip + Visualization Canvas -->
+    <template v-else-if="result">
+      <div
+        :class="[
+          'grid grid-cols-2 gap-3 sm:grid-cols-3',
+          result.statistic === 'keyword_trend' ? 'lg:grid-cols-6' : 'lg:grid-cols-5',
+        ]"
+      >
+        <div class="rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3">
+          <div class="text-[11.5px] text-ink-muted">统计成果总数</div>
+          <div class="mt-1 text-[20px] font-semibold text-ink tabular-nums">
+            {{ formatNumber(result.total_achievements) }}
+          </div>
+        </div>
+        <div class="rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3">
+          <div class="text-[11.5px] text-ink-muted">真实数据</div>
+          <div class="mt-1 text-[20px] font-semibold text-brand tabular-nums">
+            {{ formatNumber(result.real_count) }}
+          </div>
+        </div>
+        <div class="rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3">
+          <div class="text-[11.5px] text-ink-muted">模拟数据</div>
+          <div class="mt-1 text-[20px] font-semibold text-ink-secondary tabular-nums">
+            {{ formatNumber(result.simulated_count) }}
+          </div>
+        </div>
+        <div class="rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3">
+          <div class="text-[11.5px] text-ink-muted">未知年份</div>
+          <div class="mt-1 text-[20px] font-semibold text-ink-secondary tabular-nums">
+            {{ formatNumber(result.unknown_year_count) }}
+          </div>
+        </div>
+        <div class="rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3">
+          <div class="text-[11.5px] text-ink-muted">未知机构</div>
+          <div class="mt-1 text-[20px] font-semibold text-ink-secondary tabular-nums">
+            {{ formatNumber(result.unknown_organization_count) }}
+          </div>
+        </div>
+        <div
+          v-if="result.statistic === 'keyword_trend'"
+          class="rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3"
+        >
+          <div class="text-[11.5px] text-ink-muted">关键词覆盖率</div>
+          <div class="mt-1 text-[20px] font-semibold text-brand tabular-nums">
+            {{ formatPercent(result.keyword_coverage) }}
+          </div>
+        </div>
+      </div>
+
+      <!-- Chart Card -->
+      <section class="rounded-[var(--radius-md)] border border-hairline bg-surface p-5">
+        <div class="mb-3 flex flex-wrap items-start justify-between gap-2 border-b border-hairline pb-3">
+          <div>
+            <h2 class="m-0 text-[15.5px] font-semibold text-ink">
+              {{ statisticLabelOf(result.statistic) }}
+            </h2>
+            <p class="mt-0.5 mb-0 text-[12.5px] text-ink-secondary">{{ chartSubtitle }}</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-[12px] text-ink-muted">
+            <span
+              :class="[
+                'tag',
+                result.data_scope === 'real' ? 'tag-success' : 'tag-warn',
+              ]"
+            >
+              {{ scopeLabel(result.data_scope) }}
+            </span>
+            <span class="tabular-nums">截止 {{ formatDateTime(result.cutoff_at) }}</span>
+            <span class="font-mono text-[11.5px]">{{ formatShortVersion(result.data_version) }}</span>
+          </div>
+        </div>
+
+        <!-- Unmapped Real Org Actionable Callout -->
+        <div
+          v-if="
+            !result.rows.length &&
+            result.statistic === 'institution_ranking' &&
+            result.unknown_organization_count > 0
+          "
+          class="rounded-[var(--radius-md)] border border-sem-warn/30 bg-sem-warn-bg/70 p-5"
+          role="status"
+        >
+          <p class="m-0 text-[14px] font-semibold text-sem-warn">
+            当前筛选下的 {{ formatNumber(result.unknown_organization_count) }} 项成果尚未归一至标准机构字典
+          </p>
+          <p class="mt-1.5 mb-4 text-[13px] text-ink-secondary">
+            公开检索页会保留原始署名机构文本供查阅；统计看板仅聚合已确认的标准机构实体。你可以切换查看已完成标准机构映射的模拟基准数据或真实获奖数据。
+          </p>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" class="btn-primary btn-sm" @click="quickSwitchToSimulated">
+              查看模拟数据机构排名
+            </button>
+            <button
+              v-if="form.dataScope === 'real' && form.type !== 'award'"
+              type="button"
+              class="btn-secondary btn-sm"
+              @click="quickSwitchToRealAwards"
+            >
+              查看真实获奖机构排名
+            </button>
+          </div>
+        </div>
+
+        <EChartPanel
+          v-else
+          :option="chartOption"
+          :empty="!result.rows.length"
+          empty-text="当前筛选下暂无可展示的统计行"
+          :aria-label="`${chartTitle}统计图`"
+          :height="chartHeight"
+          @chart-click="onChartClick"
+        />
+
+        <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-muted">
+          <span class="inline-flex items-center gap-1">
+            <ArrowUpRight class="h-3.5 w-3.5 text-brand" />
+            <span>{{ chartFootnote }}</span>
+          </span>
+          <span v-if="result.has_more && result.statistic !== 'keyword_trend'">
+            当前仅展示前 {{ form.topN }} 项
+          </span>
+        </div>
+
+        <details
+          v-if="chartTable && chartTable.rows.length"
+          class="mt-4 border-t border-hairline pt-3"
+        >
+          <summary class="cursor-pointer text-[12.5px] font-medium text-ink-secondary hover:text-ink">
+            查看统计明细表（{{ chartTable.rows.length }} 行）
+          </summary>
+          <div class="mt-3 overflow-x-auto">
+            <table class="w-full border-collapse text-left text-[13px]">
+              <thead>
+                <tr class="border-b border-hairline text-ink-muted">
+                  <th
+                    v-for="column in chartTable.columns"
+                    :key="column"
+                    class="py-2 pr-4 font-medium"
+                  >
+                    {{ column }}
+                  </th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-hairline/70">
+                <tr v-for="(row, rowIndex) in chartTable.rows" :key="rowIndex">
+                  <td
+                    v-for="(cell, cellIndex) in row"
+                    :key="`${rowIndex}-${cellIndex}`"
+                    class="py-2 pr-4 tabular-nums"
+                  >
+                    {{ cell }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+      </section>
+    </template>
+
+    <EmptyState
+      v-else-if="!loading"
+      title="尚未获得统计结果"
+      description="请调整筛选条件后更新图表。"
+    />
+  </div>
 </template>

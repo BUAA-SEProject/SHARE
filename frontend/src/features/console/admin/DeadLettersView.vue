@@ -3,6 +3,7 @@ import { nextTick, onMounted, ref } from 'vue'
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation } from '../console-api'
 import { showDate, useAdminPage, type Schemas } from './admin-data'
+import PipelineStepper from './PipelineStepper.vue'
 
 type Attempt = Schemas['Resp_DeliveryAttempt']
 const page = useAdminPage<Attempt>(async (cursor) => expectData(await apiClient.GET('/admin/delivery-dead-letters', {
@@ -40,6 +41,7 @@ async function retry() {
 
 <template>
   <section class="console-stack">
+    <PipelineStepper active="dead-letters" />
     <header class="console-section-heading">
       <div class="console-heading-copy">
         <h1>投递死信</h1>

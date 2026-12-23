@@ -1,0 +1,340 @@
+@import "tailwindcss";
+
+@theme {
+  /* Editorial Academic Precision — Surface & Border Hierarchy */
+  --color-canvas: #f7f8f7;
+  --color-surface: #ffffff;
+  --color-subtle: #f1f3f2;
+  --color-hover: #ecf0ee;
+  --color-hairline: #e4e8e6;
+  --color-border-strong: #cbd3ce;
+
+  /* Brand — Academic Deep Emerald */
+  --color-brand: #0f5142;
+  --color-brand-hover: #0a3d31;
+  --color-brand-soft: #e6f2ee;
+  --color-brand-ink: #0b3f33;
+
+  /* Ink Typography */
+  --color-ink: #111816;
+  --color-ink-secondary: #4a5954;
+  --color-ink-muted: #6e7d77;
+
+  /* Semantic Accents (Restrained) */
+  --color-sem-success: #157347;
+  --color-sem-success-bg: #eaf6f0;
+  --color-sem-warn: #9a5b00;
+  --color-sem-warn-bg: #fef4e6;
+  --color-sem-danger: #b42318;
+  --color-sem-danger-bg: #fdecec;
+  --color-sem-info: #1d4ed8;
+  --color-sem-info-bg: #eff6ff;
+
+  /* Typography */
+  --font-sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Radii & Elevation */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --shadow-float: 0 10px 30px rgba(17, 24, 22, 0.08), 0 1px 3px rgba(17, 24, 22, 0.05);
+}
+
+@layer base {
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+
+  a {
+    color: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Reusable semantic button primitives for crisp editorial consistency */
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-brand);
+  background: var(--color-brand);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--color-brand-hover);
+  border-color: var(--color-brand-hover);
+}
+
+.btn-primary:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--color-subtle);
+  border-color: #aeb8b3;
+}
+
+.btn-secondary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-ink-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--color-hover);
+  color: var(--color-ink);
+}
+
+.btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-sem-danger);
+  background: var(--color-sem-danger);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #911b12;
+  border-color: #911b12;
+}
+
+.btn-danger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-danger-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid #f0b4b0;
+  background: var(--color-surface);
+  color: var(--color-sem-danger);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.btn-danger-outline:hover:not(:disabled) {
+  background: var(--color-sem-danger-bg);
+  border-color: #d9827b;
+}
+
+.btn-sm {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+/* Form controls — crisp, uniform height */
+.field-input,
+.field-select,
+.field-textarea {
+  width: 100%;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-size: 13px;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.field-input,
+.field-select {
+  height: 34px;
+  padding: 0 10px;
+}
+
+.field-textarea {
+  min-height: 78px;
+  padding: 8px 10px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.field-input:focus,
+.field-select:focus,
+.field-textarea:focus {
+  outline: none;
+  border-color: var(--color-brand);
+  box-shadow: 0 0 0 3px rgba(15, 81, 66, 0.12);
+}
+
+.field-input:disabled,
+.field-select:disabled,
+.field-textarea:disabled {
+  background: var(--color-subtle);
+  color: var(--color-ink-muted);
+  cursor: not-allowed;
+}
+
+/* Status pills — restrained academic tags */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.tag-neutral {
+  background: var(--color-subtle);
+  color: var(--color-ink-secondary);
+}
+
+.tag-brand {
+  background: var(--color-brand-soft);
+  color: var(--color-brand-ink);
+}
+
+.tag-success {
+  background: var(--color-sem-success-bg);
+  color: var(--color-sem-success);
+}
+
+.tag-warn {
+  background: var(--color-sem-warn-bg);
+  color: var(--color-sem-warn);
+}
+
+.tag-danger {
+  background: var(--color-sem-danger-bg);
+  color: var(--color-sem-danger);
+}
+
+.tag-info {
+  background: var(--color-sem-info-bg);
+  color: var(--color-sem-info);
+}
+}
+
+/* Drawer overlay & panel animations */
+@keyframes shareFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes shareSlideRightIn {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.share-drawer-overlay {
+  animation: shareFadeIn 150ms ease-out;
+}
+
+.share-drawer-content {
+  animation: shareSlideRightIn 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}

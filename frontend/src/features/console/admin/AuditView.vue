@@ -1,11 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import { Eye, RotateCcw, ScrollText, Search } from '@lucide/vue'
+import CopyChip from '../../../shared/ui/CopyChip.vue'
+import EmptyState from '../../../shared/ui/EmptyState.vue'
+import SlideDrawer from '../../../shared/ui/SlideDrawer.vue'
 import { apiClient } from '../../../api/client'
 import { expectData } from '../console-api'
 import { localDateInput, showDate, useAdminPage, uuidPattern, type Schemas } from './admin-data'
 
+type AuditEntry = Schemas['Resp_AuditEntry']
 type Interval = { start: string; end: string; actor: string; target: string; action: string }
 const NIL_UUID = '00000000-0000-0000-0000-000000000000'
+const route = useRoute()
+
 const roleLabels: Record<string, string> = {
   admin: '管理员',
   researcher: '科研人员',
@@ -48,27 +56,37 @@ const actionLabels: Record<string, string> = {
 }
 
 const form = reactive<Interval>({
-  start: localDateInput(Date.now() - 7 * 86_400_000), end: localDateInput(Date.now() + 60_000),
-  actor: '', target: '', action: '',
+  start: localDateInput(Date.now() - 7 * 86_400_000),
+  end: localDateInput(Date.now() + 60_000),
+  actor: '',
+  target: '',
+  action: '',
 })
-const hideSystemTicks = ref(false)
-const copiedReq = ref('')
+const hideSystemTicks = ref(true)
+const selectedEntry = ref<AuditEntry | null>(null)
 
-const page = useAdminPage<Schemas['Resp_AuditEntry'], Interval>(async (cursor, filters) => {
+const page = useAdminPage<AuditEntry, Interval>(async (cursor, filters) => {
   const start = new Date(filters.start)
   const end = new Date(filters.end)
   const duration = end.getTime() - start.getTime()
   if (!Number.isFinite(duration) || duration < 0 || duration > 366 * 86_400_000) {
     throw new Error('结束时间须晚于或等于开始时间，查询范围最多 366 天。')
   }
-  return expectData(await apiClient.GET('/admin/audit-logs', {
-    params: {
-      query: {
-        time_from: start.toISOString(), time_to: end.toISOString(), cursor, page_size: 20,
-        actor_id: filters.actor || undefined, target_id: filters.target || undefined, action: filters.action || undefined,
+  return expectData(
+    await apiClient.GET('/admin/audit-logs', {
+      params: {
+        query: {
+          time_from: start.toISOString(),
+          time_to: end.toISOString(),
+          cursor,
+          page_size: 20,
+          actor_id: filters.actor || undefined,
+          target_id: filters.target || undefined,
+          action: filters.action || undefined,
+        },
       },
-    },
-  }))
+    }),
+  )
 })
 const { rows, total, nextCursor, pending, error } = page
 
@@ -91,18 +109,16 @@ function isSystemActor(actorId: string, role: string) {
   return actorId === NIL_UUID || role === 'system'
 }
 
-async function copyRequestId(requestId: string) {
-  try {
-    await navigator.clipboard.writeText(requestId)
-    copiedReq.value = requestId
-    window.setTimeout(() => { if (copiedReq.value === requestId) copiedReq.value = '' }, 1600)
-  } catch {
-    // 忽略剪贴板权限拒绝
-  }
-}
-
 function applyQuickAction(action: string) {
   form.action = action
+  if (action === '') hideSystemTicks.value = false
+  void reload()
+}
+
+function resetFilters() {
+  form.actor = ''
+  form.target = ''
+  form.action = ''
   void reload()
 }
 
@@ -110,124 +126,259 @@ function reload() {
   return page.reload({ ...form })
 }
 
-onMounted(reload)
+onMounted(() => {
+  const qTarget = route.query.target_id
+  if (typeof qTarget === 'string' && qTarget) {
+    form.target = qTarget
+  }
+  void reload()
+})
 </script>
 
 <template>
-  <section class="console-stack">
-    <header class="console-section-heading">
-      <div class="console-heading-copy">
-        <h1>审计日志</h1>
-        <p>按时间、操作人、目标和操作类型追溯变更记录；单次查询最多连续 366 天。</p>
-      </div>
+  <section class="space-y-4">
+    <header class="border-b border-hairline pb-3">
+      <h1 class="m-0 text-[20px] font-semibold tracking-tight text-ink">审计时间线</h1>
+      <p class="mt-0.5 mb-0 text-[13px] text-ink-secondary">
+        默认聚焦人工与治理变更事件；系统投影心跳（*_tick）可按需展开，点击任意事件滑出技术溯源抽屉。
+      </p>
     </header>
-    <section class="console-card console-stack">
-      <form class="console-form" @submit.prevent="reload">
-        <div class="console-grid console-grid--3">
-          <label>开始时间<input v-model="form.start" type="datetime-local" :max="form.end" required></label>
-          <label>结束时间<input v-model="form.end" type="datetime-local" :min="form.start" required></label>
-          <label>操作类型（选填）
-            <input v-model.trim="form.action" list="audit-action-suggestions" placeholder="例如：login / claim_decision">
+
+    <section class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4 space-y-3">
+      <form class="space-y-3" @submit.prevent="reload">
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <label class="block space-y-1">
+            <span class="text-[12px] font-medium text-ink-secondary">开始时间</span>
+            <input v-model="form.start" type="datetime-local" :max="form.end" required class="field-input" />
+          </label>
+          <label class="block space-y-1">
+            <span class="text-[12px] font-medium text-ink-secondary">结束时间</span>
+            <input v-model="form.end" type="datetime-local" :min="form.start" required class="field-input" />
+          </label>
+          <label class="block space-y-1">
+            <span class="text-[12px] font-medium text-ink-secondary">操作类型（选填）</span>
+            <input
+              v-model.trim="form.action"
+              list="audit-action-suggestions"
+              placeholder="例如：login / claim_decision"
+              class="field-input"
+            />
             <datalist id="audit-action-suggestions">
               <option v-for="(label, key) in actionLabels" :key="key" :value="key">{{ label }}</option>
             </datalist>
           </label>
-          <label>操作人 ID（选填）<input v-model.trim="form.actor" :pattern="uuidPattern" placeholder="输入操作人 UUID"></label>
-          <label>目标 ID（选填）<input v-model.trim="form.target" :pattern="uuidPattern" placeholder="输入目标对象 UUID"></label>
-          <div class="console-actions" style="align-self: end">
-            <button :disabled="pending">查询审计</button>
-            <button type="button" class="console-secondary" :disabled="pending" @click="form.actor = ''; form.target = ''; form.action = ''; reload()">重置</button>
+          <label class="block space-y-1">
+            <span class="text-[12px] font-medium text-ink-secondary">操作人 ID（选填）</span>
+            <input v-model.trim="form.actor" :pattern="uuidPattern" placeholder="输入操作人 UUID" class="field-input font-mono text-[12px]" />
+          </label>
+          <label class="block space-y-1">
+            <span class="text-[12px] font-medium text-ink-secondary">目标 ID（选填）</span>
+            <input v-model.trim="form.target" :pattern="uuidPattern" placeholder="输入目标对象 UUID" class="field-input font-mono text-[12px]" />
+          </label>
+          <div class="flex items-end gap-2">
+            <button class="btn-primary flex-1" :disabled="pending">
+              <Search class="h-3.5 w-3.5" />
+              <span>查询审计</span>
+            </button>
+            <button type="button" class="btn-secondary" :disabled="pending" @click="resetFilters">
+              <RotateCcw class="h-3.5 w-3.5" />
+              <span>重置</span>
+            </button>
           </div>
         </div>
-        <div class="console-section-heading" style="align-items: center; padding-top: 0.25rem; border-top: 1px solid #e4ece8">
-          <div class="console-actions">
-            <span class="console-muted">快捷筛选：</span>
-            <button type="button" class="console-pill-link" :class="{ 'is-active-pill': form.action === '' }" @click="applyQuickAction('')">全部</button>
-            <button type="button" class="console-pill-link" :class="{ 'is-active-pill': form.action === 'login' }" @click="applyQuickAction('login')">用户登录</button>
-            <button type="button" class="console-pill-link" :class="{ 'is-active-pill': form.action === 'logout' }" @click="applyQuickAction('logout')">退出登录</button>
-            <button type="button" class="console-pill-link" :class="{ 'is-active-pill': form.action === 'review_case_resolve' }" @click="applyQuickAction('review_case_resolve')">复核处理</button>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-2.5 text-[12.5px]">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-ink-muted">快捷筛选：</span>
+            <button
+              type="button"
+              data-unstyled
+              :class="['inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-[12px] font-medium transition-colors', form.action === '' ? 'border-brand bg-brand text-white' : 'border-hairline bg-canvas text-ink-secondary hover:border-border-strong hover:text-ink']"
+              @click="applyQuickAction('')"
+            >
+              全部
+            </button>
+            <button
+              type="button"
+              data-unstyled
+              :class="['inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-[12px] font-medium transition-colors', form.action === 'login' ? 'border-brand bg-brand text-white' : 'border-hairline bg-canvas text-ink-secondary hover:border-border-strong hover:text-ink']"
+              @click="applyQuickAction('login')"
+            >
+              用户登录
+            </button>
+            <button
+              type="button"
+              data-unstyled
+              :class="['inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-[12px] font-medium transition-colors', form.action === 'logout' ? 'border-brand bg-brand text-white' : 'border-hairline bg-canvas text-ink-secondary hover:border-border-strong hover:text-ink']"
+              @click="applyQuickAction('logout')"
+            >
+              退出登录
+            </button>
+            <button
+              type="button"
+              data-unstyled
+              :class="['inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-[12px] font-medium transition-colors', form.action === 'review_case_resolve' ? 'border-brand bg-brand text-white' : 'border-hairline bg-canvas text-ink-secondary hover:border-border-strong hover:text-ink']"
+              @click="applyQuickAction('review_case_resolve')"
+            >
+              复核处理
+            </button>
           </div>
-          <label>
-            <input v-model="hideSystemTicks" type="checkbox"> 隐藏当前页系统投影心跳（<code>*_tick</code>）
+
+          <label class="inline-flex cursor-pointer items-center gap-1.5 text-[12.5px] text-ink-secondary">
+            <input v-model="hideSystemTicks" type="checkbox" class="accent-brand" />
+            <span>隐藏当前页系统投影心跳（<code class="font-mono text-[11.5px]">*_tick</code>）</span>
           </label>
         </div>
       </form>
-      <p v-if="error" class="console-error" role="alert">{{ error }}</p>
-      <p v-else-if="pending && !rows.length" role="status" class="console-muted">正在加载审计记录…</p>
-      <div v-else-if="!rows.length" class="console-empty">
-        <strong>暂无符合条件的审计记录</strong>
-        <p class="console-muted">可扩大时间范围或清空筛选条件后重新查询。</p>
-      </div>
-      <p v-else class="console-muted">
-        已加载 {{ rows.length }} 条，共 {{ total.toLocaleString('zh-CN') }} 条
-        <span v-if="hideSystemTicks">（当前页隐藏了 {{ rows.length - visibleRows.length }} 条投影心跳）</span>。
+
+      <p v-if="error" class="console-error m-0" role="alert">{{ error }}</p>
+      <p v-else-if="pending && !rows.length" role="status" class="m-0 text-[12.5px] text-ink-muted">
+        正在加载审计记录…
       </p>
-      <div v-if="visibleRows.length" class="console-table-wrap">
-        <table class="console-table">
-          <thead><tr><th>时间</th><th>操作人</th><th>目标对象</th><th>操作</th><th>变更详情</th></tr></thead>
-          <tbody><tr v-for="item in visibleRows" :key="item.id">
-            <td style="white-space: nowrap">{{ showDate(item.occurred_at) }}</td>
-            <td>
-              <template v-if="isSystemActor(item.actor_id, item.role)">
-                <span class="console-badge console-badge--muted">系统进程</span>
-              </template>
-              <template v-else>
-                <span class="console-mono" :title="item.actor_id">{{ item.actor_id.slice(0, 8) }}…</span>
-                <span class="console-badge console-badge--info" style="margin-left: 0.35rem">{{ formatRole(item.role) }}</span>
-              </template>
-            </td>
-            <td>
-              <span class="console-badge console-badge--muted">{{ formatTargetType(item.target_type) }}</span>
-              <span class="console-mono console-muted" style="margin-left: 0.35rem" :title="item.target_id">{{ item.target_id.slice(0, 8) }}…</span>
-            </td>
-            <td :title="item.action">
-              <strong>{{ formatAction(item.action) }}</strong>
-            </td>
-            <td><details>
-              <summary>查看详情</summary>
-              <div class="audit-detail-box">
-                <p v-if="item.reason">理由 · {{ item.reason }}</p>
-                <p>版本 {{ item.before_version ?? '—' }} → {{ item.after_version ?? '—' }}</p>
-                <p class="audit-req-row">
-                  <span>请求编号 <span class="console-mono">{{ item.request_id }}</span></span>
-                  <button type="button" class="console-pill-link" @click="copyRequestId(item.request_id)">
-                    {{ copiedReq === item.request_id ? '已复制' : '复制' }}
-                  </button>
-                </p>
-                <pre v-if="Object.keys(item.field_diff).length">{{ JSON.stringify(item.field_diff, null, 2) }}</pre>
-              </div>
-            </details></td>
-          </tr></tbody>
-        </table>
-      </div>
-      <div v-else-if="rows.length && hideSystemTicks" class="console-empty">
-        <strong>当前页均为系统投影心跳记录</strong>
-        <p class="console-muted">可点击下方“加载更多”或使用上方快捷筛选直接按操作类型查询人工记录。</p>
-      </div>
-      <div v-if="nextCursor"><button class="console-secondary" :disabled="pending" @click="page.more">加载更多</button></div>
+
+      <EmptyState
+        v-else-if="!rows.length"
+        :icon="ScrollText"
+        title="暂无符合条件的审计记录"
+        description="可扩大时间范围或清空筛选条件后重新查询。"
+      />
+
+      <template v-else>
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-muted">
+          <span class="tabular-nums">
+            已加载 {{ rows.length }} 条，共 {{ total.toLocaleString('zh-CN') }} 条
+            <span v-if="hideSystemTicks">
+              （当前页已折叠 {{ rows.length - visibleRows.length }} 条投影心跳）
+            </span>
+          </span>
+        </div>
+
+        <div v-if="visibleRows.length" class="divide-y divide-hairline border-t border-hairline">
+          <div
+            v-for="item in visibleRows"
+            :key="item.id"
+            class="flex flex-wrap items-center justify-between gap-3 py-2.5 text-[13px]"
+          >
+            <div class="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              <span class="font-mono text-[12px] text-ink-muted tabular-nums">
+                {{ showDate(item.occurred_at) }}
+              </span>
+              <span
+                :class="[
+                  'tag',
+                  isSystemActor(item.actor_id, item.role) ? 'tag-neutral' : 'tag-info',
+                ]"
+              >
+                {{ isSystemActor(item.actor_id, item.role) ? '系统进程' : formatRole(item.role) }}
+              </span>
+              <span
+                v-if="!isSystemActor(item.actor_id, item.role)"
+                class="font-mono text-[11.5px] text-ink-secondary"
+                :title="item.actor_id"
+              >
+                {{ item.actor_id.slice(0, 8) }}…
+              </span>
+              <strong class="font-semibold text-ink" :title="item.action">
+                {{ formatAction(item.action) }}
+              </strong>
+              <span class="tag tag-neutral">{{ formatTargetType(item.target_type) }}</span>
+              <span class="font-mono text-[11.5px] text-ink-muted" :title="item.target_id">
+                {{ item.target_id.slice(0, 8) }}…
+              </span>
+              <span
+                v-if="item.before_version !== null || item.after_version !== null"
+                class="font-mono text-[11.5px] text-ink-muted tabular-nums"
+              >
+                v{{ item.before_version ?? '—' }} → v{{ item.after_version ?? '—' }}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              class="btn-secondary btn-sm shrink-0"
+              @click="selectedEntry = item"
+            >
+              <Eye class="h-3 w-3" />
+              <span>查看详情</span>
+            </button>
+          </div>
+        </div>
+
+        <EmptyState
+          v-else
+          :icon="ScrollText"
+          title="当前页均为系统投影心跳记录"
+          description="可点击下方“加载更多”、切换上方“用户登录”等快捷筛选，或取消勾选以查看系统心跳。"
+        >
+          <template #actions>
+            <button type="button" class="btn-secondary btn-sm" @click="hideSystemTicks = false">
+              显示当前页心跳记录
+            </button>
+            <button
+              type="button"
+              class="btn-primary btn-sm"
+              @click="applyQuickAction('login')"
+            >
+              只看用户登录
+            </button>
+          </template>
+        </EmptyState>
+
+        <div v-if="nextCursor" class="border-t border-hairline pt-3">
+          <button type="button" class="btn-secondary btn-sm" :disabled="pending" @click="page.more">
+            加载更多
+          </button>
+        </div>
+      </template>
     </section>
+
+    <!-- Forensic Detail Drawer -->
+    <SlideDrawer
+      :open="Boolean(selectedEntry)"
+      :title="selectedEntry ? `${formatAction(selectedEntry.action)} · 审计详情` : '审计详情'"
+      :description="selectedEntry ? showDate(selectedEntry.occurred_at) : ''"
+      width-class="max-w-[520px]"
+      @close="selectedEntry = null"
+    >
+      <div v-if="selectedEntry" class="space-y-4 text-[13px]">
+        <dl class="m-0 space-y-2.5">
+          <div class="flex items-center justify-between gap-2 border-b border-hairline pb-2">
+            <dt class="text-ink-muted">请求编号</dt>
+            <dd class="m-0">
+              <CopyChip :value="selectedEntry.request_id" label="请求编号已复制" compact />
+            </dd>
+          </div>
+          <div class="flex items-center justify-between gap-2 border-b border-hairline pb-2">
+            <dt class="text-ink-muted">操作人</dt>
+            <dd class="m-0 flex items-center gap-1.5">
+              <span class="tag tag-info">{{ formatRole(selectedEntry.role) }}</span>
+              <CopyChip :value="selectedEntry.actor_id" :display="selectedEntry.actor_id.slice(0, 12) + '…'" compact />
+            </dd>
+          </div>
+          <div class="flex items-center justify-between gap-2 border-b border-hairline pb-2">
+            <dt class="text-ink-muted">目标对象</dt>
+            <dd class="m-0 flex items-center gap-1.5">
+              <span class="tag tag-neutral">{{ formatTargetType(selectedEntry.target_type) }}</span>
+              <CopyChip :value="selectedEntry.target_id" :display="selectedEntry.target_id.slice(0, 12) + '…'" compact />
+            </dd>
+          </div>
+          <div class="flex items-center justify-between gap-2 border-b border-hairline pb-2">
+            <dt class="text-ink-muted">版本变更</dt>
+            <dd class="m-0 font-mono tabular-nums">
+              {{ selectedEntry.before_version ?? '—' }} → {{ selectedEntry.after_version ?? '—' }}
+            </dd>
+          </div>
+          <div v-if="selectedEntry.reason" class="space-y-1 border-b border-hairline pb-2">
+            <dt class="text-ink-muted">变更理由</dt>
+            <dd class="m-0 text-ink">{{ selectedEntry.reason }}</dd>
+          </div>
+        </dl>
+
+        <div v-if="Object.keys(selectedEntry.field_diff).length" class="space-y-1.5">
+          <h3 class="m-0 text-[12.5px] font-semibold text-ink-muted">字段变更快照（field_diff）</h3>
+          <pre class="m-0 overflow-x-auto rounded-[var(--radius-sm)] border border-hairline bg-subtle p-3 font-mono text-[12px] text-ink">{{ JSON.stringify(selectedEntry.field_diff, null, 2) }}</pre>
+        </div>
+      </div>
+    </SlideDrawer>
   </section>
 </template>
-
-<style scoped>
-pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.audit-detail-box {
-  display: grid;
-  gap: 0.3rem;
-  margin-top: 0.45rem;
-  padding: 0.55rem 0.7rem;
-  border-radius: 0.45rem;
-  background: #f6faf8;
-  border: 1px solid #dce7e2;
-  font-size: 0.84rem;
-}
-.audit-req-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.45rem;
-}
-</style>
