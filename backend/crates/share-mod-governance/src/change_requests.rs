@@ -452,7 +452,19 @@ async fn publish(
     record: &Value,
 ) -> Result<Uuid> {
     let payload = &record["achievement_spec"];
-    let spec = decode(payload)?;
+    let mut spec: AchievementSpec = decode(payload)?;
+    let name: String = sqlx::query_scalar(
+        "UPDATE scholars SET version=version+1, updated_at=now()
+         WHERE public_id=$1 AND data_scope=$2 AND publication_status NOT IN ('merged','rejected')
+         RETURNING name",
+    )
+    .bind(scholar)
+    .bind(payload["data_scope"].as_str())
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db)?
+    .ok_or_else(conflict)?;
+    spec.bind_applicant(scholar, name)?;
     materials(&decode::<Vec<Material>>(&record["materials"])?)?;
     let validated = specifications::validate_achievement(tx, &spec, None, true).await?;
     let basis = payload["source_explanation"]
@@ -473,6 +485,7 @@ async fn publish(
     if inserted.rows_affected() != 1 {
         return Err(conflict());
     }
+    emit(tx, Target::Scholar, scholar, share_domain::outbox_events::PRIORITY_NORMAL, false).await?;
     Ok(achievement)
 }
 

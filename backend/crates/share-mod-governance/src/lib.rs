@@ -4,6 +4,7 @@
 
 mod change_requests;
 mod common;
+mod contexts;
 mod field_decisions;
 mod lineage;
 mod organizations;
@@ -27,6 +28,17 @@ pub const MODULE_ID: &str = "06-governance-taxonomy";
 /// 挂载至 `/api/v1` 下的模块子路由（由 `00-foundation` 预装配，开发者只需在此添加本模块路由）。
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route(
+            "/correction-targets/{target_type}/{target_id}",
+            get(contexts::correction_target),
+        )
+        .route(
+            "/admin/entities/{entity_type}/{entity_id}",
+            get(contexts::entity),
+        )
+        .route("/admin/organizations/{org_id}", get(organizations::get_organization))
+        .route("/admin/privacy-requests", get(privacy::list_requests))
+        .route("/admin/contributions/batch-link", post(publications::batch_link))
         .route(
             "/admin/achievements/merge",
             post(lineage::merge_achievements),

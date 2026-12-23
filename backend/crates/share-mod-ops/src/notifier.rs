@@ -143,6 +143,33 @@ async fn send(config: &AppConfig, job: &Job, email: &str) -> Result<(), &'static
     if !config.email_channel_ready() {
         return Err("SMTP_UNAVAILABLE");
     }
+    send_message(config, job.public_id, email, "SHARE 通知", job.summary.clone()).await
+}
+
+pub async fn send_withdraw_token(
+    config: &AppConfig,
+    request: Uuid,
+    contact: &str,
+    token: &str,
+) -> Result<(), &'static str> {
+    let body = format!(
+        "隐私异议编号：{request}\r\n撤回令牌：{token}\r\n请在异议处理前使用令牌撤回申请，请勿转发。"
+    );
+    send_message(config, request, contact, "SHARE 隐私异议撤回令牌", body).await
+}
+
+async fn send_message(
+    config: &AppConfig,
+    id: Uuid,
+    email: &str,
+    subject: &str,
+    body: String,
+) -> Result<(), &'static str> {
+    if !matches!(config.app_env.as_str(), "development" | "test")
+        && !(config.smtp_tls_enabled && config.smtp_secret_configured)
+    {
+        return Err("SMTP_UNAVAILABLE");
+    }
     let (Some(host), Some(port), Some(from)) =
         (&config.smtp_host, config.smtp_port, &config.smtp_from)
     else {
@@ -153,8 +180,12 @@ async fn send(config: &AppConfig, job: &Job, email: &str) -> Result<(), &'static
         .parse::<Mailbox>()
         .map_err(|_| "SMTP_INVALID_ADDRESS")?;
     let mut builder = if config.smtp_tls_enabled {
-        AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host)
-            .map_err(|_| "SMTP_UNAVAILABLE")?
+        if port == 465 {
+            AsyncSmtpTransport::<Tokio1Executor>::relay(host)
+        } else {
+            AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host)
+        }
+        .map_err(|_| "SMTP_UNAVAILABLE")?
     } else {
         AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(host)
     };
@@ -168,12 +199,9 @@ async fn send(config: &AppConfig, job: &Job, email: &str) -> Result<(), &'static
     let message = Message::builder()
         .from(sender)
         .to(recipient)
-        .message_id(Some(format!(
-            "<{}@share-notifications.local>",
-            job.public_id
-        )))
-        .subject("SHARE 通知")
-        .body(job.summary.clone())
+        .message_id(Some(format!("<{id}@share-notifications.local>")))
+        .subject(subject)
+        .body(body)
         .map_err(|_| "SMTP_INVALID_ADDRESS")?;
     match tokio::time::timeout(SMTP_TIMEOUT, transport.send(message)).await {
         Ok(Ok(_)) => Ok(()),

@@ -163,7 +163,10 @@ async fn list(
     query: Result<Query<ListClaims>, QueryRejection>,
 ) -> Result<Json<Value>, AppError> {
     let params = input::query(query)?;
-    let actor = context.require_session()?;
+    // 列表、过期证明清理和游标都使用同一查询范围。
+    let mut viewer = context.require_session()?.clone();
+    viewer.is_admin = params.review(viewer.is_admin)?;
+    let actor = &viewer;
     let after = params
         .cursor
         .as_deref()

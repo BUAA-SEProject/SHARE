@@ -72,7 +72,7 @@ impl ClaimWriter<'_> {
         }
         let (scholar, published):(i64,bool) = sqlx::query_as("SELECT s.id,s.publication_status='published' FROM scholars s JOIN claim_applications c ON c.scholar_id=s.id WHERE c.public_id=$1 FOR UPDATE OF s")
             .bind(id.0).fetch_optional(&mut **tx).await.map_err(db)?.ok_or_else(missing)?;
-        let row:LockedClaim=sqlx::query_as("SELECT id,applicant_account_id,version,evidence_version,claim_status,control_channel,materials FROM claim_applications WHERE public_id=$1 FOR UPDATE")
+        let row:LockedClaim=sqlx::query_as("SELECT id,applicant_account_id,version,evidence_version,claim_status,control_channel,materials,multi_portal_reason FROM claim_applications WHERE public_id=$1 FOR UPDATE")
             .bind(id.0).fetch_one(&mut **tx).await.map_err(db)?;
         if row.applicant_account_id == self.actor.account_db_id {
             return Err(AppError::Forbidden("申请须由其他管理员处理".into()));

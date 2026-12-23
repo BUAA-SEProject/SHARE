@@ -24,6 +24,29 @@ const ORGANIZATION:&str="SELECT jsonb_build_object('id',o.public_id,'name',o.can
     FROM organization_source_mappings m JOIN data_sources s ON s.id=m.source_id
     WHERE m.organization_id=o.id AND m.confirmed),'[]'::jsonb))";
 
+pub async fn get_organization(
+    State(state): State<AppState>,
+    Auth(context): Auth,
+    Id(id): Id,
+) -> Result<Json<Value>> {
+    context.require_admin()?;
+    let sql = format!("{ORGANIZATION} || jsonb_build_object(
+        'aliases', o.aliases, 'country_code', o.country_code,
+        'email_domains', coalesce((
+            SELECT jsonb_agg(jsonb_build_object(
+                'domain', d.domain, 'public_basis', d.public_basis,
+                'verified_at', d.verified_at, 'status', d.status
+            ) ORDER BY d.domain)
+            FROM organization_email_domains d WHERE d.organization_id=o.id
+        ), '[]')) FROM organizations o WHERE o.public_id=$1");
+    sqlx::query_scalar(&sql)
+        .bind(id)
+        .fetch_one(&state.pool)
+        .await
+        .map(Json)
+        .map_err(db)
+}
+
 pub async fn search_organizations(
     State(state): State<AppState>,
     Filters(query): Filters<Search>,

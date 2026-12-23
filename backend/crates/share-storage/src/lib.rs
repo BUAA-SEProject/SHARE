@@ -256,14 +256,26 @@ pub async fn connect_pg_pool(database_url: &str, max_connections: u32) -> Result
     Ok(pool)
 }
 
-/// 在空库执行 Schema v2 初始迁移（仅在 `accounts` 尚不存在时执行）。
+/// 空库先创建 Schema v2，所有库均补齐采集和治理索引（通过事务级咨询锁避免并发初始化冲突）。
 pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(7391002)")
+        .execute(&mut *tx)
+        .await?;
     let exists: Option<String> = sqlx::query_scalar("SELECT to_regclass('public.accounts')::text")
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
     if exists.is_none() {
-        sqlx::raw_sql(INITIAL_MIGRATION_SQL).execute(pool).await?;
+        sqlx::raw_sql(INITIAL_MIGRATION_SQL)
+            .execute(&mut *tx)
+            .await?;
     }
+    sqlx::raw_sql(include_str!(
+        "../../../../infra/postgres/migrations/0002_scale_and_governance_indexes.sql"
+    ))
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 

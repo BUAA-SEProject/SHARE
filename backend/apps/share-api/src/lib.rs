@@ -15,6 +15,7 @@ use share_core::{
 };
 use share_storage::{AppConfig, CapabilitiesSnapshot};
 use sqlx::PgPool;
+use std::sync::Arc;
 
 #[derive(Debug, Serialize)]
 struct HealthResponse {
@@ -64,6 +65,16 @@ pub fn build_app_state(pool: PgPool, config: AppConfig) -> AppState {
 /// 构造完整 `/api/v1` Axum Router（供 `main.rs` 启动及集成测试复用）。
 /// 注意：`GET /api/v1/capabilities` 由 `share_mod_auth::router()` 唯一注册，宿主不重复挂载。
 pub fn build_app(state: AppState) -> Router {
+    let config = state.config.clone();
+    let mailer: Arc<dyn share_mod_governance::VerifiedContactMailer> =
+        Arc::new(move |request, contact: String, token: String| {
+            let config = config.clone();
+            async move {
+                if let Err(code) = share_mod_ops::send_withdraw_token(&config, request, &contact, &token).await {
+                    tracing::warn!(code, "隐私异议撤回邮件投递失败");
+                }
+            }
+        });
     let api_v1 = Router::new()
         .route("/health", get(health_handler))
         .merge(share_mod_auth::router())
@@ -71,7 +82,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(share_mod_etl::router())
         .merge(share_mod_search::router())
         .merge(share_mod_claim::router())
-        .merge(share_mod_governance::router())
+        .merge(share_mod_governance::router().layer(axum::Extension(mailer)))
         .merge(share_mod_stats::router())
         .merge(share_mod_ops::router());
 

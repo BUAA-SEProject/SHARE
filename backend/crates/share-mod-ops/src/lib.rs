@@ -12,6 +12,8 @@ mod http_support;
 mod notification_writer;
 mod notifications;
 mod notifier;
+mod overview;
+pub use notifier::send_withdraw_token;
 mod retry;
 
 pub const MODULE_ID: &str = "08-audit-ops";
@@ -19,6 +21,7 @@ pub const MODULE_ID: &str = "08-audit-ops";
 /// 挂载至 `/api/v1` 下的模块子路由（由 `00-foundation` 预装配，开发者只需在此添加本模块路由）。
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/admin/overview", axum::routing::get(overview::get))
         .route("/notifications", axum::routing::get(notifications::list))
         .route(
             "/notifications/{notification_id}/read",

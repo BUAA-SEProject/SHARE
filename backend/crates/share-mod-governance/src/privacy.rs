@@ -25,6 +25,17 @@ pub trait VerifiedContactMailer: Send + Sync {
     async fn send_withdraw_token(&self, request: Uuid, contact: &str, token: &str);
 }
 
+#[async_trait]
+impl<F, Fut> VerifiedContactMailer for F
+where
+    F: Fn(Uuid, String, String) -> Fut + Send + Sync,
+    Fut: Future<Output = ()> + Send,
+{
+    async fn send_withdraw_token(&self, request: Uuid, contact: &str, token: &str) {
+        self(request, contact.to_owned(), token.to_owned()).await;
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Submit {
@@ -289,6 +300,44 @@ pub async fn submit_privacy_request(
         sender.send_withdraw_token(id, &contact, &token).await;
     }
     Ok(reply)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListQuery {
+    status: Option<String>,
+    page_size: Option<i64>,
+}
+
+pub async fn list_requests(
+    State(state): State<AppState>,
+    Auth(context): Auth,
+    Filters(query): Filters<ListQuery>,
+) -> Result<Json<Value>> {
+    let actor = context.require_admin()?.account_db_id;
+    let status = query.status.as_deref().unwrap_or("submitted");
+    check(matches!(status, "submitted" | "approved" | "rejected" | "withdrawn"))?;
+    let size = query.page_size.unwrap_or(20);
+    check((1..=50).contains(&size))?;
+    let rows: Vec<(Value, i64)> = sqlx::query_as(
+        "SELECT jsonb_build_object('id',p.public_id,'version',p.version,'status',p.status,
+            'target_type','scholar','target_id',s.public_id,'request_kind',p.request_type,
+            'created_at',p.created_at), count(*) OVER ()
+         FROM privacy_requests p JOIN scholars s ON s.id=p.scholar_id
+         WHERE p.status=$1 AND p.requester_account_id IS DISTINCT FROM $2
+           AND NOT EXISTS (SELECT FROM ownership_bindings b WHERE b.scholar_id=p.scholar_id
+                           AND b.account_id=$2 AND b.status='active')
+         ORDER BY p.created_at,p.id LIMIT $3",
+    )
+    .bind(status)
+    .bind(actor)
+    .bind(size)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(db)?;
+    let total = rows.first().map_or(0, |row| row.1);
+    let items: Vec<_> = rows.into_iter().map(|row| row.0).collect();
+    Ok(Json(json!({"items":items,"total":total})))
 }
 
 pub async fn get_privacy_request(

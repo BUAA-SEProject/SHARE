@@ -3,6 +3,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use share_domain::outbox_events::{PRIORITY_NORMAL, PRIORITY_VISIBILITY_TIGHTEN};
 use share_storage::PgTx;
+use sqlx::Acquire;
+use std::collections::HashSet;
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -265,9 +267,29 @@ pub async fn change_contribution(
     text(change.reason, 1000)?;
     check_version(Some(id), change.version)?;
     evidence(tx, change.evidence).await?;
-    let row:Contribution=sqlx::query_as("SELECT a.public_id achievement,a.data_scope scope,a.publication_status,s.public_id scholar,c.version
-        FROM contributions c JOIN achievements a ON a.id=c.achievement_id LEFT JOIN scholars s ON s.id=c.scholar_id WHERE c.public_id=$1 FOR UPDATE OF a,c")
-        .bind(id).fetch_optional(&mut **tx).await.map_err(db)?.ok_or_else(conflict)?;
+    let row = lock_contribution(tx, id).await?.ok_or_else(conflict)?;
+    apply_contribution(tx, admin, row, change, None).await
+}
+
+async fn lock_contribution(tx: &mut PgTx<'_>, id: Uuid) -> Result<Option<Contribution>> {
+    sqlx::query_as("SELECT a.public_id achievement,a.data_scope scope,a.publication_status,
+        s.public_id scholar,c.version FROM contributions c
+        JOIN achievements a ON a.id=c.achievement_id LEFT JOIN scholars s ON s.id=c.scholar_id
+        WHERE c.public_id=$1 FOR UPDATE OF a,c")
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(db)
+}
+
+async fn apply_contribution(
+    tx: &mut PgTx<'_>,
+    admin: &AdminWrite,
+    row: Contribution,
+    change: ContributionChange<'_>,
+    note: Option<&str>,
+) -> Result<Value> {
+    let id = change.id;
     if row.version != change.version
         || matches!(
             row.publication_status.as_str(),
@@ -285,13 +307,7 @@ pub async fn change_contribution(
     let published = row.publication_status == "published";
     let (operation, status, scholar) = match change.relation {
         Relation::Link(scholar) => {
-            let state:String=sqlx::query_scalar("SELECT publication_status FROM scholars WHERE public_id=$1 AND data_scope=$2 AND publication_status NOT IN ('rejected','merged') FOR UPDATE")
-                .bind(scholar).bind(&row.scope).fetch_optional(&mut **tx).await.map_err(db)?.ok_or_else(conflict)?;
             recuse(tx, admin.actor, scholar).await?;
-            if published && state == "candidate" {
-                sqlx::query("UPDATE scholars SET publication_status='published',version=version+1,updated_at=now() WHERE public_id=$1").bind(scholar).execute(&mut **tx).await.map_err(db)?;
-                emit(tx, Target::Scholar, scholar, PRIORITY_NORMAL, false).await?;
-            }
             ("link_contributor", "confirmed", Some(scholar))
         }
         Relation::Remove(removal) => {
@@ -305,6 +321,38 @@ pub async fn change_contribution(
             ("set_contribution_status", status, None)
         }
     };
+    let priority = if row.scholar.is_some() && row.scholar != scholar {
+        PRIORITY_VISIBILITY_TIGHTEN
+    } else {
+        PRIORITY_NORMAL
+    };
+    // 按固定顺序锁定新旧学者。同一学者只递增一次，候选学者发布也使用本次版本。
+    let affected: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT public_id FROM scholars WHERE public_id=$1
+            OR (public_id=$2 AND data_scope=$3 AND publication_status NOT IN ('rejected','merged'))
+         ORDER BY public_id FOR UPDATE",
+    )
+    .bind(row.scholar.filter(|old| Some(*old) != scholar))
+    .bind(scholar)
+    .bind(&row.scope)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(db)?;
+    if scholar.is_some_and(|id| !affected.contains(&id)) {
+        return Err(conflict());
+    }
+    sqlx::query(
+        "UPDATE scholars SET version=version+1,updated_at=now(),
+            publication_status=CASE WHEN public_id=$2 AND $3 AND publication_status='candidate'
+                                    THEN 'published' ELSE publication_status END
+         WHERE public_id=ANY($1)",
+    )
+    .bind(&affected)
+    .bind(scholar)
+    .bind(published)
+    .execute(&mut **tx)
+    .await
+    .map_err(db)?;
     let response=sqlx::query_scalar("UPDATE contributions SET scholar_id=(SELECT id FROM scholars WHERE public_id=$2),status=$3,
         evidence=evidence || $4::jsonb,version=version+1,updated_at=now() WHERE public_id=$1 RETURNING jsonb_build_object(
         'id',public_id,'achievement_id',$5::uuid,'role',role_code,'source_person_ref',coalesce(source_author_key,raw_name),
@@ -316,25 +364,14 @@ pub async fn change_contribution(
         .await
         .map_err(db)?;
     if published {
-        let priority = if row.scholar.is_some() && row.scholar != scholar {
-            PRIORITY_VISIBILITY_TIGHTEN
-        } else {
-            PRIORITY_NORMAL
-        };
         emit(tx, Target::Achievement, row.achievement, priority, false).await?;
-        // 同步刷新受影响的已发布学者索引，防止代表成果陈旧（DI21）
-        for affected in [row.scholar, scholar].into_iter().flatten() {
-            let is_pub: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM scholars WHERE public_id=$1 AND publication_status='published')",
-            )
-            .bind(affected)
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(db)?;
-            if is_pub {
-                emit(tx, Target::Scholar, affected, priority, false).await?;
-            }
-        }
+    }
+    for id in affected {
+        emit(tx, Target::Scholar, id, priority, false).await?;
+    }
+    let mut details = json!({"previous_scholar_id":row.scholar,"scholar_id":scholar,"status":status});
+    if let Some(note) = note {
+        details["evidence_note"] = json!(note);
     }
     admin
         .audit(
@@ -343,7 +380,7 @@ pub async fn change_contribution(
             ("contribution", id),
             change.version,
             change.reason,
-            json!({"previous_scholar_id":row.scholar,"scholar_id":scholar,"status":status}),
+            details,
         )
         .await?;
     Ok(response)
@@ -397,6 +434,92 @@ pub async fn set_contribution_status(
         .await
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatchLink {
+    scholar_id: Uuid,
+    contribution_ids: Vec<Uuid>,
+    reason: String,
+    evidence_url: Option<String>,
+    evidence_note: Option<String>,
+}
+
+impl BatchLink {
+    fn proof(&self) -> Result<Vec<Evidence>> {
+        check((1..=50).contains(&self.contribution_ids.len()))?;
+        text(&self.reason, 1000)?;
+        if let Some(note) = &self.evidence_note {
+            text(note, 1000)?;
+        }
+        let Some(url) = &self.evidence_url else {
+            return Ok(vec![]);
+        };
+        https(url)?;
+        Ok(vec![Evidence::PublicUrl {
+            url: url.clone(),
+            explanation: self.evidence_note.as_ref().unwrap_or(&self.reason).clone(),
+        }])
+    }
+
+    async fn link(
+        &self,
+        tx: &mut PgTx<'_>,
+        admin: &AdminWrite,
+        id: Uuid,
+        proof: &[Evidence],
+    ) -> Result<()> {
+        let row = lock_contribution(tx, id)
+            .await?
+            .ok_or_else(|| db(sqlx::Error::RowNotFound))?;
+        let change = ContributionChange {
+            id,
+            version: row.version,
+            relation: Relation::Link(self.scholar_id),
+            evidence: proof,
+            reason: &self.reason,
+            achievement: None,
+        };
+        apply_contribution(tx, admin, row, change, self.evidence_note.as_deref()).await?;
+        Ok(())
+    }
+}
+
+pub async fn batch_link(admin: AdminWrite, StrictJson(input, body): StrictJson<BatchLink>) -> Reply {
+    let proof = input.proof()?;
+    admin.run("batch_link_contributions", Some(input.scholar_id), &body, async |tx| {
+        let mut seen = HashSet::new();
+        let mut results = Vec::new();
+        let mut succeeded = 0;
+        for &id in &input.contribution_ids {
+            let error = if seen.insert(id) {
+                let mut item = tx.begin().await.map_err(db)?;
+                match input.link(&mut item, &admin, id, &proof).await {
+                    Ok(()) => {
+                        item.commit().await.map_err(db)?;
+                        None
+                    }
+                    Err(err) if err.status_code().is_client_error() => {
+                        item.rollback().await.map_err(db)?;
+                        Some(err.to_response("").code)
+                    }
+                    Err(err) => return Err(err),
+                }
+            } else {
+                Some("DUPLICATE_CONTRIBUTION".into())
+            };
+            let status = if error.is_none() {
+                succeeded += 1;
+                "succeeded"
+            } else {
+                "failed"
+            };
+            results.push(json!({"contribution_id":id,"status":status,"error":error}));
+        }
+        Ok(json!({"scholar_id":input.scholar_id,"succeeded_count":succeeded,
+            "failed_count":results.len()-succeeded,"results":results}))
+    }).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -432,5 +555,21 @@ mod tests {
         body["extra"] = json!(false);
         assert!(serde_json::from_value::<Publication>(body).is_err());
         assert!(serde_json::from_value::<Status>(json!({"contribution_status":"confirmed","expected_version":1,"reason":"说明","evidence":[]})).is_err());
+    }
+    #[test]
+    fn batch_size_and_optional_evidence() {
+        let mut body = json!({"scholar_id":Uuid::new_v4(),"contribution_ids":[],"reason":"确认署名"});
+        let parse = |v: &Value| serde_json::from_value::<BatchLink>(v.clone()).unwrap().proof();
+        assert!(parse(&body).is_err());
+        body["contribution_ids"] = json!(vec![Uuid::new_v4();51]);
+        assert!(parse(&body).is_err());
+        body["contribution_ids"] = json!([Uuid::new_v4()]);
+        assert!(parse(&body).unwrap().is_empty());
+        body["evidence_url"] = json!("http://example.org");
+        assert!(parse(&body).is_err());
+        body["evidence_url"] = json!("https://example.org");
+        assert_eq!(parse(&body).unwrap().len(), 1);
+        body["extra"] = json!(1);
+        assert!(serde_json::from_value::<BatchLink>(body).is_err());
     }
 }

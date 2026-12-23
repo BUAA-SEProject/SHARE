@@ -189,11 +189,16 @@ pub struct SupplementClaim {
         skip_serializing_if = "Option::is_none"
     )]
     pub email: Option<Email>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub multi_portal_reason: Option<String>,
 }
 
 impl Validate for SupplementClaim {
     fn validate(&self) -> Result<(), AppError> {
         positive(self.expected_version)?;
+        if let Some(reason) = &self.multi_portal_reason {
+            text(reason, 1000, "多门户理由须为 1 至 1000 字")?;
+        }
         evidence(self.control_channel, &self.email, &self.materials)
     }
 }
@@ -415,10 +420,28 @@ fn default_page_size() -> u8 {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListClaims {
+    pub scope: Option<ClaimScope>,
     pub claim_status: Option<ClaimStatus>,
     #[serde(default = "default_page_size")]
     pub page_size: u8,
     pub cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClaimScope {
+    Mine,
+    Review,
+}
+
+impl ListClaims {
+    pub fn review(&self, admin: bool) -> Result<bool, AppError> {
+        match self.scope {
+            Some(ClaimScope::Mine) => Ok(false),
+            Some(ClaimScope::Review) if !admin => Err(AppError::Forbidden("需要管理员权限".into())),
+            _ => Ok(admin),
+        }
+    }
 }
 
 impl Validate for ListClaims {
@@ -448,5 +471,35 @@ pub struct ListDisputes {
 impl Validate for ListDisputes {
     fn validate(&self) -> Result<(), AppError> {
         check((1..=50).contains(&self.page_size), "分页大小须为 1 至 50")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn claim_list_scope_is_explicit_and_strict() {
+        let query = |body| serde_json::from_value::<ListClaims>(body).unwrap();
+        assert!(query(json!({})).review(true).unwrap());
+        assert!(!query(json!({})).review(false).unwrap());
+        assert!(!query(json!({"scope":"mine"})).review(true).unwrap());
+        assert!(query(json!({"scope":"review"})).review(true).unwrap());
+        assert!(query(json!({"scope":"review"})).review(false).is_err());
+        assert!(serde_json::from_value::<ListClaims>(json!({"scope":"all"})).is_err());
+    }
+
+    #[test]
+    fn supplement_accepts_nonempty_multi_portal_reason() {
+        let mut payload = json!({
+            "expected_version":1, "control_channel":"manual",
+            "materials":[{"kind":"institution_page","url":"https://example.org","explanation":"公开主页"}],
+            "multi_portal_reason":"两个研究方向"
+        });
+        let parse = |body| serde_json::from_value::<SupplementClaim>(body).unwrap().validate();
+        assert!(parse(payload.clone()).is_ok());
+        payload["multi_portal_reason"] = json!("   ");
+        assert!(parse(payload).is_err());
     }
 }

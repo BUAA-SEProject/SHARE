@@ -213,6 +213,7 @@ struct LockedClaim {
     claim_status: String,
     control_channel: String,
     materials: Value,
+    multi_portal_reason: Option<String>,
 }
 
 struct Change<'a> {
@@ -382,7 +383,7 @@ impl<'a> ClaimWriter<'a> {
     }
 
     async fn lock_owned(&self, tx: &mut PgTx<'_>, id: ClaimId) -> Result<LockedClaim, AppError> {
-        sqlx::query_as("SELECT id,applicant_account_id,version,evidence_version,claim_status,control_channel,materials FROM claim_applications WHERE public_id=$1 AND applicant_account_id=$2 FOR UPDATE")
+        sqlx::query_as("SELECT id,applicant_account_id,version,evidence_version,claim_status,control_channel,materials,multi_portal_reason FROM claim_applications WHERE public_id=$1 AND applicant_account_id=$2 FOR UPDATE")
             .bind(id.0).bind(self.actor.account_db_id).fetch_optional(&mut **tx).await.map_err(db)?.ok_or_else(missing)
     }
 
@@ -460,7 +461,7 @@ impl<'a> ClaimWriter<'a> {
         if !self.actor.is_admin {
             return Err(AppError::Forbidden("需要管理员权限".into()));
         }
-        let row: LockedClaim = sqlx::query_as("SELECT id,applicant_account_id,version,evidence_version,claim_status,control_channel,materials FROM claim_applications WHERE public_id=$1 FOR UPDATE")
+        let row: LockedClaim = sqlx::query_as("SELECT id,applicant_account_id,version,evidence_version,claim_status,control_channel,materials,multi_portal_reason FROM claim_applications WHERE public_id=$1 FOR UPDATE")
             .bind(id.0).fetch_optional(&mut **tx).await.map_err(db)?.ok_or_else(missing)?;
         if row.applicant_account_id == self.actor.account_db_id {
             return Err(AppError::Forbidden("申请人须由其他管理员核实".into()));
@@ -551,7 +552,11 @@ impl<'a> ClaimWriter<'a> {
         {
             return Ok(conflict);
         }
-        if self
+        let reason_changed = input
+            .multi_portal_reason
+            .as_ref()
+            .is_some_and(|reason| Some(reason) != row.multi_portal_reason.as_ref());
+        let same_evidence = self
             .same_evidence(
                 tx,
                 id,
@@ -560,29 +565,47 @@ impl<'a> ClaimWriter<'a> {
                 &input.materials,
                 input.email.as_ref(),
             )
-            .await?
-        {
+            .await?;
+        if same_evidence && !reason_changed {
             return get(tx, self.actor, id).await.map(WriteResult::from);
         }
-        if let Some(conflict) = self
-            .guard(
-                tx,
-                id,
-                &row,
-                input.expected_version,
-                "supplement_claim",
-                &["needs_supplement", "pending_review"],
+        if same_evidence {
+            // 只补充多门户理由时，保留仍在有效期内的控制证明。
+            sqlx::query(
+                "UPDATE claim_applications c SET multi_portal_reason=$2,version=version+1,
+                    updated_at=clock_timestamp(),
+                    claim_status=CASE WHEN claim_status='needs_supplement' AND EXISTS (
+                        SELECT FROM control_proofs p WHERE p.claim_id=c.id
+                        AND p.account_id=c.applicant_account_id AND p.evidence_version=c.evidence_version
+                        AND p.invalidated_at IS NULL AND p.expires_at>clock_timestamp()
+                    ) THEN 'pending_review' ELSE claim_status END WHERE c.id=$1",
             )
-            .await?
-        {
-            return Ok(conflict);
+            .bind(row.id)
+            .bind(&input.multi_portal_reason)
+            .execute(&mut **tx)
+            .await
+            .map_err(db)?;
+        } else {
+            invalidate(tx, row.id).await?;
+            sqlx::query(
+                "UPDATE claim_applications SET materials=$2,control_channel=$3,
+                    multi_portal_reason=coalesce($4,multi_portal_reason),
+                    claim_status='verifying',control_status='unverified',
+                    manual_requested_at=NULL,manual_requested_by=NULL,
+                    evidence_version=evidence_version+1,version=version+1,updated_at=clock_timestamp()
+                 WHERE id=$1",
+            )
+            .bind(row.id)
+            .bind(json!(input.materials))
+            .bind(channel_name(input.control_channel))
+            .bind(&input.multi_portal_reason)
+            .execute(&mut **tx)
+            .await
+            .map_err(db)?;
         }
-        invalidate(tx, row.id).await?;
-        sqlx::query("UPDATE claim_applications SET materials=$2,control_channel=$3,claim_status='verifying',control_status='unverified',manual_requested_at=NULL,manual_requested_by=NULL,evidence_version=evidence_version+1,version=version+1,updated_at=clock_timestamp() WHERE id=$1")
-            .bind(row.id).bind(json!(input.materials)).bind(channel_name(input.control_channel)).execute(&mut **tx).await.map_err(db)?;
         let details = self.evidence_details(
             id,
-            row.evidence_version + 1,
+            row.evidence_version + i64::from(!same_evidence),
             input.control_channel,
             input.email.as_ref(),
         );

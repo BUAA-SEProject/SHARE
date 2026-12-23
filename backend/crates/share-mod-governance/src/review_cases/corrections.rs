@@ -364,21 +364,6 @@ impl Correction<'_> {
                     },
                 )
                 .await?;
-                if self.kind == Target::Scholar {
-                    let changed=sqlx::query("UPDATE scholars SET version=version+1,updated_at=now() WHERE id=$1 AND version=$2")
-                        .bind(key).bind(self.row["version"].as_i64()).execute(&mut **tx).await.map_err(db)?;
-                    if changed.rows_affected() == 1 && self.row["publication_status"] == "published"
-                    {
-                        emit(
-                            tx,
-                            Target::Scholar,
-                            self.id,
-                            PRIORITY_VISIBILITY_TIGHTEN,
-                            false,
-                        )
-                        .await?;
-                    }
-                }
                 return Ok(());
             }
             Proposal::OrganizationRelation {

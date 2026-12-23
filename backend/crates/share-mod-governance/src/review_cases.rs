@@ -457,22 +457,16 @@ async fn execute(
                 check(
                     candidate_ids.len() == 1 && Some(candidate_ids[0]) == uuid(&case["target_id"]),
                 )?;
-            } else {
-                check(candidate_ids.len() >= 2 && candidate_ids.len() == targets.len())?;
+                // 驳回建议只关闭案件，不改写期间可能已更新的目标。
+                return Ok(None);
             }
+            check(candidate_ids.len() >= 2 && candidate_ids.len() == targets.len())?;
             let mut ids = candidate_ids.clone();
             ids.sort_unstable();
             for id in ids {
                 let kind = targets
                     .get(&id)
                     .ok_or_else(|| invalid("候选不属于该案件"))?;
-                if governance
-                    && case["target_version"]
-                        .as_i64()
-                        .is_some_and(|version| version != expected_versions[&id])
-                {
-                    return Err(conflict());
-                }
                 lock_target(tx, admin.actor, *kind, id, expected_versions[&id]).await?;
             }
         }
@@ -518,6 +512,23 @@ async fn execute(
         }
         Decision::Quarantine { source_record_ids } | Decision::OutOfScope { source_record_ids } => {
             check(source_record_ids.iter().all(|id| sources.contains(id)))?;
+            let (status, reason) = if input.decision == "quarantine" {
+                ("quarantined", case["quarantine_reason"].as_str().unwrap_or("manual_quarantine"))
+            } else {
+                ("out_of_scope", "out_of_scope")
+            };
+            let updated = sqlx::query(
+                "UPDATE source_records SET quality_status=$2, quarantine_reason=$3 WHERE public_id=ANY($1)",
+            )
+            .bind(source_record_ids)
+            .bind(status)
+            .bind(reason)
+            .execute(&mut **tx)
+            .await
+            .map_err(db)?;
+            if updated.rows_affected() != source_record_ids.len() as u64 {
+                return Err(conflict());
+            }
         }
     }
     Ok(None)

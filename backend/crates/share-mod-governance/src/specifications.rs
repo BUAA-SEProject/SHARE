@@ -39,6 +39,41 @@ pub struct AchievementSpec {
     keywords: Vec<String>,
 }
 
+impl AchievementSpec {
+    pub fn bind_applicant(&mut self, id: Uuid, name: String) -> Result<()> {
+        if self.people.iter().any(|person| person.scholar_id == Some(id)) {
+            return Ok(());
+        }
+        let normalized = normalize_name(&name);
+        let mut matches = self.people.iter_mut().filter(|person| {
+            person.scholar_id.is_none() && normalize_name(&person.name) == normalized
+        });
+        if let Some(person) = matches.next() && matches.next().is_none() {
+            person.scholar_id = Some(id);
+            return Ok(());
+        }
+        let role = match self.kind.as_str() {
+            "paper" => "author",
+            "patent" => "inventor",
+            "project" => "participant",
+            "award" => "recipient",
+            _ => return Err(invalid("成果类型错误")),
+        };
+        self.people.push(Person {
+            name,
+            scholar_id: Some(id),
+            role: role.into(),
+            source_person_key: None,
+            order: None,
+            evidence: vec![Evidence::PublicUrl {
+                url: self.source_url.clone(),
+                explanation: self.source_explanation.clone(),
+            }],
+        });
+        Ok(())
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Person {
@@ -657,6 +692,32 @@ pub async fn create_scholar(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn submission_preserves_matching_signature_and_adds_only_missing_applicants() {
+        let owner = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let mut spec: AchievementSpec = serde_json::from_value(json!({
+            "type":"project","title":"课题","statistical_year":null,"date_precision":"unknown",
+            "data_scope":"real","type_details":{},"source_url":"https://example.org",
+            "source_explanation":"公开名单","organizations":[],"topic_ids":[],"keywords":[],
+            "people":[{"name":" 张三 ","role":"principal_investigator","source_person_key":null,
+                "order":1,"scholar_id":null,"evidence":[]}]
+        })).unwrap();
+        spec.bind_applicant(owner, "张三".into()).unwrap();
+        spec.bind_applicant(owner, "张三".into()).unwrap();
+        assert_eq!(spec.people.len(), 1);
+        assert_eq!(spec.people[0].scholar_id, Some(owner));
+        assert_eq!(spec.people[0].role, "principal_investigator");
+        assert_eq!(spec.people[0].order, Some(1));
+
+        spec.bind_applicant(other, "张三".into()).unwrap();
+        assert_eq!(spec.people.len(), 2);
+        assert_eq!(spec.people[0].scholar_id, Some(owner));
+        assert_eq!(spec.people[1].scholar_id, Some(other));
+        assert_eq!(spec.people[1].role, "participant");
+        assert_eq!(spec.people[1].evidence.len(), 1);
+    }
+
     #[test]
     fn patent_requires_grant_and_preserves_leading_zeros() {
         let mut details = json!({"type":"patent","office":"US","application_number":"00/123,456","grant_evidence_url":"https://example.org/p","granted_on":null});
