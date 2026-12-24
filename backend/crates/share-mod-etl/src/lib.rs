@@ -11,7 +11,13 @@ use std::sync::Arc;
 
 mod affiliations;
 mod ai;
-pub use ai::{identity_engine,name_key};
+pub use ai::{identity_engine, name_key};
+pub mod evaluation {
+    pub use crate::ai::{completion_url, parse_content, should_retry_status};
+    pub use crate::ai::budget::{Usage, usage_cost_nano};
+    pub use crate::ai::indexer::CREDIT_ORGS;
+    pub use crate::ai::embedding::chunks;
+}
 mod ai_http;
 pub use ai::batch::run as batch_disambiguate;
 pub use ai::indexer::{BackfillSummary, backfill_governance_index, enqueue_dirty_bucket};

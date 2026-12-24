@@ -23,7 +23,7 @@ pub async fn enqueue_dirty_bucket(
 }
 
 // 成果单位只限定待定署名的检索范围，不参与学者成员资格计算。
-pub(super) const CREDIT_ORGS:&str="ARRAY(SELECT org FROM (
+pub const CREDIT_ORGS:&str="ARRAY(SELECT org FROM (
  SELECT c.affiliation_org_id org
  UNION SELECT value::bigint FROM jsonb_array_elements_text(c.evidence->0->'org_ids')
  UNION SELECT o.organization_id FROM achievement_organizations o WHERE o.achievement_id=c.achievement_id

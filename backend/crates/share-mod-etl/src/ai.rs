@@ -49,7 +49,7 @@ fn setting(primary: &str, fallback: &str) -> Option<String> {
     })
 }
 
-fn completion_url(base: &str) -> Option<Url> {
+pub fn completion_url(base: &str) -> Option<Url> {
     let base = base.trim().trim_end_matches('/');
     let mut url = Url::parse(base).ok()?;
     if !(url.scheme() == "https"
@@ -71,7 +71,7 @@ fn completion_url(base: &str) -> Option<Url> {
     Some(url)
 }
 
-fn parse_content(content: &str) -> Option<Value> {
+pub fn parse_content(content: &str) -> Option<Value> {
     let text = content.trim();
     if let Ok(value) = serde_json::from_str::<Value>(text)
         && value.is_object()
@@ -124,7 +124,7 @@ fn shared_http_client() -> Option<&'static reqwest::Client> {
         .as_ref()
 }
 
-fn should_retry_status(status: reqwest::StatusCode) -> bool {
+pub fn should_retry_status(status: reqwest::StatusCode) -> bool {
     status == reqwest::StatusCode::REQUEST_TIMEOUT
         || status == reqwest::StatusCode::TOO_MANY_REQUESTS
         || status.is_server_error()

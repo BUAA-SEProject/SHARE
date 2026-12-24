@@ -33,6 +33,8 @@ pub struct Answer {
 #[async_trait::async_trait]
 pub trait Models: Sync {
     type Error;
+    /// 记录评估上下文，不改变模型输入。
+    fn context(&self, _kind: &str, _subject: i64) {}
     async fn embed(&self, texts: &HashMap<i64, String>) -> Result<Vectors, Self::Error>;
     async fn judge(
         &self,
@@ -203,6 +205,7 @@ impl Review {
 pub struct Pair {
     pub survivor: i64,
     pub absorbed: i64,
+    pub evidence: Option<Score>,
     pub review: Option<Review>,
     pub answer: Answer,
 }
@@ -309,6 +312,7 @@ pub fn plan_global_orcid_merges(people: &[Scholar]) -> Vec<Pair> {
                 plan.push(Pair {
                     survivor: survivor.id,
                     absorbed: s.id,
+                    evidence: None,
                     review,
                     answer: rule("同一数据范围内的规范 ORCID 一致"),
                 });
@@ -551,6 +555,7 @@ impl Block {
                     continue;
                 }
                 let data = json!({"subject":self.profile(b),"candidates":[self.profile(a)],"coauthor_overlap":edge.shared,"similarity":edge.overall,"local":edge.local});
+                models.context("merge", b.id);
                 let result = models.judge(PROMPT, data, &settings.options).await?;
                 if result.choice != 1 {
                     continue;
@@ -566,6 +571,14 @@ impl Block {
             plan.push(Pair {
                 survivor,
                 absorbed,
+                evidence: Some(Score {
+                    id: a.public_id,
+                    score: edge.semantic(),
+                    similarity: edge.overall,
+                    local: edge.local,
+                    confirmed: edge.shared,
+                    coauthor_overlap: a.team.raw.intersection(&b.team.raw).cloned().collect(),
+                }),
                 review,
                 answer,
             });
@@ -778,6 +791,7 @@ impl Block {
                 .map(|(s, score)| json!({"profile":self.profile(s),"evidence":score}))
                 .collect();
             let titles: Vec<_> = works.iter().map(|id| self.works[id].text()).collect();
+            models.context(kind, first.id);
             let answer = models
                 .judge(
                     PROMPT,

@@ -43,3 +43,7 @@ path = "src/bin/batch_disambiguate.rs"
 [[bin]]
 name = "backfill-s3-signals"
 path = "src/bin/backfill_s3_signals.rs"
+
+[[bin]]
+name = "governance-eval"
+path = "src/bin/governance_eval.rs"

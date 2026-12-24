@@ -115,7 +115,7 @@ impl Provider {
         Ok(Some(result))
     }
 }
-pub(super) fn chunks<T>(values: &[T]) -> std::slice::Chunks<'_, T> {
+pub fn chunks<T>(values: &[T]) -> std::slice::Chunks<'_, T> {
     values.chunks(20)
 }
 pub(super) fn cosine(a: &[f32], b: &[f32]) -> Option<f32> {

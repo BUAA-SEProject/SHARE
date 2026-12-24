@@ -47,13 +47,13 @@ impl Policy {
 }
 
 #[derive(Default, Clone, Copy, Debug)]
-pub(crate) struct Usage {
+pub struct Usage {
     pub prompt: i32,
     pub cached_prompt: i32,
     pub completion: i32,
 }
 impl Usage {
-    fn parse(kind: &str, v: &Value) -> Option<Self> {
+    pub fn parse(kind: &str, v: &Value) -> Option<Self> {
         let read = |k: &str| i32::try_from(v[k].as_u64()?).ok();
         if kind == "embedding" {
             Some(Self {
@@ -163,7 +163,7 @@ fn rates_for(kind: &str, model: &str, peak: bool) -> ModelRates {
     }
 }
 
-fn usage_cost_nano(kind: &str, model: &str, usage: Usage, peak: bool) -> i64 {
+pub fn usage_cost_nano(kind: &str, model: &str, usage: Usage, peak: bool) -> i64 {
     let r = rates_for(kind, model, peak);
     let hit = i64::from(usage.cached_prompt.clamp(0, usage.prompt));
     let miss = i64::from(usage.prompt) - hit;
