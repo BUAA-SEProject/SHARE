@@ -94,7 +94,17 @@ async fn run(pool: &PgPool, c: Case, policy: Policy) -> Result<()> {
 
 pub async fn run_ai_governance_worker_tick(state: &AppState) -> Result<usize> {
     let pool = &state.pool;
-    let n = cases::drain(pool, 64).await?;
+    let ready: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM governance_cases WHERE state='unassessed' AND attempts<3",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(db)?;
+    let n = if ready < 100 {
+        cases::drain(pool, 16).await?
+    } else {
+        0
+    };
     let policy = Policy::read(pool).await?;
     if !policy.auto_enabled {
         return Ok(n);
