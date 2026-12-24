@@ -109,6 +109,12 @@ fn is_cn_peak(utc_now: chrono::DateTime<Utc>) -> bool {
     weekday && !holiday && ((9..12).contains(&hour) || (14..18).contains(&hour))
 }
 
+pub(crate) fn llm_allowed_now() -> bool {
+    std::env::var("AI_GOVERNANCE_ALLOW_PEAK")
+        .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        || !is_cn_peak(Utc::now())
+}
+
 /// 官方模型刊例单价（单位：nano_cny / token，即 元/百万Token × 100）：
 /// - 阿里云百炼 `qwen3.7-text-embedding`：输入 ¥0.50 / 百万 Token（输出不计费）
 /// - DeepSeek `deepseek-flash`（DeepSeek-V4.1-Flash）：

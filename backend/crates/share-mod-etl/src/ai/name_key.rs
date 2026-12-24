@@ -222,13 +222,27 @@ pub fn names_orcid_compatible(a: &str, b: &str) -> bool {
         return false;
     }
     // 同 ORCID 下允许双常见姓反序（Yang Liu <-> Liu Yang）及全名带中间名/多字母缩写（Chao Wang <-> Chao M. Wang, Hao-Ran Huang <-> H. R. Huang），但绝不放行两个不同全名（Chen Wang vs 王超）。
-    if x.surname_py.is_some() && x.surname_py == y.given_py && x.given_py == y.surname_py {
-        return true;
-    }
-    if x.surname_py.is_some()
-        && x.surname_py == y.surname_py
-        && let (Some(gx), Some(gy)) = (x.given_py.as_deref(), y.given_py.as_deref())
-    {
+    let (Some(sx), Some(sy)) = (x.surname_py.as_deref(), y.surname_py.as_deref()) else {
+        return false;
+    };
+    // 只在 ORCID 核对时折叠 ü 的不同写法，检索键仍保留原拼音。
+    let fold = |s: &str| {
+        s.replace('ü', "u")
+            .replace("lyu", "lu")
+            .replace("lv", "lu")
+            .replace("nv", "nu")
+    };
+    let same = |a: &str, b: &str| a == b || fold(a) == fold(b);
+    if let (Some(gx), Some(gy)) = (x.given_py.as_deref(), y.given_py.as_deref()) {
+        if same(sx, gy) && same(gx, sy) {
+            return true;
+        }
+        if !same(sx, sy) {
+            return false;
+        }
+        if same(gx, gy) {
+            return true;
+        }
         let (short, long) = if gx.len() <= gy.len() { (gx, gy) } else { (gy, gx) };
         if short.len() >= 2 && long.starts_with(short) {
             return true;
@@ -241,8 +255,9 @@ pub fn names_orcid_compatible(a: &str, b: &str) -> bool {
         {
             return true;
         }
+        return false;
     }
-    false
+    same(sx, sy) && x.given_initial == y.given_initial
 }
 fn is_double_initial(name: &str) -> bool {
     let folded = fold_latin(name);

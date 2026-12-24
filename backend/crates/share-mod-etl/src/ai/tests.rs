@@ -348,6 +348,20 @@ fn canonical_boundaries_and_han_guard() {
     assert!(names_orcid_compatible("H. R. Huang", "Hao-Ran Huang"));
     assert!(names_orcid_compatible("W -T Ye", "Wentao Ye"));
     assert!(names_orcid_compatible("Zhi Lu", "Zhi Lü"));
+    for (a, b) in [
+        ("Jinhu Lu", "Jinhu Lv"),
+        ("Zhi Lu", "Zhi Lyu"),
+        ("吕志", "Zhi Lu"),
+        ("Xiaolu Wang", "Xiaolv Wang"),
+        ("Nu Wang", "Nv Wang"),
+        ("Wei Nu", "Wei Nv"),
+    ] {
+        assert!(names_orcid_compatible(a, b), "{:?} / {:?}", parse_name(a), parse_name(b));
+        assert!(names_orcid_compatible(b, a));
+    }
+    assert!(!names_orcid_compatible("卢志", "吕志"));
+    assert!(!names_orcid_compatible("Jinhu Lu", "Zhi Lv"));
+    assert_ne!(parse_name("Zhi Lu").canonical_key, parse_name("Zhi Lyu").canonical_key);
     assert!(names_orcid_compatible("H. Huang", "黄浩"));
     assert!(names_orcid_compatible("H. Huang", "Hao Huang"));
     assert!(!names_orcid_compatible("Alice Smith", "Bob Jones"));
@@ -476,7 +490,8 @@ impl Models for Offline {
         Ok(self.vectors.clone())
     }
     async fn judge(&self, _: &str, _: Value, opts: &LlmOptions) -> Result<Answer, Self::Error> {
-        assert_eq!(opts.max_tokens, 768);
+        assert!(opts.thinking_disabled);
+        assert_eq!(opts.max_tokens, 256);
         Ok(Answer {
             choice: 1,
             confidence: self.confidence.expect("规则命中时不应调用模型"),
@@ -486,11 +501,7 @@ impl Models for Offline {
 }
 fn settings() -> Settings {
     Settings {
-        options: LlmOptions {
-            thinking_disabled: true,
-            reasoning_effort: None,
-            max_tokens: 768,
-        },
+        options: runner::GOVERNANCE_OPTIONS,
         merge_min: 0.9,
         link_min: 0.82,
     }
@@ -527,7 +538,7 @@ async fn constrained_merges_and_high_output() {
     b.people[0].works.extend(3..=21);
     let p = b.solve(&m, &settings()).await.unwrap();
     assert_eq!(p.pairs[0].review, Some(Review::HighOutput));
-    b.people[0].works = [1].into();
+    b.people[0].works = [1, 4].into();
     b.people.push(scholar(3, "王潮"));
     for s in &mut b.people {
         s.team.confirmed = [100, 101].into()
@@ -554,6 +565,200 @@ fn patent() -> Block {
     });
     b
 }
+
+#[derive(Default)]
+struct Probe {
+    vectors: Vectors,
+    choice: usize,
+    confidence: Option<f32>,
+    pause: Option<&'static str>,
+    batches: std::sync::Mutex<Vec<usize>>,
+    requests: std::sync::Mutex<Vec<Value>>,
+}
+#[async_trait::async_trait]
+impl Models for Probe {
+    type Error = share_core::AppError;
+    async fn embed(&self, texts: &HashMap<i64, String>) -> Result<Vectors, Self::Error> {
+        self.batches.lock().unwrap().push(texts.len());
+        Ok(self.vectors.clone())
+    }
+    async fn judge(&self, _: &str, data: Value, opts: &LlmOptions) -> Result<Answer, Self::Error> {
+        assert!(opts.thinking_disabled);
+        assert_eq!(opts.max_tokens, 256);
+        self.requests.lock().unwrap().push(data);
+        if let Some(code) = self.pause {
+            return Err(share_core::AppError::Unprocessable {
+                code,
+                message: "暂缓".into(),
+            });
+        }
+        Ok(Answer {
+            choice: self.choice,
+            confidence: self.confidence.unwrap_or(0.95),
+            ..Default::default()
+        })
+    }
+}
+
+#[tokio::test]
+async fn embeddings_require_a_comparison_and_sample_at_most_eighty_works() {
+    let m = Probe::default();
+    let mut b = block();
+    b.solve(&m, &settings()).await.unwrap();
+    b.people[0].works.insert(3);
+    b.people[1].excluded.insert(1);
+    b.solve(&m, &settings()).await.unwrap();
+    b.people[1].excluded.clear();
+    b.solve(&m, &settings()).await.unwrap();
+    let mut b = patent();
+    b.people.truncate(1);
+    b.credits[0].mapped.insert(1);
+    let p = b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(p.links[0].target, Some(b.people[0].public_id));
+    b.credits[0].mapped.clear();
+    b.credits[0].excluded.insert(1);
+    b.solve(&m, &settings()).await.unwrap();
+    b.credits[0].excluded.clear();
+    for id in 31..=130 {
+        b.people[0].works.insert(id);
+        b.works.insert(id, Work { id, ..Default::default() });
+    }
+    b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(*m.batches.lock().unwrap(), [3, 81]);
+    assert_eq!(m.requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn weak_competition_and_low_similarity_skip_judgment() {
+    let mut b = patent();
+    let mut m = Probe {
+        vectors: [(1, vec![1., 0.]), (2, vec![1., 0.]), (10, vec![1., 0.])].into(),
+        ..Default::default()
+    };
+    b.solve(&m, &settings()).await.unwrap();
+    b.people.truncate(1);
+    m.vectors.insert(10, vec![0., 1.]);
+    b.solve(&m, &settings()).await.unwrap();
+    assert!(m.requests.lock().unwrap().is_empty());
+    m.vectors.clear();
+    b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(m.requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn stable_catalog_uses_ids_and_rejects_choices_outside_scores() {
+    let mut b = patent();
+    b.people.push(scholar(3, "王超"));
+    b.people.reverse();
+    b.people[2].aliases = ["C. Wang", "Wang Chao", "Chao Wang", "Wang, C."]
+        .map(String::from)
+        .to_vec();
+    for w in b.works.values_mut() {
+        w.title = w.id.to_string();
+        w.topics = ["一", "二", "三"].map(String::from).to_vec();
+    }
+    b.credits.push(Credit {
+        id: 11,
+        work: 11,
+        ..b.credits[0].clone()
+    });
+    let m = Probe {
+        choice: 3,
+        vectors: [
+            (1, vec![0., 1.]), (2, vec![0.6, 0.8]), (3, vec![1., 0.]),
+            (10, vec![1., 0.]), (11, vec![0., 1.]),
+        ].into(),
+        ..Default::default()
+    };
+    let plan = b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(plan.links[0].target, Some(b.people[0].public_id));
+    assert_eq!(plan.links[1].target, None);
+    let calls = m.requests.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    let prefix = |v: &Value| v.to_string().split_once("\"scores\":").unwrap().0.to_owned();
+    assert_eq!(prefix(&calls[0]), prefix(&calls[1]));
+    let profile = &calls[0]["candidates_catalog"][0];
+    assert_eq!(profile.as_object().unwrap().len(), 7);
+    assert_eq!(profile["aliases"], json!(["C. Wang", "Wang Chao", "Chao Wang"]));
+    assert_eq!(profile["sample_papers"], json!(["1 一 二"]));
+    assert_eq!(calls[0]["subject"]["works"], json!(["10 一 二"]));
+    for (call, expected) in calls.iter().zip([[3, 2], [1, 2]]) {
+        let scores = call["scores"].as_array().unwrap();
+        assert_eq!(scores.len(), 2);
+        assert_eq!(scores[0]["idx"], expected[0]);
+        assert_eq!(scores[1]["idx"], expected[1]);
+    }
+}
+
+#[tokio::test]
+async fn large_catalog_only_contains_five_finalists() {
+    let mut b = patent();
+    b.org = None;
+    b.people = (1..=21).rev().map(|id| scholar(id, "王超")).collect();
+    b.works.get_mut(&10).unwrap().kind = "award".into();
+    b.credits[0].team.add_raw("张伟");
+    b.people[0].team.add_raw("张伟");
+    let m = Probe { choice: 5, ..Default::default() };
+    let p = b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(p.links[0].target, Some(b.people[0].public_id));
+    let calls = m.requests.lock().unwrap();
+    assert_eq!(calls[0]["candidates_catalog"].as_array().unwrap().len(), 5);
+    assert_eq!(calls[0]["scores"].as_array().unwrap().len(), 5);
+    assert_eq!(calls[0]["scores"][0]["idx"], 5);
+}
+
+#[tokio::test]
+async fn orcid_spelling_review_merges_filters_or_defers() {
+    let mut a = scholar(1, "Zhenpo Wang");
+    let mut b = scholar(2, "Zhengpo Wang");
+    for s in [&mut a, &mut b] {
+        s.orcid = Some("0000-0002-1825-009X".into());
+        s.team.add_raw("张伟");
+        s.team.confirmed.insert(51);
+    }
+    a.works.extend(3..=9);
+    let works = block().works;
+    let pair = plan_global_orcid_merges(&[a.clone(), b.clone()]).pop().unwrap();
+    assert_eq!(pair.review, Some(Review::Identity));
+    for (choice, confidence, pause, expected) in [
+        (1, 0.90, None, "merge"),
+        (1, 0.89, None, "review"),
+        (0, 0.70, None, "distinct"),
+        (0, 0.69, None, "review"),
+        (0, 0., Some("PEAK_HOURS_PAUSED"), "deferred"),
+        (0, 0., Some("BUDGET_EXHAUSTED"), "deferred"),
+    ] {
+        let m = Probe {
+            choice,
+            confidence: Some(confidence),
+            pause,
+            ..Default::default()
+        };
+        let result = runner::review_identity(&m, pair.clone(), &a, &b, &works, 0.90)
+            .await
+            .unwrap();
+        let tag = match &result {
+            runner::IdentityOutcome::Pair(p) if p.review.is_none() => "merge",
+            runner::IdentityOutcome::Pair(p) if p.review == Some(Review::Identity) => "review",
+            runner::IdentityOutcome::Pair(_) => "other_review",
+            runner::IdentityOutcome::Distinct => "distinct",
+            runner::IdentityOutcome::Deferred => "deferred",
+        };
+        assert_eq!(tag, expected);
+        if let runner::IdentityOutcome::Pair(p) = result
+            && p.review.is_none()
+        {
+            assert_eq!(p.answer.choice, 1);
+            assert_eq!(p.answer.confidence, confidence);
+        }
+        let calls = m.requests.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["confirmed_coauthors"], 1);
+        assert_eq!(calls[0]["coauthor_overlap"], json!(["full:zhang|wei"]));
+        assert_eq!(calls[0]["scholars"][0]["sample_papers"].as_array().unwrap().len(), 5);
+    }
+}
+
 #[tokio::test]
 async fn raw_teams_filtering_and_competition() {
     let mut b = patent();
@@ -736,6 +941,7 @@ async fn initials_need_trusted_overlap_and_alias_overflow_is_reviewed() {
     let mut b = block();
     b.key = "initial:huang|h".into();
     b.people = vec![scholar(1, "H. Huang"), scholar(2, "黄浩")];
+    b.people[0].works.insert(3);
     let m = Offline {
         confidence: None,
         vectors: HashMap::from([(1, vec![1.]), (2, vec![1.])]),
