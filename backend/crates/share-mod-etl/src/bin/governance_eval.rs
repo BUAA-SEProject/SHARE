@@ -188,11 +188,43 @@ async fn run() -> Result<bool> {
     });
     let idx = snapshot::Index::read(&mut tx).await?;
     let mut gates = audit::Gates::default();
-    let (mut global, max) = audit::global(&idx, &mut gates)?;
+    let (mut global, max, layer0_merges) = audit::global(&idx, &mut gates)?;
     let mut blocks = vec![];
     for (k, selection) in selection::select(&idx, &max)? {
         let start = Instant::now();
-        let block = snapshot::load(&mut tx, &idx, &k).await?;
+        let mut block = snapshot::load(&mut tx, &idx, &k).await?;
+        // 按生产执行顺序先在内存中应用 Layer 0 同 ORCID 零 Token 合并，再进入块内 Step 2/3。
+        for &(survivor, absorbed) in &layer0_merges {
+            if let (Some(si), Some(ai)) = (
+                block.people.iter().position(|s| s.id == survivor),
+                block.people.iter().position(|s| s.id == absorbed),
+            ) && si != ai
+            {
+                let b = block.people[ai].clone();
+                let a = &mut block.people[si];
+                a.works.extend(&b.works);
+                a.team.confirmed.extend(&b.team.confirmed);
+                a.team.raw.extend(b.team.raw.iter().cloned());
+                a.keys.extend(b.keys.clone());
+                a.orgs.extend(&b.orgs);
+                a.observed.extend(b.observed.iter().cloned());
+                if a.orcid.is_none() {
+                    a.orcid.clone_from(&b.orcid);
+                }
+                a.excluded.extend(&b.excluded);
+                a.aliases.push(b.name.clone());
+                a.aliases.extend(b.aliases.iter().cloned());
+                a.organizations.extend(b.organizations.clone());
+                block.people.remove(ai);
+                for c in &mut block.credits {
+                    for set in [&mut c.excluded, &mut c.mapped, &mut c.team.confirmed] {
+                        if set.remove(&absorbed) {
+                            set.insert(survivor);
+                        }
+                    }
+                }
+            }
+        }
         blocks.push((
             format!("{}:{}", k.0, k.1),
             selection,

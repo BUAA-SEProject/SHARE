@@ -34,7 +34,9 @@ impl Gates {
         self.single += usize::from(shared == Some(0) && a.works.len() == 1 && b.works.len() == 1);
     }
 }
-pub fn global(idx: &Index, g: &mut Gates) -> Result<(Value, Key)> {
+pub type GlobalAudit = (Value, Key, Vec<(i64, i64)>);
+
+pub fn global(idx: &Index, g: &mut Gates) -> Result<GlobalAudit> {
     let (max, b) = idx
         .buckets
         .iter()
@@ -105,6 +107,11 @@ pub fn global(idx: &Index, g: &mut Gates) -> Result<(Value, Key)> {
             "layer0_samples": samples,
         }),
         max.clone(),
+        pairs
+            .iter()
+            .filter(|p| p.review.is_none())
+            .map(|p| (p.survivor, p.absorbed))
+            .collect(),
     ))
 }
 pub fn outcomes(b: &Block, p: Plan, log: &Log, g: &mut Gates) -> Value {
