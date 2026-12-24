@@ -146,7 +146,7 @@ async fn benchmark(client: Arc<Client>, calls: Vec<Call>, args: &Args) -> Result
         replay.push(row)
     }
     let [a, b] = totals;
-    let avg = |v: f64| (n > 0).then(|| v / n as f64);
+    let avg = |v: f64| (n > 0).then_some(v / n as f64);
     Ok((
         json!({
             "total_ab_calls": n,
