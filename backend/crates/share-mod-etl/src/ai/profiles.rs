@@ -201,10 +201,114 @@ pub(super) struct MultiSelection {
 #[derive(Clone, Debug)]
 pub(super) struct MultiOutcome {
     pub used_llm: bool,
+    pub deterministic_verified: bool,
     pub decision: MultiDecision,
     pub winner: Option<Uuid>,
     pub confidence: Option<f32>,
     pub summary: String,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct DeterministicOutcome {
+    pub action: &'static str,
+    pub winner: Option<Uuid>,
+    pub confidence: f32,
+    pub summary: String,
+}
+
+pub(super) fn is_full_person_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let han_count = trimmed
+        .chars()
+        .filter(|c| ('\u{4E00}'..='\u{9FFF}').contains(c))
+        .count();
+    if han_count > 0 {
+        return han_count >= 2;
+    }
+    let tokens: Vec<_> = trimmed
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|s| !s.is_empty())
+        .collect();
+    tokens.len() >= 2 && tokens.iter().all(|t| t.len() >= 2)
+}
+
+fn distinct_non_self_coauthors(a: &Profile, b: &Profile) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for ca in &a.coauthors {
+        if ca.trim().chars().count() < 2 {
+            continue;
+        }
+        if name_match(ca, &a.name).is_some() || name_match(ca, &b.name).is_some() {
+            continue;
+        }
+        if b.coauthors.iter().any(|cb| name_match(ca, cb).is_some()) {
+            let key = normalized_name(ca);
+            if !key.is_empty() && seen.insert(key) {
+                out.push(ca.trim().to_owned());
+            }
+        }
+    }
+    out
+}
+
+pub(super) async fn deterministic_pair_check(
+    pool: &PgPool,
+    primary_id: Uuid,
+    secondary_id: Uuid,
+) -> Result<Option<DeterministicOutcome>, AppError> {
+    let a = profile(pool, Some(primary_id), &[]).await?;
+    let b = profile(pool, Some(secondary_id), &[]).await?;
+    let orcid_a = a.orcid.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let orcid_b = b.orcid.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if let (Some(oa), Some(ob)) = (orcid_a, orcid_b) {
+        if oa.eq_ignore_ascii_case(ob) {
+            return Ok(Some(DeterministicOutcome {
+                action: "merge",
+                winner: Some(primary_id),
+                confidence: 0.99,
+                summary: format!("规则直通（0 Token）：两位学者拥有完全一致的 ORCID（{oa}）。"),
+            }));
+        }
+        return Ok(Some(DeterministicOutcome {
+            action: "dismiss",
+            winner: None,
+            confidence: 0.99,
+            summary: format!(
+                "规则直通（0 Token）：两位学者 ORCID 明确不同（{oa} 与 {ob}），确认为不同学者。"
+            ),
+        }));
+    }
+    let sig = a.signals(&b);
+    if matches!(sig.pinyin_match, "exact_name" | "reversed_name")
+        && is_full_person_name(&a.name)
+        && is_full_person_name(&b.name)
+        && !sig.shared_organizations.is_empty()
+    {
+        let coauthors = distinct_non_self_coauthors(&a, &b);
+        if coauthors.len() >= 3 || (coauthors.len() >= 2 && !sig.shared_topics.is_empty()) {
+            let sample = coauthors
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("、");
+            return Ok(Some(DeterministicOutcome {
+                action: "merge",
+                winner: Some(primary_id),
+                confidence: 0.96,
+                summary: format!(
+                    "规则直通（0 Token）：同机构完整同名且共享 {} 位合作者（{}），确认为同一学者。",
+                    coauthors.len(),
+                    sample
+                ),
+            }));
+        }
+    }
+    Ok(None)
 }
 
 fn compact_work_line(work: &Value) -> String {
@@ -431,6 +535,7 @@ pub(super) fn validate_multi_selection(
             }
             Some(MultiOutcome {
                 used_llm: true,
+                deterministic_verified: false,
                 decision: MultiDecision::Match,
                 winner: Some(candidate_ids[idx - 1]),
                 confidence: Some(conf),
@@ -439,6 +544,7 @@ pub(super) fn validate_multi_selection(
         }
         MultiDecision::None => Some(MultiOutcome {
             used_llm: true,
+            deterministic_verified: false,
             decision: MultiDecision::None,
             winner: None,
             confidence: Some(conf),
@@ -446,6 +552,7 @@ pub(super) fn validate_multi_selection(
         }),
         MultiDecision::Uncertain => Some(MultiOutcome {
             used_llm: true,
+            deterministic_verified: false,
             decision: MultiDecision::Uncertain,
             winner: None,
             confidence: Some(conf),
@@ -475,13 +582,11 @@ pub(super) async fn evaluate_multi_candidates(
 ) -> Result<MultiOutcome, AppError> {
     let failed = || MultiOutcome {
         used_llm: false,
+        deterministic_verified: false,
         decision: MultiDecision::Uncertain,
         winner: None,
         confidence: None,
         summary: "模型未配置、请求超时或返回无效，整组可重试。".into(),
-    };
-    let Some(model) = super::configured_model() else {
-        return Ok(failed());
     };
     let target = profile(pool, None, contribution_ids).await?;
     let loaded = load_candidate_profiles(pool, candidate_ids).await?;
@@ -492,6 +597,45 @@ pub(super) async fn evaluate_multi_candidates(
     if ordered.len() != candidate_ids.len() {
         return Err(AppError::NotFound("部分候选学者状态已变更".into()));
     }
+
+    // 0-Token 规则快筛：同机构中仅唯一一位候选与待归属成果共享 ≥3 位合作者（或 ≥2 位合作者+共同主题），
+    // 且其余候选与待归属成果零合作者交集时，直接确权归属，无需调用大模型。
+    let mut strong_matches: Vec<(Uuid, String, Vec<String>)> = Vec::new();
+    let mut any_coauthor_count = 0usize;
+    for (id, cand) in &ordered {
+        let coauthors = distinct_non_self_coauthors(cand, &target);
+        if !coauthors.is_empty() {
+            any_coauthor_count += 1;
+            let shared_topics = shared(&cand.topics, &target.topics);
+            if coauthors.len() >= 3 || (coauthors.len() >= 2 && !shared_topics.is_empty()) {
+                strong_matches.push((*id, cand.name.clone(), coauthors));
+            }
+        }
+    }
+    if strong_matches.len() == 1 && any_coauthor_count == 1 {
+        let (winner_id, winner_name, coauthors) = strong_matches.remove(0);
+        let sample = coauthors
+            .iter()
+            .take(3)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("、");
+        return Ok(MultiOutcome {
+            used_llm: false,
+            deterministic_verified: true,
+            decision: MultiDecision::Match,
+            winner: Some(winner_id),
+            confidence: Some(0.96),
+            summary: format!(
+                "规则直通（0 Token）：仅候选「{winner_name}」与待归属成果共享 {} 位合作者（{sample}），唯一确认归属。",
+                coauthors.len()
+            ),
+        });
+    }
+
+    let Some(model) = super::configured_model() else {
+        return Ok(failed());
+    };
 
     const SINGLE_CALL_LIMIT: usize = 16;
     const CHUNK_SIZE: usize = 12;
@@ -566,6 +710,7 @@ pub(super) async fn evaluate_multi_candidates(
     {
         return Ok(MultiOutcome {
             used_llm: true,
+            deterministic_verified: false,
             decision: MultiDecision::Uncertain,
             winner: None,
             confidence: Some(conf),
@@ -576,6 +721,7 @@ pub(super) async fn evaluate_multi_candidates(
     if finalists.is_empty() {
         return Ok(MultiOutcome {
             used_llm: true,
+            deterministic_verified: false,
             decision: MultiDecision::None,
             winner: None,
             confidence: Some(min_none_conf),
@@ -591,6 +737,7 @@ pub(super) async fn evaluate_multi_candidates(
     if finalists.len() > SINGLE_CALL_LIMIT {
         return Ok(MultiOutcome {
             used_llm: true,
+            deterministic_verified: false,
             decision: MultiDecision::Uncertain,
             winner: None,
             confidence: Some(0.55),

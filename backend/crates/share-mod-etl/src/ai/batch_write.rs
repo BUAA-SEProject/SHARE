@@ -241,7 +241,7 @@ pub(super) async fn execute(
     plan: &Plan,
     apply: bool,
 ) -> Result<Value> {
-    if (!plan.used_llm && plan.action != "resolve_case")
+    if (!plan.used_llm && !plan.deterministic_verified && plan.action != "resolve_case")
         || (plan.action == "resolve_case" && card.review.is_none())
     {
         return Err(conflict());

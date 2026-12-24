@@ -1104,6 +1104,7 @@ onUnmounted(() => window.clearInterval(pollTimer))
               {{ it.organization_name || '全库' }}
               <template v-if="it.confidence !== null"> · 置信度 {{ Math.round(it.confidence * 100) }}%</template>
               <template v-if="it.used_llm"> · 大模型研判</template>
+              <template v-else-if="it.model_name === 'deterministic_rule'"> · 规则直通（0 Token）</template>
             </div>
             <p v-if="it.rationale" class="m-0 text-ink-secondary">{{ it.rationale }}</p>
             <p v-if="it.error_message" class="m-0 text-sem-danger">{{ it.error_message }}</p>

@@ -342,19 +342,114 @@ impl Catalog {
             AND least(e.primary_scholar_id,e.secondary_scholar_id)=h.a
             AND greatest(e.primary_scholar_id,e.secondary_scholar_id)=h.b)
         GROUP BY h.org,s.id,t.id ORDER BY h.org,s.id,t.id").bind(orgs).bind(ids).fetch_all(conn).await.map_err(db)?;
-        Ok(pairs
-            .into_iter()
-            .map(|(org, a, b, reason)| {
-                let first = &self.members[&(org, a)];
+        // 星形拓扑缩减：同一机构同一连通同名簇（如 18 个分身）只保留作品最多的主候选为枢纽，
+        // 把 O(k^2) 配对压缩为 O(k)，按影响力降序优先合并高频学者，大幅减少版本冲突与 Token 消耗。
+        let mut parent: HashMap<(Uuid, Uuid), Uuid> = HashMap::new();
+        fn find_root(parent: &mut HashMap<(Uuid, Uuid), Uuid>, org: Uuid, id: Uuid) -> Uuid {
+            let mut cur = id;
+            while let Some(&p) = parent.get(&(org, cur)) {
+                if p == cur {
+                    break;
+                }
+                cur = p;
+            }
+            let mut node = id;
+            while let Some(&p) = parent.get(&(org, node)) {
+                if p == cur {
+                    break;
+                }
+                parent.insert((org, node), cur);
+                node = p;
+            }
+            cur
+        }
+        for &(org, a, b, _) in &pairs {
+            parent.entry((org, a)).or_insert(a);
+            parent.entry((org, b)).or_insert(b);
+            let ra = find_root(&mut parent, org, a);
+            let rb = find_root(&mut parent, org, b);
+            if ra != rb {
+                parent.insert((org, rb), ra);
+            }
+        }
+        type PairEdge = (Uuid, Uuid, String);
+        let mut components: HashMap<(Uuid, Uuid), Vec<PairEdge>> = HashMap::new();
+        for (org, a, b, reason) in pairs {
+            let root = find_root(&mut parent, org, a);
+            components.entry((org, root)).or_default().push((a, b, reason));
+        }
+
+        let mut cards = Vec::new();
+        for ((org, _), edges) in components {
+            let mut members_in_comp: HashSet<Uuid> = HashSet::new();
+            for &(a, b, _) in &edges {
+                members_in_comp.insert(a);
+                members_in_comp.insert(b);
+            }
+            let Some(&hub) = members_in_comp
+                .iter()
+                .max_by_key(|&&id| (self.members[&(org, id)].scholar.work_count, std::cmp::Reverse(id)))
+            else {
+                continue;
+            };
+            let mut hub_edges: Vec<(Uuid, String)> = Vec::new();
+            let mut covered: HashSet<Uuid> = HashSet::from([hub]);
+            for (a, b, reason) in &edges {
+                let other = if *a == hub {
+                    Some(*b)
+                } else if *b == hub {
+                    Some(*a)
+                } else {
+                    None
+                };
+                if let Some(o) = other
+                    && covered.insert(o)
+                {
+                    hub_edges.push((o, reason.clone()));
+                }
+            }
+            // 若枢纽与某个节点已被人工排除、该节点仅与其他节点相连，保留其直接边。
+            for (a, b, reason) in edges {
+                if !covered.contains(&a) && !covered.contains(&b) {
+                    covered.insert(a);
+                    covered.insert(b);
+                    let (first_id, second_id) =
+                        if self.members[&(org, a)].scholar.work_count >= self.members[&(org, b)].scholar.work_count {
+                            (a, b)
+                        } else {
+                            (b, a)
+                        };
+                    let first = &self.members[&(org, first_id)];
+                    let mut candidates = vec![
+                        first.scholar.clone(),
+                        self.members[&(org, second_id)].scholar.clone(),
+                    ];
+                    for s in &mut candidates {
+                        s.excluded_names.clear();
+                        s.match_reason = reason.clone();
+                    }
+                    cards.push(Card {
+                        organization_id: org,
+                        organization_name: first.organization_name.clone(),
+                        raw_name: format!("{} / {}", candidates[0].name, candidates[1].name),
+                        credits: vec![],
+                        candidates,
+                        pair: true,
+                        review: None,
+                    });
+                }
+            }
+            for (other, reason) in hub_edges {
+                let first = &self.members[&(org, hub)];
                 let mut candidates = vec![
                     first.scholar.clone(),
-                    self.members[&(org, b)].scholar.clone(),
+                    self.members[&(org, other)].scholar.clone(),
                 ];
                 for s in &mut candidates {
                     s.excluded_names.clear();
                     s.match_reason = reason.clone();
                 }
-                Card {
+                cards.push(Card {
                     organization_id: org,
                     organization_name: first.organization_name.clone(),
                     raw_name: format!("{} / {}", candidates[0].name, candidates[1].name),
@@ -362,9 +457,14 @@ impl Catalog {
                     candidates,
                     pair: true,
                     review: None,
-                }
-            })
-            .collect())
+                });
+            }
+        }
+        cards.sort_by_key(|c| {
+            let weight: i64 = c.candidates.iter().map(|s| s.work_count).sum();
+            (std::cmp::Reverse(weight), c.organization_id, c.candidates[0].id, c.candidates[1].id)
+        });
+        Ok(cards)
     }
 }
 

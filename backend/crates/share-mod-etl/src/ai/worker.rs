@@ -2,7 +2,10 @@
 use super::{
     batch_write,
     candidates::{Card, Catalog},
-    profiles::{MultiDecision, MultiOutcome, evaluate_cluster, evaluate_multi_candidates},
+    profiles::{
+        MultiDecision, MultiOutcome, deterministic_pair_check, evaluate_cluster,
+        evaluate_multi_candidates,
+    },
     reviews, runs,
 };
 use crate::scholar_tx::{Result, conflict, db};
@@ -58,24 +61,56 @@ async fn discover(tx: &mut PgTx<'_>, run: &Run) -> Result<()> {
     } else {
         vec![]
     };
-    // 三类任务轮流取样，剩余名额用于记录没有候选的署名。
-    let mut tracks = [groups.into_iter(), pairs.into_iter(), cases.into_iter()];
+    // 严格两阶段顺序：先入队 scholar_pair（同校同名学者去重），再入队 contribution_group 与 review_case，
+    // 确保分身合并优先执行，减少后续署名归属时的“多位分身同时匹配”。
+    let max_items = run.max_items as usize;
     let mut selected = Vec::new();
-    let mut unmatched = unmatched.into_iter();
+    let other_tasks_enabled = enabled("contribution_link") || enabled("review_cases");
+    let pair_cap = if other_tasks_enabled {
+        (max_items / 2).max(1)
+    } else {
+        max_items
+    };
+    let mut pairs_iter = pairs.into_iter();
+    for card in pairs_iter.by_ref().take(pair_cap) {
+        selected.push(card);
+    }
+    let mut tracks = [groups.into_iter(), cases.into_iter()];
     let mut next = 0;
-    while selected.len() < run.max_items as usize {
-        let card = (0..3)
-            .find_map(|_| {
-                let i = next;
-                next = (next + 1) % 3;
-                tracks[i].next()
-            })
-            .or_else(|| unmatched.next());
+    while selected.len() < max_items {
+        let card = (0..2).find_map(|_| {
+            let i = next;
+            next = (next + 1) % 2;
+            tracks[i].next()
+        });
         let Some(card) = card else {
             break;
         };
         selected.push(card);
     }
+    // 剩余名额优先补足剩余 scholar_pair，再记录无候选署名。
+    for card in pairs_iter {
+        if selected.len() >= max_items {
+            break;
+        }
+        selected.push(card);
+    }
+    for card in unmatched {
+        if selected.len() >= max_items {
+            break;
+        }
+        selected.push(card);
+    }
+    // 统一按阶段重排：scholar_pair -> contribution_group -> review_case
+    selected.sort_by_key(|c| {
+        if c.pair {
+            0u8
+        } else if c.review.is_none() {
+            1u8
+        } else {
+            2u8
+        }
+    });
     // 同一署名只研判一次，复核单提供的额外候选也必须参加整组比较。
     let mut covered = std::collections::HashMap::new();
     for (index, card) in selected.iter().enumerate() {
@@ -177,11 +212,59 @@ async fn claim(pool: &PgPool) -> Result<Option<(Run, Vec<Item>)>> {
             WHERE run_id=$1 AND status='processing' AND lease_expires_at<now()")
             .bind(run.id).execute(&mut *tx).await.map_err(db)?;
     }
-    let items=sqlx::query_as("WITH picked AS (SELECT id FROM ai_governance_items WHERE run_id=$1 AND status='pending'
-        ORDER BY id LIMIT 6 FOR UPDATE SKIP LOCKED)
-        UPDATE ai_governance_items i SET status='processing',lease_owner=$2,lease_expires_at=now()+interval '180 seconds',
-        attempts=attempts+1,updated_at=now() FROM picked WHERE i.id=picked.id RETURNING i.id,i.public_id,i.lease_owner,i.candidate_payload")
-        .bind(run.id).bind(Uuid::new_v4().to_string()).fetch_all(&mut *tx).await.map_err(db)?;
+    // 阶段门控 + 同名簇互斥领取：
+    // 1) 若本任务仍有 pending/processing 的 scholar_pair，先只领取 scholar_pair，完成后再进入归属与复核阶段；
+    // 2) 同一批次内同一 (organization_id, display_label) 最多领取 1 条 scholar_pair，杜绝并发版本冲突。
+    let has_open_pairs: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM ai_governance_items WHERE run_id=$1 AND item_kind='scholar_pair' AND status IN ('pending','processing'))",
+    )
+    .bind(run.id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
+    let items: Vec<Item> = if has_open_pairs {
+        sqlx::query_as(
+            "WITH busy AS (
+                SELECT organization_id, lower(display_label) AS label_key
+                FROM ai_governance_items
+                WHERE run_id=$1 AND item_kind='scholar_pair' AND status='processing'
+            ), candidates AS (
+                SELECT DISTINCT ON (i.organization_id, lower(i.display_label)) i.id
+                FROM ai_governance_items i
+                WHERE i.run_id=$1 AND i.item_kind='scholar_pair' AND i.status='pending'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM busy b
+                      WHERE b.organization_id IS NOT DISTINCT FROM i.organization_id
+                        AND b.label_key = lower(i.display_label)
+                  )
+                ORDER BY i.organization_id, lower(i.display_label), i.id
+            ), picked AS (
+                SELECT i.id FROM ai_governance_items i
+                JOIN candidates c ON c.id = i.id
+                ORDER BY i.id LIMIT 6
+                FOR UPDATE OF i SKIP LOCKED
+            )
+            UPDATE ai_governance_items i SET status='processing',lease_owner=$2,lease_expires_at=now()+interval '180 seconds',
+            attempts=attempts+1,updated_at=now() FROM picked WHERE i.id=picked.id RETURNING i.id,i.public_id,i.lease_owner,i.candidate_payload",
+        )
+        .bind(run.id)
+        .bind(Uuid::new_v4().to_string())
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db)?
+    } else {
+        sqlx::query_as(
+            "WITH picked AS (SELECT id FROM ai_governance_items WHERE run_id=$1 AND status='pending'
+            ORDER BY id LIMIT 6 FOR UPDATE SKIP LOCKED)
+            UPDATE ai_governance_items i SET status='processing',lease_owner=$2,lease_expires_at=now()+interval '180 seconds',
+            attempts=attempts+1,updated_at=now() FROM picked WHERE i.id=picked.id RETURNING i.id,i.public_id,i.lease_owner,i.candidate_payload",
+        )
+        .bind(run.id)
+        .bind(Uuid::new_v4().to_string())
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db)?
+    };
     runs::progress(&mut tx, run.id).await?;
     tx.commit().await.map_err(db)?;
     Ok(Some((run, items)))
@@ -192,6 +275,7 @@ pub(super) struct Plan {
     pub action: &'static str,
     pub winner: Option<Uuid>,
     pub used_llm: bool,
+    pub deterministic_verified: bool,
     pub reason: String,
     confidence: Option<f32>,
 }
@@ -202,8 +286,19 @@ impl Plan {
             action,
             winner: None,
             used_llm: false,
+            deterministic_verified: false,
             reason: reason.into(),
             confidence: None,
+        }
+    }
+    fn deterministic(action: &'static str, winner: Option<Uuid>, conf: f32, reason: String) -> Self {
+        Self {
+            action,
+            winner,
+            used_llm: false,
+            deterministic_verified: true,
+            reason: reason.chars().take(300).collect(),
+            confidence: Some(conf),
         }
     }
     fn failed() -> Self {
@@ -263,12 +358,13 @@ impl Plan {
             },
             confidence: Some(confidence),
             used_llm: true,
+            deterministic_verified: false,
             reason: full_reason.chars().take(300).collect(),
         }
     }
 
     pub(super) fn from_multi(outcome: &MultiOutcome, min: f32) -> Self {
-        if !outcome.used_llm {
+        if !outcome.used_llm && !outcome.deterministic_verified {
             return Self::failed();
         }
         let Some(conf) = outcome.confidence else {
@@ -285,68 +381,226 @@ impl Plan {
             action,
             winner,
             confidence: Some(conf),
-            used_llm: true,
+            used_llm: outcome.used_llm,
+            deterministic_verified: outcome.deterministic_verified,
             reason: outcome.summary.chars().take(300).collect(),
         }
     }
 }
 
-async fn evaluate(pool: &PgPool, card: &Card, min: f32) -> Result<Plan> {
+#[derive(FromRow)]
+struct LiveSurvivor {
+    orig_id: Uuid,
+    live_id: Uuid,
+    live_version: i64,
+    live_name: String,
+    live_aliases: Vec<String>,
+}
+
+#[derive(FromRow)]
+struct LiveCredit {
+    contribution_id: Uuid,
+    version: i64,
+    achievement_version: i64,
+    #[sqlx(json)]
+    review_versions: std::collections::HashMap<Uuid, i64>,
+}
+
+/// 跟随 merged_into_id 链解析每位候选学者的当前存活档案与最新版本号，
+/// 并同步刷新未归属署名的最新版本号，避免前序合并引起无谓的版本冲突或重复分身干扰。
+async fn refresh_live_card(pool: &PgPool, original: &Card) -> Result<Option<Card>> {
+    let mut live = original.clone();
+    if !live.candidates.is_empty() {
+        let orig_ids: Vec<Uuid> = live.candidates.iter().map(|c| c.id).collect();
+        let rows: Vec<LiveSurvivor> = sqlx::query_as(
+            r#"
+            WITH RECURSIVE chain(orig_id, cur_id, depth) AS (
+                SELECT s.public_id, s.id, 0
+                FROM scholars s
+                WHERE s.public_id = ANY($1::uuid[])
+                UNION ALL
+                SELECT c.orig_id, s.merged_into_id, c.depth + 1
+                FROM chain c
+                JOIN scholars s ON s.id = c.cur_id
+                WHERE s.publication_status = 'merged'
+                  AND s.merged_into_id IS NOT NULL
+                  AND c.depth < 10
+            ), resolved AS (
+                SELECT DISTINCT ON (orig_id) orig_id, cur_id
+                FROM chain
+                ORDER BY orig_id, depth DESC
+            )
+            SELECT r.orig_id,
+                   s.public_id AS live_id,
+                   s.version AS live_version,
+                   s.name AS live_name,
+                   s.aliases AS live_aliases
+            FROM resolved r
+            JOIN scholars s ON s.id = r.cur_id
+            WHERE s.data_scope = 'real'
+              AND s.publication_status IN ('published', 'candidate')
+            "#,
+        )
+        .bind(&orig_ids)
+        .fetch_all(pool)
+        .await
+        .map_err(db)?;
+
+        let map: std::collections::HashMap<Uuid, LiveSurvivor> =
+            rows.into_iter().map(|r| (r.orig_id, r)).collect();
+        let mut seen = std::collections::HashSet::new();
+        let mut updated = Vec::new();
+        for mut cand in live.candidates {
+            if let Some(surv) = map.get(&cand.id)
+                && seen.insert(surv.live_id)
+            {
+                cand.id = surv.live_id;
+                cand.version = surv.live_version;
+                cand.name = surv.live_name.clone();
+                cand.aliases = surv.live_aliases.clone();
+                updated.push(cand);
+            }
+        }
+        live.candidates = updated;
+    }
+
+    if live.pair {
+        if live.candidates.len() < 2 {
+            return Ok(None);
+        }
+        return Ok(Some(live));
+    }
+
+    if !live.credits.is_empty() {
+        let credit_ids: Vec<Uuid> = live.credits.iter().map(|c| c.contribution_id).collect();
+        let rows: Vec<LiveCredit> = sqlx::query_as(
+            r#"
+            SELECT c.public_id AS contribution_id,
+                   c.version,
+                   a.version AS achievement_version,
+                   (SELECT coalesce(jsonb_object_agg(rc.public_id::text, rc.version), '{}'::jsonb)
+                    FROM review_cases rc
+                    WHERE rc.target_type = 'contribution'
+                      AND rc.target_public_id = c.public_id
+                      AND rc.status = 'open') AS review_versions
+            FROM contributions c
+            JOIN achievements a ON a.id = c.achievement_id
+            WHERE c.public_id = ANY($1::uuid[])
+              AND c.status = 'unresolved'
+              AND c.scholar_id IS NULL
+              AND a.data_scope = 'real'
+              AND a.publication_status = 'published'
+            "#,
+        )
+        .bind(&credit_ids)
+        .fetch_all(pool)
+        .await
+        .map_err(db)?;
+        let cmap: std::collections::HashMap<Uuid, LiveCredit> =
+            rows.into_iter().map(|r| (r.contribution_id, r)).collect();
+        live.credits.retain_mut(|credit| {
+            if let Some(fresh) = cmap.get(&credit.contribution_id) {
+                credit.version = fresh.version;
+                credit.achievement_version = fresh.achievement_version;
+                credit.review_versions = fresh.review_versions.clone();
+                true
+            } else {
+                false
+            }
+        });
+        if live.credits.is_empty() {
+            return Ok(None);
+        }
+    }
+
+    Ok(Some(live))
+}
+
+async fn evaluate(pool: &PgPool, card: &Card, min: f32) -> Result<(Card, Plan)> {
     if let Some(case) = &card.review {
         if case.submitted || case.case_type == "governance" {
-            return Ok(Plan::new(
-                "manual_review",
-                "治理提案或用户提交的复核单须由人工处理",
+            return Ok((
+                card.clone(),
+                Plan::new("manual_review", "治理提案或用户提交的复核单须由人工处理"),
             ));
         }
         if case.covered_by_group {
-            return Ok(Plan::new(
-                "skipped",
-                "本次任务已将该复核单纳入同机构署名组统一研判",
+            return Ok((
+                card.clone(),
+                Plan::new("skipped", "本次任务已将该复核单纳入同机构署名组统一研判"),
             ));
         }
         if let Some(action) = case.deterministic() {
-            return Ok(Plan::new(
-                "resolve_case",
-                if action == "link" {
-                    "来源和候选已归入同一规范成果"
-                } else {
-                    "缺失字段的来源已隔离"
-                },
+            return Ok((
+                card.clone(),
+                Plan::new(
+                    "resolve_case",
+                    if action == "link" {
+                        "来源和候选已归入同一规范成果"
+                    } else {
+                        "缺失字段的来源已隔离"
+                    },
+                ),
             ));
         }
         if case.case_type != "identity_unknown" || card.credits.is_empty() {
-            return Ok(Plan::new(
-                "manual_review",
-                "当前资料无法确定唯一安全的处理方式",
+            return Ok((
+                card.clone(),
+                Plan::new("manual_review", "当前资料无法确定唯一安全的处理方式"),
             ));
         }
     }
     if card.candidates.is_empty() {
-        return Ok(Plan::new("skipped", "本机构没有可关联学者，保留未关联署名"));
-    }
-    let ids = card.sample_ids();
-    if card.pair {
-        let secondary = Some(card.candidates[1].id);
-        let answer = evaluate_cluster(pool, card.candidates[0].id, secondary, &ids).await?;
-        if answer["used_llm"] != true {
-            return Ok(Plan::failed());
-        }
-        return Ok(Plan::score(&[(card.candidates[0].id, answer)], true, min));
+        return Ok((
+            card.clone(),
+            Plan::new("skipped", "本机构没有可关联学者，保留未关联署名"),
+        ));
     }
 
-    let cand_ids: Vec<Uuid> = card.candidates.iter().map(|c| c.id).collect();
+    let Some(live_card) = refresh_live_card(pool, card).await? else {
+        let msg = if card.pair {
+            "两位学者已归并至同一学者档案，跳过重复合并。"
+        } else {
+            "待归属署名已完成处理，跳过重复研判。"
+        };
+        return Ok((card.clone(), Plan::new("skipped", msg)));
+    };
+    if live_card.candidates.is_empty() {
+        return Ok((
+            live_card,
+            Plan::new("skipped", "候选学者均已不可用，保留未关联署名"),
+        ));
+    }
+
+    let ids = live_card.sample_ids();
+    if live_card.pair {
+        let a_id = live_card.candidates[0].id;
+        let b_id = live_card.candidates[1].id;
+        if let Some(det) = deterministic_pair_check(pool, a_id, b_id).await? {
+            return Ok((
+                live_card,
+                Plan::deterministic(det.action, det.winner, det.confidence, det.summary),
+            ));
+        }
+        let answer = evaluate_cluster(pool, a_id, Some(b_id), &ids).await?;
+        if answer["used_llm"] != true {
+            return Ok((live_card, Plan::failed()));
+        }
+        return Ok((live_card, Plan::score(&[(a_id, answer)], true, min)));
+    }
+
+    let cand_ids: Vec<Uuid> = live_card.candidates.iter().map(|c| c.id).collect();
     let outcome =
-        evaluate_multi_candidates(pool, &card.organization_name, &cand_ids, &ids).await?;
+        evaluate_multi_candidates(pool, &live_card.organization_name, &cand_ids, &ids).await?;
     let mut plan = Plan::from_multi(&outcome, min);
     // 单条复核单不能排除同一机构下其他同名署名的全部候选。
-    if card.review.is_some() && plan.action == "dismiss" {
+    if live_card.review.is_some() && plan.action == "dismiss" {
         plan.action = "skipped";
     }
-    Ok(plan)
+    Ok((live_card, plan))
 }
 
-async fn save(pool: &PgPool, run: &Run, item: Item, mut plan: Plan) -> Result<()> {
+async fn save(pool: &PgPool, run: &Run, item: Item, live_card: Card, mut plan: Plan) -> Result<()> {
     let mut tx = pool.begin().await.map_err(db)?;
     let active=sqlx::query("SELECT id FROM ai_governance_runs WHERE id=$1 AND status='running' AND NOT cancel_requested FOR UPDATE")
         .bind(run.id).fetch_optional(&mut *tx).await.map_err(db)?;
@@ -358,12 +612,11 @@ async fn save(pool: &PgPool, run: &Run, item: Item, mut plan: Plan) -> Result<()
     if owned.is_none() {
         return Ok(());
     }
-    let card = &item.candidate_payload.0;
     let apply = run.mode == "apply";
     let mut result = json!({});
     let status = if matches!(plan.action, "link" | "merge" | "dismiss" | "resolve_case") {
         let mut sp = tx.begin().await.map_err(db)?;
-        match batch_write::execute(&mut sp, run.id, card, &plan, apply).await {
+        match batch_write::execute(&mut sp, run.id, &live_card, &plan, apply).await {
             Ok(value) => {
                 sp.commit().await.map_err(db)?;
                 result = value;
@@ -394,18 +647,25 @@ async fn save(pool: &PgPool, run: &Run, item: Item, mut plan: Plan) -> Result<()
     if let Some(id) = plan.winner {
         result["matched_scholar_id"] = json!(id);
     }
+    let model_tag = if plan.used_llm {
+        super::configured_model()
+    } else if plan.deterministic_verified {
+        Some("deterministic_rule".into())
+    } else {
+        None
+    };
     let request = item.public_id.to_string();
     record_audit_in_tx(&mut tx,AuditLogInput{
         actor_kind:"system",actor_account_db_id:None,operator_id:None,operation_id:"ai_governance_item",
         target_kind:"ai_governance_item",target_public_id:Some(item.public_id),
         result:if status=="failed"{AuditResult::Failed}else{AuditResult::Succeeded},
         before_version:None,after_version:None,reason:Some(&plan.reason),request_id:&request,
-        details:json!({"run_id":run.public_id,"status":status,"decision":plan.action,"used_llm":plan.used_llm,"result":result}),
+        details:json!({"run_id":run.public_id,"status":status,"decision":plan.action,"used_llm":plan.used_llm,"deterministic_verified":plan.deterministic_verified,"result":result}),
     }).await?;
     sqlx::query("UPDATE ai_governance_items SET status=$2,decision=$3,confidence=$4,used_llm=$5,rationale=$6,
         result_payload=$7,error_message=$8,model_name=left($9,128),lease_owner=NULL,lease_expires_at=NULL,updated_at=now() WHERE id=$1")
         .bind(item.id).bind(status).bind(plan.action).bind(plan.confidence).bind(plan.used_llm).bind(&plan.reason)
-        .bind(result).bind((status=="failed").then_some(&plan.reason)).bind(plan.used_llm.then(super::configured_model).flatten())
+        .bind(result).bind((status=="failed").then_some(&plan.reason)).bind(model_tag)
         .execute(&mut *tx).await.map_err(db)?;
     runs::progress(&mut tx, run.id).await?;
     tx.commit().await.map_err(db)?;
@@ -422,25 +682,31 @@ pub async fn run_ai_governance_worker_tick(state: &AppState) -> Result<usize> {
         let pool = state.pool.clone();
         let min = run.min_confidence;
         jobs.spawn(async move {
-            let plan = match timeout(
+            let fallback_card = item.candidate_payload.0.clone();
+            let (live_card, plan) = match timeout(
                 Duration::from_secs(150),
                 evaluate(&pool, &item.candidate_payload, min),
             )
             .await
             {
-                Ok(Ok(plan)) => plan,
-                Ok(Err(AppError::NotFound(_) | AppError::Unprocessable { .. })) => {
-                    Plan::new("manual_review", "对象已变更，需重新核对")
-                }
-                Ok(Err(_)) => Plan::new("failed", "读取候选证据失败，可重试"),
-                Err(_) => Plan::failed(),
+                Ok(Ok(pair)) => pair,
+                Ok(Err(AppError::NotFound(_) | AppError::Unprocessable { .. })) => (
+                    fallback_card,
+                    Plan::new("manual_review", "对象已变更，需重新核对"),
+                ),
+                Ok(Err(_)) => (
+                    fallback_card,
+                    Plan::new("failed", "读取候选证据失败，可重试"),
+                ),
+                Err(_) => (fallback_card, Plan::failed()),
             };
-            (item, plan)
+            (item, live_card, plan)
         });
     }
     while let Some(job) = jobs.join_next().await {
-        let (item, plan) = job.map_err(|_| AppError::Internal("治理任务中断".into()))?;
-        save(&state.pool, &run, item, plan).await?;
+        let (item, live_card, plan) =
+            job.map_err(|_| AppError::Internal("治理任务中断".into()))?;
+        save(&state.pool, &run, item, live_card, plan).await?;
     }
     Ok(count)
 }
@@ -468,7 +734,7 @@ mod tests {
             let case = card.review.as_mut().unwrap();
             case.case_type = kind.into();
             case.submitted = submitted;
-            let plan = evaluate(&pool, &card, 0.9).await.unwrap();
+            let (_, plan) = evaluate(&pool, &card, 0.9).await.unwrap();
             assert_eq!(plan.action, expected);
             assert!(!plan.used_llm);
         }
@@ -582,5 +848,25 @@ mod tests {
             )
             .is_none()
         );
+
+        use super::super::profiles::is_full_person_name;
+        assert!(is_full_person_name("Feng Wu"));
+        assert!(is_full_person_name("谭火彬"));
+        assert!(!is_full_person_name("Y. Chen"));
+        assert!(!is_full_person_name("J. L. Cai"));
+        assert!(!is_full_person_name("Chen"));
+
+        let det = MultiOutcome {
+            used_llm: false,
+            deterministic_verified: true,
+            decision: MultiDecision::Match,
+            winner: Some(ids[0]),
+            confidence: Some(0.96),
+            summary: "规则直通（0 Token）：唯一共享 3 位合作者。".into(),
+        };
+        let det_plan = Plan::from_multi(&det, 0.90);
+        assert_eq!(det_plan.action, "link");
+        assert!(det_plan.deterministic_verified);
+        assert!(!det_plan.used_llm);
     }
 }
