@@ -466,6 +466,53 @@ impl AuthorityStore for InMemorySearchBackend {
             .collect())
     }
 
+    async fn matching_scholar_works(
+        &self,
+        scholars: &[Uuid],
+        representatives: &[Uuid],
+        query: &SearchQuery,
+    ) -> Result<HashMap<Uuid, Vec<Uuid>>, AppError> {
+        let g = self.inner.lock().expect("mock lock");
+        let mut matches = HashMap::<Uuid, Vec<Uuid>>::new();
+        for work in &g.achievements {
+            if work.status != AchievementStatus::Published
+                || query
+                    .year_from
+                    .is_some_and(|y| work.year.is_none_or(|v| v < y))
+                || query
+                    .year_to
+                    .is_some_and(|y| work.year.is_none_or(|v| v > y))
+                || (!query.organization_ids.is_empty()
+                    && !query
+                        .organization_ids
+                        .iter()
+                        .any(|id| work.organization_ids.contains(id)))
+                || (!query.types.is_empty()
+                    && !query
+                        .types
+                        .iter()
+                        .any(|ty| work.summary["type"] == json!(ty)))
+                || (!query.topic_ids.is_empty()
+                    && !query.topic_ids.iter().any(|id| {
+                        work.summary["topic_ids"]
+                            .as_array()
+                            .is_some_and(|topics| topics.contains(&json!(id)))
+                    }))
+            {
+                continue;
+            }
+            for &scholar in &work.confirmed_scholar_ids {
+                if scholars.contains(&scholar) {
+                    let reps = matches.entry(scholar).or_default();
+                    if representatives.contains(&work.public_id) {
+                        reps.push(work.public_id);
+                    }
+                }
+            }
+        }
+        Ok(matches)
+    }
+
     async fn get_achievement(
         &self,
         id: AchievementId,

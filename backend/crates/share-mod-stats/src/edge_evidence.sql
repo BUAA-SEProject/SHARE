@@ -47,6 +47,15 @@ JOIN achievements a ON a.id = wanted.id
 JOIN scholars sa ON sa.public_id = $2 AND sa.publication_status = 'published'
 JOIN scholars sb ON sb.public_id = $3 AND sb.publication_status = 'published'
 WHERE a.type = 'paper' AND a.publication_status = 'published'
+  AND (EXISTS (
+          SELECT 1 FROM coauthor_edge_evidences e
+          WHERE e.achievement_id = a.id AND e.scholar_a_id = LEAST(sa.id, sb.id)
+            AND e.scholar_b_id = GREATEST(sa.id, sb.id)
+       ) OR EXISTS (
+          SELECT 1 FROM coauthor_large_paper_authors x
+          JOIN coauthor_large_paper_authors y ON y.achievement_id = x.achievement_id
+          WHERE x.achievement_id = a.id AND x.scholar_id = sa.id AND y.scholar_id = sb.id
+       ))
   AND EXISTS (SELECT 1 FROM contributions c WHERE c.achievement_id = a.id
               AND c.scholar_id = sa.id AND c.role_code = 'author' AND c.status = 'confirmed')
   AND EXISTS (SELECT 1 FROM contributions c WHERE c.achievement_id = a.id

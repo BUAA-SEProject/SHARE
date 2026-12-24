@@ -263,7 +263,7 @@ pub async fn connect_pg_pool(database_url: &str, max_connections: u32) -> Result
     Ok(pool)
 }
 
-/// 空库先创建 Schema v2，所有库均按序幂等补齐 0002–0006 迁移（通过会话级咨询锁串行防冲突）。
+/// 空库先创建 Schema v2，所有库均按序幂等补齐 0002–0007 迁移（通过会话级咨询锁串行防冲突）。
 pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
     let mut conn = pool.acquire().await?;
     sqlx::query("SELECT pg_advisory_lock(7391002)")
@@ -279,14 +279,37 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
                 .execute(&mut *conn)
                 .await?;
         }
-        for migration_sql in [
-            include_str!("../../../../infra/postgres/migrations/0002_scale_and_governance_indexes.sql"),
-            include_str!("../../../../infra/postgres/migrations/0003_perf_scale_indexes.sql"),
-            include_str!("../../../../infra/postgres/migrations/0004_coauthor_edge_indexes.sql"),
-            include_str!("../../../../infra/postgres/migrations/0005_disambiguation_and_cleanup.sql"),
-            include_str!("../../../../infra/postgres/migrations/0006_ai_governance.sql"),
-        ] {
-            sqlx::raw_sql(migration_sql).execute(&mut *conn).await?;
+        let v4_ready: bool = sqlx::query_scalar(
+            "SELECT to_regclass('governance_cases') IS NOT NULL
+                AND to_regclass('coauthor_large_paper_authors') IS NOT NULL
+                AND to_regclass('organization_relations') IS NOT NULL
+                AND to_regclass('contribution_history') IS NOT NULL
+                AND EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = current_schema()
+                      AND table_name = 'contributions'
+                      AND column_name = 'decision_source'
+                )",
+        )
+        .fetch_one(&mut *conn)
+        .await?;
+        if !v4_ready {
+            for migration_sql in [
+                include_str!(
+                    "../../../../infra/postgres/migrations/0002_scale_and_governance_indexes.sql"
+                ),
+                include_str!("../../../../infra/postgres/migrations/0003_perf_scale_indexes.sql"),
+                include_str!(
+                    "../../../../infra/postgres/migrations/0004_coauthor_edge_indexes.sql"
+                ),
+                include_str!(
+                    "../../../../infra/postgres/migrations/0005_disambiguation_and_cleanup.sql"
+                ),
+                include_str!("../../../../infra/postgres/migrations/0006_ai_governance.sql"),
+                include_str!("../../../../infra/postgres/migrations/0007_ai_governance_v4.sql"),
+            ] {
+                sqlx::raw_sql(migration_sql).execute(&mut *conn).await?;
+            }
         }
         Ok(())
     }

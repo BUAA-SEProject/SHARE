@@ -300,8 +300,8 @@ fn complete<'a>(all: Vec<Uuid>, groups: impl Iterator<Item = &'a Vec<Uuid>>) -> 
 }
 
 async fn redistribute(tx: &mut PgTx<'_>, key: i64, new_key: i64, sources: &[Uuid]) -> Result<()> {
-    sqlx::query("INSERT INTO contributions(achievement_id,scholar_id,raw_name,source_author_key,role_code,author_order,affiliation_org_id,raw_affiliation,status,evidence)
-        SELECT $2,c.scholar_id,c.raw_name,c.source_author_key,c.role_code,c.author_order,c.affiliation_org_id,c.raw_affiliation,c.status,matched.proof
+    sqlx::query("INSERT INTO contributions(achievement_id,scholar_id,raw_name,source_author_key,role_code,author_order,affiliation_org_id,raw_affiliation,status,decision_source,evidence)
+        SELECT $2,c.scholar_id,c.raw_name,c.source_author_key,c.role_code,c.author_order,c.affiliation_org_id,c.raw_affiliation,c.status,c.decision_source,matched.proof
         FROM contributions c CROSS JOIN LATERAL (SELECT jsonb_agg(item) proof FROM jsonb_array_elements(c.evidence) item
             WHERE item->>'source_record_id'=ANY($3::uuid[]::text[])) matched
         WHERE c.achievement_id=$1 AND matched.proof IS NOT NULL")
@@ -496,11 +496,11 @@ pub async fn split_scholar(
             if index==input.retained_partition {continue;}
             let visible=group.contribution_ids.iter().any(|link|published.contains(link));
             let (new_key,new_id)=specifications::insert_scholar(tx,&group.scholar_spec,scope,visible).await?;
-            sqlx::query("UPDATE contributions SET scholar_id=$1,version=version+1,updated_at=now() WHERE public_id=ANY($2) AND scholar_id=$3")
+            sqlx::query("UPDATE contributions SET scholar_id=$1,decision_source='human',version=version+1,updated_at=now() WHERE public_id=ANY($2) AND scholar_id=$3")
                 .bind(new_key).bind(&group.contribution_ids).bind(key).execute(&mut **tx).await.map_err(db)?;
             for mapping in &group.source_person_mapping_ids {
                 let (source,author)=&mappings[mapping];
-                sqlx::query("UPDATE scholar_source_mappings SET scholar_id=$1,updated_at=now() WHERE source_id=$2 AND external_author_key=$3 AND scholar_id=$4")
+                sqlx::query("UPDATE scholar_source_mappings SET scholar_id=$1,version=version+1,updated_at=now() WHERE source_id=$2 AND external_author_key=$3 AND scholar_id=$4")
                     .bind(new_key).bind(source).bind(author).bind(key).execute(&mut **tx).await.map_err(db)?;
             }
             if visible {emit(tx,Target::Scholar,new_id,PRIORITY_NORMAL,false).await?;}
@@ -568,14 +568,20 @@ async fn merge(
         reconcile(kind,&mut row,&rows,&input.field_choices)?;
         let mut target=Correction{kind,id,row,admin:&admin,reason:&input.reason};
         select_fields(tx,&mut target,&ids,input.field_choices).await?;
-        match kind {
-            Target::Achievement=>merge_works(tx,&target,key,&keys,&input.absorbed_ids).await?,
-            Target::Scholar=>merge_people(tx,&mut target.row,key,&keys,&rows).await?,
-        }
-        combine_contributions(tx,kind,key,&keys).await?;
-        target.persist(tx).await?;
         let mut result=json!({"survivor_id":id,"absorbed_ids":input.absorbed_ids});
-        publish_change(tx,kind,id,version+1,event,PRIORITY_VISIBILITY_TIGHTEN,result.clone()).await?;
+        let payload=match kind {
+            Target::Achievement=>{
+                merge_works(tx,&target,key,&keys,&input.absorbed_ids).await?;
+                combine_contributions(tx,kind,key,&keys,None).await?;
+                target.persist(tx).await?;
+                result.clone()
+            }
+            Target::Scholar=>{
+                let (decision,_) = record_decision(tx,"merge_scholar","human",Some(admin.actor),None,&input.reason,result.clone()).await?;
+                merge_people(tx,&mut target.row,key,&keys,&rows,decision).await?
+            }
+        };
+        publish_change(tx,kind,id,version+1,event,PRIORITY_VISIBILITY_TIGHTEN,payload).await?;
         let change=admin.audit(tx,operation,(kind.kind(),id),version,&input.reason,body.clone()).await?;
         result["change_id"]=json!(change);
         result["new_version"]=json!(version+1);

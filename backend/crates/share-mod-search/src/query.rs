@@ -98,6 +98,14 @@ fn invalid(message: impl Into<String>) -> AppError {
 }
 
 impl SearchQuery {
+    pub(crate) fn filters_works(&self) -> bool {
+        self.year_from.is_some()
+            || self.year_to.is_some()
+            || !self.types.is_empty()
+            || !self.topic_ids.is_empty()
+            || !self.organization_ids.is_empty()
+    }
+
     /// DI20 边界校验（未知字段由 serde 在反序列化阶段拒绝）。
     pub fn validate(&self) -> Result<(), AppError> {
         if self.mode != SearchMode::Scholar && self.sort == Some(SearchSort::AchievementCountDesc) {

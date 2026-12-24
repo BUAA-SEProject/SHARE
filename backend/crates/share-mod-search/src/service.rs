@@ -275,32 +275,36 @@ async fn assemble_scholar_page(
         .collect();
 
     // DI21 先截取快照内的两项代表成果，再批量核对，下架后不补位。
-    let ids: Vec<_> = results
+    let scholars: Vec<_> = filtered.items.iter().map(|h| h.public_id).collect();
+    let representatives: Vec<_> = results
         .iter()
         .filter_map(|r| r["representative_achievements"].as_array())
         .flatten()
         .filter_map(|work| public_id(&work["id"]))
-        .map(AchievementId)
         .collect();
-    let published: HashSet<_> = services
+    let matches = services
         .authority
-        .achievement_statuses(&ids)
-        .await?
-        .into_iter()
-        .filter(|(_, status)| *status == AchievementStatus::Published)
-        .map(|(id, _)| id.0)
-        .collect();
+        .matching_scholar_works(&scholars, &representatives, query)
+        .await?;
     let mut removed_in_page = filtered.removed_in_page;
-    for result in &mut results {
+    results.retain_mut(|result| {
+        let live = public_id(&result["id"]).and_then(|id| matches.get(&id));
+        if query.filters_works() && live.is_none() {
+            removed_in_page += 1;
+            return false;
+        }
         if let Some(reps) = result
             .get_mut("representative_achievements")
             .and_then(Value::as_array_mut)
         {
             let before = reps.len();
-            reps.retain(|work| public_id(&work["id"]).is_some_and(|id| published.contains(&id)));
+            reps.retain(|work| {
+                public_id(&work["id"]).is_some_and(|id| live.is_some_and(|ids| ids.contains(&id)))
+            });
             removed_in_page += before - reps.len();
         }
-    }
+        true
+    });
 
     let next_cursor = encode_next_cursor(
         app_secret,

@@ -13,6 +13,7 @@ mod affiliations;
 mod ai;
 mod ai_http;
 pub use ai::batch::run as batch_disambiguate;
+pub use ai::indexer::{BackfillSummary, backfill_governance_index, enqueue_dirty_bucket};
 pub use ai::worker::run_ai_governance_worker_tick;
 pub mod award;
 pub mod batch;
@@ -56,26 +57,33 @@ pub const MODULE_ID: &str = "03-etl-pipeline";
 
 /// 挂载至 `/api/v1` 下的模块子路由（由 `00-foundation` 预装配，开发者只需在此添加本模块路由）。
 pub fn router() -> Router<AppState> {
-    use axum::routing::{get, post};
+    use axum::routing::{get, post, put};
     Router::new()
         .route("/admin/collection/lookup", get(collection_http::lookup))
         .route(
             "/admin/collection/estimate",
             post(collection_http::estimate),
         )
-        .route(
-            "/admin/ai/runs",
-            get(ai_http::recent).post(ai_http::create_run),
-        )
+        .route("/admin/ai/runs", get(ai_http::recent))
         .route("/admin/ai/runs/{run_id}", get(ai_http::detail))
         .route("/admin/ai/runs/{run_id}/items", get(ai_http::items))
+        .route("/admin/ai/governance/overview", get(ai_http::overview))
+        .route("/admin/ai/governance/policy", put(ai_http::policy))
+        .route("/admin/ai/governance/sweep", post(ai_http::sweep))
+        .route("/admin/ai/governance/cases", get(ai_http::cases))
         .route(
-            "/admin/ai/runs/{run_id}/cancel",
-            post(ai_http::change_run::<false>),
+            "/admin/ai/governance/cases/{case_id}/decide",
+            post(ai_http::decide),
         )
+        .route("/admin/ai/governance/decisions", get(ai_http::stream))
         .route(
-            "/admin/ai/runs/{run_id}/retry",
-            post(ai_http::change_run::<true>),
+            "/admin/ai/governance/decisions/{decision_id}/undo",
+            post(ai_http::undo_decision),
+        )
+        .route("/portal/suggested-contributions", get(ai_http::suggested))
+        .route(
+            "/portal/suggested-contributions/{case_id}/respond",
+            post(ai_http::respond),
         )
         .route("/admin/ai/extract-awards", post(ai_http::extract_awards))
         .route(

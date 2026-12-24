@@ -168,7 +168,7 @@ fn marks_unconfigured_and_failed_models_separately() {
 }
 
 #[tokio::test]
-#[ignore = "需要已应用 0006 的本地 PostgreSQL"]
+#[ignore = "需要已应用 0007 的本地 PostgreSQL"]
 async fn org_fallback_clusters_exclusions_and_atomic_link() {
     use super::{batch_write, candidates::*, dismiss::DismissCandidateRequest};
     use uuid::Uuid;
@@ -177,7 +177,11 @@ async fn org_fallback_clusters_exclusions_and_atomic_link() {
     sqlx::raw_sql("
         CREATE TEMP TABLE claim_applications (LIKE public.claim_applications INCLUDING ALL);
         CREATE TEMP TABLE ownership_disputes (LIKE public.ownership_disputes INCLUDING ALL);
+        CREATE TEMP TABLE contribution_history (LIKE public.contribution_history INCLUDING ALL);
+        CREATE TEMP TABLE governance_decisions (LIKE public.governance_decisions INCLUDING ALL);
+        CREATE TEMP TABLE governance_decision_effects (LIKE public.governance_decision_effects INCLUDING ALL);
         CREATE TEMP TABLE ai_governance_runs (LIKE public.ai_governance_runs INCLUDING ALL);
+        INSERT INTO ai_governance_runs(mode,status) VALUES ('apply','completed');
         CREATE TEMP TABLE ai_governance_items (LIKE public.ai_governance_items INCLUDING ALL);
         CREATE TEMP TABLE disambiguation_exclusions (LIKE public.disambiguation_exclusions INCLUDING ALL);
         ALTER TABLE disambiguation_exclusions ALTER COLUMN id DROP DEFAULT;
@@ -214,19 +218,106 @@ async fn org_fallback_clusters_exclusions_and_atomic_link() {
         false,
         0.9,
     );
+    sqlx::query("UPDATE scholars SET publication_status='candidate' WHERE id=1")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     let outcome = batch_write::execute(&mut tx, 1, group, &plan, true)
         .await
         .unwrap();
     assert_eq!(outcome["linked"], 177);
     let changed:bool=sqlx::query_scalar("SELECT
-        (SELECT count(*) FROM contributions WHERE status='confirmed' AND affiliation_org_id=1 AND scholar_id=1)=178
-        AND (SELECT aliases=ARRAY['郭雷'] AND version=2 FROM scholars WHERE id=1)
+        (SELECT count(*) FROM contributions WHERE status='confirmed' AND affiliation_org_id IS NULL AND scholar_id=1 AND decision_source='ai')=177
+        AND (SELECT count(*) FROM governance_decision_effects WHERE target_kind='contribution')=177
+        AND (SELECT aliases=ARRAY['郭雷'] AND version=2 AND publication_status='published' FROM scholars WHERE id=1)
         AND (SELECT count(*) FROM review_cases WHERE decision='link' AND reviewer_account_id IS NULL AND resolved_by_kind='system_ai' AND ai_run_id=1)=177
         AND (SELECT count(*) FROM outbox_events)=178
         AND (SELECT count(*) FROM outbox_consumer_deliveries)=356
         AND (SELECT count(*) FROM outbox_events WHERE object_kind='achievement' AND payload->>'change_kind'='contribution_link' AND payload->>'achievement_type'='patent')=177")
         .fetch_one(&mut *tx).await.unwrap();
     assert!(changed);
+    let decision = sqlx::query_scalar(
+        "SELECT public_id FROM governance_decisions WHERE decision_kind='link_contributions'",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    use crate::scholar_tx::undo::{UndoResult, undo_decision_tx};
+    sqlx::query("UPDATE achievements SET publication_status='hidden' WHERE id=1")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let result = undo_decision_tx(&mut tx, decision, 1, true, "误关联")
+        .await
+        .unwrap();
+    assert!(matches!(
+        result,
+        UndoResult::Undone {
+            restored_contributions: 177,
+            ..
+        }
+    ));
+    let restored:bool=sqlx::query_scalar("SELECT
+        (SELECT count(*) FROM contributions WHERE status='unresolved' AND scholar_id IS NULL AND decision_source='source')=177
+        AND (SELECT cardinality(aliases)=0 AND publication_status='candidate' FROM scholars WHERE id=1)
+        AND (SELECT count(*) FROM disambiguation_exclusions WHERE pair_kind='contribution_target')=177
+        AND (SELECT count(*) FROM review_cases WHERE status='resolved')=177
+        AND (SELECT count(*) FROM outbox_events WHERE priority=1 AND jsonb_array_length(payload->'before_scholar_ids')=1
+            AND payload->'after_scholar_ids'='[]' AND jsonb_array_length(payload->'affected_achievement_ids')=177)=178")
+        .fetch_one(&mut *tx).await.unwrap();
+    assert!(restored);
+    assert!(matches!(
+        undo_decision_tx(&mut tx, decision, 1, false, "重复")
+            .await
+            .unwrap(),
+        UndoResult::Blocked { .. }
+    ));
+    tx.rollback().await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    let other: Uuid = sqlx::query_scalar(
+        "INSERT INTO scholars(name,normalized_name,publication_status)
+        VALUES('Guo Lei','guo lei','published') RETURNING public_id",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,affiliation_org_id,status)
+        SELECT 2,id,name,'inventor',1,'confirmed' FROM scholars WHERE public_id=$1")
+        .bind(other).execute(&mut *tx).await.unwrap();
+    let mut pair = group.clone();
+    pair.pair = true;
+    pair.credits.clear();
+    let mut second = pair.candidates[0].clone();
+    second.id = other;
+    pair.candidates.push(second);
+    let plan_merge = worker::Plan::score(
+        &[(
+            id,
+            json!({"used_llm":true,"verdict":"likely_same","confidence":98}),
+        )],
+        true,
+        0.9,
+    );
+    batch_write::execute(&mut tx, 1, &pair, &plan_merge, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM governance_decisions")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap(),
+        0
+    );
+    batch_write::execute(&mut tx, 1, &pair, &plan_merge, true)
+        .await
+        .unwrap();
+    let logged:bool=sqlx::query_scalar("SELECT (SELECT count(*)=1 FROM governance_decisions WHERE ai_run_id=1 AND decision_kind='merge_scholar')
+        AND (SELECT count(*)=2 FROM governance_decision_effects WHERE target_kind='scholar')
+        AND (SELECT count(*)=1 FROM governance_decision_effects WHERE target_kind='contribution' AND action='move')
+        AND (SELECT jsonb_array_length(payload->'before_scholar_ids')=2 AND jsonb_array_length(payload->'after_scholar_ids')=1
+            AND jsonb_array_length(payload->'affected_achievement_ids')=1 FROM outbox_events WHERE event_type='SCHOLAR_MERGED')")
+        .fetch_one(&mut *tx).await.unwrap();
+    assert!(logged);
     tx.rollback().await.unwrap();
     let mut tx = pool.begin().await.unwrap();
     let exclusion: DismissCandidateRequest =
@@ -244,41 +335,8 @@ async fn org_fallback_clusters_exclusions_and_atomic_link() {
             .is_err()
     );
     tx.rollback().await.unwrap();
-    let input = || runs::Create {
-        tasks: Some(vec!["contribution_link".into()]),
-        ..Default::default()
-    };
-    let run = runs::create(pool, input(), None).await.unwrap();
-    assert!(runs::create(pool, input(), None).await.is_err());
-    worker::run_ai_governance_worker_tick(&state).await.unwrap();
-    let run_id = serde_json::from_value(run["id"].clone()).unwrap();
-    let page = runs::page(pool, Some(run_id), Default::default())
-        .await
-        .unwrap();
-    assert_eq!(page["items"][0]["status"], "skipped");
-    let next = runs::create(pool, input(), None).await.unwrap();
-    let next_id = serde_json::from_value(next["id"].clone()).unwrap();
-    sqlx::query("INSERT INTO ai_governance_items(run_id,item_kind,item_key,status,lease_owner,error_message)
-        SELECT r.id,'review_case',x,x,'旧租约','历史错误' FROM ai_governance_runs r
-        CROSS JOIN unnest(ARRAY['failed','manual_review','pending','processing']) x WHERE r.public_id=$1")
-        .bind(next_id).execute(pool).await.unwrap();
-    let cancelled = runs::change(pool, next_id, false).await.unwrap();
-    assert_eq!(cancelled["status"], "cancelled");
-    let retried = runs::change(pool, next_id, true).await.unwrap();
-    assert_eq!(retried["status"], "queued");
-    let statuses: Vec<String> = sqlx::query_scalar(
-        "SELECT i.status FROM ai_governance_items i JOIN ai_governance_runs r ON i.run_id=r.id
-        WHERE r.public_id=$1 ORDER BY i.id",
-    )
-    .bind(next_id)
-    .fetch_all(pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        statuses,
-        ["pending", "manual_review", "cancelled", "cancelled"]
-    );
-
+    let history = runs::page(pool, None, Default::default()).await.unwrap();
+    assert_eq!(history["total"], 1);
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM scholars")
             .fetch_one(pool)
@@ -305,4 +363,170 @@ fn grouped_requests_and_reversed_names() {
         .is_ok()
     );
     assert!(name_match("Xue Feng", "Feng Xue").is_some());
+}
+
+#[test]
+fn common_coauthor_does_not_bridge_labs() {
+    let names = [
+        ["张伟", "李明"],
+        ["张伟", "李明"],
+        ["张伟", "王青"],
+        ["张伟", "王青"],
+        ["张伟", "赵文"],
+    ];
+    let teams = names
+        .iter()
+        .map(|a| a.iter().map(|s| s.to_string()).collect())
+        .collect::<Vec<_>>();
+    let frequency = [
+        ("张伟".to_string(), 16),
+        ("李明".into(), 2),
+        ("王青".into(), 2),
+    ]
+    .into();
+    assert_eq!(
+        cases::clusters(&teams, &frequency),
+        vec![vec![0, 1], vec![2, 3], vec![4]]
+    );
+}
+#[test]
+fn matching_reassigns_without_double_counting() {
+    assert_eq!(
+        engine::matching(&[vec![0, 1], vec![0], vec![0]], 2).len(),
+        2
+    );
+    assert_eq!(engine::matching(&[vec![0], vec![0]], 1).len(), 1);
+}
+#[test]
+fn vector_batches_and_geometry() {
+    assert_eq!(
+        embedding::chunks(&[0; 41])
+            .map(<[_]>::len)
+            .collect::<Vec<_>>(),
+        [20, 20, 1]
+    );
+    assert_eq!(embedding::cosine(&[1., 0.], &[0., 2.]), Some(0.));
+    assert_eq!(embedding::cosine(&[1., 0.], &[-1., 0.]), Some(-1.));
+    assert_eq!(embedding::cosine(&[0.], &[1.]), None);
+}
+#[test]
+fn truncated_none_only_defers() {
+    assert_eq!(engine::none_reason(75, 8), "truncated");
+    assert_eq!(engine::none_reason(8, 8), "none");
+}
+#[test]
+fn ai_links_cannot_reinforce_the_graph() {
+    assert!(!engine::strong("ai"));
+    assert!(
+        ["human", "source", "scholar_self"]
+            .into_iter()
+            .all(engine::strong)
+    );
+}
+
+#[tokio::test]
+#[ignore = "需要已应用 0007 的独立 PostgreSQL 测试库"]
+async fn online_backfill_and_self_claim_round_trip() {
+    use crate::ai_http::SUGGESTIONS;
+    use uuid::Uuid;
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&std::env::var("SHARE_DISPOSABLE_TEST_DB").unwrap())
+        .await
+        .unwrap();
+    for table in [
+        "organizations",
+        "organization_relations",
+        "scholars",
+        "scholar_source_mappings",
+        "achievements",
+        "achievement_organizations",
+        "contributions",
+        "source_records",
+        "scholar_name_keys",
+        "scholar_org_memberships",
+        "governance_dirty_buckets",
+        "governance_cases",
+        "governance_case_members",
+        "governance_decisions",
+        "governance_decision_effects",
+        "review_cases",
+        "ownership_bindings",
+        "claim_applications",
+        "ownership_disputes",
+        "disambiguation_exclusions",
+        "outbox_events",
+        "outbox_consumer_deliveries",
+    ] {
+        sqlx::query(&format!(
+            "CREATE TEMP TABLE {table} (LIKE public.{table} INCLUDING ALL)"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    sqlx::raw_sql("ALTER TABLE disambiguation_exclusions ALTER COLUMN id DROP DEFAULT;
+        ALTER TABLE disambiguation_exclusions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY;
+        INSERT INTO organizations(canonical_name,normalized_name) VALUES ('甲大学','甲大学'),('甲研究所','甲研究所');
+        INSERT INTO organization_relations(parent_org_id,child_org_id) VALUES(1,2);
+        INSERT INTO scholars(name,normalized_name,publication_status) VALUES('周远','周远','published');
+        INSERT INTO ownership_bindings(scholar_id,account_id,approved_claim_id) VALUES(1,7,1);
+        INSERT INTO achievements(type,title,normalized_title,publication_status)
+          SELECT t,t,t,'published' FROM unnest(ARRAY['paper','paper','patent','project','award']) t;
+        INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,affiliation_org_id,status)
+          VALUES(1,1,'周远','author',1,'confirmed');
+        INSERT INTO contributions(achievement_id,raw_name,role_code,affiliation_org_id)
+          SELECT id,'周远','author',2 FROM achievements WHERE id>1;")
+        .execute(&pool).await.unwrap();
+    let summary = indexer::backfill_governance_index(&pool).await.unwrap();
+    assert_eq!(summary.contributions, 4);
+    assert_eq!(
+        indexer::backfill_governance_index(&pool)
+            .await
+            .unwrap()
+            .buckets,
+        0
+    );
+    cases::drain(&pool, 64).await.unwrap();
+    let suggested = |actor: i64| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_,(Uuid,Uuid)>(&format!("{SUGGESTIONS} SELECT g.public_id,e.scholar FROM eligible e JOIN governance_cases g ON g.id=e.case_id ORDER BY g.id"))
+            .bind(actor).bind(None::<Uuid>).fetch_all(&pool).await.unwrap()
+        }
+    };
+    assert!(suggested(8).await.is_empty());
+    let items = suggested(7).await;
+    assert_eq!(items.len(), 4);
+    for (i, action) in ["reject", "link"].iter().enumerate() {
+        let mut tx = pool.begin().await.unwrap();
+        let c = decisions::lock(&mut tx, items[i].0).await.unwrap();
+        let verdict = engine::Verdict {
+            target: Some(items[i].1),
+            reason: "本人裁决".into(),
+            ..Default::default()
+        };
+        decisions::decide(&mut tx, &c, action, "scholar_self", Some(7), &verdict)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    cases::drain(&pool, 64).await.unwrap();
+    assert_eq!(suggested(7).await, items[2..]);
+    let result:bool=sqlx::query_scalar("SELECT
+        (SELECT count(*) FROM contributions WHERE decision_source='scholar_self' AND status='confirmed')=1
+        AND (SELECT count(*) FROM contributions WHERE status='unresolved')=3
+        AND (SELECT count(*) FROM disambiguation_exclusions WHERE pair_kind='contribution_target')=1
+        AND (SELECT count(*) FROM governance_decisions WHERE decided_by_kind='scholar_self')=2
+        AND (SELECT count(*) FROM governance_decision_effects WHERE target_kind='contribution')=1
+        AND (SELECT count(*) FROM outbox_consumer_deliveries)=4").fetch_one(&pool).await.unwrap();
+    assert!(result);
+}
+
+#[test]
+fn index_keys_preserve_latin_and_chinese_forms() {
+    let keys = indexer::keys("Yang Liu");
+    assert!(keys.contains(&("yangliu".into(), "exact")));
+    assert!(keys.contains(&("liuyang".into(), "sorted_latin")));
+    assert!(indexer::keys("刘洋").contains(&("yangliu".into(), "pinyin")));
 }

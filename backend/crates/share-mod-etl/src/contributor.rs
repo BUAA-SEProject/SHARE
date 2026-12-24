@@ -266,8 +266,8 @@ async fn identity(
     // The source transaction is serialized by source_store. A conflicting
     // insert by a governance transaction must roll back this new candidate.
     sqlx::query(
-        "INSERT INTO scholar_source_mappings(source_id,external_author_key,scholar_id,evidence)
-                VALUES($1,$2,$3,$4)",
+        "INSERT INTO scholar_source_mappings(source_id,external_author_key,scholar_id,origin_scholar_id,evidence)
+                VALUES($1,$2,$3,$3,$4)",
     )
     .bind(record.source_id)
     .bind(key)
@@ -666,12 +666,17 @@ pub async fn save(
             _ => (None, "unresolved", "source_worker / DI10 待复核署名"),
         };
         let (affiliation, org, orgs) = organizations(tx, &record, raw, person.affiliations).await?;
+        let mut evidence = record.evidence(reason);
+        if let Some(orcid) = person.orcid {
+            evidence[0]["orcid"] = json!(orcid);
+            evidence[0]["orcid_verified"] = json!(record.trusted);
+        }
         let public_id:Uuid=sqlx::query_scalar(
             "INSERT INTO contributions(achievement_id,scholar_id,raw_name,source_author_key,role_code,author_order,
                 affiliation_org_id,raw_affiliation,status,evidence)
              VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING public_id")
             .bind(work).bind(scholar).bind(person.name).bind(&person.key).bind(role).bind(person.order)
-            .bind(org).bind(affiliation).bind(status).bind(record.evidence(reason))
+            .bind(org).bind(affiliation).bind(status).bind(evidence)
             .fetch_one(&mut **tx).await?;
         result.contributions += 1;
         if let Identity::Linked { id, version, .. } = mapped {
@@ -686,6 +691,9 @@ pub async fn save(
         result
             .reviews
             .extend(review(tx, &record, work, &person, orgs, id, blocked).await?);
+    }
+    if result.contributions > 0 || !result.published.is_empty() {
+        crate::ai::indexer::wake_works(tx, &[work]).await?;
     }
     Ok(result)
 }

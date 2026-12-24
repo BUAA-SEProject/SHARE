@@ -799,3 +799,157 @@ async fn check_official_results(pool: PgPool) {
         }
     }
 }
+
+#[tokio::test]
+async fn hybrid_papers_follow_identity_changes_without_refreshing_yearly_stats() {
+    with_scratch_database(check_hybrid_papers).await;
+}
+
+async fn check_hybrid_papers(pool: PgPool) {
+    use outbox_events::{event_type, object_kind};
+    sqlx::raw_sql(
+        "INSERT INTO scholars (public_id, name, normalized_name, publication_status)
+         SELECT ('00000000-0000-0000-0000-' || lpad(to_hex(i),12,'0'))::uuid, 's'||i, 's'||i, 'published'
+         FROM generate_series(1,51) i;
+         INSERT INTO achievements (public_id,type,title,normalized_title,statistical_year,publication_status,keywords)
+         VALUES ('00000000-0000-0000-0000-000000000101','paper','p50','p50',2020,'published',ARRAY['k']),
+                ('00000000-0000-0000-0000-000000000102','paper','p51','p51',2021,'published',ARRAY['k']);
+         INSERT INTO contributions (achievement_id,scholar_id,raw_name,role_code,status)
+         SELECT a.id,s.id,s.name,'author','confirmed' FROM achievements a CROSS JOIN scholars s
+         WHERE a.title='p51' OR s.name<>'s51'",
+    ).execute(&pool).await.unwrap();
+    let state = AppState::new(pool.clone(), AppConfig::from_env().unwrap());
+    let app = app(state.clone());
+    share_mod_stats::run_projector_tick(&state).await.unwrap();
+    let counts = || {
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT (SELECT count(*) FROM coauthor_edge_evidences),
+                (SELECT count(*) FROM coauthor_large_paper_authors)",
+        )
+        .fetch_one(&pool)
+    };
+    assert_eq!(counts().await.unwrap(), (1225, 51));
+    let meta = || {
+        sqlx::query_as::<_, (i64, i64, String)>(
+            "SELECT graph_version, data_version, generated_at::text FROM stat_summary_meta
+         WHERE summary_key='stats:real'",
+        )
+        .fetch_one(&pool)
+    };
+    let (graph_version, data_version, generated) = meta().await.unwrap();
+    for (filters, nodes, papers) in [
+        (json!({"year_to":2020}), 50, vec![id(0x101)]),
+        (json!({"year_from":2021}), 51, vec![id(0x102)]),
+        (json!({}), 51, vec![id(0x101), id(0x102)]),
+    ] {
+        let (status, graph) = post(
+            &app,
+            "/api/v1/collaboration/graph",
+            json!({"graph_query":filters}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{graph}");
+        assert_eq!(graph["total_nodes"], nodes);
+        assert_eq!(graph["total_edges"], nodes * (nodes - 1) / 2);
+        let (status, path) = shortest_path(&app, filters).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(path["ordered_scholar_ids"], json!([id(1), id(3)]));
+        assert_eq!(path["edges"][0]["evidence_total"], papers.len());
+        let evidence = get_json(
+            &app,
+            format!(
+                "/api/v1/collaboration/edges/{}/{}/evidence?data_version={}",
+                id(3),
+                id(1),
+                path["data_version"]
+            ),
+        )
+        .await;
+        let items = evidence["items"].as_array().unwrap();
+        let ids: Vec<_> = items.iter().map(|w| w["id"].clone()).collect();
+        assert_eq!(json!(ids), json!(papers));
+    }
+    let local = get_json(
+        &app,
+        format!("/api/v1/collaboration/scholars/{}?limit=100", id(1)),
+    )
+    .await;
+    assert_eq!(local["collaborators"].as_array().unwrap().len(), 50);
+    assert_eq!(local["collaborators"][0]["collaboration_count"], 2);
+    let direct = json!({"from_scholar_id":id(51),"to_scholar_id":id(1)});
+    let (status, path) = post(&app, "/api/v1/collaboration/path-direct", direct).await;
+    assert_eq!(status, StatusCode::OK, "{path}");
+    assert_eq!(
+        path["path_edges"][0]["evidence"][0]["achievement_id"],
+        json!(id(0x102))
+    );
+
+    // 任何一次年度表重写都会使投影事务失败。
+    sqlx::raw_sql(
+        "ALTER TABLE stat_org_yearly ADD CHECK (false) NOT VALID;
+        ALTER TABLE stat_topic_yearly ADD CHECK (false) NOT VALID;
+        ALTER TABLE stat_keyword_yearly ADD CHECK (false) NOT VALID;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let stats = json!({"statistics_query":{"statistic":"institution_ranking"}});
+    let annual = post(&app, "/api/v1/statistics/query", stats.clone()).await;
+    assert_eq!(annual.0, StatusCode::OK, "{}", annual.1);
+    publish(
+        &pool,
+        "INSERT INTO contributions (achievement_id,scholar_id,raw_name,role_code,status)
+         SELECT a.id,s.id,s.name,'author','confirmed' FROM achievements a CROSS JOIN scholars s
+         WHERE a.title='p50' AND s.name='s51'",
+        object_kind::ACHIEVEMENT,
+        event_type::ACHIEVEMENT_UPSERTED,
+        id(0x101),
+        json!({"change_kind":"contribution_link","achievement_type":"paper"}),
+    )
+    .await;
+    assert_eq!(
+        post(&app, "/api/v1/statistics/query", stats.clone()).await,
+        annual
+    );
+    share_mod_stats::run_projector_tick(&state).await.unwrap();
+    assert_eq!(counts().await.unwrap(), (0, 102));
+    assert_eq!(
+        meta().await.unwrap(),
+        (graph_version + 1, data_version, generated.clone())
+    );
+    // 合并后两篇都降到 50 人，旧作者已没有署名。
+    publish(
+        &pool,
+        "DELETE FROM contributions WHERE raw_name='s51';
+         UPDATE scholars SET publication_status='merged', merged_into_id=(SELECT id FROM scholars WHERE name='s1')
+         WHERE name='s51'",
+        object_kind::SCHOLAR,
+        event_type::SCHOLAR_MERGED,
+        id(1),
+        json!({"survivor_id":id(1),"absorbed_ids":[id(51)]}),
+    ).await;
+    share_mod_stats::run_projector_tick(&state).await.unwrap();
+    assert_eq!(counts().await.unwrap(), (2450, 0));
+    assert_eq!(
+        meta().await.unwrap(),
+        (graph_version + 2, data_version, generated)
+    );
+    assert_eq!(post(&app, "/api/v1/statistics/query", stats).await, annual);
+    let local = get_json(
+        &app,
+        format!("/api/v1/collaboration/scholars/{}?limit=100", id(1)),
+    )
+    .await;
+    assert_eq!(local["stats_version"], graph_version + 2);
+    assert_eq!(local["collaborators"].as_array().unwrap().len(), 49);
+}
+
+async fn get_json(app: &axum::Router, uri: String) -> Value {
+    let request = Request::builder().uri(uri).body(Body::empty()).unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body
+}

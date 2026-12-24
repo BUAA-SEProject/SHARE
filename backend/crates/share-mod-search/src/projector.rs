@@ -242,6 +242,27 @@ impl Targets {
         payload: Value,
         republished: bool,
     ) {
+        // 撤销后无法从当前署名反查旧学者，必须保留事件两端的投递依赖。
+        let undo = payload["change_kind"] == "identity_undo";
+        for key in [
+            "before_scholar_ids",
+            "after_scholar_ids",
+            "affected_scholar_ids",
+        ] {
+            for scholar in payload_ids(&payload[key]) {
+                self.scholars.entry(scholar).or_default().insert(delivery);
+                if undo || event == event_type::SCHOLAR_MERGED {
+                    self.changed_visibility
+                        .entry(scholar)
+                        .or_default()
+                        .insert(delivery);
+                }
+            }
+        }
+        for work in payload_ids(&payload["affected_achievement_ids"]) {
+            self.works.entry(work).or_default().insert(delivery);
+        }
+
         let mut ids = vec![id];
         if matches!(
             event,
@@ -261,7 +282,7 @@ impl Targets {
                 self.works.entry(id).or_default().insert(delivery);
             } else if kind == object_kind::SCHOLAR {
                 self.scholars.entry(id).or_default().insert(delivery);
-                if republished || event != event_type::SCHOLAR_UPSERTED {
+                if undo || republished || event != event_type::SCHOLAR_UPSERTED {
                     self.changed_visibility
                         .entry(id)
                         .or_default()
@@ -356,6 +377,54 @@ mod tests {
     use tokio::sync::Mutex;
     use wiremock::matchers::{method, path_regex};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn identity_events_refresh_both_ends_even_after_unlink() {
+        let [work, other, before, after, affected] = std::array::from_fn(|_| Uuid::new_v4());
+        for change in ["identity_undo", "contribution_link"] {
+            let mut targets = Targets::default();
+            targets.add(
+                7,
+                object_kind::ACHIEVEMENT,
+                work,
+                event_type::ACHIEVEMENT_UPSERTED,
+                json!({"change_kind":change,"before_scholar_ids":[before],
+                    "after_scholar_ids":[after],"affected_scholar_ids":[affected],
+                    "affected_achievement_ids":[other]}),
+                false,
+            );
+            for id in [before, after, affected] {
+                assert_eq!(targets.scholars[&id], HashSet::from([7]));
+                assert_eq!(
+                    targets.changed_visibility.contains_key(&id),
+                    change == "identity_undo"
+                );
+            }
+            for id in [work, other] {
+                assert_eq!(targets.works[&id], HashSet::from([7]));
+            }
+        }
+    }
+
+    #[test]
+    fn merge_tracks_payload_participants_and_work_dependencies() {
+        let [survivor, absorbed, affected, work] = std::array::from_fn(|_| Uuid::new_v4());
+        let mut targets = Targets::default();
+        targets.add(
+            9,
+            object_kind::SCHOLAR,
+            survivor,
+            event_type::SCHOLAR_MERGED,
+            json!({"survivor_id":survivor, "absorbed_ids":[absorbed],
+                "affected_scholar_ids":[affected], "affected_achievement_ids":[work]}),
+            false,
+        );
+        for id in [survivor, absorbed, affected] {
+            assert_eq!(targets.scholars[&id], HashSet::from([9]));
+            assert_eq!(targets.changed_visibility[&id], HashSet::from([9]));
+        }
+        assert_eq!(targets.works[&work], HashSet::from([9]));
+    }
 
     #[test]
     fn repeated_events_share_a_single_current_document() {

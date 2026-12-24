@@ -203,6 +203,8 @@ pub struct Fixture {
     schema: String,
 }
 
+static SCHEMA_DDL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 impl Fixture {
     pub async fn new() -> Option<Self> {
         let url = std::env::var("DATABASE_URL")
@@ -221,14 +223,30 @@ impl Fixture {
             .connect(&url)
             .await
             .unwrap();
-        sqlx::query(&format!("CREATE SCHEMA {schema}"))
-            .execute(&pool)
-            .await
-            .unwrap();
-        sqlx::raw_sql(INITIAL_MIGRATION_SQL)
-            .execute(&pool)
-            .await
-            .unwrap();
+        {
+            let _ddl_guard = SCHEMA_DDL_LOCK.lock().await;
+            sqlx::query(&format!("CREATE SCHEMA {schema}"))
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::raw_sql(INITIAL_MIGRATION_SQL)
+                .execute(&pool)
+                .await
+                .unwrap();
+            // 0006 显式引用 public，测试只允许迁移当前用例的隔离模式。
+            for migration in [
+                include_str!(
+                    "../../../../../infra/postgres/migrations/0005_disambiguation_and_cleanup.sql"
+                ),
+                include_str!("../../../../../infra/postgres/migrations/0006_ai_governance.sql"),
+                include_str!("../../../../../infra/postgres/migrations/0007_ai_governance_v4.sql"),
+            ] {
+                sqlx::raw_sql(&migration.replace("public.", &format!("{schema}.")))
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        }
         let admin = User::new(&pool, true).await;
         let notifications = Arc::new(Notifications::default());
         let mut services = TxServices::unimplemented();
@@ -285,6 +303,7 @@ impl Fixture {
     }
 
     pub async fn finish(self) {
+        let _ddl_guard = SCHEMA_DDL_LOCK.lock().await;
         sqlx::query(&format!("DROP SCHEMA {} CASCADE", self.schema))
             .execute(&self.pool)
             .await

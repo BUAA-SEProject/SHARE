@@ -7,6 +7,7 @@ use share_core::AppError;
 use share_domain::{
     AchievementId, AchievementStatus, DataScope, ScholarId, ScholarStatus,
 };
+use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -121,6 +122,14 @@ pub trait AuthorityStore: Send + Sync {
         ids: &[ScholarId],
     ) -> Result<Vec<(ScholarId, ScholarStatus)>, AppError>;
 
+    /// 键为仍有匹配署名的学者，值仅包含快照代表成果中仍符合条件的编号。
+    async fn matching_scholar_works(
+        &self,
+        scholars: &[Uuid],
+        representatives: &[Uuid],
+        query: &SearchQuery,
+    ) -> Result<HashMap<Uuid, Vec<Uuid>>, AppError>;
+
     async fn get_achievement(
         &self,
         id: AchievementId,
@@ -225,6 +234,15 @@ impl AuthorityStore for UnimplementedAuthorityStore {
         Err(search_backend_unavailable(
             "authority store is not configured yet (Phase B PostgreSQL)",
         ))
+    }
+
+    async fn matching_scholar_works(
+        &self,
+        _scholars: &[Uuid],
+        _representatives: &[Uuid],
+        _query: &SearchQuery,
+    ) -> Result<HashMap<Uuid, Vec<Uuid>>, AppError> {
+        Err(search_backend_unavailable("尚未配置权威库"))
     }
 
     async fn get_achievement(

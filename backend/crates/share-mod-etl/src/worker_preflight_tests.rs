@@ -57,6 +57,7 @@ async fn isolated(test: impl AsyncFnOnce(PgPool) + 'static) {
                  AND contype='f' AND convalidated")
                 .fetch_one(&db).await.unwrap();
             assert_eq!(fks, 78);
+            share_storage::ensure_initial_schema(&db).await.unwrap();
             test(db).await
         }).await
     }).await;
@@ -347,4 +348,29 @@ async fn nsf_first_batch() {
 #[ignore = "requires local CREATEDB and configured live OpenAlex"]
 async fn openalex_first_batch() {
     live("openalex", "paper", json!({"publication_year":2024})).await;
+}
+
+#[tokio::test]
+#[ignore = "需要可创建隔离数据库的本地 PostgreSQL 17"]
+async fn governance_migrations_preserve_origins_and_policy_on_replay() {
+    isolated(async |pool| {
+        sqlx::raw_sql("INSERT INTO scholars(name,normalized_name) VALUES('甲','甲'),('乙','乙');
+            INSERT INTO data_sources(source_code,name,acquisition_method,allowed_types,use_basis,mapping_version)
+            VALUES('fixture','测试','file','{paper}','公开','1');
+            INSERT INTO scholar_source_mappings(source_id,external_author_key,scholar_id) VALUES(1,'a',1);
+            UPDATE ai_governance_policy SET auto_enabled=false;
+            INSERT INTO governance_dirty_buckets(name_key) VALUES('甲');")
+            .execute(&pool).await.unwrap();
+        share_storage::ensure_initial_schema(&pool).await.unwrap();
+        sqlx::query("UPDATE scholar_source_mappings SET scholar_id=2").execute(&pool).await.unwrap();
+        share_storage::ensure_initial_schema(&pool).await.unwrap();
+        let ok:bool=sqlx::query_scalar("SELECT (SELECT origin_scholar_id=1 AND scholar_id=2 FROM scholar_source_mappings)
+            AND (SELECT count(*)=1 AND bool_and(NOT auto_enabled) FROM ai_governance_policy)")
+            .fetch_one(&pool).await.unwrap();
+        assert!(ok);
+        assert!(sqlx::query("INSERT INTO governance_dirty_buckets(name_key) VALUES('甲')")
+            .execute(&pool).await.unwrap_err().as_database_error().unwrap().is_unique_violation());
+        assert!(sqlx::query("INSERT INTO disambiguation_exclusions(pair_kind,primary_scholar_id)
+            VALUES('contribution_target',1)").execute(&pool).await.unwrap_err().as_database_error().unwrap().is_check_violation());
+    }).await;
 }

@@ -10,6 +10,12 @@ WITH local_edges AS (
         UNION ALL
         SELECT scholar_a_id, achievement_id, topic_ids
         FROM coauthor_edge_evidences WHERE data_scope = 'real' AND scholar_b_id = src.id
+        UNION ALL
+        SELECT partner.scholar_id, own.achievement_id, own.topic_ids
+        FROM coauthor_large_paper_authors own
+        JOIN coauthor_large_paper_authors partner ON partner.achievement_id = own.achievement_id
+                                                AND partner.scholar_id <> own.scholar_id
+        WHERE own.data_scope = 'real' AND own.scholar_id = src.id
     ) e
     JOIN achievements a ON a.id = e.achievement_id
     JOIN scholars dst ON dst.id = e.partner_id
@@ -20,12 +26,12 @@ WITH local_edges AS (
       AND ($3::smallint IS NULL OR a.statistical_year <= $3)
       AND ($4::uuid[] IS NULL OR e.topic_ids && $4)
       AND ($6::uuid[] IS NULL OR dst.public_id = ($6::uuid[])[frontier.pos::integer])
-      AND CASE WHEN $5::bigint[] IS NULL THEN true ELSE EXISTS (
+      AND EXISTS (
           SELECT 1 FROM contributions own
           JOIN contributions other ON other.achievement_id = own.achievement_id
           WHERE own.achievement_id = a.id AND own.scholar_id = src.id AND other.scholar_id = dst.id
             AND own.status = 'confirmed' AND own.role_code = 'author'
             AND other.status = 'confirmed' AND other.role_code = 'author'
-            AND (own.affiliation_org_id = ANY($5) OR other.affiliation_org_id = ANY($5))
-      ) END
+            AND ($5::bigint[] IS NULL OR own.affiliation_org_id = ANY($5) OR other.affiliation_org_id = ANY($5))
+      )
 )

@@ -247,8 +247,10 @@ async fn generation(pool: &PgPool, scope: &str) -> Result<Option<Generation>, Ap
          WHERE summary_key = 'stats:' || $1 AND status = 'ready'
            AND EXTRACT(YEAR FROM cutoff_at) = EXTRACT(YEAR FROM CURRENT_DATE)
            AND NOT EXISTS (
-               SELECT 1 FROM outbox_consumer_deliveries
-               WHERE consumer_name = $2 AND status <> 'succeeded'
+               SELECT 1 FROM outbox_consumer_deliveries d JOIN outbox_events e ON e.id = d.outbox_event_id
+               WHERE d.consumer_name = $2 AND d.status <> 'succeeded'
+                 AND e.object_kind <> 'scholar'
+                 AND COALESCE(e.payload->>'change_kind', '') NOT IN ('contribution_link','identity_undo')
            )",
     )
     .bind(scope)

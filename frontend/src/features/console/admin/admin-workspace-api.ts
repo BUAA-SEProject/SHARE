@@ -335,3 +335,231 @@ export async function linkContributionsBatch(body: {
     idempotent: true,
   })
 }
+
+// ===== AI Governance v4 APIs =====
+
+export interface AiGovernanceCoverageMetric {
+  confirmed: number
+  unresolved: number
+  coverage_rate: number
+}
+
+export interface AiGovernancePolicy {
+  auto_enabled: boolean
+  auto_link_min_confidence: number
+  auto_merge_min_confidence: number
+  daily_token_limit: number
+  daily_cost_limit_fen: number
+  max_concurrency: number
+}
+
+export interface AiGovernanceOverview {
+  coverage: Record<'paper' | 'patent' | 'project' | 'award', AiGovernanceCoverageMetric>
+  cases: {
+    unassessed: number
+    awaiting_evidence: number
+    needs_human_review: number
+    resolved: number
+    dirty_buckets?: number
+  }
+  today: {
+    prompt_tokens: number
+    completion_tokens: number
+    estimated_cost_fen: number
+    request_count: number
+    auto_decisions: number
+  }
+  llm: {
+    configured: boolean
+    model: string | null
+  }
+  embedding: {
+    configured: boolean
+    model: string | null
+    dimensions: number | null
+  }
+  policy: AiGovernancePolicy
+}
+
+export interface AiGovernanceWorkItem {
+  contribution_id: string
+  achievement_id: string
+  type: string
+  title: string
+  year: number | null
+  name: string
+  coauthors: string[]
+}
+
+export interface AiGovernanceCandidateScholar {
+  id: string
+  name: string
+  orcid: string | null
+  organization_name: string | null
+  coauthor_overlap: string[]
+  embedding_similarity: number | null
+  sample_titles: string[]
+}
+
+export interface AiGovernanceCase {
+  id: string
+  case_kind: 'contribution_micro_cluster' | 'scholar_pair'
+  state: 'unassessed' | 'awaiting_evidence' | 'needs_human_review' | 'resolved'
+  display_label: string
+  name_key: string
+  defer_reason: string | null
+  waiting_reason: string | null
+  priority_score: number
+  candidate_count: number
+  evidence_version: number
+  attempts: number
+  last_error: string | null
+  updated_at: string
+  organization_id: string | null
+  organization_name: string | null
+  works: AiGovernanceWorkItem[]
+  candidates: AiGovernanceCandidateScholar[]
+}
+
+export interface AiGovernanceCasesPage {
+  items: AiGovernanceCase[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface AiGovernanceDecisionItem {
+  id: string
+  case_id: string | null
+  decision_kind: 'link_contributions' | 'merge_scholar' | 'keep_separate' | 'exclude' | 'undo'
+  decided_by_kind: 'rule' | 'ai' | 'human' | 'scholar_self'
+  actor: string | null
+  actor_id: string | null
+  model: string | null
+  prompt_tokens: number
+  completion_tokens: number
+  confidence: number | null
+  rationale: string
+  created_at: string
+  undone: boolean
+  target_summary: Record<string, unknown>
+  projection_status: 'synced' | 'syncing'
+}
+
+export interface AiGovernanceDecisionsPage {
+  items: AiGovernanceDecisionItem[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface PortalSuggestedContributionCase {
+  id: string
+  scholar_id: string
+  name: string
+  organization_name: string | null
+  works: AiGovernanceWorkItem[]
+}
+
+export async function getAiGovernanceOverview(): Promise<AiGovernanceOverview> {
+  return requestJson<AiGovernanceOverview>('/admin/ai/governance/overview')
+}
+
+export async function updateAiGovernancePolicy(
+  body: AiGovernancePolicy,
+): Promise<AiGovernancePolicy> {
+  return requestJson<AiGovernancePolicy>('/admin/ai/governance/policy', {
+    method: 'PUT',
+    body,
+  })
+}
+
+export async function triggerAiGovernanceSweep(): Promise<{
+  backfill: Record<string, unknown>
+  reset: number
+}> {
+  return requestJson('/admin/ai/governance/sweep', {
+    method: 'POST',
+  })
+}
+
+export async function listAiGovernanceCases(params: {
+  state?: string
+  case_kind?: string
+  organization_id?: string
+  q?: string
+  limit?: number
+  offset?: number
+}): Promise<AiGovernanceCasesPage> {
+  const qs = new URLSearchParams()
+  if (params.state) qs.set('state', params.state)
+  if (params.case_kind) qs.set('case_kind', params.case_kind)
+  if (params.organization_id) qs.set('organization_id', params.organization_id)
+  if (params.q?.trim()) qs.set('q', params.q.trim())
+  qs.set('limit', String(params.limit ?? 12))
+  if (params.offset) qs.set('offset', String(params.offset))
+  return requestJson<AiGovernanceCasesPage>(`/admin/ai/governance/cases?${qs.toString()}`)
+}
+
+export async function decideAiGovernanceCase(
+  caseId: string,
+  body: {
+    action: 'link' | 'merge' | 'keep_separate' | 'defer'
+    target_scholar_id?: string
+    reason?: string
+  },
+): Promise<Record<string, unknown>> {
+  return requestJson(`/admin/ai/governance/cases/${encodeURIComponent(caseId)}/decide`, {
+    method: 'POST',
+    body,
+  })
+}
+
+export async function listAiGovernanceDecisions(params: {
+  sort?: 'confidence_asc' | 'newest'
+  decided_by_kind?: string
+  decision_kind?: string
+  undone?: boolean
+  limit?: number
+  offset?: number
+}): Promise<AiGovernanceDecisionsPage> {
+  const qs = new URLSearchParams()
+  if (params.sort) qs.set('sort', params.sort)
+  if (params.decided_by_kind) qs.set('decided_by_kind', params.decided_by_kind)
+  if (params.decision_kind) qs.set('decision_kind', params.decision_kind)
+  if (params.undone !== undefined) qs.set('undone', String(params.undone))
+  qs.set('limit', String(params.limit ?? 20))
+  if (params.offset) qs.set('offset', String(params.offset))
+  return requestJson<AiGovernanceDecisionsPage>(`/admin/ai/governance/decisions?${qs.toString()}`)
+}
+
+export async function undoAiGovernanceDecision(
+  decisionId: string,
+  body: { add_exclusion: boolean; reason?: string },
+): Promise<{
+  undo_decision_id: string
+  restored_contributions: number
+  restored_scholars: string[]
+  affected_achievements: string[]
+}> {
+  return requestJson(`/admin/ai/governance/decisions/${encodeURIComponent(decisionId)}/undo`, {
+    method: 'POST',
+    body,
+  })
+}
+
+export async function listPortalSuggestedContributions(): Promise<{
+  items: PortalSuggestedContributionCase[]
+}> {
+  return requestJson('/portal/suggested-contributions')
+}
+
+export async function respondPortalSuggestedContribution(
+  caseId: string,
+  body: { action: 'confirm' | 'reject'; scholar_id?: string },
+): Promise<Record<string, unknown>> {
+  return requestJson(`/portal/suggested-contributions/${encodeURIComponent(caseId)}/respond`, {
+    method: 'POST',
+    body,
+  })
+}

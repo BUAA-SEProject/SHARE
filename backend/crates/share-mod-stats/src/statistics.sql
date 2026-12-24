@@ -5,6 +5,7 @@ WITH RECURSIVE metadata AS (
     SELECT e.object_kind, e.object_public_id, e.priority, e.payload
     FROM outbox_consumer_deliveries d JOIN outbox_events e ON e.id = d.outbox_event_id
     WHERE d.consumer_name = $13 AND d.status <> 'succeeded' AND e.object_kind <> 'scholar'
+      AND COALESCE(e.payload->>'change_kind', '') NOT IN ('contribution_link','identity_undo')
       AND NOT EXISTS (
           SELECT 1 FROM stat_summary_meta receipt WHERE receipt.summary_key = 'stats:event:' || e.id
       )

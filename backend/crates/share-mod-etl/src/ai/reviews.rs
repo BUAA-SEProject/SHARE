@@ -1,9 +1,11 @@
 //! 复核单只按当前证据处理。用户申请和治理提案始终留给人工。
-use super::candidates::{CREDIT, Card, Catalog, Credit, SCOPE};
+#[cfg(test)]
 use crate::scholar_tx::{Result, conflict, db};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{FromRow, PgConnection};
+use sqlx::FromRow;
+#[cfg(test)]
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, Serialize, Deserialize, FromRow)]
@@ -22,92 +24,7 @@ pub(super) struct Case {
     pub covered_by_group: bool,
 }
 
-#[derive(FromRow)]
-struct Row {
-    organization_id: Uuid,
-    organization_name: String,
-    raw_name: String,
-    #[sqlx(flatten)]
-    case: Case,
-}
-
-pub(super) async fn discover(
-    conn: &mut PgConnection,
-    catalog: &Catalog,
-    org: Option<Uuid>,
-    limit: i32,
-) -> Result<Vec<Card>> {
-    let sql=format!("SELECT r.public_id id,r.version,r.case_type,r.target_type,r.target_public_id,r.quarantine_reason,
-        r.submitter_account_id IS NOT NULL submitted,r.source_record_ids,r.candidates,
-        bound.public_id organization_id,bound.canonical_name organization_name,
-        coalesce(btrim(c.raw_name),a.title,s.name,r.quarantine_reason,r.case_type) raw_name
-        FROM review_cases r
-        LEFT JOIN contributions c ON r.target_type='contribution' AND c.public_id=r.target_public_id
-        LEFT JOIN achievements a ON (r.target_type='achievement' AND a.public_id=r.target_public_id) OR a.id=c.achievement_id
-        LEFT JOIN scholars s ON r.target_type='scholar' AND s.public_id=r.target_public_id
-        JOIN LATERAL (
-            SELECT o.public_id,o.canonical_name FROM organizations o
-            WHERE o.status='active' AND ($1::uuid IS NULL OR o.public_id=$1) AND (
-                {SCOPE} OR (c.id IS NULL AND (
-                  EXISTS(SELECT FROM achievement_organizations ao WHERE ao.organization_id=o.id AND
-                    (ao.achievement_id=a.id OR ao.achievement_id IN (SELECT achievement_id FROM source_records WHERE public_id=ANY(r.source_record_ids) AND data_scope='real')))
-                  OR EXISTS(SELECT FROM contributions c WHERE (c.achievement_id=a.id OR c.scholar_id=s.id) AND {SCOPE})
-                  OR (r.target_type='organization' AND r.target_public_id=o.public_id)
-                )))
-            ORDER BY o.id LIMIT 1
-        ) bound ON true
-        WHERE r.status='open' AND r.severity IN ('S1','S2') AND coalesce(a.data_scope,s.data_scope,'real')='real'
-        ORDER BY r.severity,r.id LIMIT $2");
-    let rows: Vec<Row> = sqlx::query_as(&sql)
-        .bind(org)
-        .bind(limit)
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(db)?;
-    let ids: Vec<_> = rows
-        .iter()
-        .filter_map(|r| r.case.target_public_id)
-        .collect();
-    let credits:Vec<Credit>=sqlx::query_as(&format!("SELECT {CREDIT} FROM contributions c JOIN achievements a ON a.id=c.achievement_id
-        WHERE c.public_id=ANY($1) AND c.status='unresolved' AND c.scholar_id IS NULL AND a.data_scope='real' AND a.publication_status='published'"))
-        .bind(ids).fetch_all(conn).await.map_err(db)?;
-    let credits: std::collections::HashMap<_, _> = credits
-        .into_iter()
-        .map(|c| (c.contribution_id, c))
-        .collect();
-    let mut cards = vec![];
-    for row in rows {
-        let case = row.case;
-        let mut card = Card {
-            organization_id: row.organization_id,
-            organization_name: row.organization_name,
-            raw_name: row.raw_name,
-            credits: vec![],
-            candidates: vec![],
-            pair: false,
-            review: None,
-        };
-        if case.case_type == "identity_unknown"
-            && case.target_type.as_deref() == Some("contribution")
-            && let Some(credit) = case.target_public_id.and_then(|id| credits.get(&id))
-        {
-            card.credits.push(credit.clone());
-            let ids: Vec<_> = case
-                .candidates
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|x| x["target_type"] == "scholar")
-                .filter_map(|x| serde_json::from_value(x["target_id"].clone()).ok())
-                .collect();
-            catalog.populate(&mut card, &ids);
-        }
-        card.review = Some(case);
-        cards.push(card);
-    }
-    Ok(cards)
-}
-
+#[cfg(test)]
 impl Case {
     pub fn deterministic(&self) -> Option<&'static str> {
         if self.submitted || self.source_record_ids.is_empty() {

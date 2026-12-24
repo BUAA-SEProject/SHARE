@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::error::{not_found, search_backend_unavailable};
 use crate::ports::{AuthorityAchievementRecord, AuthorityScholarRecord, AuthorityStore};
+use crate::query::SearchQuery;
 
 pub struct PgAuthorityStore {
     pool: PgPool,
@@ -169,6 +170,48 @@ impl AuthorityStore for PgAuthorityStore {
             out.push((*id, status));
         }
         Ok(out)
+    }
+
+    async fn matching_scholar_works(
+        &self,
+        scholars: &[Uuid],
+        representatives: &[Uuid],
+        query: &SearchQuery,
+    ) -> Result<HashMap<Uuid, Vec<Uuid>>, AppError> {
+        if scholars.is_empty() || (!query.filters_works() && representatives.is_empty()) {
+            return Ok(HashMap::new());
+        }
+        // 署名机构、年份、类型和领域必须同时命中同一成果。第三篇仍匹配时保留学者，不补位。
+        let rows: Vec<(Uuid, Vec<Uuid>)> = sqlx::query_as(
+            "SELECT s.public_id, COALESCE(array_agg(DISTINCT a.public_id)
+                    FILTER (WHERE a.public_id = ANY($2::uuid[])), '{}')
+             FROM scholars s JOIN contributions c ON c.scholar_id = s.id
+             JOIN achievements a ON a.id = c.achievement_id
+             WHERE s.public_id = ANY($1) AND s.publication_status = 'published'
+               AND c.status = 'confirmed' AND a.publication_status = 'published'
+               AND ($3 OR a.public_id = ANY($2))
+               AND ($4::integer IS NULL OR a.statistical_year >= $4)
+               AND ($5::integer IS NULL OR a.statistical_year <= $5)
+               AND ($6::jsonb = '[]'::jsonb OR $6::jsonb ? a.type::text)
+               AND (cardinality($7::uuid[]) = 0 OR EXISTS (
+                   SELECT 1 FROM organizations o WHERE o.id = c.affiliation_org_id AND o.public_id = ANY($7)))
+               AND (cardinality($8::uuid[]) = 0 OR EXISTS (
+                   SELECT 1 FROM achievement_classifications ac JOIN topics t ON t.id = ac.topic_id
+                   WHERE ac.achievement_id = a.id AND t.public_id = ANY($8)))
+             GROUP BY s.public_id",
+        )
+        .bind(scholars)
+        .bind(representatives)
+        .bind(query.filters_works())
+        .bind(query.year_from)
+        .bind(query.year_to)
+        .bind(json!(query.types))
+        .bind(&query.organization_ids)
+        .bind(&query.topic_ids)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_db)?;
+        Ok(rows.into_iter().collect())
     }
 
     async fn get_achievement(
@@ -626,6 +669,48 @@ mod tests {
             portal.body["representative_achievements"][0]["id"],
             json!(pub_id)
         );
+        let filters: SearchQuery =
+            serde_json::from_value(json!({"mode":"scholar","year_from":2024,"types":["paper"]}))
+                .unwrap();
+        let live = store
+            .matching_scholar_works(&[scholar_id], &[pub_id], &filters)
+            .await
+            .unwrap();
+        assert_eq!(live[&scholar_id], [pub_id]);
+        sqlx::query(
+            "UPDATE contributions SET status='unresolved', scholar_id=NULL
+                     WHERE achievement_id=(SELECT id FROM achievements WHERE public_id=$1)",
+        )
+        .bind(pub_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let live = store
+            .matching_scholar_works(&[scholar_id], &[pub_id], &filters)
+            .await
+            .unwrap();
+        assert!(live.is_empty());
+        let work = store
+            .get_achievement(AchievementId(pub_id), DataScope::Real)
+            .await
+            .unwrap();
+        assert_eq!(work.body["confirmed_scholars"], json!([]));
+        let portal = store
+            .get_scholar(ScholarId(scholar_id), DataScope::Real)
+            .await
+            .unwrap();
+        assert_eq!(portal.body["representative_achievements"], json!([]));
+        sqlx::query(
+            "UPDATE contributions SET status='confirmed',
+                     scholar_id=(SELECT id FROM scholars WHERE public_id=$2)
+                     WHERE achievement_id=(SELECT id FROM achievements WHERE public_id=$1)",
+        )
+        .bind(pub_id)
+        .bind(scholar_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
         sqlx::query("UPDATE scholars SET publication_status='hidden' WHERE public_id=$1")
             .bind(scholar_id)
             .execute(&pool)

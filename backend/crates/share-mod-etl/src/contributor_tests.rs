@@ -26,6 +26,11 @@ async fn pool() -> PgPool {
          CREATE TEMP TABLE achievements (LIKE public.achievements INCLUDING ALL);
          CREATE TEMP TABLE scholars (LIKE public.scholars INCLUDING ALL);
          CREATE TEMP TABLE scholar_source_mappings (LIKE public.scholar_source_mappings INCLUDING ALL);
+         CREATE TEMP TABLE organization_relations (LIKE public.organization_relations INCLUDING ALL);
+         CREATE TEMP TABLE scholar_org_memberships (LIKE public.scholar_org_memberships INCLUDING ALL);
+         CREATE TEMP TABLE scholar_name_keys (LIKE public.scholar_name_keys INCLUDING ALL);
+         CREATE TEMP TABLE governance_dirty_buckets (LIKE public.governance_dirty_buckets INCLUDING ALL);
+         CREATE TEMP TABLE achievement_organizations (LIKE public.achievement_organizations INCLUDING ALL);
          CREATE TEMP TABLE contributions (LIKE public.contributions INCLUDING ALL);
          CREATE TEMP TABLE organizations (LIKE public.organizations INCLUDING ALL);
          CREATE TEMP TABLE organization_source_mappings (LIKE public.organization_source_mappings INCLUDING ALL);
@@ -89,6 +94,16 @@ async fn strong_ids_are_independent_and_replays_respect_prior_decisions() {
             a.reviews.len()
         ),
         (3, 2, 0, 0)
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM scholar_source_mappings
+        WHERE origin_scholar_id=scholar_id AND version=1"
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap(),
+        2
     );
     let replay = save(&mut tx, s, &c, &r).await.unwrap();
     assert_eq!(

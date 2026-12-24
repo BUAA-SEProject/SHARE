@@ -21,6 +21,7 @@ use axum::{
 };
 pub use lineage::{SourcePersonMappingIds, source_person_mapping_id};
 pub use privacy::VerifiedContactMailer;
+pub use scholar_tx::undo::{UndoConflict, UndoResult, undo_decision_tx};
 use share_core::{AppState, tx_handoffs::ReviewCaseTxWriter};
 use std::sync::Arc;
 

@@ -116,14 +116,25 @@ struct Impact {
 impl Impact {
     fn add(&mut self, event: &Event) {
         let payload = &event.payload;
-        let link = payload["change_kind"] == "contribution_link";
-        self.summaries |= !link;
-        // 同一署名变动的学者通知只更新检索，合作关系由成果事件按论文刷新。
-        if link
-            && event.object_kind == "scholar"
-            && event.event_type == event_type::SCHOLAR_UPSERTED
-        {
-            return;
+        self.summaries |= event.object_kind != "scholar"
+            && !matches!(
+                payload["change_kind"].as_str(),
+                Some("contribution_link" | "identity_undo")
+            );
+        let ids_from = |key: &str| {
+            payload[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str()?.parse::<uuid::Uuid>().ok())
+        };
+        self.papers.extend(ids_from("affected_achievement_ids"));
+        for key in [
+            "before_scholar_ids",
+            "after_scholar_ids",
+            "affected_scholar_ids",
+        ] {
+            self.scholars.extend(ids_from(key));
         }
         let ids = match event.object_kind.as_str() {
             "achievement" => {
@@ -148,10 +159,17 @@ impl Impact {
                 ("survivor_id", "absorbed_ids")
             }
             event_type::ACHIEVEMENT_SPLIT | "SCHOLAR_SPLIT" => ("original_id", "replacement_ids"),
-            event_type::ACHIEVEMENT_HIDDEN
-            | event_type::ACHIEVEMENT_UPSERTED
-            | event_type::SCHOLAR_UPSERTED
-            | event_type::SCHOLAR_HIDDEN => return,
+            event_type::SCHOLAR_UPSERTED | event_type::SCHOLAR_HIDDEN => {
+                self.scholars.extend(ids_from("absorbed_ids"));
+                if let Some(id) = payload["survivor_id"]
+                    .as_str()
+                    .and_then(|v| uuid::Uuid::parse_str(v).ok())
+                {
+                    self.scholars.push(id);
+                }
+                return;
+            }
+            event_type::ACHIEVEMENT_HIDDEN | event_type::ACHIEVEMENT_UPSERTED => return,
             _ => {
                 self.full = true;
                 return;
@@ -212,28 +230,24 @@ async fn refresh(pool: &PgPool) -> Result<usize, sqlx::Error> {
         impact.summaries = true;
         impact.full = true;
     }
-    if !impact.summaries {
-        impact.full = false;
-    }
     let both = bootstrap || dirty("mixed") || (current_version.is_none() && impact.summaries);
     let scopes: Vec<_> = ["real", "simulated"]
         .into_iter()
         .filter(|scope| both || dirty(scope))
         .collect();
-    let mut will_full = impact.full;
     if impact.summaries
-        && !will_full
+        && !impact.full
         && (!impact.papers.is_empty() || !impact.scholars.is_empty())
     {
-        will_full = sqlx::query_scalar(
-            "SELECT NOT EXISTS(SELECT FROM coauthor_edge_evidences WHERE data_scope=ANY($1))",
+        impact.full = sqlx::query_scalar(
+            "SELECT NOT EXISTS(SELECT FROM coauthor_edge_evidences WHERE data_scope=ANY($1))
+                AND NOT EXISTS(SELECT FROM coauthor_large_paper_authors WHERE data_scope=ANY($1))",
         )
         .bind(&scopes)
         .fetch_one(&mut *tx)
         .await?;
-        impact.full = will_full;
     }
-    if impact.summaries && will_full {
+    if impact.full {
         // 在独立连接上非阻塞刷新统计信息，既让随后全量重建拿到准确执行计划，又不因 VACUUM 锁超时中断事务。
         if let Err(error) = sqlx::query(
             "ANALYZE achievements, contributions, scholars, organizations, topics,
@@ -281,17 +295,6 @@ async fn rebuild(
     version: i64,
     mut impact: Impact,
 ) -> Result<(), sqlx::Error> {
-    if impact.summaries
-        && !impact.full
-        && (!impact.papers.is_empty() || !impact.scholars.is_empty())
-    {
-        impact.full = sqlx::query_scalar(
-            "SELECT NOT EXISTS(SELECT FROM coauthor_edge_evidences WHERE data_scope=ANY($1))",
-        )
-        .bind(&scopes)
-        .fetch_one(&mut *tx)
-        .await?;
-    }
     if impact.summaries {
         for delete in [
             "DELETE FROM stat_org_yearly WHERE data_scope = ANY($1)",
@@ -300,31 +303,37 @@ async fn rebuild(
         ] {
             sqlx::query(delete).bind(&scopes).execute(&mut *tx).await?;
         }
-        if impact.full {
-            sqlx::query("DELETE FROM coauthor_edge_evidences WHERE data_scope = ANY($1)")
-                .bind(&scopes)
-                .execute(&mut *tx)
-                .await?;
-        }
-        let sql = if impact.full {
-            include_str!("rebuild_projection.sql")
-        } else {
-            include_str!("rebuild_stats_only.sql")
-        };
-        sqlx::query(sql)
+        sqlx::query(include_str!("rebuild_stats_only.sql"))
             .bind(&scopes)
             .bind(version)
             .execute(&mut *tx)
             .await?;
     }
-    if !impact.full {
+    if impact.full {
+        for delete in [
+            "DELETE FROM coauthor_edge_evidences WHERE data_scope = ANY($1)",
+            "DELETE FROM coauthor_large_paper_authors WHERE data_scope = ANY($1)",
+        ] {
+            sqlx::query(delete).bind(&scopes).execute(&mut *tx).await?;
+        }
+        sqlx::query(concat!(
+            include_str!("rebuild_projection.sql"),
+            include_str!("rebuild_coauthors.sql")
+        ))
+        .bind(&scopes)
+        .execute(&mut *tx)
+        .await?;
+    } else {
         if !impact.scholars.is_empty() {
-            let papers:Vec<uuid::Uuid>=sqlx::query_scalar(
+            impact.scholars.sort_unstable();
+            impact.scholars.dedup();
+            let papers: Vec<uuid::Uuid> = sqlx::query_scalar(
                 "WITH people AS (SELECT id FROM scholars WHERE public_id=ANY($1)),
                  affected AS (
                     SELECT achievement_id FROM contributions WHERE scholar_id IN (SELECT id FROM people)
                     UNION SELECT achievement_id FROM coauthor_edge_evidences WHERE scholar_a_id IN (SELECT id FROM people)
                     UNION SELECT achievement_id FROM coauthor_edge_evidences WHERE scholar_b_id IN (SELECT id FROM people)
+                    UNION SELECT achievement_id FROM coauthor_large_paper_authors WHERE scholar_id IN (SELECT id FROM people)
                  )
                  SELECT a.public_id FROM achievements a JOIN affected ON affected.achievement_id=a.id
                  WHERE a.type='paper' AND a.data_scope=ANY($2)")
@@ -337,23 +346,33 @@ async fn rebuild(
             sqlx::query("DELETE FROM coauthor_edge_evidences
                 WHERE achievement_id IN (SELECT id FROM achievements WHERE public_id=ANY($1) AND data_scope=ANY($2))")
                 .bind(ids).bind(&scopes).execute(&mut *tx).await?;
-            sqlx::query(include_str!("rebuild_coauthor_subset.sql"))
-                .bind(&scopes)
-                .bind(ids)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query("DELETE FROM coauthor_large_paper_authors
+                WHERE achievement_id IN (SELECT id FROM achievements WHERE public_id=ANY($1) AND data_scope=ANY($2))")
+                .bind(ids).bind(&scopes).execute(&mut *tx).await?;
+            sqlx::query(concat!(
+                include_str!("rebuild_coauthor_subset.sql"),
+                include_str!("rebuild_coauthors.sql")
+            ))
+            .bind(&scopes)
+            .bind(ids)
+            .execute(&mut *tx)
+            .await?;
         }
     }
-    if !impact.summaries && version == 1 {
+    scopes.push("mixed");
+    if !impact.summaries {
+        sqlx::query("UPDATE stat_summary_meta SET graph_version = graph_version + 1
+                     WHERE summary_key IN (SELECT 'stats:' || scope FROM unnest($1::text[]) AS refreshed(scope))")
+            .bind(&scopes).execute(&mut *tx).await?;
         return Ok(());
     }
-    scopes.push("mixed");
     sqlx::query(
         "INSERT INTO stat_summary_meta (summary_key, data_scope, data_version, status, cutoff_at, generated_at)
          SELECT 'stats:' || scope, scope, $2, 'ready', CURRENT_TIMESTAMP, clock_timestamp()
          FROM unnest($1::text[]) refreshed(scope)
          ON CONFLICT (summary_key) DO UPDATE
          SET data_version = EXCLUDED.data_version, status = 'ready',
+             graph_version = stat_summary_meta.graph_version + 1,
              cutoff_at = EXCLUDED.cutoff_at, generated_at = EXCLUDED.generated_at",
     ).bind(&scopes).bind(version).execute(&mut *tx).await?;
     Ok(())
@@ -373,6 +392,26 @@ mod tests {
             object_public_id: Uuid::new_v4(),
             event_type: name.into(),
             payload,
+        }
+    }
+
+    #[test]
+    fn identity_events_preserve_annual_summaries_and_all_targets() {
+        let [paper, before, after, affected] = std::array::from_fn(|_| Uuid::new_v4());
+        for change in ["identity_undo", "contribution_link"] {
+            let mut impact = Impact::default();
+            impact.add(&event(
+                "scholar",
+                event_type::SCHOLAR_UPSERTED,
+                json!({"change_kind":change,"before_scholar_ids":[before],
+                    "after_scholar_ids":[after],"affected_scholar_ids":[affected],
+                    "affected_achievement_ids":[paper]}),
+            ));
+            assert!(!impact.summaries && !impact.full);
+            assert_eq!(impact.papers, [paper]);
+            for id in [before, after, affected] {
+                assert!(impact.scholars.contains(&id));
+            }
         }
     }
 
@@ -414,7 +453,7 @@ mod tests {
             let mut changes = Impact::default();
             let change = event("scholar", name, json!({(key):ids}));
             changes.add(&change);
-            assert!(!changes.full);
+            assert!(!changes.summaries && !changes.full);
             assert_eq!(changes.scholars[0], change.object_public_id);
             assert_eq!(changes.scholars[1..], ids);
         }

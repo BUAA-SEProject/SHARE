@@ -11,7 +11,11 @@ SELECT d.id,
                SELECT 1 FROM stat_summary_meta receipt WHERE receipt.summary_key = 'stats:event:' || e.id
            ) THEN NULL
            -- 门户修改和重新公开使用相同的事件与载荷，按同版本发布记录区分。
-           WHEN e.event_type = $3 AND e.priority <> $2 AND NOT EXISTS (
+           WHEN e.event_type = $3 AND e.priority <> $2
+                AND COALESCE(e.payload->>'change_kind', '') NOT IN ('contribution_link','identity_undo')
+                AND NOT (e.payload ?| ARRAY['before_scholar_ids','after_scholar_ids','affected_scholar_ids','affected_achievement_ids',
+                                                'survivor_id','absorbed_ids'])
+                AND NOT EXISTS (
                SELECT 1 FROM audit_logs l
                WHERE l.target_kind = 'scholar' AND l.target_public_id = e.object_public_id
                  AND l.operation_id = 'set_publication' AND l.after_version = e.object_version

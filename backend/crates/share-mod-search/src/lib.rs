@@ -489,7 +489,7 @@ mod tests {
             AchievementStatus::Published,
         );
 
-        let app = test_app_with(backend.services());
+        let app = test_app_with(backend.clone().services());
         let body = format!(
             r#"{{"search_query":{{"mode":"scholar","q":"Zhang","organization_ids":["{org}"],"year_from":2020,"year_to":2022}}}}"#
         );
@@ -510,7 +510,7 @@ mod tests {
 
         let list_body = r#"{"search_query":{"mode":"achievement","year_from":2020,"year_to":2022}}"#;
         let (status, resp) = post_json_app(
-            app,
+            app.clone(),
             &format!("/api/v1/scholars/{s1}/achievements/search"),
             list_body,
         )
@@ -527,6 +527,25 @@ mod tests {
         assert!(titles.contains(&"Work A"));
         assert!(titles.contains(&"Work B"));
         assert!(!titles.contains(&"Work C"));
+
+        // 索引尚有两项代表成果，两端都公开，但符合联合条件的署名已撤销。
+        for (id, year) in [(a1, 2021), (a2, 2022)] {
+            seed_achievement(
+                &backend,
+                id,
+                "撤销关联",
+                year,
+                &[org],
+                &[],
+                AchievementStatus::Published,
+            );
+        }
+        let (status, resp) = post_json_app(app, "/api/v1/search/scholars", &body).await;
+        assert_eq!(status, StatusCode::OK);
+        let page: Value = serde_json::from_str(&resp).unwrap();
+        assert_eq!(page["results"], json!([]));
+        assert_eq!(page["total"], 1);
+        assert_eq!(page["removed_in_page"], 1);
     }
 
     #[tokio::test]

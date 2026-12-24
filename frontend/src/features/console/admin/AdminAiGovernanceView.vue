@@ -2,1172 +2,1138 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import {
+  AlertTriangle,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
-  Eye,
-  Play,
   RefreshCw,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Sparkles,
-  Square,
+  Undo2,
   XCircle,
 } from '@lucide/vue'
-import { apiClient } from '../../../api/client'
-import EntityPicker from '../../public/components/EntityPicker.vue'
-import SlideDrawer from '../../../shared/ui/SlideDrawer.vue'
-import { expectData, useMutation } from '../console-api'
-import { showDate, type Schemas } from './admin-data'
+import { showDate } from './admin-data'
+import { achievementTypeLabelsShort } from './admin-ai'
 import {
-  achievementTypeLabelsShort,
-  disambiguateScholarsWithAi,
-  dismissAiCandidate,
-  formatMatchReason,
-  type AiDisambiguateResponse,
-} from './admin-ai'
-import {
-  cancelAiGovernanceRun,
-  createAiGovernanceRun,
-  getAiGovernanceRun,
-  linkContributionsBatch,
-  listAiGovernanceRunItems,
-  listAiGovernanceRuns,
-  listGroupedAiCandidates,
-  retryAiGovernanceRun,
-  type AiGovernanceRun,
-  type AiGovernanceRunItem,
-  type AiGroupedCandidateCard,
-  type AiGroupedCandidatesPage,
-  type AiGroupedScholar,
+  decideAiGovernanceCase,
+  getAiGovernanceOverview,
+  listAiGovernanceCases,
+  listAiGovernanceDecisions,
+  triggerAiGovernanceSweep,
+  undoAiGovernanceDecision,
+  updateAiGovernancePolicy,
+  type AiGovernanceCase,
+  type AiGovernanceDecisionItem,
+  type AiGovernanceOverview,
 } from './admin-workspace-api'
 
-type ReviewCase = Schemas['Resp_ReviewCase']
+type TabId = 'overview' | 'cases' | 'decisions'
+const activeTab = ref<TabId>('overview')
 
-// ===== 1. Persistent Async AI Auto-Governance Runs =====
-const runs = ref<AiGovernanceRun[]>([])
-const activeRun = ref<AiGovernanceRun | null>(null)
-const runsLoading = ref(false)
-const runError = ref('')
-const runNotice = ref('')
-const startingRun = ref(false)
-const controllingRun = ref(false)
+// ===== Overview & Policy =====
+const overview = ref<AiGovernanceOverview | null>(null)
+const overviewLoading = ref(false)
+const sweepRunning = ref(false)
+const savingPolicy = ref(false)
+const bannerNotice = ref('')
+const bannerError = ref('')
 
-const runConfig = reactive({
-  mode: 'apply' as 'apply' | 'dry_run',
-  orgIds: [] as string[],
-  tasks: ['contribution_link', 'scholar_merge', 'review_cases'] as string[],
-  maxItems: 500,
-  minConfidence: 0.9,
+const policyForm = reactive({
+  auto_enabled: true,
+  auto_link_min_confidence: 0.82,
+  auto_merge_min_confidence: 0.9,
+  daily_token_limit: 5_000_000,
+  daily_cost_limit_yuan: 50,
+  max_concurrency: 4,
 })
 
-// Run Items Drawer
-const itemsDrawerOpen = ref(false)
-const itemsDrawerRun = ref<AiGovernanceRun | null>(null)
-const runItems = ref<AiGovernanceRunItem[]>([])
-const runItemsTotal = ref(0)
-const runItemsOffset = ref(0)
-const runItemsStatus = ref('')
-const runItemsLoading = ref(false)
+const coverageOrder: Array<{ key: 'paper' | 'patent' | 'project' | 'award'; label: string }> = [
+  { key: 'paper', label: '论文' },
+  { key: 'patent', label: '专利' },
+  { key: 'project', label: '项目' },
+  { key: 'award', label: '奖项' },
+]
 
-const runStatusLabels: Record<string, string> = {
-  queued: '排队中',
-  running: '后台运行中',
-  completed: '已完成',
-  completed_with_errors: '部分失败',
-  failed: '执行失败',
-  cancelled: '已取消',
-}
-
-const itemStatusLabels: Record<string, string> = {
-  pending: '待处理',
-  processing: '处理中',
-  applied: '已自动落库',
-  dry_run_ready: '预演通过',
-  dismissed: '已排除不同人',
-  manual_review: '留待人工拍板',
-  skipped: '保持未关联',
-  failed: '技术失败',
-  cancelled: '已取消',
-}
-
-function runStatusBadge(status: string): string {
-  if (status === 'completed') return 'tag tag-success'
-  if (status === 'queued' || status === 'running') return 'tag tag-brand'
-  if (status === 'completed_with_errors' || status === 'cancelled') return 'tag tag-warn'
-  return 'tag tag-danger'
-}
-
-const isRunActive = computed(
-  () => activeRun.value?.status === 'queued' || activeRun.value?.status === 'running',
-)
-
-const runProgressPct = computed(() => {
-  const r = activeRun.value
-  if (!r) return 0
-  if (r.status === 'completed') return 100
-  if (!r.discovered_total) return r.status === 'running' ? 10 : 0
-  return Math.min(99, Math.round((r.processed_total / r.discovered_total) * 100))
+const todayTokens = computed(() => {
+  const t = overview.value?.today
+  return t ? Number(t.prompt_tokens || 0) + Number(t.completion_tokens || 0) : 0
 })
 
-async function loadRuns() {
-  runsLoading.value = true
+const tokenBudgetPct = computed(() => {
+  const limit = overview.value?.policy.daily_token_limit || 1
+  return Math.min(100, Math.round((todayTokens.value / limit) * 100))
+})
+
+const todayCostYuan = computed(() => {
+  const fen = Number(overview.value?.today.estimated_cost_fen || 0)
+  return (fen / 100).toFixed(2)
+})
+
+function formatNumber(n: number | undefined | null): string {
+  return Number(n ?? 0).toLocaleString('zh-CN')
+}
+
+function formatPct(rate: number | undefined | null): string {
+  return `${Math.round(Number(rate ?? 0) * 1000) / 10}%`
+}
+
+async function loadOverview() {
+  overviewLoading.value = true
   try {
-    const res = await listAiGovernanceRuns(12, 0)
-    runs.value = res.items
-    const running = res.items.find((r) => r.status === 'running' || r.status === 'queued')
-    activeRun.value = running ?? res.items[0] ?? null
+    const data = await getAiGovernanceOverview()
+    overview.value = data
+    policyForm.auto_enabled = data.policy.auto_enabled
+    policyForm.auto_link_min_confidence = Number(data.policy.auto_link_min_confidence.toFixed(2))
+    policyForm.auto_merge_min_confidence = Number(data.policy.auto_merge_min_confidence.toFixed(2))
+    policyForm.daily_token_limit = data.policy.daily_token_limit
+    policyForm.daily_cost_limit_yuan = Math.round(data.policy.daily_cost_limit_fen / 100)
+    policyForm.max_concurrency = data.policy.max_concurrency
   } catch (err) {
-    runError.value = err instanceof Error ? err.message : '加载 AI 治理任务列表失败。'
+    bannerError.value = err instanceof Error ? err.message : '加载 AI 治理总览失败'
   } finally {
-    runsLoading.value = false
+    overviewLoading.value = false
   }
 }
 
-async function pollActiveRun() {
-  if (!activeRun.value || !isRunActive.value) return
+async function handleSavePolicy() {
+  savingPolicy.value = true
+  bannerError.value = ''
+  bannerNotice.value = ''
   try {
-    const fresh = await getAiGovernanceRun(activeRun.value.id)
-    activeRun.value = fresh
-    const idx = runs.value.findIndex((r) => r.id === fresh.id)
-    if (idx >= 0) runs.value[idx] = fresh
-    if (fresh.status !== 'running' && fresh.status !== 'queued') {
-      void loadCandidates()
-      void loadReviewCases()
-    }
-  } catch {
-    // non-blocking poll
-  }
-}
-
-async function startAutoGovernance() {
-  if (!runConfig.tasks.length) {
-    runError.value = '请至少勾选一项自动治理任务。'
-    return
-  }
-  startingRun.value = true
-  runError.value = ''
-  runNotice.value = ''
-  try {
-    const orgId = runConfig.orgIds[0] || null
-    const created = await createAiGovernanceRun({
-      mode: runConfig.mode,
-      scope_type: orgId ? 'organization' : 'all_active_orgs',
-      organization_id: orgId,
-      tasks: [...runConfig.tasks],
-      min_confidence: runConfig.minConfidence,
-      max_items: runConfig.maxItems,
+    await updateAiGovernancePolicy({
+      auto_enabled: policyForm.auto_enabled,
+      auto_link_min_confidence: Number(policyForm.auto_link_min_confidence),
+      auto_merge_min_confidence: Number(policyForm.auto_merge_min_confidence),
+      daily_token_limit: Math.max(10_000, Math.round(Number(policyForm.daily_token_limit))),
+      daily_cost_limit_fen: Math.max(100, Math.round(Number(policyForm.daily_cost_limit_yuan) * 100)),
+      max_concurrency: Math.min(16, Math.max(1, Math.round(Number(policyForm.max_concurrency)))),
     })
-    activeRun.value = created
-    runs.value = [created, ...runs.value.filter((r) => r.id !== created.id)]
-    runNotice.value = '已启动后台全自动 AI 治理任务。即使关闭本页面，后台 Worker 仍会持续完成全部处理。'
+    bannerNotice.value = '治理策略已生效'
+    await loadOverview()
   } catch (err) {
-    runError.value = err instanceof Error ? err.message : '启动自动治理失败。'
+    bannerError.value = err instanceof Error ? err.message : '保存策略失败'
   } finally {
-    startingRun.value = false
+    savingPolicy.value = false
   }
 }
 
-async function cancelRun(run: AiGovernanceRun) {
-  controllingRun.value = true
-  runError.value = ''
+async function handleSweep() {
+  sweepRunning.value = true
+  bannerError.value = ''
+  bannerNotice.value = ''
   try {
-    const updated = await cancelAiGovernanceRun(run.id)
-    activeRun.value = updated
-    await loadRuns()
+    const res = await triggerAiGovernanceSweep()
+    const b = res.backfill as { dirty_buckets?: number; scholars?: number }
+    bannerNotice.value = `增量巡检已触发（已入队 ${formatNumber(b?.dirty_buckets ?? 0)} 个脏桶，重置 ${res.reset} 项）`
+    await Promise.all([loadOverview(), loadCases(), loadDecisions()])
   } catch (err) {
-    runError.value = err instanceof Error ? err.message : '取消任务失败。'
+    bannerError.value = err instanceof Error ? err.message : '触发增量巡检失败'
   } finally {
-    controllingRun.value = false
+    sweepRunning.value = false
   }
 }
 
-async function retryRun(run: AiGovernanceRun) {
-  controllingRun.value = true
-  runError.value = ''
-  try {
-    const updated = await retryAiGovernanceRun(run.id)
-    activeRun.value = updated
-    runNotice.value = '已将技术失败项重新入队执行。'
-    await loadRuns()
-  } catch (err) {
-    runError.value = err instanceof Error ? err.message : '重试失败项未能启动。'
-  } finally {
-    controllingRun.value = false
-  }
-}
-
-async function openRunItems(run: AiGovernanceRun, status = '') {
-  itemsDrawerRun.value = run
-  runItemsStatus.value = status
-  runItemsOffset.value = 0
-  itemsDrawerOpen.value = true
-  await loadRunItems()
-}
-
-async function loadRunItems() {
-  if (!itemsDrawerRun.value) return
-  runItemsLoading.value = true
-  try {
-    const res = await listAiGovernanceRunItems(itemsDrawerRun.value.id, {
-      status: runItemsStatus.value || undefined,
-      offset: runItemsOffset.value,
-      limit: 20,
-    })
-    runItems.value = res.items
-    runItemsTotal.value = res.total
-  } finally {
-    runItemsLoading.value = false
-  }
-}
-
-// ===== 2. Remaining Manual Queue (Grouped 1-Card-Per-RawName + Real Pagination) =====
-const activeSubTab = ref<'candidates' | 'cases'>('candidates')
-const candKind = ref<'all' | 'contribution_link' | 'scholar_merge'>('all')
-const candOrgIds = ref<string[]>([])
-const candQuery = ref('')
-const candOffset = ref(0)
-const candLimit = 12
-const candPage = ref<AiGroupedCandidatesPage | null>(null)
-const candLoading = ref(false)
-const candError = ref('')
-const candActionError = ref('')
-const candActionNotice = ref('')
-const workingKey = ref('')
-const judgments = ref<Record<string, AiDisambiguateResponse>>({})
-
-const candTotalPages = computed(() =>
-  Math.max(1, Math.ceil((candPage.value?.total ?? 0) / candLimit)),
-)
-const candCurrentPage = computed(() => Math.floor(candOffset.value / candLimit) + 1)
-
-async function loadCandidates() {
-  candLoading.value = true
-  candError.value = ''
-  try {
-    candPage.value = await listGroupedAiCandidates({
-      kind: candKind.value,
-      organization_id: candOrgIds.value[0] || undefined,
-      q: candQuery.value,
-      offset: candOffset.value,
-      limit: candLimit,
-    })
-  } catch (err) {
-    candError.value = err instanceof Error ? err.message : '加载待人工拍板队列失败。'
-  } finally {
-    candLoading.value = false
-  }
-}
-
-async function analyzeWithAi(card: AiGroupedCandidateCard, candidate?: AiGroupedScholar) {
-  const key = candidate ? `${card.group_key}:${candidate.id}` : card.group_key
-  workingKey.value = key
-  candActionError.value = ''
-  try {
-    const res =
-      card.kind === 'scholar_merge' && card.primary_scholar && card.secondary_scholar
-        ? await disambiguateScholarsWithAi({
-            primary_scholar_id: card.primary_scholar.id,
-            secondary_scholar_id: card.secondary_scholar.id,
-          })
-        : await disambiguateScholarsWithAi({
-            primary_scholar_id: candidate!.id,
-            contribution_ids: card.contribution_ids ?? [],
-            raw_name: card.raw_name,
-          })
-    judgments.value = { ...judgments.value, [key]: res }
-  } catch (err) {
-    candActionError.value = err instanceof Error ? err.message : 'AI 研判调用失败。'
-  } finally {
-    workingKey.value = ''
-  }
-}
-
-async function confirmLinkCandidate(card: AiGroupedCandidateCard, candidate: AiGroupedScholar) {
-  if (!card.contribution_ids?.length) return
-  workingKey.value = `link:${card.group_key}:${candidate.id}`
-  candActionError.value = ''
-  candActionNotice.value = ''
-  try {
-    const res = await linkContributionsBatch({
-      scholar_id: candidate.id,
-      contribution_ids: card.contribution_ids,
-      reason: `管理员人工确认：${card.organization_name}「${card.raw_name}」归属学者「${candidate.name}」`,
-      evidence_note: `AI 自动治理工作台人工确认：${card.organization_name} · ${card.raw_name}`,
-    })
-    candActionNotice.value = `已成功将 ${res.succeeded_count} 条署名归属至「${candidate.name}」。`
-    await loadCandidates()
-  } catch (err) {
-    candActionError.value = err instanceof Error ? err.message : '归属写入失败，请检查版本冲突后重试。'
-  } finally {
-    workingKey.value = ''
-  }
-}
-
-async function confirmMergePair(card: AiGroupedCandidateCard) {
-  if (!card.primary_scholar || !card.secondary_scholar) return
-  workingKey.value = `merge:${card.group_key}`
-  candActionError.value = ''
-  candActionNotice.value = ''
-  try {
-    const primary = card.primary_scholar
-    const secondary = card.secondary_scholar
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://share.ubaa.top'
-    expectData(
-      await apiClient.POST('/admin/scholars/merge', {
-        params: { header: { 'Idempotency-Key': `ai-merge-${crypto.randomUUID()}` } },
-        body: {
-          survivor_id: primary.id,
-          absorbed_ids: [secondary.id],
-          expected_versions: {
-            [primary.id]: primary.version,
-            [secondary.id]: secondary.version,
-          },
-          field_choices:
-            primary.name !== secondary.name
-              ? {
-                  name: {
-                    kind: 'manual',
-                    value: primary.name,
-                    evidence: [
-                      {
-                        kind: 'public_url',
-                        url: `${origin}/scholars/${primary.id}`,
-                        explanation: '管理员确认同名/倒序学者合并，保留规范姓名',
-                      },
-                    ],
-                  },
-                }
-              : {},
-          reason: `管理员人工确认合并重复学者：${primary.name} ← ${secondary.name}`,
-        },
-      }),
-    )
-    candActionNotice.value = `已成功合并学者「${secondary.name}」→「${primary.name}」。`
-    await loadCandidates()
-  } catch (err) {
-    candActionError.value = err instanceof Error ? err.message : '学者合并失败。'
-  } finally {
-    workingKey.value = ''
-  }
-}
-
-async function dismissCard(card: AiGroupedCandidateCard, specificCandidate?: AiGroupedScholar) {
-  workingKey.value = `dismiss:${card.group_key}`
-  candActionError.value = ''
-  candActionNotice.value = ''
-  try {
-    if (card.kind === 'scholar_merge' && card.primary_scholar && card.secondary_scholar) {
-      await dismissAiCandidate({
-        pair_kind: 'scholar_merge',
-        primary_scholar_id: card.primary_scholar.id,
-        secondary_scholar_id: card.secondary_scholar.id,
-        reason: '管理员确认为不同学者',
-      })
-    } else {
-      const targets = specificCandidate ? [specificCandidate] : (card.candidates ?? [])
-      for (const s of targets) {
-        await dismissAiCandidate({
-          pair_kind: 'contribution_link',
-          primary_scholar_id: s.id,
-          organization_id: card.organization_id,
-          raw_name: card.raw_name ?? '',
-          reason: '管理员排除归属候选',
-        })
-      }
-    }
-    candActionNotice.value = '已记录人工排除，后续自动治理将尊重此决定。'
-    await loadCandidates()
-  } catch (err) {
-    candActionError.value = err instanceof Error ? err.message : '排除操作失败。'
-  } finally {
-    workingKey.value = ''
-  }
-}
-
-// ===== 3. Remaining Open Review Cases (Zero nested scrollbar, fixed 0/1-candidate retain_separate) =====
-const cases = ref<ReviewCase[]>([])
+// ===== Tab 2: Exception Cases Queue =====
+const cases = ref<AiGovernanceCase[]>([])
 const casesTotal = ref(0)
-const casesNextCursor = ref<string | null>(null)
+const casesOffset = ref(0)
+const casesLimit = 10
 const casesLoading = ref(false)
 const casesError = ref('')
-const selectedCase = ref<ReviewCase | null>(null)
-const caseReason = ref('核查确认保持独立/未关联状态')
-const { pending: resolvingCase, error: resolveCaseError, runWrite: runResolveCase } = useMutation()
+const caseState = ref<'needs_human_review' | 'awaiting_evidence' | 'unassessed' | 'resolved'>(
+  'needs_human_review',
+)
+const caseKind = ref<'' | 'contribution_micro_cluster' | 'scholar_pair'>('')
+const caseSearch = ref('')
+const selectedTargets = reactive<Record<string, string>>({})
+const actingCaseId = ref<string | null>(null)
 
-const caseTypeLabels: Record<string, string> = {
-  identity_unknown: '作者身份待确认',
-  possible_duplicate: '疑似重复记录',
-  identifier_conflict: '标识冲突',
-  field_missing: '字段缺失',
-  classification_unmapped: '学科未映射',
-  governance: '治理申请',
-}
+const casesPage = computed(() => Math.floor(casesOffset.value / casesLimit) + 1)
+const casesPageCount = computed(() => Math.max(1, Math.ceil(casesTotal.value / casesLimit)))
 
-function caseSummaryText(c: ReviewCase): string {
-  const enriched = c as ReviewCase & { target_summary?: { title?: string; raw_name?: string } }
-  return enriched.target_summary?.title || enriched.target_summary?.raw_name || c.quarantine_reason || '待核查记录'
-}
-
-async function loadReviewCases(append = false) {
+async function loadCases() {
   casesLoading.value = true
   casesError.value = ''
   try {
-    const res = expectData(
-      await apiClient.GET('/admin/review-cases', {
-        params: {
-          query: {
-            page_size: 20,
-            cursor: append ? (casesNextCursor.value ?? undefined) : undefined,
-          },
-        },
-      }),
-    )
-    cases.value = append ? [...cases.value, ...res.items] : res.items
+    const res = await listAiGovernanceCases({
+      state: caseState.value,
+      case_kind: caseKind.value || undefined,
+      q: caseSearch.value.trim() || undefined,
+      limit: casesLimit,
+      offset: casesOffset.value,
+    })
+    cases.value = res.items
     casesTotal.value = res.total
-    casesNextCursor.value = res.next_cursor ?? null
+    for (const item of res.items) {
+      if (!selectedTargets[item.id] && item.candidates.length > 0) {
+        selectedTargets[item.id] = item.candidates[0]!.id
+      }
+    }
   } catch (err) {
-    casesError.value = err instanceof Error ? err.message : '加载质量复核单失败。'
+    casesError.value = err instanceof Error ? err.message : '加载例外裁决队列失败'
   } finally {
     casesLoading.value = false
   }
 }
 
-async function resolveSelectedCase(decision: 'retain_separate' | 'quarantine') {
-  const c = selectedCase.value
-  if (!c) return
-  const ok = await runResolveCase(async (key) => {
-    const candidateEntries = Array.isArray(c.candidates) ? c.candidates : []
-    const candidateIds = candidateEntries.map((x) => x.target_id)
-    const expectedVersions = Object.fromEntries(
-      candidateEntries.map((x) => [x.target_id, x.version]),
-    )
-    const decisionPayload =
-      decision === 'retain_separate'
-        ? { decision: 'retain_separate' as const, candidate_ids: candidateIds, expected_versions: expectedVersions }
-        : {
-            decision: 'quarantine' as const,
-            source_record_ids: c.source_record_ids ?? [],
-          }
-    return expectData(
-      await apiClient.POST('/admin/review-cases/{case_id}/resolve', {
-        params: { path: { case_id: c.id }, header: { 'Idempotency-Key': key } },
-        body: {
-          decision,
-          decision_payload: decisionPayload,
-          expected_version: c.version,
-          reason: caseReason.value.trim() || '管理员核查结案',
-          evidence: [],
-        },
-      }),
-    )
-  })
-  if (ok) {
-    selectedCase.value = null
-    await loadReviewCases(false)
+async function handleDecide(
+  item: AiGovernanceCase,
+  action: 'link' | 'merge' | 'keep_separate' | 'defer',
+) {
+  actingCaseId.value = item.id
+  casesError.value = ''
+  bannerNotice.value = ''
+  try {
+    const target =
+      action === 'link' || action === 'merge'
+        ? selectedTargets[item.id] || item.candidates[0]?.id
+        : undefined
+    await decideAiGovernanceCase(item.id, {
+      action,
+      ...(target ? { target_scholar_id: target } : {}),
+    })
+    bannerNotice.value =
+      action === 'link'
+        ? `已将「${item.display_label}」归属至所选学者`
+        : action === 'merge'
+          ? `已完成「${item.display_label}」学者合并`
+          : action === 'keep_separate'
+            ? `已标记「${item.display_label}」保持独立`
+            : `已暂搁置「${item.display_label}」`
+    await Promise.all([loadCases(), loadOverview(), loadDecisions()])
+  } catch (err) {
+    casesError.value = err instanceof Error ? err.message : '提交裁决失败'
+  } finally {
+    actingCaseId.value = null
   }
 }
 
-watch(candOrgIds, () => {
-  candOffset.value = 0
-  void loadCandidates()
+watch([caseState, caseKind], () => {
+  casesOffset.value = 0
+  void loadCases()
 })
 
-let pollTimer: number | undefined
-onMounted(() => {
-  void loadRuns()
-  void loadCandidates()
-  void loadReviewCases(false)
-  pollTimer = window.setInterval(() => {
-    if (!document.hidden && isRunActive.value) {
-      void pollActiveRun()
-    }
-  }, 2500)
+// ===== Tab 3: Decisions Spot-Check & 1-Click Undo =====
+const decisions = ref<AiGovernanceDecisionItem[]>([])
+const decisionsTotal = ref(0)
+const decisionsOffset = ref(0)
+const decisionsLimit = 15
+const decisionsLoading = ref(false)
+const decisionsError = ref('')
+const decisionSort = ref<'confidence_asc' | 'newest'>('confidence_asc')
+const decisionSource = ref<'' | 'ai' | 'rule' | 'human' | 'scholar_self'>('')
+const decisionKind = ref<'' | 'link_contributions' | 'merge_scholar' | 'undo'>('')
+const hideUndone = ref(true)
+
+const undoConfirmId = ref<string | null>(null)
+const undoAddExclusion = ref(true)
+const undoingId = ref<string | null>(null)
+const undoConflictById = reactive<Record<string, string>>({})
+
+const decisionsPage = computed(() => Math.floor(decisionsOffset.value / decisionsLimit) + 1)
+const decisionsPageCount = computed(() =>
+  Math.max(1, Math.ceil(decisionsTotal.value / decisionsLimit)),
+)
+
+const decisionKindLabels: Record<string, string> = {
+  link_contributions: '成果归属',
+  merge_scholar: '学者合并',
+  keep_separate: '保持独立',
+  exclude: '写入排除',
+  undo: '撤销操作',
+}
+
+const sourceKindLabels: Record<string, string> = {
+  ai: 'AI 裁决',
+  rule: '确定性规则',
+  human: '管理员',
+  scholar_self: '学者自认领',
+}
+
+async function loadDecisions() {
+  decisionsLoading.value = true
+  decisionsError.value = ''
+  try {
+    const res = await listAiGovernanceDecisions({
+      sort: decisionSort.value,
+      decided_by_kind: decisionSource.value || undefined,
+      decision_kind: decisionKind.value || undefined,
+      undone: hideUndone.value ? false : undefined,
+      limit: decisionsLimit,
+      offset: decisionsOffset.value,
+    })
+    decisions.value = res.items
+    decisionsTotal.value = res.total
+  } catch (err) {
+    decisionsError.value = err instanceof Error ? err.message : '加载自动治理记录失败'
+  } finally {
+    decisionsLoading.value = false
+  }
+}
+
+function openUndoConfirm(item: AiGovernanceDecisionItem) {
+  delete undoConflictById[item.id]
+  undoConfirmId.value = item.id
+  undoAddExclusion.value = true
+}
+
+async function executeUndo(item: AiGovernanceDecisionItem) {
+  undoingId.value = item.id
+  delete undoConflictById[item.id]
+  bannerNotice.value = ''
+  try {
+    const res = await undoAiGovernanceDecision(item.id, {
+      add_exclusion: undoAddExclusion.value,
+      reason: undoAddExclusion.value ? '管理员抽检撤销并排除' : '管理员抽检撤销退回',
+    })
+    undoConfirmId.value = null
+    bannerNotice.value = `已撤销并恢复 ${res.restored_contributions} 条署名关系，检索与统计正在同步`
+    await Promise.all([loadDecisions(), loadOverview(), loadCases()])
+  } catch (err) {
+    undoConflictById[item.id] = err instanceof Error ? err.message : '撤销失败'
+  } finally {
+    undoingId.value = null
+  }
+}
+
+watch([decisionSort, decisionSource, decisionKind, hideUndone], () => {
+  decisionsOffset.value = 0
+  void loadDecisions()
 })
-onUnmounted(() => window.clearInterval(pollTimer))
+
+// Gentle auto-refresh when dirty buckets or unassessed cases are actively processing
+let pollTimer: number | null = null
+onMounted(() => {
+  void Promise.all([loadOverview(), loadCases(), loadDecisions()])
+  pollTimer = window.setInterval(() => {
+    const c = overview.value?.cases
+    if (c && (c.unassessed > 0 || (c.dirty_buckets ?? 0) > 0)) {
+      void loadOverview()
+      if (activeTab.value === 'cases') void loadCases()
+      if (activeTab.value === 'decisions') void loadDecisions()
+    }
+  }, 10_000)
+})
+
+onUnmounted(() => {
+  if (pollTimer !== null) window.clearInterval(pollTimer)
+})
 </script>
 
 <template>
-  <section class="console-stack">
-    <header class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
-      <div class="flex items-center gap-2">
-        <Sparkles class="h-4 w-4 text-brand" />
-        <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">AI 自动治理</h1>
+  <div class="space-y-5">
+    <!-- Clean Header -->
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3.5">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <h1 class="m-0 text-[20px] font-semibold tracking-tight text-ink">AI 治理</h1>
         <span
-          v-if="candPage"
-          :class="candPage.ai_configured ? 'tag tag-success' : 'tag tag-warn'"
+          v-if="overview"
+          :class="[
+            'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-medium',
+            overview.policy.auto_enabled
+              ? 'bg-sem-success-bg text-sem-success'
+              : 'bg-surface-2 text-ink-muted',
+          ]"
         >
-          {{ candPage.ai_configured ? `AI 模型就绪 · ${candPage.model}` : '未配置 AI 模型' }}
+          <span
+            :class="[
+              'h-1.5 w-1.5 rounded-full',
+              overview.policy.auto_enabled ? 'bg-sem-success' : 'bg-ink-muted',
+            ]"
+          />
+          {{ overview.policy.auto_enabled ? '自动治理已开启' : '自动治理已暂停' }}
+        </span>
+        <span
+          v-if="overview?.llm.configured"
+          class="rounded-full border border-hairline bg-surface-2 px-2.5 py-0.5 font-mono text-[11.5px] text-ink-secondary"
+        >
+          LLM · {{ overview.llm.model }}
+        </span>
+        <span
+          v-if="overview?.embedding.configured"
+          class="rounded-full border border-hairline bg-surface-2 px-2.5 py-0.5 font-mono text-[11.5px] text-ink-secondary"
+        >
+          向量 · {{ overview.embedding.model }} ({{ overview.embedding.dimensions }}d)
         </span>
       </div>
-      <button
-        type="button"
-        class="btn-secondary btn-sm"
-        :disabled="runsLoading || candLoading"
-        @click="loadRuns(); loadCandidates(); loadReviewCases(false)"
-      >
-        <RefreshCw class="h-3.5 w-3.5" />
-        <span>刷新状态</span>
-      </button>
-    </header>
 
-    <!-- Hero Control Tower: Launch Background Full-Auto AI Governance -->
-    <section class="console-card space-y-4">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 class="m-0 text-[15.5px] font-semibold text-ink">后台全自动治理引擎</h2>
-          <p class="mt-0.5 mb-0 text-[12.5px] text-ink-secondary">
-            由后台 Worker 独立异步运行（关闭网页不中断），仅对大模型高置信度研判结果执行归属与合并，绝不盲建重名学者。
-          </p>
-        </div>
+      <div class="flex items-center gap-2">
         <button
           type="button"
-          class="btn-primary"
-          :disabled="startingRun || isRunActive || !candPage?.ai_configured"
-          @click="startAutoGovernance"
+          class="btn-primary btn-sm"
+          :disabled="sweepRunning"
+          @click="handleSweep"
         >
-          <Play class="h-4 w-4" />
-          <span>{{ startingRun ? '正在启动…' : isRunActive ? '后台运行中…' : '一键启动后台自动治理' }}</span>
+          <Sparkles class="h-3.5 w-3.5" />
+          <span>{{ sweepRunning ? '巡检入队中…' : '立即增量巡检' }}</span>
+        </button>
+        <button
+          type="button"
+          class="btn-secondary btn-sm"
+          :disabled="overviewLoading"
+          @click="
+            () => {
+              void loadOverview()
+              void loadCases()
+              void loadDecisions()
+            }
+          "
+        >
+          <RefreshCw :class="['h-3.5 w-3.5', overviewLoading && 'animate-spin']" />
+          <span>刷新</span>
         </button>
       </div>
+    </div>
 
-      <!-- Run Parameters (100% Institution-Agnostic) -->
-      <div class="grid grid-cols-1 gap-3 md:grid-cols-4">
-        <div class="md:col-span-2">
-          <EntityPicker
-            v-model="runConfig.orgIds"
-            kind="organizations"
-            :max="1"
-            label="治理机构范围（留空 = 全库所有活跃机构）"
-            placeholder="留空处理全库，或搜索限定单所高校…"
-          />
-        </div>
-        <label class="space-y-1">
-          <span class="block text-[12.5px] font-medium text-ink">执行模式</span>
-          <select v-model="runConfig.mode" class="field-select">
-            <option value="apply">正式执行（自动落库）</option>
-            <option value="dry_run">仅预演（不修改数据）</option>
-          </select>
-        </label>
-        <label class="space-y-1">
-          <span class="block text-[12.5px] font-medium text-ink">单轮处理上限</span>
-          <select v-model.number="runConfig.maxItems" class="field-select tabular-nums">
-            <option :value="200">200 组</option>
-            <option :value="500">500 组（推荐）</option>
-            <option :value="2000">2,000 组</option>
-            <option :value="5000">5,000 组</option>
-          </select>
-        </label>
-      </div>
+    <!-- Global feedback -->
+    <div
+      v-if="bannerNotice"
+      class="flex items-center justify-between gap-3 rounded-[var(--radius-sm)] border border-sem-success/25 bg-sem-success-bg px-3.5 py-2.5 text-[13px] text-sem-success"
+    >
+      <span class="flex items-center gap-1.5">
+        <CheckCircle2 class="h-4 w-4 shrink-0" />
+        {{ bannerNotice }}
+      </span>
+      <button type="button" class="text-[12px] opacity-75 hover:opacity-100" @click="bannerNotice = ''">
+        关闭
+      </button>
+    </div>
+    <div
+      v-if="bannerError"
+      class="flex items-center justify-between gap-3 rounded-[var(--radius-sm)] border border-sem-danger/25 bg-sem-danger-bg px-3.5 py-2.5 text-[13px] text-sem-danger"
+      role="alert"
+    >
+      <span>{{ bannerError }}</span>
+      <button type="button" class="text-[12px] opacity-75 hover:opacity-100" @click="bannerError = ''">
+        关闭
+      </button>
+    </div>
 
-      <div class="flex flex-wrap items-center gap-4 text-[12.5px] text-ink-secondary">
-        <span class="font-medium text-ink">包含任务：</span>
-        <label class="inline-flex cursor-pointer items-center gap-1.5">
-          <input v-model="runConfig.tasks" type="checkbox" value="contribution_link" class="accent-brand" />
-          <span>非论文署名归属（专利/项目/获奖）</span>
-        </label>
-        <label class="inline-flex cursor-pointer items-center gap-1.5">
-          <input v-model="runConfig.tasks" type="checkbox" value="scholar_merge" class="accent-brand" />
-          <span>同名与姓名倒序学者去重</span>
-        </label>
-        <label class="inline-flex cursor-pointer items-center gap-1.5">
-          <input v-model="runConfig.tasks" type="checkbox" value="review_cases" class="accent-brand" />
-          <span>清理遗留 S1/S2 复核单</span>
-        </label>
-      </div>
-
-      <p v-if="runNotice" class="console-notice m-0" role="status">{{ runNotice }}</p>
-      <p v-if="runError" class="console-error m-0" role="alert">{{ runError }}</p>
-
-      <!-- Live / Latest Run Status Board -->
-      <div
-        v-if="activeRun"
-        class="space-y-3 rounded-[var(--radius-md)] border border-hairline bg-canvas p-4"
-      >
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap items-center gap-2">
-            <span :class="runStatusBadge(activeRun.status)">
-              {{ runStatusLabels[activeRun.status] ?? activeRun.status }}
-            </span>
-            <strong class="text-[13.5px] text-ink">
-              {{ activeRun.organization_name || '全库活跃机构' }} ·
-              {{ activeRun.mode === 'apply' ? '正式执行' : '预演模式' }}
-            </strong>
-            <span class="text-[12px] text-ink-muted tabular-nums">{{ showDate(activeRun.created_at) }}</span>
-          </div>
-          <div class="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              class="btn-secondary btn-sm"
-              @click="openRunItems(activeRun)"
-            >
-              <Eye class="h-3.5 w-3.5" />
-              <span>查看明细</span>
-            </button>
-            <button
-              v-if="isRunActive"
-              type="button"
-              class="btn-danger-outline btn-sm"
-              :disabled="controllingRun"
-              @click="cancelRun(activeRun)"
-            >
-              <Square class="h-3.5 w-3.5" />
-              <span>取消</span>
-            </button>
-            <button
-              v-if="!isRunActive && activeRun.failed_total > 0"
-              type="button"
-              class="btn-secondary btn-sm"
-              :disabled="controllingRun"
-              @click="retryRun(activeRun)"
-            >
-              <RotateCcw class="h-3.5 w-3.5" />
-              <span>仅重试失败项 ({{ activeRun.failed_total }})</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="space-y-1">
-          <div class="flex items-center justify-between text-[12px] text-ink-secondary tabular-nums">
-            <span>已处理 {{ activeRun.processed_total }} / 发现 {{ activeRun.discovered_total }} 项</span>
-            <span class="font-semibold text-brand">{{ runProgressPct }}%</span>
-          </div>
-          <div class="h-2 w-full overflow-hidden rounded-full bg-subtle">
-            <div
-              class="h-full rounded-full bg-brand transition-all duration-300"
-              :style="{ width: `${runProgressPct}%` }"
-            />
-          </div>
-        </div>
-
-        <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6 text-[12px] tabular-nums">
-          <div class="rounded border border-hairline bg-surface px-2.5 py-2">
-            <div class="text-ink-muted">关联署名</div>
-            <strong class="text-[16px] text-brand">{{ activeRun.linked_contributions }}</strong>
-          </div>
-          <div class="rounded border border-hairline bg-surface px-2.5 py-2">
-            <div class="text-ink-muted">合并学者</div>
-            <strong class="text-[16px] text-brand">{{ activeRun.merged_scholars }}</strong>
-          </div>
-          <div class="rounded border border-hairline bg-surface px-2.5 py-2">
-            <div class="text-ink-muted">结案复核</div>
-            <strong class="text-[16px] text-brand">{{ activeRun.resolved_review_cases }}</strong>
-          </div>
-          <div class="rounded border border-hairline bg-surface px-2.5 py-2">
-            <div class="text-ink-muted">排除不同人</div>
-            <strong class="text-[16px] text-ink">{{ activeRun.dismissed_total }}</strong>
-          </div>
-          <div class="rounded border border-hairline bg-surface px-2.5 py-2">
-            <div class="text-ink-muted">留待人工</div>
-            <strong class="text-[16px] text-sem-warn">{{ activeRun.manual_remaining }}</strong>
-          </div>
-          <div class="rounded border border-hairline bg-surface px-2.5 py-2">
-            <div class="text-ink-muted">技术失败</div>
-            <strong class="text-[16px]" :class="activeRun.failed_total > 0 ? 'text-sem-danger' : 'text-ink'">
-              {{ activeRun.failed_total }}
-            </strong>
-          </div>
-        </div>
-
-        <p v-if="activeRun.error_message" class="console-error m-0">{{ activeRun.error_message }}</p>
-      </div>
-
-      <details v-if="runs.length > 1" class="text-[12.5px]">
-        <summary class="cursor-pointer font-medium text-ink-secondary hover:text-ink">
-          查看最近 {{ runs.length }} 次治理运行记录
-        </summary>
-        <div class="console-table-wrap mt-2">
-          <table class="console-table">
-            <thead>
-              <tr>
-                <th>范围 / 模式</th>
-                <th>状态</th>
-                <th>进度</th>
-                <th>关联 / 合并 / 复核</th>
-                <th>时间</th>
-                <th>明细</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="r in runs" :key="r.id">
-                <td>{{ r.organization_name || '全库活跃机构' }} · {{ r.mode === 'apply' ? '正式' : '预演' }}</td>
-                <td><span :class="runStatusBadge(r.status)">{{ runStatusLabels[r.status] ?? r.status }}</span></td>
-                <td class="tabular-nums">{{ r.processed_total }} / {{ r.discovered_total }}</td>
-                <td class="tabular-nums">{{ r.linked_contributions }} / {{ r.merged_scholars }} / {{ r.resolved_review_cases }}</td>
-                <td class="tabular-nums text-ink-muted">{{ showDate(r.created_at) }}</td>
-                <td>
-                  <button type="button" class="btn-secondary btn-sm" @click="openRunItems(r)">明细</button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </details>
-    </section>
-
-    <!-- Sub-Tabs: Remaining Manual Decision Queue vs Open Review Cases -->
-    <div class="inline-flex flex-wrap rounded-[var(--radius-md)] border border-hairline bg-surface p-1">
+    <!-- 3-Tab Navigation -->
+    <div class="flex flex-wrap items-center gap-1 border-b border-hairline">
       <button
         type="button"
         :class="[
-          'inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--radius-sm)] border-0 px-3.5 py-1.5 text-[13px] font-medium transition-colors',
-          activeSubTab === 'candidates' ? 'bg-brand text-white' : 'bg-transparent text-ink-secondary hover:text-ink',
+          'relative inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-[13.5px] font-medium transition-colors',
+          activeTab === 'overview'
+            ? 'border-brand text-brand'
+            : 'border-transparent text-ink-secondary hover:text-ink',
         ]"
-        @click="activeSubTab = 'candidates'"
+        @click="activeTab = 'overview'"
       >
-        <span>待人工拍板队列</span>
-        <span v-if="candPage" class="rounded-full bg-black/10 px-1.5 font-mono text-[11px] tabular-nums">
-          {{ candPage.total.toLocaleString('zh-CN') }}
+        <SlidersHorizontal class="h-3.5 w-3.5" />
+        <span>总控与策略</span>
+      </button>
+
+      <button
+        type="button"
+        :class="[
+          'relative inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-[13.5px] font-medium transition-colors',
+          activeTab === 'cases'
+            ? 'border-brand text-brand'
+            : 'border-transparent text-ink-secondary hover:text-ink',
+        ]"
+        @click="activeTab = 'cases'"
+      >
+        <span>例外裁决</span>
+        <span
+          v-if="(overview?.cases.needs_human_review ?? 0) > 0"
+          class="rounded-full bg-sem-warn-bg px-2 py-0.5 font-mono text-[11px] font-semibold text-sem-warn tabular-nums"
+        >
+          {{ formatNumber(overview?.cases.needs_human_review) }}
         </span>
       </button>
+
       <button
         type="button"
         :class="[
-          'inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--radius-sm)] border-0 px-3.5 py-1.5 text-[13px] font-medium transition-colors',
-          activeSubTab === 'cases' ? 'bg-brand text-white' : 'bg-transparent text-ink-secondary hover:text-ink',
+          'relative inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-[13.5px] font-medium transition-colors',
+          activeTab === 'decisions'
+            ? 'border-brand text-brand'
+            : 'border-transparent text-ink-secondary hover:text-ink',
         ]"
-        @click="activeSubTab = 'cases'"
+        @click="activeTab = 'decisions'"
       >
-        <span>遗留质量复核单</span>
-        <span class="rounded-full bg-black/10 px-1.5 font-mono text-[11px] tabular-nums">
-          {{ casesTotal.toLocaleString('zh-CN') }}
+        <Undo2 class="h-3.5 w-3.5" />
+        <span>抽检与撤销</span>
+        <span
+          v-if="decisionsTotal > 0"
+          class="rounded-full bg-surface-2 px-2 py-0.5 font-mono text-[11px] text-ink-muted tabular-nums"
+        >
+          {{ formatNumber(decisionsTotal) }}
         </span>
       </button>
     </div>
 
-    <!-- SUB-TAB 1: Grouped Multi-Candidate Queue -->
-    <section v-if="activeSubTab === 'candidates'" class="space-y-3">
-      <div class="console-card grid grid-cols-1 gap-3 md:grid-cols-12 items-end">
-        <label class="md:col-span-3 space-y-1">
-          <span class="block text-[12px] font-medium text-ink-secondary">队列类型</span>
-          <select v-model="candKind" class="field-select" @change="candOffset = 0; loadCandidates()">
-            <option value="all">全部候选</option>
-            <option value="contribution_link">非论文署名归属</option>
-            <option value="scholar_merge">重复/倒序学者合并</option>
-          </select>
-        </label>
-        <div class="md:col-span-4">
-          <EntityPicker
-            v-model="candOrgIds"
-            kind="organizations"
-            :max="1"
-            label="按机构筛选"
-            placeholder="全部机构…"
-          />
+    <!-- ===== TAB 1: OVERVIEW & POLICY ===== -->
+    <section v-if="activeTab === 'overview'" class="space-y-5">
+      <!-- 4 Core KPIs -->
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <button
+          type="button"
+          class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4 text-left transition-colors hover:border-brand/40"
+          @click="
+            () => {
+              caseState = 'needs_human_review'
+              activeTab = 'cases'
+            }
+          "
+        >
+          <div class="text-[12px] text-ink-muted">待人工例外</div>
+          <div class="mt-1.5 text-[24px] font-semibold text-sem-warn tabular-nums">
+            {{ formatNumber(overview?.cases.needs_human_review) }}
+          </div>
+          <div class="mt-1 text-[11.5px] text-ink-muted">点击进入例外裁决</div>
+        </button>
+
+        <div class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4">
+          <div class="flex items-center justify-between text-[12px] text-ink-muted">
+            <span>静默待证据</span>
+            <span
+              v-if="(overview?.cases.unassessed ?? 0) + (overview?.cases.dirty_buckets ?? 0) > 0"
+              class="rounded bg-brand/10 px-1.5 py-0.5 font-mono text-[11px] text-brand"
+            >
+              处理中 {{ formatNumber((overview?.cases.unassessed ?? 0) + (overview?.cases.dirty_buckets ?? 0)) }}
+            </span>
+          </div>
+          <div class="mt-1.5 text-[24px] font-semibold text-ink tabular-nums">
+            {{ formatNumber(overview?.cases.awaiting_evidence) }}
+          </div>
+          <div class="mt-1 text-[11.5px] text-ink-muted">新论文入库自动唤醒</div>
         </div>
-        <form class="flex items-end gap-2 md:col-span-5" @submit.prevent="candOffset = 0; loadCandidates()">
-          <label class="flex-1 space-y-1">
-            <span class="block text-[12px] font-medium text-ink-secondary">关键词检索</span>
+
+        <button
+          type="button"
+          class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4 text-left transition-colors hover:border-brand/40"
+          @click="activeTab = 'decisions'"
+        >
+          <div class="text-[12px] text-ink-muted">今日自动治理</div>
+          <div class="mt-1.5 text-[24px] font-semibold text-brand tabular-nums">
+            {{ formatNumber(overview?.today.auto_decisions) }}
+          </div>
+          <div class="mt-1 text-[11.5px] text-ink-muted">
+            已解决案件 {{ formatNumber(overview?.cases.resolved) }}
+          </div>
+        </button>
+
+        <div class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4">
+          <div class="flex items-center justify-between text-[12px] text-ink-muted">
+            <span>今日预算用量</span>
+            <span class="font-mono text-[12px] font-medium text-ink tabular-nums">
+              ¥{{ todayCostYuan }}
+            </span>
+          </div>
+          <div class="mt-1.5 flex items-baseline gap-1.5">
+            <span class="text-[20px] font-semibold text-ink tabular-nums">
+              {{ formatNumber(todayTokens) }}
+            </span>
+            <span class="text-[11.5px] text-ink-muted">
+              / {{ formatNumber(overview?.policy.daily_token_limit) }}
+            </span>
+          </div>
+          <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
+            <div
+              class="h-full rounded-full bg-brand transition-all"
+              :style="{ width: `${tokenBudgetPct}%` }"
+            />
+          </div>
+        </div>
+      </div>
+
+      <!-- 4-Type Attribution Coverage -->
+      <div class="rounded-[var(--radius-md)] border border-hairline bg-surface p-5">
+        <h2 class="m-0 mb-3.5 text-[14.5px] font-semibold text-ink">成果署名归属覆盖率</h2>
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div
+            v-for="item in coverageOrder"
+            :key="item.key"
+            class="rounded-[var(--radius-sm)] border border-hairline/70 bg-surface-2/40 p-3.5"
+          >
+            <div class="flex items-center justify-between">
+              <span class="text-[13px] font-medium text-ink">{{ item.label }}</span>
+              <span class="font-mono text-[14px] font-semibold text-brand tabular-nums">
+                {{ formatPct(overview?.coverage[item.key]?.coverage_rate) }}
+              </span>
+            </div>
+            <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-hairline/60">
+              <div
+                class="h-full rounded-full bg-brand transition-all"
+                :style="{
+                  width: `${Math.min(100, Math.round((overview?.coverage[item.key]?.coverage_rate ?? 0) * 100))}%`,
+                }"
+              />
+            </div>
+            <div class="mt-2 flex items-center justify-between text-[11.5px] text-ink-muted tabular-nums">
+              <span>已归属 {{ formatNumber(overview?.coverage[item.key]?.confirmed) }}</span>
+              <span>未归属 {{ formatNumber(overview?.coverage[item.key]?.unresolved) }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Compact Policy & Budget Control -->
+      <form
+        class="rounded-[var(--radius-md)] border border-hairline bg-surface p-5"
+        @submit.prevent="handleSavePolicy"
+      >
+        <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 class="m-0 text-[14.5px] font-semibold text-ink">自动治理策略与预算</h2>
+          <label class="inline-flex cursor-pointer items-center gap-2 text-[13px] font-medium text-ink">
+            <input v-model="policyForm.auto_enabled" type="checkbox" class="h-4 w-4 accent-brand" />
+            <span>开启入库后自动增量治理</span>
+          </label>
+        </div>
+
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          <label class="block">
+            <span class="block text-[12px] text-ink-muted">成果归属阈值</span>
             <input
-              v-model.trim="candQuery"
-              type="search"
-              class="field-input"
-              placeholder="搜索姓名、机构或成果题名…"
+              v-model.number="policyForm.auto_link_min_confidence"
+              type="number"
+              step="0.01"
+              min="0.5"
+              max="1"
+              class="input mt-1 w-full tabular-nums"
             />
           </label>
-          <button type="submit" class="btn-primary btn-sm h-[34px]" :disabled="candLoading">
-            <Search class="h-3.5 w-3.5" />
-            <span>搜索</span>
+
+          <label class="block">
+            <span class="block text-[12px] text-ink-muted">分身合并阈值</span>
+            <input
+              v-model.number="policyForm.auto_merge_min_confidence"
+              type="number"
+              step="0.01"
+              min="0.5"
+              max="1"
+              class="input mt-1 w-full tabular-nums"
+            />
+          </label>
+
+          <label class="block">
+            <span class="block text-[12px] text-ink-muted">每日 Token 上限</span>
+            <input
+              v-model.number="policyForm.daily_token_limit"
+              type="number"
+              step="100000"
+              min="10000"
+              class="input mt-1 w-full tabular-nums"
+            />
+          </label>
+
+          <label class="block">
+            <span class="block text-[12px] text-ink-muted">每日费用上限（元）</span>
+            <input
+              v-model.number="policyForm.daily_cost_limit_yuan"
+              type="number"
+              step="5"
+              min="1"
+              class="input mt-1 w-full tabular-nums"
+            />
+          </label>
+
+          <label class="block">
+            <span class="block text-[12px] text-ink-muted">最大并发数</span>
+            <input
+              v-model.number="policyForm.max_concurrency"
+              type="number"
+              min="1"
+              max="16"
+              class="input mt-1 w-full tabular-nums"
+            />
+          </label>
+        </div>
+
+        <div class="mt-4 flex justify-end">
+          <button type="submit" class="btn-primary btn-sm" :disabled="savingPolicy">
+            {{ savingPolicy ? '保存中…' : '保存策略' }}
           </button>
+        </div>
+      </form>
+    </section>
+
+    <!-- ===== TAB 2: EXCEPTION CASES QUEUE ===== -->
+    <section v-else-if="activeTab === 'cases'" class="space-y-4">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <select v-model="caseState" class="input h-9 text-[13px]">
+          <option value="needs_human_review">待人工例外</option>
+          <option value="awaiting_evidence">静默待证据</option>
+          <option value="unassessed">待自动评估</option>
+          <option value="resolved">已解决</option>
+        </select>
+
+        <select v-model="caseKind" class="input h-9 text-[13px]">
+          <option value="">全部类型</option>
+          <option value="contribution_micro_cluster">成果归属</option>
+          <option value="scholar_pair">学者分身</option>
+        </select>
+
+        <form
+          class="flex flex-1 items-center gap-2 sm:max-w-xs"
+          @submit.prevent="
+            () => {
+              casesOffset = 0
+              void loadCases()
+            }
+          "
+        >
+          <div class="relative flex-1">
+            <Search
+              class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"
+            />
+            <input
+              v-model="caseSearch"
+              type="search"
+              placeholder="按姓名筛选…"
+              class="input h-9 w-full pl-8 text-[13px]"
+            />
+          </div>
+          <button type="submit" class="btn-secondary btn-sm h-9">筛选</button>
         </form>
+
+        <span class="ml-auto text-[12.5px] text-ink-muted tabular-nums">
+          共 {{ formatNumber(casesTotal) }} 条
+        </span>
       </div>
 
-      <p v-if="candActionNotice" class="console-notice m-0" role="status">{{ candActionNotice }}</p>
-      <p v-if="candActionError || candError" class="console-error m-0" role="alert">{{ candActionError || candError }}</p>
-      <p v-else-if="candLoading && !candPage" class="console-muted m-0" role="status">正在加载待拍板候选…</p>
+      <p
+        v-if="casesError"
+        class="m-0 rounded-[var(--radius-sm)] border border-sem-danger/25 bg-sem-danger-bg px-3.5 py-2.5 text-[13px] text-sem-danger"
+      >
+        {{ casesError }}
+      </p>
 
-      <div v-else-if="candPage && !candPage.items.length" class="console-card console-empty">
-        <strong>暂无待人工拍板的候选项</strong>
-        <p class="console-muted">所有高置信候选均已处理，或可尝试放宽筛选条件。</p>
+      <div v-if="casesLoading && !cases.length" class="py-12 text-center text-[13px] text-ink-muted">
+        加载中…
       </div>
 
-      <template v-else-if="candPage">
-        <div class="space-y-3">
-          <article
-            v-for="card in candPage.items"
-            :key="card.group_key"
-            class="console-card space-y-3"
-          >
-            <!-- Grouped Contribution Link Card (1 card per raw_name, ALL N candidates inside!) -->
-            <template v-if="card.kind === 'contribution_link'">
-              <div class="flex flex-wrap items-start justify-between gap-3">
-                <div class="space-y-1">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <span class="tag tag-brand">非论文署名归属</span>
-                    <span class="tag tag-neutral">{{ card.organization_name }}</span>
-                    <span class="text-[12px] text-ink-muted tabular-nums">
-                      共 {{ card.contribution_count }} 条署名
-                      <template v-if="card.work_type_counts">
-                        （{{
-                          Object.entries(card.work_type_counts)
-                            .map(([k, v]) => `${achievementTypeLabelsShort[k] ?? k} ${v}`)
-                            .join(' · ')
-                        }}）
-                      </template>
+      <div
+        v-else-if="!cases.length"
+        class="rounded-[var(--radius-md)] border border-hairline bg-surface py-12 text-center text-[13px] text-ink-muted"
+      >
+        当前筛选下暂无案件
+      </div>
+
+      <div v-else class="space-y-3.5">
+        <article
+          v-for="item in cases"
+          :key="item.id"
+          class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4"
+        >
+          <!-- Card Header -->
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-hairline/70 pb-2.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <span
+                :class="[
+                  'rounded px-2 py-0.5 text-[11.5px] font-medium',
+                  item.case_kind === 'scholar_pair'
+                    ? 'bg-brand/10 text-brand'
+                    : 'bg-surface-2 text-ink-secondary',
+                ]"
+              >
+                {{ item.case_kind === 'scholar_pair' ? '学者分身' : '成果微簇' }}
+              </span>
+              <span class="text-[15px] font-semibold text-ink">{{ item.display_label }}</span>
+              <span v-if="item.organization_name" class="text-[12.5px] text-ink-muted">
+                {{ item.organization_name }}
+              </span>
+            </div>
+            <div class="flex items-center gap-2 text-[12px] text-ink-muted">
+              <span v-if="item.defer_reason" class="text-sem-warn">{{ item.defer_reason }}</span>
+              <span v-else-if="item.waiting_reason">{{ item.waiting_reason }}</span>
+              <span>{{ showDate(item.updated_at) }}</span>
+            </div>
+          </div>
+
+          <!-- Two-column comparison -->
+          <div class="mt-3.5 grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <!-- Left: Works / Micro-cluster -->
+            <div class="space-y-2">
+              <div class="text-[12px] font-medium text-ink-muted">
+                待归属成果（{{ item.works.length }}）
+              </div>
+              <div v-if="item.works.length" class="space-y-2">
+                <div
+                  v-for="w in item.works.slice(0, 5)"
+                  :key="w.contribution_id"
+                  class="rounded-[var(--radius-sm)] border border-hairline/70 bg-surface-2/40 px-3 py-2"
+                >
+                  <div class="flex items-start justify-between gap-2">
+                    <span class="text-[13px] font-medium text-ink">{{ w.title }}</span>
+                    <span class="shrink-0 font-mono text-[11px] text-ink-muted tabular-nums">
+                      {{ achievementTypeLabelsShort[w.type] ?? w.type }}
+                      <template v-if="w.year"> · {{ w.year }}</template>
                     </span>
                   </div>
-                  <h3 class="m-0 text-[16px] font-semibold text-ink">{{ card.raw_name }}</h3>
-                </div>
-                <button
-                  type="button"
-                  class="btn-danger-outline btn-sm"
-                  :disabled="Boolean(workingKey)"
-                  @click="dismissCard(card)"
-                >
-                  <XCircle class="h-3.5 w-3.5" />
-                  <span>全部排除</span>
-                </button>
-              </div>
-
-              <!-- Sample Works -->
-              <div v-if="card.sample_works?.length" class="rounded-[var(--radius-sm)] border border-hairline bg-canvas/70 px-3 py-2 text-[12.5px]">
-                <div class="mb-1 text-[11.5px] font-medium text-ink-muted">代表待归属成果：</div>
-                <div class="space-y-1">
-                  <div v-for="w in card.sample_works.slice(0, 3)" :key="w.contribution_id" class="flex items-center gap-2">
-                    <span class="tag tag-neutral px-1.5 py-0 text-[10.5px]">{{ achievementTypeLabelsShort[w.achievement_type] ?? w.achievement_type }}</span>
-                    <RouterLink :to="`/works/${w.achievement_id}`" target="_blank" class="truncate text-ink hover:text-brand hover:underline">
-                      {{ w.achievement_title }}
-                    </RouterLink>
-                    <span v-if="w.statistical_year" class="shrink-0 font-mono text-[11px] text-ink-muted">{{ w.statistical_year }}</span>
+                  <div v-if="w.coauthors.length" class="mt-1 text-[11.5px] text-ink-muted">
+                    合作者：{{ w.coauthors.slice(0, 6).join('、')
+                    }}<template v-if="w.coauthors.length > 6"> 等 {{ w.coauthors.length }} 人</template>
                   </div>
                 </div>
-              </div>
-
-              <!-- All N Candidate Scholars in One Card -->
-              <div class="space-y-2">
-                <div class="text-[12px] font-medium text-ink-secondary">
-                  匹配候选学者（{{ card.candidates?.length ?? 0 }} 位）：
-                </div>
-                <div class="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-                  <div
-                    v-for="cand in card.candidates ?? []"
-                    :key="cand.id"
-                    class="flex flex-col justify-between gap-2.5 rounded-[var(--radius-sm)] border border-hairline bg-surface p-3"
-                  >
-                    <div class="space-y-1">
-                      <div class="flex items-center justify-between gap-2">
-                        <RouterLink
-                          :to="`/scholars/${cand.id}`"
-                          target="_blank"
-                          class="inline-flex items-center gap-1 font-semibold text-ink no-underline hover:text-brand"
-                        >
-                          <span>{{ cand.name }}</span>
-                          <ExternalLink class="h-3 w-3" />
-                        </RouterLink>
-                        <span class="tag tag-neutral text-[11px]">{{ formatMatchReason(cand.match_reason) }}</span>
-                      </div>
-                      <div class="text-[12px] text-ink-muted tabular-nums">已关联 {{ cand.work_count }} 项成果</div>
-                      <ul v-if="cand.sample_titles?.length" class="m-0 list-disc space-y-0.5 pl-4 text-[11.5px] text-ink-secondary">
-                        <li v-for="(t, i) in cand.sample_titles.slice(0, 2)" :key="i" class="truncate">{{ t }}</li>
-                      </ul>
-
-                      <div
-                        v-if="judgments[`${card.group_key}:${cand.id}`]"
-                        class="mt-1.5 rounded bg-brand-soft/50 p-2 text-[12px]"
-                      >
-                        <strong class="text-brand-ink">
-                          AI 建议：{{
-                            judgments[`${card.group_key}:${cand.id}`].verdict === 'likely_same'
-                              ? '同一人'
-                              : judgments[`${card.group_key}:${cand.id}`].verdict === 'different'
-                                ? '不同人'
-                                : '不确定'
-                          }}
-                          （{{ Math.round(judgments[`${card.group_key}:${cand.id}`].confidence) }}%）
-                        </strong>
-                        <p class="mt-0.5 mb-0 text-ink-secondary">
-                          {{ judgments[`${card.group_key}:${cand.id}`].reasons.join('；') }}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div class="flex flex-wrap items-center gap-1.5 border-t border-hairline pt-2">
-                      <button
-                        type="button"
-                        class="btn-primary btn-sm"
-                        :disabled="Boolean(workingKey)"
-                        @click="confirmLinkCandidate(card, cand)"
-                      >
-                        <CheckCircle2 class="h-3.5 w-3.5" />
-                        <span>确认归属此人</span>
-                      </button>
-                      <button
-                        type="button"
-                        class="btn-secondary btn-sm"
-                        :disabled="Boolean(workingKey)"
-                        @click="analyzeWithAi(card, cand)"
-                      >
-                        <Sparkles class="h-3.5 w-3.5" />
-                        <span>{{ workingKey === `${card.group_key}:${cand.id}` ? '研判中…' : 'AI 研判' }}</span>
-                      </button>
-                      <button
-                        type="button"
-                        class="btn-ghost btn-sm text-ink-muted hover:text-sem-danger"
-                        :disabled="Boolean(workingKey)"
-                        @click="dismissCard(card, cand)"
-                      >
-                        排除
-                      </button>
-                    </div>
-                  </div>
+                <div v-if="item.works.length > 5" class="text-[11.5px] text-ink-muted">
+                  另有 {{ item.works.length - 5 }} 条同微簇成果
                 </div>
               </div>
-            </template>
+              <div v-else class="text-[12.5px] text-ink-muted">同机构学者候选对比</div>
+            </div>
 
-            <!-- Scholar Merge Pair Card -->
-            <template v-else-if="card.primary_scholar && card.secondary_scholar">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="tag tag-warn">重复/倒序学者合并</span>
-                  <span class="tag tag-neutral">{{ card.organization_name }}</span>
-                  <span class="tag tag-neutral">{{ formatMatchReason(card.match_reason) }}</span>
-                </div>
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    class="btn-secondary btn-sm"
-                    :disabled="Boolean(workingKey)"
-                    @click="analyzeWithAi(card)"
-                  >
-                    <Sparkles class="h-3.5 w-3.5" />
-                    <span>{{ workingKey === card.group_key ? '研判中…' : 'AI 语义研判' }}</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="btn-primary btn-sm"
-                    :disabled="Boolean(workingKey)"
-                    @click="confirmMergePair(card)"
-                  >
-                    <CheckCircle2 class="h-3.5 w-3.5" />
-                    <span>确认合并</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="btn-danger-outline btn-sm"
-                    :disabled="Boolean(workingKey)"
-                    @click="dismissCard(card)"
-                  >
-                    <span>不同人（排除）</span>
-                  </button>
-                </div>
+            <!-- Right: Candidate Scholars -->
+            <div class="space-y-2">
+              <div class="text-[12px] font-medium text-ink-muted">
+                候选学者（{{ item.candidates.length }}）
               </div>
-
-              <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-                <div
-                  v-for="(sch, idx) in [card.primary_scholar, card.secondary_scholar]"
-                  :key="sch.id"
-                  class="rounded-[var(--radius-sm)] border border-hairline bg-canvas/70 p-3 space-y-1"
+              <div v-if="item.candidates.length" class="space-y-2">
+                <label
+                  v-for="cand in item.candidates"
+                  :key="cand.id"
+                  :class="[
+                    'block cursor-pointer rounded-[var(--radius-sm)] border px-3 py-2.5 transition-colors',
+                    selectedTargets[item.id] === cand.id
+                      ? 'border-brand bg-brand/5'
+                      : 'border-hairline/70 bg-surface hover:border-brand/40',
+                  ]"
                 >
                   <div class="flex items-center justify-between gap-2">
-                    <span class="text-[11px] font-medium text-ink-muted">{{ idx === 0 ? '主保留学者' : '待并入学者' }}</span>
-                    <RouterLink :to="`/scholars/${sch.id}`" target="_blank" class="text-[12px] text-brand hover:underline">
-                      主页 ↗
-                    </RouterLink>
+                    <div class="flex items-center gap-2">
+                      <input
+                        v-model="selectedTargets[item.id]"
+                        type="radio"
+                        :name="`case-${item.id}`"
+                        :value="cand.id"
+                        class="accent-brand"
+                      />
+                      <span class="text-[13.5px] font-semibold text-ink">{{ cand.name }}</span>
+                      <span v-if="cand.organization_name" class="text-[12px] text-ink-muted">
+                        {{ cand.organization_name }}
+                      </span>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                      <span
+                        v-if="cand.embedding_similarity !== null && cand.embedding_similarity !== undefined"
+                        class="rounded bg-brand/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-brand tabular-nums"
+                      >
+                        语义 {{ Number(cand.embedding_similarity).toFixed(2) }}
+                      </span>
+                      <RouterLink
+                        :to="`/scholars/${cand.id}`"
+                        target="_blank"
+                        class="inline-flex items-center gap-0.5 text-[11.5px] text-brand no-underline hover:underline"
+                        @click.stop
+                      >
+                        <span>主页</span>
+                        <ExternalLink class="h-3 w-3" />
+                      </RouterLink>
+                    </div>
                   </div>
-                  <div class="text-[15px] font-semibold text-ink">{{ sch.name }}</div>
-                  <div class="text-[12px] text-ink-muted tabular-nums">已关联 {{ sch.work_count }} 项成果</div>
-                  <ul v-if="sch.sample_titles?.length" class="m-0 list-disc space-y-0.5 pl-4 text-[11.5px] text-ink-secondary">
-                    <li v-for="(t, i) in sch.sample_titles.slice(0, 3)" :key="i" class="truncate">{{ t }}</li>
+
+                  <div v-if="cand.coauthor_overlap.length" class="mt-1.5 flex flex-wrap gap-1">
+                    <span class="text-[11px] text-sem-success">共同合作者：</span>
+                    <span
+                      v-for="co in cand.coauthor_overlap.slice(0, 6)"
+                      :key="co"
+                      class="rounded bg-sem-success-bg px-1.5 py-0.5 text-[11px] text-sem-success"
+                    >
+                      {{ co }}
+                    </span>
+                  </div>
+
+                  <ul
+                    v-if="cand.sample_titles.length"
+                    class="mt-1.5 mb-0 list-disc space-y-0.5 pl-4 text-[12px] text-ink-secondary"
+                  >
+                    <li v-for="(t, i) in cand.sample_titles.slice(0, 3)" :key="i" class="truncate">
+                      {{ t }}
+                    </li>
                   </ul>
-                </div>
+                </label>
               </div>
+              <div v-else class="text-[12.5px] text-ink-muted">暂无候选学者</div>
+            </div>
+          </div>
 
-              <div v-if="judgments[card.group_key]" class="rounded bg-brand-soft/50 p-2.5 text-[12.5px]">
-                <strong class="text-brand-ink">
-                  AI 建议：{{
-                    judgments[card.group_key].verdict === 'likely_same'
-                      ? '同一人'
-                      : judgments[card.group_key].verdict === 'different'
-                        ? '不同人'
-                        : '不确定'
-                  }}
-                  （{{ Math.round(judgments[card.group_key].confidence) }}%）
-                </strong>
-                <p class="mt-0.5 mb-0 text-ink-secondary">{{ judgments[card.group_key].reasons.join('；') }}</p>
-              </div>
-            </template>
-          </article>
-        </div>
-
-        <!-- Real Offset/Total Pagination Bar -->
-        <div
-          v-if="candPage.total > candLimit"
-          class="flex flex-wrap items-center justify-between gap-2 pt-2 text-[12.5px] text-ink-muted"
-        >
-          <span class="tabular-nums">
-            第 {{ candCurrentPage }} / {{ candTotalPages }} 页 · 共 {{ candPage.total.toLocaleString('zh-CN') }} 组候选
-          </span>
-          <div class="flex items-center gap-2">
+          <!-- Action Bar -->
+          <div
+            v-if="item.state !== 'resolved'"
+            class="mt-3.5 flex flex-wrap items-center justify-end gap-2 border-t border-hairline/70 pt-3"
+          >
             <button
               type="button"
-              class="btn-secondary btn-sm"
-              :disabled="candLoading || candOffset === 0"
-              @click="candOffset = Math.max(0, candOffset - candLimit); loadCandidates()"
+              class="btn-ghost btn-sm"
+              :disabled="actingCaseId === item.id"
+              @click="handleDecide(item, 'defer')"
             >
-              <ChevronLeft class="h-3.5 w-3.5" />
-              <span>上一页</span>
+              暂搁置
             </button>
             <button
               type="button"
               class="btn-secondary btn-sm"
-              :disabled="candLoading || candOffset + candLimit >= candPage.total"
-              @click="candOffset += candLimit; loadCandidates()"
+              :disabled="actingCaseId === item.id"
+              @click="handleDecide(item, 'keep_separate')"
             >
-              <span>下一页</span>
-              <ChevronRight class="h-3.5 w-3.5" />
+              <XCircle class="h-3.5 w-3.5" />
+              <span>保持独立</span>
+            </button>
+            <button
+              v-if="item.candidates.length"
+              type="button"
+              class="btn-primary btn-sm"
+              :disabled="actingCaseId === item.id"
+              @click="handleDecide(item, item.case_kind === 'scholar_pair' ? 'merge' : 'link')"
+            >
+              <CheckCircle2 class="h-3.5 w-3.5" />
+              <span>{{ item.case_kind === 'scholar_pair' ? '确认合并' : '确认归属' }}</span>
             </button>
           </div>
-        </div>
-      </template>
-    </section>
-
-    <!-- SUB-TAB 2: Remaining Open Review Cases (Single Global Scrollbar!) -->
-    <section v-else class="console-card console-stack">
-      <p v-if="casesError" class="console-error m-0" role="alert">{{ casesError }}</p>
-      <p v-else-if="casesLoading && !cases.length" class="console-muted m-0">正在加载遗留质量复核单…</p>
-      <div v-else-if="!cases.length" class="console-empty">
-        <strong>质量复核队列已清空</strong>
-        <p class="console-muted">当前无待处理的遗留复核单。</p>
+        </article>
       </div>
-      <div v-else class="console-table-wrap">
-        <table class="console-table">
-          <thead>
-            <tr>
-              <th>级别 / 类型</th>
-              <th>摘要</th>
-              <th>候选数</th>
-              <th>创建时间</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="c in cases" :key="c.id">
-              <td>
-                <span class="tag tag-warn mr-1">{{ c.severity }}</span>
-                <span class="font-medium text-ink">{{ caseTypeLabels[c.case_type] ?? c.case_type }}</span>
-              </td>
-              <td class="text-[12.5px] text-ink-secondary">
-                {{ caseSummaryText(c) }}
-              </td>
-              <td class="tabular-nums">{{ Array.isArray(c.candidates) ? c.candidates.length : 0 }}</td>
-              <td class="tabular-nums text-ink-muted">{{ showDate(c.created_at) }}</td>
-              <td>
-                <button
-                  type="button"
-                  class="btn-secondary btn-sm"
-                  @click="selectedCase = c; resolveCaseError = ''"
-                >
-                  处理
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div v-if="casesNextCursor" class="pt-1">
-        <button type="button" class="btn-secondary btn-sm" :disabled="casesLoading" @click="loadReviewCases(true)">
-          加载更多复核单
-        </button>
-      </div>
-    </section>
 
-    <!-- Run Items Detail Drawer -->
-    <SlideDrawer
-      :open="itemsDrawerOpen"
-      :title="itemsDrawerRun ? `AI 治理运行明细 · ${itemsDrawerRun.organization_name || '全库活跃机构'}` : '运行明细'"
-      width="xl"
-      @close="itemsDrawerOpen = false"
-    >
-      <div class="space-y-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <select v-model="runItemsStatus" class="field-select w-auto" @change="runItemsOffset = 0; loadRunItems()">
-            <option value="">全部处理结果</option>
-            <option value="applied">已自动落库</option>
-            <option value="dismissed">已排除不同人</option>
-            <option value="manual_review">留待人工拍板</option>
-            <option value="failed">技术失败</option>
-            <option value="skipped">保持未关联</option>
-          </select>
-          <span class="text-[12px] text-ink-muted tabular-nums">共 {{ runItemsTotal }} 项</span>
-        </div>
-
-        <p v-if="runItemsLoading" class="console-muted m-0">加载明细中…</p>
-        <div v-else-if="!runItems.length" class="console-empty">暂无符合条件的运行明细。</div>
-        <div v-else class="divide-y divide-hairline rounded border border-hairline">
-          <div v-for="it in runItems" :key="it.id" class="space-y-1 p-3 text-[12.5px]">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <strong class="text-ink">{{ it.display_label || it.item_key }}</strong>
-              <span class="tag tag-neutral">{{ itemStatusLabels[it.status] ?? it.status }}</span>
-            </div>
-            <div class="text-[11.5px] text-ink-muted">
-              {{ it.organization_name || '全库' }}
-              <template v-if="it.confidence !== null"> · 置信度 {{ Math.round(it.confidence * 100) }}%</template>
-              <template v-if="it.used_llm"> · 大模型研判</template>
-              <template v-else-if="it.model_name === 'deterministic_rule'"> · 规则直通（0 Token）</template>
-            </div>
-            <p v-if="it.rationale" class="m-0 text-ink-secondary">{{ it.rationale }}</p>
-            <p v-if="it.error_message" class="m-0 text-sem-danger">{{ it.error_message }}</p>
-          </div>
-        </div>
-        <div v-if="runItemsTotal > 20" class="flex justify-between pt-2">
+      <!-- Pagination -->
+      <div
+        v-if="casesTotal > casesLimit"
+        class="flex items-center justify-between pt-2 text-[12.5px] text-ink-muted"
+      >
+        <span class="tabular-nums">第 {{ casesPage }} / {{ casesPageCount }} 页</span>
+        <div class="flex items-center gap-2">
           <button
             type="button"
             class="btn-secondary btn-sm"
-            :disabled="runItemsOffset === 0"
-            @click="runItemsOffset = Math.max(0, runItemsOffset - 20); loadRunItems()"
+            :disabled="casesOffset <= 0"
+            @click="
+              () => {
+                casesOffset = Math.max(0, casesOffset - casesLimit)
+                void loadCases()
+              }
+            "
           >
-            上一页
+            <ChevronLeft class="h-3.5 w-3.5" />
+            <span>上一页</span>
           </button>
           <button
             type="button"
             class="btn-secondary btn-sm"
-            :disabled="runItemsOffset + 20 >= runItemsTotal"
-            @click="runItemsOffset += 20; loadRunItems()"
+            :disabled="casesOffset + casesLimit >= casesTotal"
+            @click="
+              () => {
+                casesOffset += casesLimit
+                void loadCases()
+              }
+            "
           >
-            下一页
+            <span>下一页</span>
+            <ChevronRight class="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
-    </SlideDrawer>
+    </section>
 
-    <!-- Single Review Case Resolution Drawer -->
-    <SlideDrawer
-      :open="Boolean(selectedCase)"
-      :title="selectedCase ? `${caseTypeLabels[selectedCase.case_type] ?? selectedCase.case_type} · 结案处理` : '处理复核单'"
-      width="md"
-      @close="selectedCase = null"
-    >
-      <div v-if="selectedCase" class="space-y-3 text-[13px]">
-        <div class="rounded border border-hairline bg-canvas p-3 space-y-1">
-          <div>严重度：<strong>{{ selectedCase.severity }}</strong></div>
-          <div v-if="selectedCase.quarantine_reason">原因：{{ selectedCase.quarantine_reason }}</div>
-        </div>
-        <label class="block space-y-1">
-          <span class="text-[12.5px] font-medium text-ink">处理说明</span>
-          <textarea v-model.trim="caseReason" class="field-textarea" rows="3" maxlength="1000" required />
+    <!-- ===== TAB 3: DECISIONS SPOT-CHECK & UNDO ===== -->
+    <section v-else class="space-y-4">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <select v-model="decisionSort" class="input h-9 text-[13px]">
+          <option value="confidence_asc">置信度从低到高（优先抽检）</option>
+          <option value="newest">最新优先</option>
+        </select>
+
+        <select v-model="decisionSource" class="input h-9 text-[13px]">
+          <option value="">全部来源</option>
+          <option value="ai">AI 裁决</option>
+          <option value="rule">确定性规则</option>
+          <option value="human">管理员</option>
+          <option value="scholar_self">学者自认领</option>
+        </select>
+
+        <select v-model="decisionKind" class="input h-9 text-[13px]">
+          <option value="">全部动作</option>
+          <option value="link_contributions">成果归属</option>
+          <option value="merge_scholar">学者合并</option>
+          <option value="undo">撤销记录</option>
+        </select>
+
+        <label class="inline-flex cursor-pointer items-center gap-1.5 text-[12.5px] text-ink-secondary">
+          <input v-model="hideUndone" type="checkbox" class="h-3.5 w-3.5 accent-brand" />
+          <span>隐藏已撤销</span>
         </label>
-        <p v-if="resolveCaseError" class="console-error m-0" role="alert">{{ resolveCaseError }}</p>
+
+        <span class="ml-auto text-[12.5px] text-ink-muted tabular-nums">
+          共 {{ formatNumber(decisionsTotal) }} 条
+        </span>
       </div>
-      <template #footer>
-        <button type="button" class="btn-secondary" :disabled="resolvingCase" @click="selectedCase = null">取消</button>
-        <button
-          type="button"
-          class="btn-secondary"
-          :disabled="resolvingCase"
-          @click="resolveSelectedCase('quarantine')"
+
+      <p
+        v-if="decisionsError"
+        class="m-0 rounded-[var(--radius-sm)] border border-sem-danger/25 bg-sem-danger-bg px-3.5 py-2.5 text-[13px] text-sem-danger"
+      >
+        {{ decisionsError }}
+      </p>
+
+      <div
+        v-if="decisionsLoading && !decisions.length"
+        class="py-12 text-center text-[13px] text-ink-muted"
+      >
+        加载中…
+      </div>
+
+      <div
+        v-else-if="!decisions.length"
+        class="rounded-[var(--radius-md)] border border-hairline bg-surface py-12 text-center text-[13px] text-ink-muted"
+      >
+        暂无治理决策记录
+      </div>
+
+      <div v-else class="space-y-2.5">
+        <article
+          v-for="d in decisions"
+          :key="d.id"
+          class="rounded-[var(--radius-md)] border border-hairline bg-surface p-4"
         >
-          维持隔离
-        </button>
-        <button
-          type="button"
-          class="btn-primary"
-          :disabled="resolvingCase"
-          @click="resolveSelectedCase('retain_separate')"
-        >
-          保持独立并结案
-        </button>
-      </template>
-    </SlideDrawer>
-  </section>
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="min-w-0 flex-1 space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="rounded bg-surface-2 px-2 py-0.5 text-[11.5px] font-medium text-ink">
+                  {{ decisionKindLabels[d.decision_kind] ?? d.decision_kind }}
+                </span>
+                <span class="rounded bg-brand/10 px-2 py-0.5 text-[11.5px] font-medium text-brand">
+                  {{ sourceKindLabels[d.decided_by_kind] ?? d.decided_by_kind }}
+                </span>
+                <span
+                  v-if="d.confidence !== null"
+                  class="font-mono text-[12px] font-semibold text-ink tabular-nums"
+                >
+                  {{ Math.round(d.confidence * 100) }}%
+                </span>
+                <span
+                  :class="[
+                    'rounded px-1.5 py-0.5 text-[11px]',
+                    d.projection_status === 'synced'
+                      ? 'bg-sem-success-bg text-sem-success'
+                      : 'bg-sem-warn-bg text-sem-warn',
+                  ]"
+                >
+                  {{ d.projection_status === 'synced' ? '已同步' : '同步中' }}
+                </span>
+                <span
+                  v-if="d.undone"
+                  class="rounded bg-surface-2 px-1.5 py-0.5 text-[11px] text-ink-muted"
+                >
+                  已撤销
+                </span>
+                <span
+                  v-if="d.model"
+                  class="font-mono text-[11px] text-ink-muted"
+                >
+                  {{ d.model }}
+                  <template v-if="d.prompt_tokens + d.completion_tokens > 0">
+                    · {{ formatNumber(d.prompt_tokens + d.completion_tokens) }} tok
+                  </template>
+                </span>
+              </div>
+
+              <p class="m-0 text-[13px] text-ink-secondary">
+                {{ d.rationale || '—' }}
+              </p>
+
+              <div class="text-[11.5px] text-ink-muted">
+                <span>{{ showDate(d.created_at) }}</span>
+                <template v-if="d.actor"> · 操作人：{{ d.actor }}</template>
+              </div>
+            </div>
+
+            <div class="shrink-0">
+              <button
+                v-if="
+                  !d.undone &&
+                  (d.decision_kind === 'link_contributions' || d.decision_kind === 'merge_scholar')
+                "
+                type="button"
+                class="btn-secondary btn-sm"
+                :disabled="undoingId === d.id"
+                @click="openUndoConfirm(d)"
+              >
+                <RotateCcw class="h-3.5 w-3.5" />
+                <span>撤销</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Inline Undo Confirmation -->
+          <div
+            v-if="undoConfirmId === d.id"
+            class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-sm)] border border-sem-warn/30 bg-sem-warn-bg/50 px-3.5 py-2.5"
+          >
+            <label class="inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-ink">
+              <input v-model="undoAddExclusion" type="checkbox" class="h-3.5 w-3.5 accent-brand" />
+              <span>同时标记为不是同一人（写入排除记忆）</span>
+            </label>
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                class="btn-ghost btn-sm"
+                :disabled="undoingId === d.id"
+                @click="undoConfirmId = null"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                class="btn-primary btn-sm"
+                :disabled="undoingId === d.id"
+                @click="executeUndo(d)"
+              >
+                {{ undoingId === d.id ? '撤销中…' : '确认撤销' }}
+              </button>
+            </div>
+          </div>
+
+          <!-- Dependency Conflict Warning -->
+          <div
+            v-if="undoConflictById[d.id]"
+            class="mt-2.5 flex items-center gap-2 rounded-[var(--radius-sm)] border border-sem-danger/25 bg-sem-danger-bg px-3 py-2 text-[12.5px] text-sem-danger"
+          >
+            <AlertTriangle class="h-4 w-4 shrink-0" />
+            <span>{{ undoConflictById[d.id] }}</span>
+          </div>
+        </article>
+      </div>
+
+      <!-- Pagination -->
+      <div
+        v-if="decisionsTotal > decisionsLimit"
+        class="flex items-center justify-between pt-2 text-[12.5px] text-ink-muted"
+      >
+        <span class="tabular-nums">第 {{ decisionsPage }} / {{ decisionsPageCount }} 页</span>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            class="btn-secondary btn-sm"
+            :disabled="decisionsOffset <= 0"
+            @click="
+              () => {
+                decisionsOffset = Math.max(0, decisionsOffset - decisionsLimit)
+                void loadDecisions()
+              }
+            "
+          >
+            <ChevronLeft class="h-3.5 w-3.5" />
+            <span>上一页</span>
+          </button>
+          <button
+            type="button"
+            class="btn-secondary btn-sm"
+            :disabled="decisionsOffset + decisionsLimit >= decisionsTotal"
+            @click="
+              () => {
+                decisionsOffset += decisionsLimit
+                void loadDecisions()
+              }
+            "
+          >
+            <span>下一页</span>
+            <ChevronRight class="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+    </section>
+  </div>
 </template>

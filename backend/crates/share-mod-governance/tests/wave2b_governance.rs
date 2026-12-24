@@ -74,7 +74,7 @@ async fn ac21_ac53_merge_moves_sources_and_combines_confirmed_evidence() {
     let moved = record(&fixture, source, second).await;
     let (person, _) = scholar(&fixture, "王明").await;
     let original = link(&fixture, first, person, proof()).await;
-    link(&fixture, second, person, proof()).await;
+    let folded = link(&fixture, second, person, proof()).await;
     let request = merge(kept, other);
     let mut stale = request.clone();
     stale["expected_versions"][other.to_string()] = json!(2);
@@ -90,6 +90,15 @@ async fn ac21_ac53_merge_moves_sources_and_combines_confirmed_evidence() {
     assert_eq!(moved_to, first);
     let rows:Vec<(Uuid,i32)>=sqlx::query_as("SELECT public_id,jsonb_array_length(evidence) FROM contributions WHERE achievement_id=$1 AND status='confirmed'").bind(first).fetch_all(&fixture.pool).await.unwrap();
     assert_eq!(rows, [(original, 2)]);
+    assert_eq!(
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT original_public_id FROM contribution_history WHERE decision_id IS NULL"
+        )
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap(),
+        folded
+    );
     assert_eq!(
         event(&fixture, kept, "ACHIEVEMENT_MERGED", 1).await,
         json!({"survivor_id":kept,"absorbed_ids":[other]})
@@ -591,4 +600,179 @@ async fn ac55_privacy_hide_revokes_binding_but_preserves_public_work() {
         .collect();
     assert_eq!(recipients, [requester.public_id, owner.public_id]);
     fixture.finish().await;
+}
+
+async fn latest_merge(fixture: &Fixture) -> Uuid {
+    sqlx::query_scalar(
+        "SELECT public_id FROM governance_decisions
+        WHERE decision_kind='merge_scholar' AND decided_by_kind='human' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&fixture.pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL 17"]
+async fn undo_merge_restores_orcid_folded_evidence_and_later_paper() {
+    use share_mod_governance::{UndoResult, undo_decision_tx};
+    let f = Fixture::new().await.unwrap();
+    let (b, kept) = scholar(&f, "李明").await;
+    let (a, absorbed) = scholar(&f, "李明").await;
+    let (work, paper) = f.paper("published").await;
+    let (source, _) = f.source().await;
+    let keeper = link(&f, work, b, json!([{"原始":1}])).await;
+    let folded = link(&f, work, a, json!([{"原始":2}])).await;
+    sqlx::query(
+        "UPDATE scholars SET orcid='0000-0000-0000-0001',aliases=ARRAY['Ming Li'] WHERE id=$1",
+    )
+    .bind(a)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO scholar_source_mappings(source_id,external_author_key,scholar_id) VALUES($1,'A',$2)")
+        .bind(source).bind(a).execute(&f.pool).await.unwrap();
+    f.post(PEOPLE, merge(kept, absorbed), 200).await;
+    let decision = latest_merge(&f).await;
+    let archived: bool = sqlx::query_scalar(
+        "SELECT h.evidence=$1 AND h.original_public_id=$2 AND c.public_id=$3
+        AND c.evidence=$4 AND d.public_id=$5 AND s.orcid='0000-0000-0000-0001'
+        FROM contribution_history h JOIN contributions c ON c.id=h.kept_contribution_id
+        JOIN governance_decisions d ON d.id=h.decision_id JOIN scholars s ON s.id=c.scholar_id",
+    )
+    .bind(json!([{"原始":2}]))
+    .bind(folded)
+    .bind(keeper)
+    .bind(json!([{"原始":1},{"原始":2}]))
+    .bind(decision)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert!(archived);
+    let (later, new_paper) = f.paper("published").await;
+    let source_record = record(&f, source, later).await;
+    let fresh = link(&f, later, b, json!([{"source_record_id":source_record}])).await;
+    sqlx::query("UPDATE contributions SET source_author_key='A' WHERE public_id=$1")
+        .bind(fresh)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let mut tx = f.pool.begin().await.unwrap();
+    let result = undo_decision_tx(&mut tx, decision, f.admin.id, true, "拆回不同作者")
+        .await
+        .unwrap();
+    let UndoResult::Undone {
+        restored_contributions,
+        affected_achievements,
+        ..
+    } = result
+    else {
+        panic!("{result:?}")
+    };
+    assert_eq!(restored_contributions, 3);
+    assert!(affected_achievements.contains(&paper) && affected_achievements.contains(&new_paper));
+    let restored:bool=sqlx::query_scalar("SELECT
+        (SELECT orcid IS NULL AND aliases='{}' FROM scholars WHERE id=$1)
+        AND (SELECT orcid='0000-0000-0000-0001' AND publication_status='published' FROM scholars WHERE id=$2)
+        AND (SELECT scholar_id=$1 AND evidence=$3 FROM contributions WHERE public_id=$4)
+        AND (SELECT scholar_id=$2 AND evidence=$5 FROM contributions WHERE public_id=$6)
+        AND (SELECT scholar_id=$2 FROM contributions WHERE public_id=$7)
+        AND (SELECT scholar_id=$2 AND origin_scholar_id=$2 AND version=3 FROM scholar_source_mappings)
+        AND (SELECT count(*)=1 FROM disambiguation_exclusions WHERE pair_kind='scholar_pair')
+        AND (SELECT count(*)=4 FROM outbox_events WHERE priority=1 AND jsonb_array_length(payload->'after_scholar_ids')=2)")
+        .bind(b).bind(a).bind(json!([{"原始":1}])).bind(keeper).bind(json!([{"原始":2}])).bind(folded)
+        .bind(fresh).fetch_one(&mut *tx).await.unwrap();
+    assert!(restored);
+    tx.commit().await.unwrap();
+    f.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL 17"]
+async fn chained_merge_requires_reverse_order_and_preserves_manual_owner() {
+    use share_mod_governance::{UndoConflict, UndoResult, undo_decision_tx};
+    let f = Fixture::new().await.unwrap();
+    let (a, first) = scholar(&f, "周明").await;
+    let (b, middle) = scholar(&f, "周明").await;
+    let (_, last) = scholar(&f, "周明").await;
+    let original = link(&f, f.paper("published").await.0, a, proof()).await;
+    let manual = link(&f, f.paper("published").await.0, a, proof()).await;
+    sqlx::query("UPDATE contributions SET scholar_id=$1,decision_source='human',version=version+1 WHERE public_id=$2")
+        .bind(b).bind(manual).execute(&f.pool).await.unwrap();
+    f.post(PEOPLE, merge(middle, first), 200).await;
+    let ab = latest_merge(&f).await;
+    let mut request = merge(last, middle);
+    request["expected_versions"][middle.to_string()] = json!(2);
+    f.post(PEOPLE, request, 200).await;
+    let bc = latest_merge(&f).await;
+    let mut tx = f.pool.begin().await.unwrap();
+    assert!(
+        matches!(undo_decision_tx(&mut tx,ab,f.admin.id,false,"顺序").await.unwrap(),
+        UndoResult::Blocked{conflicts} if conflicts.contains(&UndoConflict::ChainedMerge))
+    );
+    assert!(matches!(
+        undo_decision_tx(&mut tx, bc, f.admin.id, false, "撤回第二次")
+            .await
+            .unwrap(),
+        UndoResult::Undone {
+            restored_contributions: 2,
+            ..
+        }
+    ));
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM contributions WHERE scholar_id=$1")
+            .bind(b)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap(),
+        2
+    );
+    assert!(matches!(
+        undo_decision_tx(&mut tx, ab, f.admin.id, false, "撤回第一次")
+            .await
+            .unwrap(),
+        UndoResult::Undone {
+            restored_contributions: 1,
+            ..
+        }
+    ));
+    let owners: Vec<(Uuid, i64)> =
+        sqlx::query_as("SELECT public_id,scholar_id FROM contributions ORDER BY id")
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(owners, [(original, a), (manual, b)]);
+    tx.commit().await.unwrap();
+    f.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL 17"]
+async fn undo_blocks_reassignment_hide_and_claim_before_any_write() {
+    use share_mod_governance::{UndoConflict, UndoResult, undo_decision_tx};
+    let f = Fixture::new().await.unwrap();
+    let (a, first) = scholar(&f, "陈明").await;
+    let (_, kept) = scholar(&f, "陈明").await;
+    let (_, other) = scholar(&f, "陈乙").await;
+    link(&f, f.paper("published").await.0, a, proof()).await;
+    f.post(PEOPLE, merge(kept, first), 200).await;
+    let decision = latest_merge(&f).await;
+    for (sql,id,expected) in [
+        ("UPDATE contributions SET scholar_id=(SELECT id FROM scholars WHERE public_id=$1),decision_source='human',version=version+1",other,UndoConflict::ContributionChanged),
+        ("UPDATE scholars SET publication_status='hidden' WHERE public_id=$1",kept,UndoConflict::ScholarChanged),
+        ("INSERT INTO claim_applications(scholar_id,applicant_account_id,control_channel,materials)
+            SELECT id,(SELECT min(id) FROM accounts),'manual','[{}]' FROM scholars WHERE public_id=$1",kept,UndoConflict::OwnershipChanged),
+    ] {
+        let mut tx=f.pool.begin().await.unwrap();
+        sqlx::query(sql).bind(id).execute(&mut *tx).await.unwrap();
+        let result=undo_decision_tx(&mut tx,decision,f.admin.id,true,"检查依赖").await.unwrap();
+        assert!(matches!(result,UndoResult::Blocked{conflicts} if conflicts.contains(&expected)));
+        let clean:bool=sqlx::query_scalar("SELECT (SELECT count(*)=1 FROM governance_decisions)
+            AND NOT EXISTS(SELECT FROM disambiguation_exclusions)
+            AND (SELECT publication_status='merged' FROM scholars WHERE id=$1)")
+            .bind(a).fetch_one(&mut *tx).await.unwrap();
+        assert!(clean);
+        tx.rollback().await.unwrap();
+    }
+    f.finish().await;
 }

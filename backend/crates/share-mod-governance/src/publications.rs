@@ -88,14 +88,7 @@ async fn publishable(tx: &mut PgTx<'_>, kind: Target, id: Uuid, row: &Value) -> 
         }
         Target::Scholar => {
             text(row["name"].as_str().unwrap_or_default(), 200)?;
-            let basis:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM contributions c JOIN achievements a ON a.id=c.achievement_id
-                JOIN scholars s ON s.id=c.scholar_id WHERE s.public_id=$1 AND c.status='confirmed' AND a.publication_status='published' AND a.data_scope=s.data_scope)
-                OR EXISTS(SELECT FROM scholar_source_mappings m JOIN scholars s ON s.id=m.scholar_id WHERE s.public_id=$1 AND m.status='active'
-                AND EXISTS(SELECT FROM jsonb_array_elements(m.evidence) ev WHERE ev->>'kind'='public_url' AND ev->>'url' LIKE 'https://%'))
-                OR EXISTS(SELECT FROM review_cases r WHERE target_public_id=$1 AND decision='create' AND EXISTS
-                (SELECT FROM jsonb_array_elements(r.decision_payload->'scholar_spec'->'evidence') ev WHERE ev->>'kind'='public_url'))")
-                .bind(id).fetch_one(&mut **tx).await.map_err(db)?;
-            check(basis)?;
+            check(has_public_basis(tx, id, false).await?)?;
         }
     }
     Ok(())
@@ -345,7 +338,7 @@ async fn apply_contribution(
         return Err(conflict());
     }
     update_linked_scholars(tx, &affected, scholar, published, &row.raw_name).await?;
-    let response=sqlx::query_scalar("UPDATE contributions SET scholar_id=(SELECT id FROM scholars WHERE public_id=$2),status=$3,
+    let response=sqlx::query_scalar("UPDATE contributions SET scholar_id=(SELECT id FROM scholars WHERE public_id=$2),status=$3,decision_source='human',
         evidence=evidence || $4::jsonb,version=version+1,updated_at=now() WHERE public_id=$1 RETURNING jsonb_build_object(
         'id',public_id,'achievement_id',$5::uuid,'role',role_code,'source_person_ref',coalesce(source_author_key,raw_name),
         'scholar_id',$2::uuid,'order',author_order,'status',status,'evidence_ref',public_id::text,'version',version)")
@@ -355,6 +348,11 @@ async fn apply_contribution(
         .execute(&mut **tx)
         .await
         .map_err(db)?;
+    let payload = identity_change(
+        row.scholar.as_slice(),
+        scholar.as_slice(),
+        &[row.achievement],
+    );
     if published {
         emit_change(
             tx,
@@ -362,20 +360,12 @@ async fn apply_contribution(
             row.achievement,
             priority,
             false,
-            Some("contribution_link"),
+            Some(&payload),
         )
         .await?;
     }
     for id in affected {
-        emit_change(
-            tx,
-            Target::Scholar,
-            id,
-            priority,
-            false,
-            Some("contribution_link"),
-        )
-        .await?;
+        emit_change(tx, Target::Scholar, id, priority, false, Some(&payload)).await?;
     }
     let mut details =
         json!({"previous_scholar_id":row.scholar,"scholar_id":scholar,"status":status});

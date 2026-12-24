@@ -135,7 +135,7 @@ fn parse_row(line: &str) -> Option<Item> {
 }
 
 impl ExtractAwardsRequest {
-    pub(crate) async fn extract(mut self) -> Result<Value, AppError> {
+    pub(crate) async fn extract(mut self, pool: &sqlx::PgPool) -> Result<Value, AppError> {
         self.raw_text = self.raw_text.trim().to_owned();
         self.announcement_url = self.announcement_url.trim().to_owned();
         if !(1..=30_000).contains(&self.raw_text.chars().count()) {
@@ -155,7 +155,7 @@ impl ExtractAwardsRequest {
             return Err(invalid_input("来源代码不能超过 64 个字符"));
         }
         let data = json!({"raw_text":self.raw_text,"award_system":self.award_system,"award_year":self.award_year});
-        Ok(super::draft(PROMPT, data, |answer| {
+        Ok(super::draft(pool, PROMPT, data, |answer| {
             self.preview(answer, Utc::now().year())
         })
         .await)

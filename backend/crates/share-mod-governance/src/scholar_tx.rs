@@ -79,7 +79,7 @@ pub(crate) async fn emit_change(
     id: Uuid,
     priority: i16,
     hidden: bool,
-    change_kind: Option<&str>,
+    change: Option<&Value>,
 ) -> Result<()> {
     let (event,sql)=match (kind,hidden){
         (Target::Achievement,false)=>(event_type::ACHIEVEMENT_UPSERTED,"SELECT version,jsonb_build_object('data_scope',data_scope,'achievement_type',type,'statistical_year',statistical_year) FROM achievements WHERE public_id=$1"),
@@ -94,8 +94,8 @@ pub(crate) async fn emit_change(
         .fetch_one(&mut **tx)
         .await
         .map_err(db)?;
-    if let Some(change) = change_kind {
-        payload["change_kind"] = json!(change);
+    if let (Value::Object(fields), Some(Value::Object(extra))) = (&mut payload, change) {
+        fields.extend(extra.clone());
     }
     let priority = if hidden {
         PRIORITY_VISIBILITY_TIGHTEN
@@ -144,25 +144,128 @@ pub(crate) async fn check_ownership(tx: &mut PgTx<'_>, keys: &[i64], retained: i
     Ok(())
 }
 
+#[path = "scholar_undo.rs"]
+pub mod undo;
+
+pub(crate) async fn record_decision(
+    tx: &mut PgTx<'_>,
+    kind: &str,
+    source: &str,
+    actor: Option<i64>,
+    run: Option<i64>,
+    reason: &str,
+    summary: Value,
+) -> Result<(i64, Uuid)> {
+    sqlx::query_as("INSERT INTO governance_decisions
+        (decision_kind,decided_by_kind,actor_account_id,ai_run_id,rationale,summary_payload)
+        VALUES($1::text,$2,$3,$4,$5,CASE WHEN $1='merge_scholar' THEN
+            $6::jsonb || jsonb_build_object('last_contribution_id',(SELECT coalesce(max(id),0) FROM contributions))
+            ELSE $6 END) RETURNING id,public_id")
+        .bind(kind).bind(source).bind(actor).bind(run).bind(reason).bind(summary)
+        .fetch_one(&mut **tx).await.map_err(db)
+}
+
+// 仅快照本次实际修改的对象。映射以来源和外部作者标识组成主键，单独记录。
+pub(crate) async fn record_effect(
+    tx: &mut PgTx<'_>,
+    decision: i64,
+    kind: &str,
+    action: &str,
+    ids: &[Uuid],
+) -> Result<()> {
+    let table = match kind {
+        "scholar" => "scholars",
+        "contribution" => "contributions",
+        "review_case" => "review_cases",
+        _ => return Err(invalid("未知决策对象")),
+    };
+    sqlx::query(&format!(
+        "INSERT INTO governance_decision_effects
+        (decision_id,target_kind,target_id,target_public_id,action,before_snapshot)
+        SELECT $1,$2,t.id,t.public_id,$3,to_jsonb(t) FROM {table} t WHERE public_id=ANY($4)"
+    ))
+    .bind(decision)
+    .bind(kind)
+    .bind(action)
+    .bind(ids)
+    .execute(&mut **tx)
+    .await
+    .map_err(db)?;
+    Ok(())
+}
+
+pub(crate) async fn finish_effects(tx: &mut PgTx<'_>, decision: i64) -> Result<()> {
+    sqlx::query("WITH snapshots AS MATERIALIZED (
+        SELECT e.id, CASE target_kind
+          WHEN 'scholar' THEN (SELECT to_jsonb(s) FROM scholars s WHERE s.id=e.target_id)
+          WHEN 'contribution' THEN (SELECT to_jsonb(c) FROM contributions c WHERE c.id=e.target_id)
+          WHEN 'review_case' THEN (SELECT to_jsonb(r) FROM review_cases r WHERE r.id=e.target_id)
+          WHEN 'scholar_source_mapping' THEN (SELECT to_jsonb(m) FROM scholar_source_mappings m
+            WHERE m.source_id=e.target_id AND m.external_author_key=e.before_snapshot->>'external_author_key')
+        END AS snapshot
+        FROM governance_decision_effects e WHERE decision_id=$1 AND target_kind<>'exclusion')
+        UPDATE governance_decision_effects e SET after_snapshot=coalesce(s.snapshot,'{}'),
+            after_version=(s.snapshot->>'version')::bigint
+        FROM snapshots s WHERE e.id=s.id")
+        .bind(decision).execute(&mut **tx).await.map_err(db)?;
+    Ok(())
+}
+
+pub(crate) fn identity_change(before: &[Uuid], after: &[Uuid], works: &[Uuid]) -> Value {
+    let mut affected = before.to_vec();
+    affected.extend_from_slice(after);
+    affected.sort_unstable();
+    affected.dedup();
+    json!({"change_kind":"contribution_link","before_scholar_ids":before,
+        "after_scholar_ids":after,"affected_scholar_ids":affected,"affected_achievement_ids":works})
+}
+
 pub(crate) async fn combine_contributions(
     tx: &mut PgTx<'_>,
     kind: Target,
     kept: i64,
     keys: &[i64],
+    decision_id: Option<i64>,
 ) -> Result<()> {
     let (column, other) = match kind {
         Target::Achievement => ("achievement_id", "scholar_id"),
         Target::Scholar => ("scholar_id", "achievement_id"),
     };
-    let sql=format!("WITH groups AS (SELECT (array_agg(id ORDER BY ({column}=$1) DESC,id))[1] keeper,array_agg(id) members
-        FROM contributions WHERE {column}=ANY($2) AND status='confirmed' GROUP BY {other},role_code HAVING count(*)>1),
-        combined AS (UPDATE contributions c SET evidence=coalesce((SELECT jsonb_agg(item ORDER BY link.id)
-            FROM contributions link CROSS JOIN LATERAL jsonb_array_elements(link.evidence) item WHERE link.id=ANY(g.members)),'[]'),
-            version=version+1,updated_at=now() FROM groups g WHERE c.id=g.keeper RETURNING c.id)
-        DELETE FROM contributions c USING groups g WHERE c.id=ANY(g.members) AND c.id<>g.keeper");
+    // 先锁定参与合并的行，再按成果、学者和角色分组。删除仅消费归档成功的行。
+    let sql=format!("WITH locked AS MATERIALIZED (
+        SELECT * FROM contributions WHERE {column}=ANY($2) ORDER BY id FOR UPDATE
+    ), groups AS (
+        SELECT (array_agg(id ORDER BY ({column}=$1) DESC,id))[1] keeper,array_agg(id) members
+        FROM locked WHERE status='confirmed' GROUP BY {other},role_code HAVING count(*)>1
+    ), members AS (
+        SELECT keeper,unnest(members) AS id FROM groups
+    ), effects AS (
+        INSERT INTO governance_decision_effects
+            (decision_id,target_kind,target_id,target_public_id,action,before_snapshot)
+        SELECT $3,'contribution',c.id,c.public_id,
+            CASE WHEN g.keeper IS NULL THEN 'move' WHEN c.id=g.keeper THEN 'keep' ELSE 'fold' END,to_jsonb(c)
+        FROM locked c LEFT JOIN members g ON c.id=g.id
+        WHERE $3::bigint IS NOT NULL AND (c.{column}<>$1 OR g.keeper IS NOT NULL)
+    ), archived AS (
+        INSERT INTO contribution_history(original_contribution_id,original_public_id,achievement_id,
+            scholar_id,raw_name,source_author_key,role_code,author_order,affiliation_org_id,raw_affiliation,
+            status,decision_source,evidence,version,original_created_at,original_updated_at,kept_contribution_id,decision_id)
+        SELECT c.id,c.public_id,c.achievement_id,c.scholar_id,c.raw_name,c.source_author_key,c.role_code,
+            c.author_order,c.affiliation_org_id,c.raw_affiliation,c.status,c.decision_source,c.evidence,
+            c.version,c.created_at,c.updated_at,g.keeper,$3
+        FROM locked c JOIN members g ON c.id=g.id WHERE c.id<>g.keeper
+        RETURNING original_contribution_id
+    ), combined AS (
+        UPDATE contributions c SET evidence=coalesce((SELECT jsonb_agg(item ORDER BY link.id,pos)
+            FROM contributions link CROSS JOIN LATERAL jsonb_array_elements(link.evidence) WITH ORDINALITY ev(item,pos)
+            WHERE link.id=ANY(g.members)),'[]'),version=version+1,updated_at=now()
+        FROM groups g WHERE c.id=g.keeper
+    )
+    DELETE FROM contributions c USING archived a WHERE c.id=a.original_contribution_id");
     sqlx::query(&sql)
         .bind(kept)
         .bind(keys)
+        .bind(decision_id)
         .execute(&mut **tx)
         .await
         .map_err(db)?;
@@ -203,7 +306,15 @@ pub(crate) async fn merge_people(
     kept: i64,
     keys: &[i64],
     rows: &[Value],
-) -> Result<()> {
+    decision: i64,
+) -> Result<Value> {
+    let people: Vec<Uuid> =
+        sqlx::query_scalar("SELECT public_id FROM scholars WHERE id=ANY($1) ORDER BY id")
+            .bind(keys)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(db)?;
+    record_effect(tx, decision, "scholar", "merge", &people).await?;
     row["aliases"] = json!(aliases(row["name"].as_str().ok_or_else(conflict)?, rows));
     let topics:Vec<Uuid>=sqlx::query_scalar("SELECT t.public_id FROM scholars s CROSS JOIN LATERAL unnest(s.display_topic_ids) WITH ORDINALITY topic(id,pos)
         JOIN topics t ON t.public_id=topic.id AND t.active WHERE s.id=ANY($1) GROUP BY t.public_id ORDER BY bool_or(s.id=$2) DESC,min(pos),t.public_id LIMIT 20")
@@ -211,9 +322,40 @@ pub(crate) async fn merge_people(
     row["display_topic_ids"] = json!(topics);
     sqlx::query("UPDATE scholars SET publication_status='merged',merged_into_id=$1,orcid=NULL,version=version+1,updated_at=now() WHERE id=ANY($2) AND id<>$1")
         .bind(kept).bind(keys).execute(&mut **tx).await.map_err(db)?;
-    sqlx::query("UPDATE scholar_source_mappings SET scholar_id=$1,updated_at=now() WHERE scholar_id=ANY($2) AND scholar_id<>$1")
-        .bind(kept).bind(keys).execute(&mut **tx).await.map_err(db)?;
-    Ok(())
+    sqlx::query("WITH prior AS (
+        SELECT * FROM scholar_source_mappings WHERE scholar_id=ANY($2) AND scholar_id<>$1 FOR UPDATE
+    ), logged AS (
+        INSERT INTO governance_decision_effects(decision_id,target_kind,target_id,action,before_snapshot)
+        SELECT $3,'scholar_source_mapping',source_id,'move',to_jsonb(p) FROM prior p
+    )
+    UPDATE scholar_source_mappings m SET origin_scholar_id=coalesce(m.origin_scholar_id,m.scholar_id),
+        scholar_id=$1,version=m.version+1,updated_at=now()
+    FROM prior p WHERE m.source_id=p.source_id AND m.external_author_key=p.external_author_key")
+        .bind(kept).bind(keys).bind(decision).execute(&mut **tx).await.map_err(db)?;
+    combine_contributions(tx, Target::Scholar, kept, keys, Some(decision)).await?;
+    let survivor: Uuid =
+        serde_json::from_value(row["public_id"].clone()).map_err(|_| conflict())?;
+    persist_scholar(tx, survivor, row).await?;
+    finish_effects(tx, decision).await?;
+    let works: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT a.public_id FROM governance_decision_effects e
+        JOIN achievements a ON a.id=(e.before_snapshot->>'achievement_id')::bigint
+        WHERE e.decision_id=$1 AND e.target_kind='contribution' ORDER BY a.public_id",
+    )
+    .bind(decision)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(db)?;
+    let mut payload = identity_change(&people, &[survivor], &works);
+    payload["change_kind"] = json!("merge_scholar");
+    payload["survivor_id"] = json!(survivor);
+    payload["absorbed_ids"] = json!(
+        people
+            .iter()
+            .filter(|id| **id != survivor)
+            .collect::<Vec<_>>()
+    );
+    Ok(payload)
 }
 
 pub(crate) async fn update_linked_scholars(
@@ -265,4 +407,18 @@ pub(crate) async fn persist_scholar(tx: &mut PgTx<'_>, id: Uuid, row: &Value) ->
                     .bind(id).bind(name).bind(normalize_name(name)).bind(&row["aliases"]).bind(row["biography"].as_str())
                     .bind(row["orcid"].as_str()).bind(&row["display_topic_ids"]).execute(&mut **tx).await.map_err(db)?;
     Ok(())
+}
+
+pub(crate) async fn has_public_basis(
+    tx: &mut PgTx<'_>,
+    id: Uuid,
+    works_only: bool,
+) -> Result<bool> {
+    sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM contributions c JOIN achievements a ON a.id=c.achievement_id
+                JOIN scholars s ON s.id=c.scholar_id WHERE s.public_id=$1 AND c.status='confirmed' AND a.publication_status='published' AND a.data_scope=s.data_scope)
+                OR (NOT $2 AND (EXISTS(SELECT FROM scholar_source_mappings m JOIN scholars s ON s.id=m.scholar_id WHERE s.public_id=$1 AND m.status='active'
+                AND EXISTS(SELECT FROM jsonb_array_elements(m.evidence) ev WHERE ev->>'kind'='public_url' AND ev->>'url' LIKE 'https://%'))
+                OR EXISTS(SELECT FROM review_cases r WHERE target_public_id=$1 AND decision='create' AND EXISTS
+                (SELECT FROM jsonb_array_elements(r.decision_payload->'scholar_spec'->'evidence') ev WHERE ev->>'kind'='public_url'))))")
+                .bind(id).bind(works_only).fetch_one(&mut **tx).await.map_err(db)
 }

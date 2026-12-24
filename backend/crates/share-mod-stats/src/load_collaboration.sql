@@ -40,6 +40,17 @@ WITH RECURSIVE selected_topics(id, system, system_version) AS (
            ))
       )
     LIMIT $6
+), large_papers AS MATERIALIZED (
+    -- 只传回过滤后的有效作者。单篇和跨篇的去重边数都在展开时检查。
+    SELECT p.id, p.data_scope = 'real' AS is_real, array_agg(n.id ORDER BY n.id) AS authors
+    FROM coauthor_large_paper_authors l
+    JOIN papers p ON p.id = l.achievement_id
+    JOIN nodes n ON n.internal_id = l.scholar_id
+    WHERE (SELECT count(*) FROM nodes) < $6
+      AND EXISTS (SELECT 1 FROM contributions c WHERE c.achievement_id = l.achievement_id
+                  AND c.scholar_id = l.scholar_id AND c.role_code = 'author' AND c.status = 'confirmed')
+    GROUP BY p.id, p.data_scope
+    HAVING count(*) > 1
 ), edges AS (
     SELECT na.id AS source_id, nb.id AS target_id,
            array_agg(p.id ORDER BY p.public_id) AS paper_ids,
@@ -50,8 +61,6 @@ WITH RECURSIVE selected_topics(id, system, system_version) AS (
     JOIN nodes na ON na.internal_id = e.scholar_a_id
     JOIN nodes nb ON nb.internal_id = e.scholar_b_id
     WHERE (SELECT count(*) FROM nodes) < $6
-      -- Probe the indexed table: scanning the authors CTE per edge takes seconds for papers
-      -- with hundreds of authors.
       AND EXISTS (SELECT 1 FROM contributions c WHERE c.scholar_id = e.scholar_a_id
                   AND c.achievement_id = e.achievement_id AND c.role_code = 'author' AND c.status = 'confirmed')
       AND EXISTS (SELECT 1 FROM contributions c WHERE c.scholar_id = e.scholar_b_id
@@ -93,6 +102,9 @@ WITH RECURSIVE selected_topics(id, system, system_version) AS (
 SELECT
     COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'name', name) ORDER BY id) FROM nodes), '[]') AS nodes,
     COALESCE((SELECT jsonb_agg(to_jsonb(edges)) FROM edges), '[]') AS edges,
+    COALESCE((SELECT jsonb_agg(to_jsonb(large_papers)) FROM large_papers), '[]') AS large_papers,
+    -- 两类证据混合后仍按论文公开编号分页。
+    COALESCE(array_agg(p.id ORDER BY p.public_id) FILTER (WHERE EXISTS (SELECT FROM large_papers)), '{}') AS paper_order,
     count(*) FILTER (WHERE p.data_scope = 'real') AS real_count,
     count(*) FILTER (WHERE p.data_scope = 'simulated') AS simulated_count,
     EXISTS (

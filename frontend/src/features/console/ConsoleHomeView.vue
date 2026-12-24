@@ -4,14 +4,23 @@ import { RouterLink, useRoute } from 'vue-router'
 import {
   ArrowRight,
   Bell,
+  Check,
   ExternalLink,
   FileEdit,
   ShieldAlert,
+  Sparkles,
   UserCheck,
   UserCircle2,
+  X,
 } from '@lucide/vue'
 import { apiClient } from '../../api/client'
 import type { components } from '../../api/generated/schema'
+import {
+  listPortalSuggestedContributions,
+  respondPortalSuggestedContribution,
+  type PortalSuggestedContributionCase,
+} from './admin/admin-workspace-api'
+import { achievementTypeLabelsShort } from './admin/admin-ai'
 import { expectData } from './console-api'
 import { useConsoleSession } from './session'
 import { displayTime } from './submissions/records'
@@ -25,8 +34,28 @@ const notifications = ref<Notification[]>([])
 const unreadCount = computed(() => state.unreadCount)
 const boundScholars = ref<BoundScholar[]>([])
 const pendingClaimsCount = ref(0)
+const suggestedCases = ref<PortalSuggestedContributionCase[]>([])
+const actingSuggestedId = ref<string | null>(null)
+const suggestedNotice = ref('')
 
 const hasBoundPortals = computed(() => (state.session?.active_bindings.length ?? 0) > 0)
+
+async function respondSuggested(item: PortalSuggestedContributionCase, action: 'confirm' | 'reject') {
+  actingSuggestedId.value = item.id
+  suggestedNotice.value = ''
+  try {
+    await respondPortalSuggestedContribution(item.id, { action, scholar_id: item.scholar_id })
+    suggestedCases.value = suggestedCases.value.filter((c) => c.id !== item.id)
+    suggestedNotice.value =
+      action === 'confirm'
+        ? `已将 ${item.works.length} 项成果关联到您的学者门户`
+        : '已排除该组成果，后续不再推送'
+  } catch (err) {
+    suggestedNotice.value = err instanceof Error ? err.message : '操作失败'
+  } finally {
+    actingSuggestedId.value = null
+  }
+}
 
 watch(
   () => state.session?.account.id,
@@ -35,11 +64,24 @@ watch(
       notifications.value = []
       boundScholars.value = []
       pendingClaimsCount.value = 0
+      suggestedCases.value = []
       return
     }
     const bindings = state.session.active_bindings
     void Promise.all([
       state.refreshUnreadCount(),
+      (async () => {
+        if (!bindings.length) {
+          suggestedCases.value = []
+          return
+        }
+        try {
+          const res = await listPortalSuggestedContributions()
+          suggestedCases.value = res.items.slice(0, 6)
+        } catch {
+          suggestedCases.value = []
+        }
+      })(),
       (async () => {
         try {
           const page = expectData(
@@ -182,6 +224,69 @@ watch(
           </div>
         </RouterLink>
       </div>
+
+      <!-- Scholar Self-Claim Suggested Contributions -->
+      <section
+        v-if="hasBoundPortals && (suggestedCases.length || suggestedNotice)"
+        class="rounded-[var(--radius-md)] border border-brand/25 bg-surface p-5"
+      >
+        <div class="mb-3 flex items-center justify-between gap-2">
+          <h2 class="m-0 flex items-center gap-1.5 text-[15px] font-semibold text-ink">
+            <Sparkles class="h-4 w-4 text-brand" />
+            <span>疑似您的未归属成果</span>
+          </h2>
+          <span v-if="suggestedNotice" class="text-[12px] text-sem-success">
+            {{ suggestedNotice }}
+          </span>
+        </div>
+
+        <div v-if="suggestedCases.length" class="divide-y divide-hairline">
+          <div
+            v-for="item in suggestedCases"
+            :key="item.id"
+            class="flex flex-wrap items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
+          >
+            <div class="min-w-0 flex-1 space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-[13.5px] font-medium text-ink">
+                  {{ item.works[0]?.title ?? item.name }}
+                </span>
+                <span
+                  v-if="item.works.length > 1"
+                  class="rounded bg-surface-2 px-1.5 py-0.5 text-[11px] text-ink-muted"
+                >
+                  共 {{ item.works.length }} 项同团队成果
+                </span>
+              </div>
+              <div class="text-[12px] text-ink-muted">
+                <span>{{ achievementTypeLabelsShort[item.works[0]?.type ?? ''] ?? '成果' }}</span>
+                <template v-if="item.works[0]?.year"> · {{ item.works[0]?.year }}</template>
+                <template v-if="item.organization_name"> · {{ item.organization_name }}</template>
+              </div>
+            </div>
+            <div class="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                class="btn-primary btn-sm"
+                :disabled="actingSuggestedId === item.id"
+                @click="respondSuggested(item, 'confirm')"
+              >
+                <Check class="h-3.5 w-3.5" />
+                <span>是我的</span>
+              </button>
+              <button
+                type="button"
+                class="btn-ghost btn-sm"
+                :disabled="actingSuggestedId === item.id"
+                @click="respondSuggested(item, 'reject')"
+              >
+                <X class="h-3.5 w-3.5" />
+                <span>不是我的</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <!-- Two-Column Actionable Panels -->
       <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">

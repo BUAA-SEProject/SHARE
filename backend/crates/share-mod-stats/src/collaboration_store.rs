@@ -1,4 +1,8 @@
-use std::{collections::HashSet, mem::size_of, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    mem::size_of,
+    sync::Arc,
+};
 
 use chrono::{DateTime, Datelike, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -138,10 +142,75 @@ pub(crate) struct GraphData {
     pub cutoff_at: DateTime<Utc>,
 }
 
+#[derive(Deserialize)]
+struct LargePaper {
+    id: i64,
+    is_real: bool,
+    authors: Vec<ScholarId>,
+}
+
+fn expand_large_papers(
+    edges: &mut Vec<GraphEdge>,
+    papers: Vec<LargePaper>,
+    paper_order: Vec<i64>,
+) -> Result<(), AppError> {
+    if papers.is_empty() {
+        return Ok(());
+    }
+    // 单篇内作者互异，633 人可直接判定超限。不同论文之间只能按新增的作者对计数。
+    for paper in &papers {
+        let n = paper.authors.len();
+        if n * (n - 1) / 2 > MAX_GRAPH_EDGES {
+            return Err(range_too_large());
+        }
+    }
+    let mut positions: HashMap<_, _> = edges
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.key(), i))
+        .collect();
+    for paper in papers {
+        for (i, &source_id) in paper.authors.iter().enumerate() {
+            for &target_id in &paper.authors[i + 1..] {
+                let index = positions
+                    .entry(edge_key(source_id, target_id))
+                    .or_insert_with(|| edges.len());
+                if *index == MAX_GRAPH_EDGES {
+                    return Err(range_too_large());
+                }
+                if *index == edges.len() {
+                    edges.push(GraphEdge {
+                        source_id,
+                        target_id,
+                        paper_ids: Vec::new(),
+                        real_count: 0,
+                        simulated_count: 0,
+                    });
+                }
+                let edge = &mut edges[*index];
+                edge.paper_ids.push(paper.id);
+                edge.real_count += i64::from(paper.is_real);
+                edge.simulated_count += i64::from(!paper.is_real);
+            }
+        }
+    }
+    let order: HashMap<_, _> = paper_order
+        .into_iter()
+        .enumerate()
+        .map(|(i, id)| (id, i))
+        .collect();
+    for edge in edges {
+        edge.paper_ids.sort_unstable_by_key(|id| order[id]);
+    }
+    Ok(())
+}
+
 #[derive(sqlx::FromRow)]
 struct GraphRow {
     nodes: Json<Vec<GraphNode>>,
     edges: Json<Vec<GraphEdge>>,
+    large_papers: Json<Vec<LargePaper>>,
+    paper_order: Vec<i64>,
     real_count: i64,
     simulated_count: i64,
     /// An edge of this graph changed visibility and is not projected yet.
@@ -191,6 +260,7 @@ pub(crate) async fn load_graph(
     if nodes.len() > MAX_GRAPH_NODES || edges.len() > MAX_GRAPH_EDGES {
         return Err(range_too_large());
     }
+    expand_large_papers(&mut edges, row.large_papers.0, row.paper_order)?;
     if row.rebuilding {
         return Err(view_rebuilding(pool).await);
     }
@@ -331,7 +401,7 @@ impl LocalGraph {
             .await
             .map_err(db_error)?;
         let version = sqlx::query_scalar(
-            "SELECT data_version FROM stat_summary_meta WHERE summary_key = 'stats:real' AND status = 'ready'"
+            "SELECT graph_version FROM stat_summary_meta WHERE summary_key = 'stats:real' AND status = 'ready'"
         ).fetch_optional(&mut *tx).await.map_err(db_error)?
             .ok_or_else(|| AppError::Unavailable {
                 code: "VIEW_REBUILDING", message: "合著投影尚未就绪".into(), retryable: true,
@@ -512,6 +582,69 @@ impl LocalGraph {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn paper(id: i64, first: u128, last: u128) -> LargePaper {
+        LargePaper {
+            id,
+            is_real: true,
+            authors: (first..=last)
+                .map(|v| ScholarId(Uuid::from_u128(v)))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn oversized_clique_is_rejected_before_allocating_edges() {
+        let mut edges = Vec::new();
+        let result = expand_large_papers(&mut edges, vec![paper(1, 1, 633)], vec![1]);
+        assert!(matches!(
+            result,
+            Err(AppError::Unprocessable {
+                code: "RANGE_TOO_LARGE",
+                ..
+            })
+        ));
+        assert_eq!(edges.capacity(), 0);
+    }
+
+    #[test]
+    fn overlapping_papers_share_edges_and_keep_evidence_order() {
+        let mut edges = vec![GraphEdge {
+            source_id: ScholarId(Uuid::from_u128(2)),
+            target_id: ScholarId(Uuid::from_u128(1)),
+            paper_ids: vec![2],
+            real_count: 0,
+            simulated_count: 1,
+        }];
+        expand_large_papers(
+            &mut edges,
+            vec![paper(1, 1, 51), paper(3, 1, 51)],
+            vec![3, 2, 1],
+        )
+        .unwrap();
+        assert_eq!(edges.len(), 1275);
+        assert_eq!(edges[0].paper_ids, [3, 2, 1]);
+        assert_eq!((edges[0].real_count, edges[0].simulated_count), (2, 1));
+    }
+
+    #[test]
+    fn cumulative_limit_counts_distinct_pairs_only() {
+        let mut edges = Vec::new();
+        let result = expand_large_papers(
+            &mut edges,
+            vec![paper(1, 1, 450), paper(2, 1, 450), paper(3, 451, 900)],
+            vec![1, 2, 3],
+        );
+        assert!(matches!(
+            result,
+            Err(AppError::Unprocessable {
+                code: "RANGE_TOO_LARGE",
+                ..
+            })
+        ));
+        assert_eq!(edges.len(), MAX_GRAPH_EDGES);
+        assert_eq!(edges[0].paper_ids, [1, 2]);
+    }
 
     #[test]
     fn graph_years_end_with_next_year() {
