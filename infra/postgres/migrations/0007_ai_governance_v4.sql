@@ -127,6 +127,9 @@ CREATE TABLE IF NOT EXISTS governance_cases (
 );
 CREATE INDEX IF NOT EXISTS ix_cases_queue ON governance_cases (state, priority_score DESC, id ASC);
 CREATE INDEX IF NOT EXISTS ix_cases_org_key ON governance_cases (organization_id, name_key);
+CREATE INDEX IF NOT EXISTS ix_contributions_norm_key
+    ON contributions (regexp_replace(lower(raw_name), '[^[:alnum:]一-龥]', '', 'g'))
+    WHERE status <> 'rejected';
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid = 'governance_decisions'::regclass
