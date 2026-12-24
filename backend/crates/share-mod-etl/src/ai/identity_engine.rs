@@ -1,7 +1,9 @@
 //! 只接收快照，返回计划。在线调度和离线评测由调用方提供向量与模型。
 use super::{
     embedding::{cosine, mean},
-    name_key::{names_hard_conflict, names_orcid_compatible, parse_name},
+    name_key::{
+        names_hard_conflict, names_orcid_compatible, names_orcid_review_worthy, parse_name,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -316,11 +318,13 @@ pub fn plan_global_orcid_merges(people: &[Scholar]) -> Vec<Pair> {
                         alias_overflow(cluster.iter().copied().chain([s]))
                             .then_some(Review::AliasLimit)
                     });
-                // 纯外校学者或同论文不同姓名的上游脏 ORCID 仅跳过，不污染本校管理员例外队列。
+                // 纯外校学者、同论文不同姓名、或姓名明显无关的上游脏 ORCID 仅静默跳过，不污染本校管理员例外队列。
                 let skip_review = review.is_some()
                     && ((survivor.orgs.is_empty() && s.orgs.is_empty())
                         || (review == Some(Review::Mapping)
-                            && !names_orcid_compatible(&survivor.name, &s.name)));
+                            && !names_orcid_compatible(&survivor.name, &s.name))
+                        || (review == Some(Review::Identity)
+                            && !names_orcid_review_worthy(&survivor.name, &s.name)));
                 if !skip_review {
                     plan.push(Pair {
                         survivor: survivor.id,

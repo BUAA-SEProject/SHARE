@@ -346,9 +346,22 @@ fn canonical_boundaries_and_han_guard() {
     assert!(names_orcid_compatible("Yang Liu", "Liu Yang"));
     assert!(!names_orcid_compatible("刘洋", "杨柳"));
     assert!(names_orcid_compatible("H. R. Huang", "Hao-Ran Huang"));
+    assert!(names_orcid_compatible("W -T Ye", "Wentao Ye"));
+    assert!(names_orcid_compatible("Zhi Lu", "Zhi Lü"));
     assert!(names_orcid_compatible("H. Huang", "黄浩"));
     assert!(names_orcid_compatible("H. Huang", "Hao Huang"));
     assert!(!names_orcid_compatible("Alice Smith", "Bob Jones"));
+    assert!(names_orcid_review_worthy("Zhenpo Wang", "Zhengpo Wang"));
+    assert!(names_orcid_review_worthy("Luis C. 子山 Ho 何", "Luis C. Ho"));
+    assert!(names_orcid_review_worthy("黄浩", "黄昊"));
+    for (a, b) in [
+        ("Hongwei Liu", "Penghui Wang"),
+        ("Li Zhang", "Bowen Deng"),
+        ("Yongming Li", "Xiaomeng Li"),
+        ("Jing Guo", "Jia Guo"),
+    ] {
+        assert!(!names_orcid_review_worthy(a, b));
+    }
     for (a, b) in [
         ("张伟", "章伟"),
         ("王超", "王潮"),
@@ -390,6 +403,8 @@ fn orcid_scope_visibility_conflicts_and_survivor() {
     b.status = "published".into();
     b.name = "黄昊".into();
     assert_eq!(pair(&b)[0].review, Some(Review::Identity));
+    b.name = "Penghui Wang".into();
+    assert!(pair(&b).is_empty());
     b.name = "Hao Huang".into();
     b.works.insert(1);
     assert_eq!(pair(&b)[0].review, Some(Review::Mapping));

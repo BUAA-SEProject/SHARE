@@ -82,10 +82,36 @@ static COMMON: LazyLock<HashSet<&str>> = LazyLock::new(|| {
     "王李张刘陈杨黄赵吴周徐孙马朱胡郭何林高罗郑梁谢宋唐许韩冯邓曹彭曾肖田董潘袁蔡蒋余于杜叶程魏苏吕丁任卢姚沈钟姜崔谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严赖覃洪武莫孔汤向常温康施文牛樊葛邢安齐易乔伍庞颜倪庄聂章鲁岳翟殷詹申欧耿关兰焦俞左柳甘祝包宁尚符舒阮柯纪梅童毕单季裴霍涂成苗谷盛曲翁冉骆蓝路游辛靳穆祁凌房牟卓池邝饶喻柴荣车华戴傅闵费骞沙萧隋阎庹应席项芦迟虞屈娄蒙燕尉景蒲支植解区查仇盖朴柏乐缪种冼折繁".chars().filter_map(surname).chain(COMPOUND.iter().map(|v|v.1)).collect()
 });
 
-pub(super) fn normalized_name(name: &str) -> String {
-    name.chars()
-        .filter(|c| c.is_alphanumeric())
+fn fold_diacritic(c: char) -> char {
+    match c {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => 'a',
+        'ç' | 'ć' | 'č' => 'c',
+        'ď' | 'đ' => 'd',
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ė' | 'ę' | 'ě' => 'e',
+        'ğ' => 'g',
+        'ì' | 'í' | 'î' | 'ï' | 'ī' | 'į' | 'ı' => 'i',
+        'ł' => 'l',
+        'ñ' | 'ń' | 'ň' => 'n',
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ő' => 'o',
+        'ŕ' | 'ř' => 'r',
+        'ś' | 'š' | 'ş' => 's',
+        'ť' | 'ţ' => 't',
+        'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ů' | 'ű' => 'u',
+        'ý' | 'ÿ' => 'y',
+        'ź' | 'ż' | 'ž' => 'z',
+        other => other,
+    }
+}
+fn fold_latin(text: &str) -> String {
+    text.chars()
         .flat_map(char::to_lowercase)
+        .map(fold_diacritic)
+        .collect()
+}
+pub(super) fn normalized_name(name: &str) -> String {
+    fold_latin(name)
+        .chars()
+        .filter(|c| c.is_alphanumeric())
         .collect()
 }
 fn parts(family: &str, given: &str, han_name: Option<String>) -> ParsedName {
@@ -124,7 +150,8 @@ fn chinese(name: &str) -> Option<ParsedName> {
     Some(parts(family, &py, Some(name.into())))
 }
 fn latin(name: &str) -> Option<ParsedName> {
-    let tokens: Vec<_> = name
+    let folded = fold_latin(name);
+    let tokens: Vec<_> = folded
         .split(|c: char| !c.is_ascii_alphabetic())
         .filter(|s| !s.is_empty())
         .collect();
@@ -133,7 +160,7 @@ fn latin(name: &str) -> Option<ParsedName> {
     }
     let first = tokens[0];
     let last = tokens[tokens.len() - 1];
-    let (family, given) = if let Some((l, r)) = name.split_once([',', '，']) {
+    let (family, given) = if let Some((l, r)) = folded.split_once([',', '，']) {
         (normalized_name(l), normalized_name(r))
     } else if last.len() == 1
         || (COMMON.contains(first) && !COMMON.contains(last) && first.len() > 1)
@@ -145,7 +172,7 @@ fn latin(name: &str) -> Option<ParsedName> {
     (family.len() > 1 && !given.is_empty()).then(|| parts(&family, &given, None))
 }
 pub fn parse_name(name: &str) -> ParsedName {
-    let lower = name.to_lowercase();
+    let lower = fold_latin(name);
     let is_han = |c: char| matches!(c, '㐀'..='鿿');
     let han: String = lower.chars().filter(|&c| is_han(c)).collect();
     let norm = normalized_name(name);
@@ -206,12 +233,74 @@ pub fn names_orcid_compatible(a: &str, b: &str) -> bool {
         if short.len() >= 2 && long.starts_with(short) {
             return true;
         }
-        // 多字母缩写（如 "H. R. Huang" -> given_py="hr" 对 "haoran"）
+        // 多字母缩写（如 "H. R. Huang" / "W -T Ye" -> given_py="hr"/"wt" 对 "haoran"/"wentao"）
         if short.len() == 2
             && long.len() > 2
             && short.chars().next() == long.chars().next()
-            && (a.contains('.') ^ b.contains('.'))
+            && (is_double_initial(a) ^ is_double_initial(b))
         {
+            return true;
+        }
+    }
+    false
+}
+fn is_double_initial(name: &str) -> bool {
+    let folded = fold_latin(name);
+    let tokens: Vec<_> = folded
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|s| !s.is_empty())
+        .collect();
+    tokens.len() == 3 && tokens.iter().filter(|t| t.len() == 1).count() == 2
+}
+fn edit_distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    if a.len().abs_diff(b.len()) > 2 {
+        return 3;
+    }
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut curr = vec![0; b.len() + 1];
+    for (i, ca) in a.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b.len()]
+}
+/// 判断同 ORCID 但未通过自动兼容检查的一对姓名，是「值得人工裁决的拼写/混排变体」
+/// 还是「明显不同人的上游脏 ORCID（应静默跳过，不污染例外裁决队列）」。
+pub fn names_orcid_review_worthy(a: &str, b: &str) -> bool {
+    if names_orcid_compatible(a, b) {
+        return true;
+    }
+    let (x, y) = (parse_name(a), parse_name(b));
+    // 同拼音异汉字（如 黄浩 / 黄昊）值得人工核实
+    if x.canonical_key != "literal:" && x.canonical_key == y.canonical_key {
+        return true;
+    }
+    // 中英混排署名（如 "Luis C. 子山 Ho 何" vs "Luis C. Ho"）：剥离汉字后若兼容则送人工
+    let is_han = |c: char| matches!(c, '㐀'..='鿿');
+    if a.chars().any(is_han) ^ b.chars().any(is_han) {
+        let sa = a.replace(is_han, " ");
+        let sb = b.replace(is_han, " ");
+        if !sa.trim().is_empty() && !sb.trim().is_empty() && names_orcid_compatible(&sa, &sb) {
+            return true;
+        }
+    }
+    if let (Some(sx), Some(sy), Some(gx), Some(gy)) = (
+        x.surname_py.as_deref(),
+        y.surname_py.as_deref(),
+        x.given_py.as_deref(),
+        y.given_py.as_deref(),
+    ) {
+        if sx == sy {
+            let dist = edit_distance(gx, gy);
+            let min_len = gx.len().min(gy.len());
+            return (dist == 1 && min_len >= 3) || (dist == 2 && min_len >= 5);
+        }
+        if gx == gy && gx.len() >= 3 && edit_distance(sx, sy) == 1 {
             return true;
         }
     }
