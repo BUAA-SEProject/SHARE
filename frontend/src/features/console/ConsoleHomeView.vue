@@ -53,7 +53,7 @@ watch(
       (async () => {
         try {
           const claims = expectData(
-            await apiClient.GET('/claims', { params: { query: { page_size: 20 } } }),
+            await apiClient.GET('/claims', { params: { query: { scope: 'mine', page_size: 20 } } }),
           )
           pendingClaimsCount.value = claims.items.filter((c) =>
             ['submitted', 'verifying', 'needs_supplement', 'pending_review'].includes(c.claim_status),

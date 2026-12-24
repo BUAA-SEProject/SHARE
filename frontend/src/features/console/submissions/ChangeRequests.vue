@@ -60,6 +60,7 @@ async function loadPage() {
         params: {
           query: {
             record_type: props.type,
+            scope: 'mine',
             status: status.value || undefined,
             cursor: cursors.value.at(-1),
             page_size: 20,

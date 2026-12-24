@@ -191,12 +191,12 @@ onMounted(() => {
             />
           </label>
           <label class="space-y-0">
-            <span class="block text-[12px] leading-4 font-medium text-ink-secondary">操作人 ID（选填）</span>
-            <input v-model.trim="form.actor" :pattern="uuidPattern" placeholder="输入操作人 UUID" class="field-input font-mono text-[12px]" />
+            <span class="block text-[12px] leading-4 font-medium text-ink-secondary">操作人编号（可选）</span>
+            <input v-model.trim="form.actor" :pattern="uuidPattern" placeholder="按操作人内部编号精确筛选" class="field-input font-mono text-[12px]" />
           </label>
           <label class="space-y-0">
-            <span class="block text-[12px] leading-4 font-medium text-ink-secondary">目标 ID（选填）</span>
-            <input v-model.trim="form.target" :pattern="uuidPattern" placeholder="输入目标对象 UUID" class="field-input font-mono text-[12px]" />
+            <span class="block text-[12px] leading-4 font-medium text-ink-secondary">目标编号（可选）</span>
+            <input v-model.trim="form.target" :pattern="uuidPattern" placeholder="按目标记录内部编号精确筛选" class="field-input font-mono text-[12px]" />
           </label>
           <div class="flex items-end gap-2">
             <button class="btn-primary flex-1" :disabled="pending">

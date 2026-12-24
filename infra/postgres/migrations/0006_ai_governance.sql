@@ -106,7 +106,7 @@ BEGIN
         WHERE conrelid = 'public.review_cases'::regclass
           AND contype = 'c'
           AND conname <> 'ck_review_cases_resolved_state'
-          AND pg_get_constraintdef(oid) LIKE '%status = ''resolved''%'
+          AND pg_get_constraintdef(oid) LIKE '%resolved%'
           AND pg_get_constraintdef(oid) LIKE '%reviewer_account_id IS NOT NULL%'
     LOOP
         EXECUTE format('ALTER TABLE public.review_cases DROP CONSTRAINT %I', con_name);

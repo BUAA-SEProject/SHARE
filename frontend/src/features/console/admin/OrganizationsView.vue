@@ -88,12 +88,9 @@ async function saveOrganization() {
       name: form.name.trim(),
       aliases,
       country_code: form.countryCode.trim().toUpperCase() || null,
-      source_mappings: (detail?.source_mappings ?? []).map((m) => ({
-        source_id: m.source_id,
-        source_name: m.source_name,
-        source_organization_key: m.source_organization_key,
-        evidence: m.evidence,
-      })),
+      // 后端 save_organization 对 source_mappings 为增量 upsert（不删除既有已确认映射）；
+      // 编辑机构名称/别名/国家代码时传空数组即可保留既有来源映射，避免回传历史导入证据触发格式校验冲突。
+      source_mappings: [],
     }
     return expectData(
       await apiClient.POST('/admin/organizations', {

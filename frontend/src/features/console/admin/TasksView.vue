@@ -113,6 +113,32 @@ function formatQuarantineTooltip(item: Task): string {
     : '源数据缺少标题或核心必填字段，已自动拦截不进入公开库'
 }
 
+const orgNameByExternalKey = ref<Record<string, string>>({})
+
+async function loadKnownOrgNames() {
+  try {
+    const res = await apiClient.GET('/organizations', { params: { query: { page_size: 100 } } })
+    const map: Record<string, string> = {}
+    for (const org of res.data?.items ?? []) {
+      for (const mapping of org.source_mappings ?? []) {
+        const rawKey = typeof mapping.source_organization_key === 'string' ? mapping.source_organization_key.trim() : ''
+        if (!rawKey) continue
+        map[rawKey] = org.name
+        const shortId = rawKey.replace(/^https?:\/\/openalex\.org\//i, '')
+        if (shortId) map[shortId] = org.name
+      }
+    }
+    orgNameByExternalKey.value = map
+  } catch {
+    // non-fatal display helper
+  }
+}
+
+function resolveInstitutionLabel(rawId: string): string {
+  const cleaned = rawId.trim().replace(/^https?:\/\/openalex\.org\//i, '')
+  return orgNameByExternalKey.value[cleaned] ?? orgNameByExternalKey.value[rawId.trim()] ?? `机构 ${cleaned}`
+}
+
 function summarizeScope(scope: Record<string, unknown> | undefined): string {
   if (!scope || typeof scope !== 'object') return '默认范围'
   const parts: string[] = []
@@ -121,8 +147,8 @@ function summarizeScope(scope: Record<string, unknown> | undefined): string {
   }
   if (typeof scope.file_ref === 'string') return '离线文件导入批次'
   if (Array.isArray(scope.institution_ids) && scope.institution_ids.length) {
-    const first = String(scope.institution_ids[0])
-    parts.push(scope.institution_ids.length > 1 ? `机构 ${first} 等 ${scope.institution_ids.length} 所` : `机构 ${first}`)
+    const first = resolveInstitutionLabel(String(scope.institution_ids[0]))
+    parts.push(scope.institution_ids.length > 1 ? `${first} 等 ${scope.institution_ids.length} 所` : first)
   }
   if (Array.isArray(scope.applicants) && scope.applicants.length) {
     const first = String(scope.applicants[0])
@@ -557,6 +583,8 @@ onMounted(async () => {
   if (typeof initialTask === 'string' && new RegExp(`^${uuidPattern}$`).test(initialTask)) {
     void openTask(initialTask, true)
   }
+
+  void loadKnownOrgNames()
 
   timer = window.setInterval(() => {
     if (document.hidden) return
