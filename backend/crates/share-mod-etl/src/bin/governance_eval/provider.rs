@@ -205,13 +205,28 @@ impl Client {
             body["reasoning_effort"] = json!(opts.reasoning_effort)
         }
         let (v, usage) = self.post(&self.llm, "llm", body).await?;
-        let mut answer: Answer = v["choices"][0]["message"]["content"]
-            .as_str()
-            .and_then(parse_content)
+        let finish = v["choices"][0]["finish_reason"].as_str().unwrap_or("");
+        let raw_content = v["choices"][0]["message"]["content"].as_str().unwrap_or("");
+        let mut answer: Answer = match parse_content(raw_content)
             .and_then(|a| serde_json::from_value(a).ok())
-            .ok_or("模型判定无效")?;
+        {
+            Some(a) => a,
+            None => {
+                let preview: String = raw_content.chars().take(160).collect();
+                eprintln!(
+                    "[WARN] 模型响应解析失败 finish={finish} out_tokens={} preview={preview:?}",
+                    usage.out
+                );
+                Answer {
+                    choice: 0,
+                    confidence: 0.0,
+                    reason: format!("parse_failed(finish={finish})"),
+                    ..Default::default()
+                }
+            }
+        };
         if !(0.0..=1.).contains(&answer.confidence) {
-            return Err("置信度无效".into());
+            answer.confidence = answer.confidence.clamp(0.0, 1.0);
         }
         answer.model = Some(self.llm.model.clone());
         answer.prompt_tokens = usage.prompt as i32;

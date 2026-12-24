@@ -99,7 +99,7 @@ async fn benchmark(client: Arc<Client>, calls: Vec<Call>, args: &Args) -> Result
                     &LlmOptions {
                         thinking_disabled: false,
                         reasoning_effort: Some("low".into()),
-                        max_tokens: 1536,
+                        max_tokens: 2048,
                     },
                 )
                 .await?;
@@ -204,6 +204,7 @@ async fn run() -> Result<bool> {
     tx.rollback().await?;
     drop(db);
     drop(idx);
+    eprintln!("[M2] 快照装载完成，共 {} 个块，开始运行 Variant A (thinking: disabled)", blocks.len());
     let synthetic = audit::stress(&settings).await?;
     gates.han += synthetic;
     let mut reports = BTreeMap::new();
@@ -263,6 +264,18 @@ async fn run() -> Result<bool> {
             report.as_object_mut().unwrap().extend(fields);
         }
         records.insert(id.clone(), log.calls);
+        eprintln!(
+            "[M2] 完成 {}/40: {} (load={}ms embed={}ms solve={}ms llm_calls={})",
+            reports.len() + 1,
+            id,
+            load,
+            log.embed_ms,
+            elapsed.saturating_sub(log.embed_ms),
+            records[&id].len()
+        );
+        if (reports.len() + 1) % 5 == 0 {
+            let _ = client.save(&args.cache).await;
+        }
         reports.insert(id, report);
     }
     client.save(&args.cache).await?;

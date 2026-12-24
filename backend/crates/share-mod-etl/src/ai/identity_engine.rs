@@ -17,9 +17,16 @@ type Names = BTreeSet<String>;
 
 pub use super::LlmOptions;
 
+fn de_choice<'de, D: serde::Deserializer<'de>>(d: D) -> Result<usize, D::Error> {
+    use serde::Deserialize;
+    Ok(Option::<usize>::deserialize(d)?.unwrap_or(0))
+}
+
 #[derive(Deserialize, Default, Debug, Clone)]
+#[serde(default)]
 pub struct Answer {
     /// 从 1 开始，0 表示不匹配。
+    #[serde(deserialize_with = "de_choice")]
     pub choice: usize,
     pub confidence: f32,
     pub reason: String,
