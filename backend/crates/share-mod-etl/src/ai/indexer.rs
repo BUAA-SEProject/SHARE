@@ -138,16 +138,27 @@ pub(crate) async fn changed_people(tx: &mut PgTx<'_>, ids: &[i64]) -> sqlx::Resu
     Ok(())
 }
 
-pub(crate) async fn wake_works(tx: &mut PgTx<'_>, works: &[i64]) -> sqlx::Result<()> {
+// 返回已刷新的学者。大型合作成果由调用方单独刷新本次变更的学者。
+pub(crate) async fn wake_works(tx: &mut PgTx<'_>, works: &[i64]) -> sqlx::Result<Vec<i64>> {
+    let works: Vec<i64> = sqlx::query_scalar(
+        "SELECT achievement_id FROM contributions WHERE achievement_id=ANY($1)
+         AND status<>'rejected' GROUP BY achievement_id HAVING count(*)<=50",
+    )
+    .bind(works)
+    .fetch_all(&mut **tx)
+    .await?;
+    if works.is_empty() {
+        return Ok(vec![]);
+    }
     let people:Vec<i64>=sqlx::query_scalar("SELECT DISTINCT scholar_id FROM contributions WHERE achievement_id=ANY($1) AND status='confirmed'")
-        .bind(works).fetch_all(&mut **tx).await?;
+        .bind(&works).fetch_all(&mut **tx).await?;
     changed_people(tx, &people).await?;
     // 同篇全部署名一起唤醒，包含这次没有改动的合作者。
     let rows:Vec<(Option<i64>,String,bool)>=sqlx::query_as("SELECT DISTINCT coalesce(c.affiliation_org_id,o.organization_id),c.raw_name,
         c.source_author_key IS NOT NULL OR jsonb_path_exists(c.evidence,'$[*].orcid')
         FROM contributions c LEFT JOIN achievement_organizations o ON c.affiliation_org_id IS NULL AND o.achievement_id=c.achievement_id
         WHERE c.achievement_id=ANY($1) AND c.status<>'rejected'")
-        .bind(works).fetch_all(&mut **tx).await?;
+        .bind(&works).fetch_all(&mut **tx).await?;
     let mut buckets = BTreeSet::new();
     for (org, name, stable) in rows {
         let key = normalized_name(&name);
@@ -159,7 +170,7 @@ pub(crate) async fn wake_works(tx: &mut PgTx<'_>, works: &[i64]) -> sqlx::Result
     for (org, key) in buckets {
         enqueue_dirty_bucket(tx, org, &key, "ingest").await?;
     }
-    Ok(())
+    Ok(people)
 }
 
 pub async fn backfill_governance_index(pool: &PgPool) -> Result<BackfillSummary> {

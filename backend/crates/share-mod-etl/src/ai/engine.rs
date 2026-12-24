@@ -1,7 +1,7 @@
 use super::{
     budget::{Policy, Usage},
     cases, embedding, name_match, normalized_name,
-    profiles::{MultiDecision, MultiSelection, validate_multi_selection},
+    profiles::{MultiDecision, MultiOutcome, MultiSelection, validate_multi_selection},
 };
 use crate::scholar_tx::{Result, conflict, db, invalid};
 use serde_json::{Value, json};
@@ -45,6 +45,7 @@ pub(crate) struct Verdict {
     pub usage: Usage,
     pub reason: String,
     pub review: bool,
+    pub separate: bool,
     pub scores: Value,
     pub overlap: usize,
 }
@@ -176,6 +177,7 @@ async fn profiles(
 struct Score {
     id: Uuid,
     coauthor_overlap: Vec<String>,
+    overlap_count: usize,
     weight: f32,
     lexical: usize,
     similarity: Option<f32>,
@@ -200,16 +202,29 @@ fn score(id: Uuid, a: &Profile, b: &Profile, freq: &HashMap<String, i64>) -> Sco
         sample_titles: b.titles.iter().take(4).cloned().collect(),
         ..Default::default()
     };
+    let mut overlaps = Vec::new();
     for (i, j) in matching(&edges, right.len()) {
         let (x, n) = left[i];
         let (y, m) = right[j];
         let count = |k: &str| freq.get(&normalized_name(k)).copied().unwrap_or(1);
-        let decay = if *n.max(m) > 20 { 0.25 } else { 1. };
-        s.weight += decay
+        let decay = match *n.max(m) {
+            ..=20 => 1.,
+            21..=50 => 0.25,
+            team => (3. / team as f32).min(0.05),
+        };
+        let weight = decay
             * name_match(x, y).unwrap().1 as f32
             * (15. / count(x).max(count(y)) as f32).min(1.);
-        s.coauthor_overlap.push(x.clone());
+        s.weight += weight;
+        overlaps.push((weight, x));
     }
+    s.overlap_count = overlaps.len();
+    overlaps.sort_by(|a, b| b.0.total_cmp(&a.0));
+    s.coauthor_overlap = overlaps
+        .into_iter()
+        .take(15)
+        .map(|(_, x)| x.clone())
+        .collect();
     s
 }
 fn shortlist(scores: &[Score]) -> Vec<usize> {
@@ -244,12 +259,45 @@ fn shortlist(scores: &[Score]) -> Vec<usize> {
     picks
 }
 
+fn graph_match(scores: &[Score], min: f32) -> (Option<&Score>, bool) {
+    let mut strong = scores
+        .iter()
+        .filter(|x| x.weight >= 2.4 || (x.weight >= 1.65 && x.lexical > 0));
+    let first = strong.next();
+    let competing = strong.next().is_some();
+    let winner =
+        first.filter(|_| min <= 0.95 && scores.iter().filter(|s| s.weight > 0.).count() == 1);
+    (winner, competing)
+}
+
 pub(super) async fn evaluate(pool: &PgPool, c: &Case, policy: &Policy) -> Result<Verdict> {
     let mut v = Verdict::default();
     let mut ids = c.ids()?;
     if ids.is_empty() {
         v.reason = "no_candidates".into();
         return Ok(v);
+    }
+    if !c.pair() {
+        let occupied: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT DISTINCT s.public_id FROM governance_case_members m
+             JOIN contributions x ON x.id=m.member_id AND x.public_id=m.member_public_id
+             JOIN contributions y ON y.achievement_id=x.achievement_id AND y.status='confirmed'
+             JOIN scholars s ON s.id=y.scholar_id
+             WHERE m.case_id=$1 AND m.member_kind='contribution' AND x.status='unresolved'
+               AND x.scholar_id IS NULL AND s.public_id=ANY($2)",
+        )
+        .bind(c.id)
+        .bind(&ids)
+        .fetch_all(pool)
+        .await
+        .map_err(db)?;
+        let occupied: HashSet<_> = occupied.into_iter().collect();
+        ids.retain(|id| !occupied.contains(id));
+        if ids.is_empty() {
+            v.review = true;
+            v.reason = "same_paper_conflict".into();
+            return Ok(v);
+        }
     }
     if c.candidate_payload["blocked"] == true {
         v.review = true;
@@ -290,36 +338,15 @@ pub(super) async fn evaluate(pool: &PgPool, c: &Case, policy: &Policy) -> Result
         .iter()
         .map(|&id| score(id, a, &profiles[&Some(id)], &freq))
         .collect();
-    if c.pair()
-        && scores.iter().all(|s| s.coauthor_overlap.is_empty())
-        && c.candidate_payload["versions"]
-            .as_array()
-            .is_some_and(|rows| {
-                rows.iter()
-                    .any(|row| row[1].as_i64().is_some_and(|n| n >= 20))
-            })
-    {
-        v.review = true;
-        v.reason = "high_output_without_overlap".into();
-        v.scores = json!(scores);
-        return Ok(v);
-    }
-    let strong: Vec<_> = scores
-        .iter()
-        .filter(|x| x.weight >= 2.4 || (x.weight >= 1.65 && x.lexical > 0))
-        .collect();
-    let competing = strong.len() > 1;
     let min = if c.pair() {
         policy.auto_merge_min_confidence
     } else {
         policy.auto_link_min_confidence
     };
-    if let [s] = &strong[..]
-        && scores.iter().filter(|s| s.weight > 0.).count() == 1
-        && min <= 0.95
-    {
+    let (winner, competing) = graph_match(&scores, min);
+    if let Some(s) = winner {
         v.target = target.or(Some(s.id));
-        v.overlap = s.coauthor_overlap.len();
+        v.overlap = s.overlap_count;
         v.confidence = Some(0.95);
         v.reason = format!("唯一候选与目标有 {} 位独立合作者重合。", v.overlap);
         v.scores = json!(scores);
@@ -335,14 +362,7 @@ pub(super) async fn evaluate(pool: &PgPool, c: &Case, policy: &Policy) -> Result
         }
     }
     v.scores = json!(scores);
-    let mut sims: Vec<_> = scores.iter().filter_map(|s| s.similarity).collect();
-    sims.sort_by(|a, b| b.total_cmp(a));
-    if sims.len() == scores.len()
-        && sims.first().is_some_and(|s| *s < 0.30)
-        && a.specific()
-        && scores.iter().all(|s| s.coauthor_overlap.is_empty())
-    {
-        v.reason = "low_semantic_similarity".into();
+    if low_similarity(&mut v, c.pair(), a, &scores) {
         return Ok(v);
     }
     let Some(model) = super::configured_model() else {
@@ -359,18 +379,40 @@ pub(super) async fn evaluate(pool: &PgPool, c: &Case, policy: &Policy) -> Result
     let out = validate_multi_selection(answer, &shown).ok_or_else(|| invalid("模型裁决无效"))?;
     v.model = Some(model);
     v.usage = usage;
-    v.confidence = out.confidence;
-    v.reason = out
-        .summary
-        .split(['。', '！', '？', '\n'])
-        .next()
-        .unwrap_or_default()
-        .chars()
-        .take(139)
-        .collect();
-    if !v.reason.chars().any(|ch| matches!(ch, '一'..='鿿')) {
-        return Err(invalid("模型依据无效"));
+    apply_selection(&mut v, target, &scores, shown.len(), competing, out)?;
+    Ok(v)
+}
+
+fn low_similarity(v: &mut Verdict, pair: bool, a: &Profile, scores: &[Score]) -> bool {
+    if scores.is_empty()
+        || !a.specific()
+        || !scores
+            .iter()
+            .all(|s| s.overlap_count == 0 && s.similarity.is_some_and(|x| x < 0.30))
+    {
+        return false;
     }
+    v.separate = pair;
+    v.reason = if pair {
+        "双方无合作者重合且研究主题向量相似度低于 0.30，判定非同一学者。"
+    } else {
+        "low_semantic_similarity"
+    }
+    .into();
+    true
+}
+
+fn apply_selection(
+    v: &mut Verdict,
+    target: Option<Uuid>,
+    scores: &[Score],
+    shown: usize,
+    competing: bool,
+    out: MultiOutcome,
+) -> Result<()> {
+    v.confidence = out.confidence;
+    let summary = out.summary.trim_end_matches('。');
+    v.reason = summary.chars().take(139).collect();
     v.reason.push('。');
     match out.decision {
         MultiDecision::Match => {
@@ -379,25 +421,31 @@ pub(super) async fn evaluate(pool: &PgPool, c: &Case, policy: &Policy) -> Result
                 .iter()
                 .find(|s| s.id == winner)
                 .ok_or_else(conflict)?
-                .coauthor_overlap
-                .len();
+                .overlap_count;
             v.target = target.or(Some(winner));
         }
         MultiDecision::None => {
-            v.review = competing;
-            v.reason = none_reason(ids.len(), shown.len()).into();
+            v.separate = target.is_some() && shown == scores.len() && out.confidence >= Some(0.80);
+            if !v.separate {
+                v.review = competing;
+                v.reason = none_reason(scores.len(), shown).into();
+            }
         }
         MultiDecision::Uncertain => {
+            let mut sims: Vec<_> = scores.iter().filter_map(|s| s.similarity).collect();
+            sims.sort_by(|a, b| b.total_cmp(a));
             v.review = competing || sims.len() > 1 && sims[0] - sims[1] < 0.05;
             v.reason = "uncertain".into();
         }
     }
-    Ok(v)
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::{decisions::high_output_without_overlap, worker::automatic_action};
+
     #[test]
     fn shortlist_includes_graph_and_semantic_leaders() {
         let mut scores: Vec<_> = (0..75)
@@ -412,6 +460,100 @@ mod tests {
         scores[74].similarity = None;
         assert!(!shortlist(&scores).contains(&74));
     }
+    #[test]
+    fn representative_names_keep_the_strongest_matches() {
+        let mut a = Profile::default();
+        for i in 0..20 {
+            a.names.insert(format!("姓名{i:02}"), if i < 5 { 600 } else { 20 });
+        }
+        let s = score(Uuid::nil(), &a, &a, &HashMap::new());
+        assert_eq!(s.coauthor_overlap.len(), 15);
+        assert!(s.coauthor_overlap.contains(&"姓名19".to_owned()));
+        assert!(!s.coauthor_overlap.contains(&"姓名00".to_owned()));
+        assert!((s.weight - 0.85 * (15. + 5. * 0.005)).abs() < 0.0001);
+        assert_eq!(json!(s)["overlap_count"], 20);
+    }
+
+    #[test]
+    fn high_output_zero_overlap_reaches_model_before_merge_guard() {
+        let a = Profile {
+            works: (1..=20).collect(),
+            titles: vec!["异构知识图谱学习".into()],
+            ..Default::default()
+        };
+        let mut scores = [Score::default()];
+        let (winner, competing) = graph_match(&scores, 0.95);
+        assert!(winner.is_none() && !competing);
+        scores[0].similarity = embedding::cosine(&[1., 0.], &[0.8, 0.6]);
+        let mut v = Verdict::default();
+        assert!(!low_similarity(&mut v, true, &a, &scores));
+        let shown: Vec<_> = shortlist(&scores).iter().map(|&i| scores[i].id).collect();
+        let answer = serde_json::from_value(json!({
+            "decision":"match","matched_index":1,"confidence":99,"summary":"GNN"
+        }))
+        .unwrap();
+        let out = validate_multi_selection(answer, &shown).unwrap();
+        let survivor = Uuid::from_u128(1);
+        apply_selection(&mut v, Some(survivor), &scores, shown.len(), competing, out).unwrap();
+        assert_eq!(v.target, Some(survivor));
+        assert_eq!(automatic_action(true, &v, 0.95), Some("merge"));
+        let people = [json!({"works":1}), json!({"works":a.works.len()})];
+        assert!(high_output_without_overlap(&v, &people));
+        assert!(!high_output_without_overlap(&v, &[json!({"works":19})]));
+        v.overlap = 1;
+        assert!(!high_output_without_overlap(&v, &people));
+    }
+
+    #[test]
+    fn semantic_separation_requires_specific_titles_and_zero_overlap() {
+        let mut a = Profile::default();
+        a.titles.push("异构知识图谱学习".into());
+        let mut v = Verdict::default();
+        let mut scores = [Score::default()];
+        assert!(!low_similarity(&mut v, true, &a, &scores));
+        scores[0].similarity = Some(0.30);
+        assert!(!low_similarity(&mut v, true, &a, &scores));
+        scores[0].similarity = Some(0.29);
+        scores[0].overlap_count = 1;
+        assert!(!low_similarity(&mut v, true, &a, &scores));
+        scores[0].overlap_count = 0;
+        assert!(low_similarity(&mut v, false, &a, &scores));
+        assert!(!v.separate);
+        assert!(low_similarity(&mut v, true, &a, &scores));
+        assert!(v.separate && !v.review && v.reason.contains("非同一学者"));
+        assert_eq!(automatic_action(true, &v, 0.95), Some("keep_separate"));
+        assert_eq!(automatic_action(false, &v, 0.95), None);
+        v.review = true;
+        assert_eq!(automatic_action(true, &v, 0.95), None);
+    }
+
+    #[test]
+    fn only_complete_confident_pair_rejections_separate() {
+        let scores = [Score::default()];
+        let pair = Some(Uuid::from_u128(1));
+        for (target, confidence, shown, separate) in [
+            (pair, 80, 1, true),
+            (pair, 79, 1, false),
+            (pair, 90, 0, false),
+            (None, 90, 1, false),
+        ] {
+            let answer = serde_json::from_value(json!({
+                "decision":"none","matched_index":null,"confidence":confidence,
+                "summary":"CT vs. NLP"
+            }))
+            .unwrap();
+            let out = validate_multi_selection(answer, &[scores[0].id][..shown]).unwrap();
+            let mut v = Verdict::default();
+            apply_selection(&mut v, target, &scores, shown, false, out).unwrap();
+            assert_eq!(v.separate, separate);
+            if separate {
+                assert_eq!(automatic_action(true, &v, 0.95), Some("keep_separate"));
+                assert_eq!(v.reason, "CT vs. NLP。");
+                assert!(!v.review);
+            }
+        }
+    }
+
     #[test]
     fn common_collaborator_and_large_team_decay() {
         let mut a = Profile::default();

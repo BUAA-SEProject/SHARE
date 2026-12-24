@@ -20,7 +20,8 @@ struct Credit {
     public_id: Uuid,
     raw_name: String,
     version: i64,
-    work_version: i64,
+    work_type: String,
+    team_size: i64,
     orgs: Vec<i64>,
     data_scope: String,
     hard: Vec<Uuid>,
@@ -30,6 +31,7 @@ struct Credit {
     excluded: Vec<Uuid>,
 }
 #[derive(FromRow, Clone)]
+#[cfg_attr(test, derive(Default))]
 struct Person {
     id: i64,
     public_id: Uuid,
@@ -101,13 +103,14 @@ pub(super) async fn frequencies(
 
 // 来源作者键只在来源内唯一。没有来源记录时只允许唯一映射。
 const CREDITS:&str="WITH eligible AS MATERIALIZED (
- SELECT c.*,a.data_scope,a.version work_version,CASE WHEN c.affiliation_org_id IS NOT NULL THEN ARRAY[c.affiliation_org_id] ELSE ARRAY(
+ SELECT c.*,a.data_scope,a.type work_type,CASE WHEN c.affiliation_org_id IS NOT NULL THEN ARRAY[c.affiliation_org_id] ELSE ARRAY(
     SELECT DISTINCT organization_id FROM achievement_organizations WHERE achievement_id=c.achievement_id AND organization_id IS NOT NULL ORDER BY 1) END orgs
  FROM contributions c JOIN achievements a ON a.id=c.achievement_id
  WHERE c.status='unresolved' AND c.scholar_id IS NULL AND a.publication_status IN ('published','pending_review')
  AND regexp_replace(lower(c.raw_name),'[^[:alnum:]一-鿿]','','g')=ANY($1)
 )
-SELECT c.id,c.public_id,c.raw_name,c.version,c.work_version,c.orgs,c.data_scope,
+SELECT c.id,c.public_id,c.raw_name,c.version,c.work_type,c.orgs,c.data_scope,
+    (SELECT count(*) FROM contributions x WHERE x.achievement_id=c.achievement_id AND x.status<>'rejected') team_size,
     c.source_author_key IS NOT NULL OR jsonb_path_exists(c.evidence,'$[*].orcid') stable,
     ARRAY(SELECT s.public_id FROM scholars s WHERE s.id=ANY(m.active) AND s.data_scope=c.data_scope
         AND s.publication_status IN ('published','candidate')
@@ -188,17 +191,20 @@ async fn persist(tx: &mut PgTx<'_>, bucket: &Bucket, group: Group<'_>) -> sqlx::
         .map(|k| k.0)
         .collect();
     let payload = json!({"ids":candidates,"name_keys":names,"cross_org":bucket.organization_id.is_none(),
-        "work_versions":group.credits.iter().map(|c|c.work_version).collect::<Vec<_>>(),"hard":group.hard,"blocked":group.blocked,"versions":versions,
+        "hard":group.hard,"blocked":group.blocked,"versions":versions,
         "members":members.iter().map(|(_,u,v)|(u,v)).collect::<Vec<_>>()});
     let count = candidates.len() as i32;
-    let priority = if group.hard { 10000 } else { 0 }
-        + members.len().min(100) as i32 * 100
-        + group
-            .people
+    let priority = priority_score(
+        group.hard,
+        pair,
+        &bucket.name_key,
+        members.len(),
+        group
+            .credits
             .iter()
-            .map(|s| s.works.min(99) as i32)
-            .max()
-            .unwrap_or_default();
+            .map(|c| (c.work_type.as_str(), c.team_size)),
+    );
+    // 同篇其他署名入队、候选学者版本递增时，保留正在评估的关联租约。
     let id:Option<i64>=sqlx::query_scalar("INSERT INTO governance_cases AS g
         (case_kind,case_key,organization_id,name_key,display_label,priority_score,candidate_count,evidence_version,candidate_payload,state,waiting_reason)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,CASE WHEN $7=0 THEN 'awaiting_evidence' ELSE 'unassessed' END,
@@ -208,6 +214,10 @@ async fn persist(tx: &mut PgTx<'_>, bucket: &Bucket, group: Group<'_>) -> sqlx::
           state=excluded.state,waiting_reason=excluded.waiting_reason,organization_id=excluded.organization_id,name_key=excluded.name_key,
           attempts=CASE WHEN $10='retry' THEN g.attempts ELSE 0 END,lease_owner=NULL,lease_until=NULL,updated_at=now()
         WHERE (g.state<>'resolved' OR g.waiting_reason='superseded')
+          AND (g.case_kind<>'contribution_micro_cluster' OR g.lease_until IS NULL OR g.lease_until<=now()
+               OR g.organization_id IS DISTINCT FROM excluded.organization_id
+               OR g.candidate_payload-'scores'-'defer_reason'-'versions'-'work_versions'
+                  IS DISTINCT FROM excluded.candidate_payload-'versions')
           AND (g.candidate_payload-'scores'-'defer_reason' IS DISTINCT FROM excluded.candidate_payload OR $10 IN ('ingest','undo') OR g.waiting_reason='superseded')
         RETURNING id")
         .bind(if pair{"scholar_pair"}else{"contribution_micro_cluster"}).bind(group.key).bind(org)
@@ -346,45 +356,31 @@ async fn discover(tx: &mut PgTx<'_>, b: &Bucket, all: &[Credit]) -> sqlx::Result
         .iter()
         .filter(|s| s.orgs.contains(&org) && s.keys.contains(&b.name_key))
         .collect();
-    let mut signals: HashMap<String, Vec<usize>> = HashMap::new();
-    let mut counts = HashMap::new();
-    for s in &members {
-        for signal in &s.signals {
-            *counts.entry(signal).or_insert(0usize) += 1;
-        }
+    let mut freq = HashMap::new();
+    if members.len() > 12 {
+        let co_names: BTreeSet<_> = members
+            .iter()
+            .flat_map(|s| &s.signals)
+            .filter_map(|signal| signal.strip_prefix("co:"))
+            .collect();
+        let names: Vec<_> = co_names.into_iter().map(normalized_name).collect();
+        freq = frequencies(tx, Some(org), &names).await?;
     }
-    for (i, &s) in members.iter().enumerate() {
-        let mut peers = BTreeSet::new();
-        if members.len() <= 12 {
-            peers.extend(0..i)
-        }
-        for signal in &s.signals {
-            if !use_signal(members.len(), counts[signal]) {
-                continue;
-            }
-            let prior = signals.entry(signal.clone()).or_default();
-            peers.extend(prior.iter().copied());
-            prior.push(i);
-        }
-        for j in peers {
-            let other = members[j];
-            if other.data_scope != s.data_scope || s.excluded.contains(&other.id) {
-                continue;
-            }
-            persist(
-                tx,
-                b,
-                Group {
-                    key: format!("pair:{}:{}", s.id.min(other.id), s.id.max(other.id)),
-                    label: &format!("{} / {}", other.name, s.name),
-                    credits: vec![],
-                    people: vec![other, s],
-                    hard: false,
-                    blocked: false,
-                },
-            )
-            .await?;
-        }
+    for (j, i) in scholar_pairs(&members, &freq) {
+        let (other, s) = (members[j], members[i]);
+        persist(
+            tx,
+            b,
+            Group {
+                key: format!("pair:{}:{}", s.id.min(other.id), s.id.max(other.id)),
+                label: &format!("{} / {}", other.name, s.name),
+                credits: vec![],
+                people: vec![other, s],
+                hard: false,
+                blocked: false,
+            },
+        )
+        .await?;
     }
     Ok(())
 }
@@ -394,7 +390,10 @@ pub(super) async fn drain(pool: &PgPool, limit: i64) -> Result<usize> {
     let buckets:Vec<Bucket>=sqlx::query_as("UPDATE governance_dirty_buckets SET claimed_version=evidence_version,
       lease_owner=$1,lease_until=now()+interval '5 minutes' WHERE id IN
       (SELECT id FROM governance_dirty_buckets WHERE lease_until IS NULL OR lease_until<now()
-       ORDER BY (reason IN ('backfill_unresolved','ingest','undo','retry')) DESC, id LIMIT $2 FOR UPDATE SKIP LOCKED)
+       ORDER BY (reason IN ('ingest','undo','retry')) DESC,
+          (reason='backfill_unresolved' AND name_key ~ '[一-鿿]') DESC,
+          (reason='backfill_unresolved') DESC, (name_key ~ '[一-鿿]') DESC, id
+       LIMIT $2 FOR UPDATE SKIP LOCKED)
       RETURNING id,organization_id,name_key,claimed_version,reason")
         .bind(&owner).bind(limit).fetch_all(pool).await.map_err(db)?;
     if buckets.is_empty() {
@@ -429,14 +428,126 @@ pub(super) async fn drain(pool: &PgPool, limit: i64) -> Result<usize> {
     Ok(buckets.len())
 }
 
-// 大桶中同一条普遍存在的信号没有区分度。
-fn use_signal(size: usize, frequency: usize) -> bool {
-    size <= 12 || frequency <= 12
+fn use_signal(signal: &str, freq: &HashMap<String, i64>) -> bool {
+    match signal.strip_prefix("co:") {
+        Some(name) => {
+            let key = normalized_name(name);
+            !key.is_empty() && freq.get(&key).copied().unwrap_or(0) <= 15
+        }
+        None => signal.starts_with("id:") || signal.starts_with("alias:"),
+    }
 }
 
-#[test]
-fn large_bucket_rejects_shared_hub() {
-    assert!(!use_signal(75, 75));
-    assert!(use_signal(75, 2));
-    assert!(use_signal(12, 12));
+fn scholar_pairs(members: &[&Person], freq: &HashMap<String, i64>) -> Vec<(usize, usize)> {
+    let mut pairs = Vec::new();
+    let mut prior: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
+    for (i, s) in members.iter().enumerate() {
+        let eligible = |&j: &usize| {
+            members[j].data_scope == s.data_scope && !s.excluded.contains(&members[j].id)
+        };
+        if members.len() <= 12 {
+            pairs.extend((0..i).filter(eligible).map(|j| (j, i)));
+            continue;
+        }
+        // 倒排表沿用学者排序，每条信号只找首个可配对的前序学者。
+        let mut first = None;
+        for signal in &s.signals {
+            if !use_signal(signal, freq) {
+                continue;
+            }
+            let peers = prior.entry((&s.data_scope, signal)).or_default();
+            if let Some(j) = peers.iter().copied().find(eligible) {
+                first = Some(first.map_or(j, |old: usize| old.min(j)));
+            }
+            peers.push(i);
+        }
+        if let Some(j) = first {
+            pairs.push((j, i));
+        }
+    }
+    pairs
+}
+
+fn priority_score<'a>(
+    hard: bool,
+    pair: bool,
+    name: &str,
+    members: usize,
+    works: impl Iterator<Item = (&'a str, i64)>,
+) -> i32 {
+    let mut score = members.min(20) as i32 * 10;
+    if hard {
+        score += 10000;
+    }
+    if pair {
+        score += 1200;
+        if name.chars().any(|c| matches!(c, '一'..='鿿')) {
+            score += 300;
+        }
+    }
+    let mut non_paper = false;
+    let mut max_team = 0;
+    for (kind, team) in works {
+        non_paper |= matches!(kind, "patent" | "project" | "award");
+        max_team = max_team.max(team);
+    }
+    if non_paper {
+        score += 2000;
+    }
+    score += match max_team {
+        1..=20 => 500,
+        51.. => -500,
+        _ => 0,
+    };
+    score.max(10)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_bucket_stars_follow_rank_and_respect_exclusions() {
+        let mut people: Vec<_> = (0..75)
+            .map(|id| Person {
+                id,
+                signals: vec!["co:star".into(), "co:common".into()],
+                ..Default::default()
+            })
+            .collect();
+        people[12].excluded.push(0);
+        people[13].data_scope = "simulated".into();
+        people[14].signals = vec!["co:common".into()];
+        let freq = [("star".into(), 15), ("common".into(), 16)].into();
+        let members: Vec<_> = people.iter().collect();
+        assert_eq!(scholar_pairs(&members[..12], &freq).len(), 66);
+        let pairs = scholar_pairs(&members, &freq);
+        assert_eq!(pairs.len(), 72);
+        assert_eq!(pairs[11], (1, 12));
+        assert!(pairs.iter().all(|&(j, i)| j == 0 || i == 12));
+        assert!(!use_signal("co:C. Ommon", &freq));
+        assert!(use_signal("id:common", &freq));
+        assert!(use_signal("alias:common", &freq));
+        assert!(!use_signal("co:common", &freq));
+    }
+
+    #[test]
+    fn business_value_precedes_cluster_size() {
+        let paper = |n, team| priority_score(false, false, "abc", n, [("paper", team)].into_iter());
+        assert_eq!(paper(600, 600), 10);
+        assert_eq!(paper(1, 20), 510);
+        assert_eq!(paper(100, 50), 200);
+        assert_eq!(paper(100, 51), 10);
+        for kind in ["patent", "project", "award"] {
+            let mixed = [("paper", 600), (kind, 2)];
+            assert_eq!(priority_score(false, false, "甲", 2, mixed.into_iter()), 1520);
+        }
+        assert_eq!(
+            priority_score(true, false, "甲", 1, [("paper", 51)].into_iter()),
+            9510
+        );
+        let pair = |name| priority_score(false, true, name, 2, std::iter::empty());
+        assert_eq!(pair("甲"), 1520);
+        assert_eq!(pair("abc"), 1220);
+    }
 }

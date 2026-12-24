@@ -276,6 +276,47 @@ pub async fn undo_decision_tx(
             conflicts: vec![UndoConflict::AlreadyUndone],
         });
     }
+    if kind == "keep_separate" {
+        let (undo, undo_decision_id) = record_decision(
+            tx,
+            "undo",
+            "human",
+            Some(actor_account_id),
+            None,
+            reason,
+            json!({"decision_id":decision_public_id,"add_exclusion":false}),
+        )
+        .await?;
+        sqlx::query(
+            "WITH removed AS (
+                DELETE FROM disambiguation_exclusions
+                WHERE id IN (
+                    SELECT target_id FROM governance_decision_effects
+                    WHERE decision_id=$1 AND target_kind='exclusion' AND target_id IS NOT NULL
+                )
+                RETURNING *
+            )
+            INSERT INTO governance_decision_effects(decision_id,target_kind,target_id,action,before_snapshot)
+            SELECT $2,'exclusion',id,'restore',to_jsonb(r) FROM removed r",
+        )
+        .bind(decision)
+        .bind(undo)
+        .execute(&mut **tx)
+        .await
+        .map_err(db)?;
+        sqlx::query("UPDATE governance_decisions SET undone_by_decision_id=$2 WHERE id=$1")
+            .bind(decision)
+            .bind(undo)
+            .execute(&mut **tx)
+            .await
+            .map_err(db)?;
+        return Ok(UndoResult::Undone {
+            undo_decision_id,
+            restored_contributions: 0,
+            restored_scholars: vec![],
+            affected_achievements: vec![],
+        });
+    }
     let merge = match kind.as_str() {
         "link_contributions" => false,
         "merge_scholar" => true,

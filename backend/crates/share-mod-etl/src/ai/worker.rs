@@ -2,7 +2,7 @@
 use super::{
     budget::Policy,
     cases, decisions,
-    engine::{self, Case},
+    engine::{self, Case, Verdict},
     indexer,
 };
 use crate::scholar_tx::{Result, conflict, db};
@@ -15,13 +15,30 @@ async fn claim(pool: &PgPool) -> Result<Vec<Case>> {
     let limit:i32=sqlx::query_scalar("SELECT CASE WHEN auto_enabled THEN max_concurrency ELSE 0 END FROM ai_governance_policy WHERE id=1 FOR UPDATE")
         .fetch_one(&mut *tx).await.map_err(db)?;
     let rows=sqlx::query_as("UPDATE governance_cases SET lease_owner=$1,lease_until=now()+interval '10 minutes'
-        WHERE id IN (SELECT id FROM governance_cases WHERE state='unassessed' AND attempts<3
-            AND (lease_until IS NULL OR lease_until<now()) ORDER BY priority_score DESC,id
+        WHERE id IN (SELECT g.id FROM governance_cases g WHERE g.state='unassessed' AND g.attempts<3
+            AND (g.lease_until IS NULL OR g.lease_until<now())
+            AND (g.case_kind<>'contribution_micro_cluster' OR NOT EXISTS (
+                SELECT FROM governance_cases p WHERE p.case_kind='scholar_pair'
+                AND p.state='unassessed' AND p.attempts<3 AND p.name_key=g.name_key
+                AND p.organization_id IS NOT DISTINCT FROM g.organization_id))
+            ORDER BY g.priority_score DESC,g.id
             LIMIT (SELECT greatest(0,$2::bigint-count(*)) FROM governance_cases WHERE state='unassessed' AND lease_until>=now())
             FOR UPDATE SKIP LOCKED) RETURNING *")
         .bind(Uuid::new_v4().to_string()).bind(i64::from(limit)).fetch_all(&mut *tx).await.map_err(db)?;
     tx.commit().await.map_err(db)?;
     Ok(rows)
+}
+
+pub(super) fn automatic_action(pair: bool, v: &Verdict, threshold: f32) -> Option<&'static str> {
+    if v.review {
+        None
+    } else if pair && v.separate {
+        Some("keep_separate")
+    } else if v.target.is_some() && v.confidence.is_some_and(|s| s >= threshold) {
+        Some(if pair { "merge" } else { "link" })
+    } else {
+        None
+    }
 }
 
 async fn process(pool: &PgPool, c: &Case, policy: &Policy) -> Result<()> {
@@ -50,14 +67,11 @@ async fn process(pool: &PgPool, c: &Case, policy: &Policy) -> Result<()> {
     } else {
         active.auto_link_min_confidence
     };
-    if verdict.target.is_some()
-        && verdict.confidence.is_some_and(|s| s >= threshold)
-        && !verdict.review
-    {
+    if let Some(action) = automatic_action(c.pair(), &verdict, threshold) {
         decisions::decide(
             &mut tx,
             c,
-            if c.pair() { "merge" } else { "link" },
+            action,
             if verdict.model.is_some() {
                 "ai"
             } else {
@@ -79,10 +93,20 @@ async fn process(pool: &PgPool, c: &Case, policy: &Policy) -> Result<()> {
 async fn run(pool: &PgPool, c: Case, policy: Policy) -> Result<()> {
     if let Err(err) = process(pool, &c, &policy).await {
         let mut tx = pool.begin().await.map_err(db)?;
-        let result=sqlx::query("UPDATE governance_cases SET attempts=attempts+1,lease_owner=NULL,lease_until=NULL,
-            last_error=$4,updated_at=now() WHERE id=$1 AND lease_owner=$2 AND evidence_version=$3 AND state='unassessed'")
-            .bind(c.id).bind(&c.lease_owner).bind(c.evidence_version).bind(err.to_response("").code).execute(&mut *tx).await.map_err(db)?;
-        if result.rows_affected() == 1 {
+        let attempts: Option<i32> = sqlx::query_scalar(
+            "UPDATE governance_cases SET attempts=attempts+1,lease_owner=NULL,lease_until=NULL,
+             last_error=$4,updated_at=now()
+             WHERE id=$1 AND lease_owner=$2 AND evidence_version=$3 AND state='unassessed'
+             RETURNING attempts::int",
+        )
+        .bind(c.id)
+        .bind(&c.lease_owner)
+        .bind(c.evidence_version)
+        .bind(err.to_response("").code)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?;
+        if attempts.is_some_and(|n| n < 3) {
             indexer::enqueue_dirty_bucket(&mut tx, c.bucket_org(), &c.name_key, "retry")
                 .await
                 .map_err(db)?;

@@ -424,11 +424,7 @@ fn ai_links_cannot_reinforce_the_graph() {
     );
 }
 
-#[tokio::test]
-#[ignore = "需要已应用 0007 的独立 PostgreSQL 测试库"]
-async fn online_backfill_and_self_claim_round_trip() {
-    use crate::ai_http::SUGGESTIONS;
-    use uuid::Uuid;
+async fn governance_pool() -> sqlx::PgPool {
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .connect(&std::env::var("SHARE_DISPOSABLE_TEST_DB").unwrap())
@@ -448,6 +444,7 @@ async fn online_backfill_and_self_claim_round_trip() {
         "governance_dirty_buckets",
         "governance_cases",
         "governance_case_members",
+        "ai_governance_runs",
         "governance_decisions",
         "governance_decision_effects",
         "review_cases",
@@ -466,7 +463,80 @@ async fn online_backfill_and_self_claim_round_trip() {
         .unwrap();
     }
     sqlx::raw_sql("ALTER TABLE disambiguation_exclusions ALTER COLUMN id DROP DEFAULT;
-        ALTER TABLE disambiguation_exclusions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY;
+        ALTER TABLE disambiguation_exclusions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY;")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool
+}
+
+#[tokio::test]
+#[ignore = "需要独立的已迁移 PostgreSQL 测试库"]
+async fn automatic_separation_records_and_undo_removes_exclusion() {
+    use crate::scholar_tx::undo::{UndoResult, undo_decision_tx};
+    use uuid::Uuid;
+
+    let pool = governance_pool().await;
+    sqlx::raw_sql(
+        "INSERT INTO organizations(canonical_name,normalized_name) VALUES ('甲大学','甲大学');
+         INSERT INTO scholars(name,normalized_name,publication_status)
+           VALUES ('周远','周远','published'),('周远','周远','published');
+         INSERT INTO achievements(type,title,normalized_title,publication_status)
+           VALUES ('paper','甲','甲','published'),('paper','乙','乙','published');
+         INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,affiliation_org_id,status)
+           VALUES (1,1,'周远','author',1,'confirmed'),(2,2,'周远','author',1,'confirmed');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    indexer::backfill_governance_index(&pool).await.unwrap();
+    cases::drain(&pool, 64).await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    let c = sqlx::query_as("SELECT * FROM governance_cases WHERE case_kind='scholar_pair' LIMIT 1 FOR UPDATE")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let v = engine::Verdict {
+        separate: true,
+        reason: "双方无合作者重合且研究主题不同。".into(),
+        ..Default::default()
+    };
+    let action = worker::automatic_action(true, &v, 0.95).unwrap();
+    let result = decisions::decide(&mut tx, &c, action, "rule", None, &v).await.unwrap();
+    assert_eq!(result["state"], "resolved");
+    let id: Uuid = serde_json::from_value(result["decision_id"].clone()).unwrap();
+    let recorded: bool = sqlx::query_scalar(
+        "SELECT count(*)=1 FROM governance_cases g JOIN governance_decisions d ON d.id=g.last_decision_id
+         JOIN governance_decision_effects e ON e.decision_id=d.id AND e.target_kind='exclusion'
+         JOIN disambiguation_exclusions x ON x.id=e.target_id
+         JOIN ai_governance_runs r ON r.id=d.ai_run_id
+         WHERE d.public_id=$1 AND d.decision_kind='keep_separate' AND g.state='resolved'
+           AND x.pair_kind='scholar_pair' AND x.source_kind='system_ai' AND r.merged_scholars=0",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert!(recorded);
+    assert!(matches!(
+        undo_decision_tx(&mut tx, id, 1, false, "撤销排除").await.unwrap(),
+        UndoResult::Undone { .. }
+    ));
+    let removed: bool = sqlx::query_scalar("SELECT NOT EXISTS(SELECT FROM disambiguation_exclusions)")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert!(removed);
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要已应用 0007 的独立 PostgreSQL 测试库"]
+async fn online_backfill_and_self_claim_round_trip() {
+    use crate::ai_http::SUGGESTIONS;
+    use uuid::Uuid;
+    let pool = governance_pool().await;
+    sqlx::raw_sql("
         INSERT INTO organizations(canonical_name,normalized_name) VALUES ('甲大学','甲大学'),('甲研究所','甲研究所');
         INSERT INTO organization_relations(parent_org_id,child_org_id) VALUES(1,2);
         INSERT INTO scholars(name,normalized_name,publication_status) VALUES('周远','周远','published');

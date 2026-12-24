@@ -37,7 +37,6 @@ struct Credit {
     public_id: Uuid,
     achievement_id: i64,
     version: i64,
-    work_version: i64,
     mapped: bool,
     data_scope: String,
     published: bool,
@@ -47,7 +46,7 @@ struct Credit {
     blocked: bool,
 }
 async fn credits(tx: &mut PgTx<'_>, c: &Case, target: i64) -> Result<Vec<Credit>> {
-    let rows:Vec<Credit>=sqlx::query_as("SELECT x.public_id,x.achievement_id,x.version,a.version work_version,a.data_scope,a.publication_status='published' published,
+    let rows:Vec<Credit>=sqlx::query_as("SELECT x.public_id,x.achievement_id,x.version,a.data_scope,a.publication_status='published' published,
        ARRAY(SELECT ev->>'orcid' FROM jsonb_array_elements(x.evidence) ev WHERE ev->>'orcid' IS NOT NULL) orcids,
        EXISTS(SELECT FROM contributions y WHERE y.achievement_id=x.achievement_id AND y.scholar_id=$2 AND y.status='confirmed') occupied,
        EXISTS(SELECT FROM disambiguation_exclusions e WHERE e.primary_scholar_id=$2 AND (e.contribution_id=x.id
@@ -84,7 +83,7 @@ async fn link(
     decision: i64,
     run: Option<i64>,
     source: &str,
-    target: Uuid,
+    (key, target): (i64, Uuid),
     rows: &[Credit],
     reviews: &[Uuid],
 ) -> Result<()> {
@@ -136,7 +135,10 @@ async fn link(
         )
         .await?;
     }
-    indexer::wake_works(tx, &works).await.map_err(db)?;
+    let refreshed = indexer::wake_works(tx, &works).await.map_err(db)?;
+    if !refreshed.contains(&key) {
+        indexer::changed_people(tx, &[key]).await.map_err(db)?;
+    }
     Ok(())
 }
 
@@ -148,16 +150,27 @@ async fn exclude(
     actor: Option<i64>,
     reason: &str,
 ) -> Result<()> {
-    sqlx::query("WITH inserted AS (
-      INSERT INTO disambiguation_exclusions(pair_kind,primary_scholar_id,secondary_scholar_id,contribution_id,reason,decided_by)
+    let inserted = sqlx::query("WITH inserted AS (
+      INSERT INTO disambiguation_exclusions(pair_kind,primary_scholar_id,secondary_scholar_id,contribution_id,reason,decided_by,source_kind)
       SELECT CASE WHEN $3 THEN 'scholar_pair' ELSE 'contribution_target' END,t,
-        CASE WHEN $3 THEN m.member_id END,CASE WHEN NOT $3 THEN m.member_id END,$4,$5
+        CASE WHEN $3 THEN m.member_id END,CASE WHEN NOT $3 THEN m.member_id END,$4,$5,
+        CASE WHEN $5::bigint IS NULL THEN 'system_ai' ELSE 'human' END
         FROM governance_case_members m CROSS JOIN unnest($2::bigint[]) t WHERE m.case_id=$1 AND (NOT $3 OR m.member_id<>t)
         ON CONFLICT DO NOTHING RETURNING *)
       INSERT INTO governance_decision_effects(decision_id,target_kind,target_id,action,after_snapshot)
       SELECT $6,'exclusion',id,'exclude',to_jsonb(i) FROM inserted i")
         .bind(case.id).bind(targets).bind(case.pair()).bind(reason).bind(actor).bind(decision).execute(&mut **tx).await.map_err(db)?;
+    if case.pair() && inserted.rows_affected() != 1 {
+        return Err(conflict());
+    }
     Ok(())
+}
+
+pub(super) fn high_output_without_overlap(v: &Verdict, people: &[Value]) -> bool {
+    v.overlap == 0
+        && people
+            .iter()
+            .any(|p| p["works"].as_i64().is_some_and(|n| n >= 20))
 }
 
 pub(crate) async fn decide(
@@ -225,6 +238,7 @@ pub(crate) async fn decide(
             return Err(conflict());
         }
         if automatic
+            && pair
             && let Some(i) = candidates.iter().position(|id| json!(id) == p["public_id"])
             && c.candidate_payload["versions"][i][0] != p["version"]
         {
@@ -242,11 +256,7 @@ pub(crate) async fn decide(
     {
         return Err(conflict());
     }
-    if automatic
-        && (c.candidate_payload["work_versions"]
-            != json!(rows.iter().map(|r| r.work_version).collect::<Vec<_>>())
-            || c.candidate_payload["hard"] == true && rows.iter().any(|r| !r.mapped))
-    {
+    if automatic && c.candidate_payload["hard"] == true && rows.iter().any(|r| !r.mapped) {
         return Err(conflict());
     }
     if !excluding {
@@ -277,13 +287,11 @@ pub(crate) async fn decide(
         };
         if pair && sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM disambiguation_exclusions WHERE pair_kind IN ('scholar_pair','scholar_merge')
             AND primary_scholar_id=ANY($1) AND secondary_scholar_id=ANY($1))").bind(&keys).fetch_one(&mut **tx).await.map_err(db)?{return Err(conflict())}
+        if automatic && pair && high_output_without_overlap(v, &people) {
+            return wait(tx, c.id, true, "high_output_without_overlap").await;
+        }
         if automatic
             && (people.iter().any(|p| p["protected"] == true)
-                || pair
-                    && v.overlap == 0
-                    && people
-                        .iter()
-                        .any(|p| p["works"].as_i64().unwrap_or(0) >= 20)
                 || positions
                 || orcids.len() > 1
                 || rows.iter().any(|r| r.blocked))
@@ -315,7 +323,15 @@ pub(crate) async fn decide(
         .bind(&member_ids).fetch_all(&mut **tx).await.map_err(db)?
     };
     let run = if automatic {
-        Some(runs::progress(tx, rows.len() as i32, i32::from(pair), reviews.len() as i32).await?)
+        Some(
+            runs::progress(
+                tx,
+                rows.len() as i32,
+                i32::from(pair && !excluding),
+                reviews.len() as i32,
+            )
+            .await?,
+        )
     } else {
         None
     };
@@ -352,7 +368,7 @@ pub(crate) async fn decide(
         .await?;
         indexer::changed_people(tx, &keys).await.map_err(db)?;
     } else {
-        link(tx, decision, run, source, target, &rows, &reviews).await?;
+        link(tx, decision, run, source, (key, target), &rows, &reviews).await?;
     }
     if pair && !excluding {
         sqlx::query("UPDATE governance_cases SET state='resolved',waiting_reason='superseded',lease_owner=NULL,lease_until=NULL,updated_at=now()
