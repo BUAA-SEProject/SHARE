@@ -271,6 +271,9 @@ const decisionsPageCount = computed(() =>
 
 const waitingReasonLabels: Record<string, string> = {
   identity_guardrail: '身份护栏拦截',
+  ownership_block: '认领或争议保护',
+  strong_coauthor_competition: '多位候选共享强合作者',
+  mapping_or_occupation: '同论文占位或映射冲突',
   same_paper_conflict: '同论文多作者占位冲突',
   source_conflict: '来源映射冲突',
   alias_limit: '别名数量超限',
@@ -279,6 +282,7 @@ const waitingReasonLabels: Record<string, string> = {
   below_threshold: '置信度低于自动阈值',
   close_candidates: '候选题材接近',
   no_candidates: '暂无同机构候选',
+  insufficient_evidence: '证据不足待补充',
   none: '判定非同一学者',
   truncated: '超大重名桶待补充证据',
   uncertain: '证据不足',

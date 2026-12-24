@@ -30,4 +30,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_scholars_scope_orcid
     ON scholars (data_scope, orcid)
     WHERE orcid IS NOT NULL;
 
+-- 5. Layer 0 同 ORCID 全局汇聚与学者合并事务专用部分索引（避免全表扫描 125 万行 contributions）
+CREATE INDEX IF NOT EXISTS ix_contributions_confirmed_orcid
+    ON contributions ((evidence->0->>'orcid'), scholar_id)
+    WHERE status = 'confirmed' AND evidence->0->>'orcid' IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_contributions_scholar_any
+    ON contributions (scholar_id, id)
+    WHERE scholar_id IS NOT NULL;
+
 COMMIT;

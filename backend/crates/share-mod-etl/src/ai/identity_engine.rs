@@ -316,13 +316,20 @@ pub fn plan_global_orcid_merges(people: &[Scholar]) -> Vec<Pair> {
                         alias_overflow(cluster.iter().copied().chain([s]))
                             .then_some(Review::AliasLimit)
                     });
-                plan.push(Pair {
-                    survivor: survivor.id,
-                    absorbed: s.id,
-                    evidence: None,
-                    review,
-                    answer: rule("同一数据范围内的规范 ORCID 一致"),
-                });
+                // 纯外校学者或同论文不同姓名的上游脏 ORCID 仅跳过，不污染本校管理员例外队列。
+                let skip_review = review.is_some()
+                    && ((survivor.orgs.is_empty() && s.orgs.is_empty())
+                        || (review == Some(Review::Mapping)
+                            && !names_orcid_compatible(&survivor.name, &s.name)));
+                if !skip_review {
+                    plan.push(Pair {
+                        survivor: survivor.id,
+                        absorbed: s.id,
+                        evidence: None,
+                        review,
+                        answer: rule("同一数据范围内的规范 ORCID 一致"),
+                    });
+                }
                 if review.is_none() {
                     cluster.push(s);
                     joined = true;
