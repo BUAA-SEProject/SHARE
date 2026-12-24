@@ -38,6 +38,8 @@ const overview = ref<AiGovernanceOverview | null>(null)
 const overviewLoading = ref(false)
 const sweepRunning = ref(false)
 const savingPolicy = ref(false)
+const policyInitialized = ref(false)
+const policyDirty = ref(false)
 const bannerNotice = ref('')
 const bannerError = ref('')
 
@@ -68,7 +70,14 @@ const tokenBudgetPct = computed(() => {
 })
 
 const todayCostYuan = computed(() => {
-  const fen = Number(overview.value?.today.estimated_cost_fen || 0)
+  const t = overview.value?.today as
+    | (AiGovernanceOverview['today'] & { estimated_cost_yuan?: number | string })
+    | undefined
+  if (t?.estimated_cost_yuan !== undefined && t.estimated_cost_yuan !== null) {
+    const val = Number(t.estimated_cost_yuan)
+    if (Number.isFinite(val)) return val.toFixed(2)
+  }
+  const fen = Number(t?.estimated_cost_fen || 0)
   return (fen / 100).toFixed(2)
 })
 
@@ -80,17 +89,21 @@ function formatPct(rate: number | undefined | null): string {
   return `${Math.round(Number(rate ?? 0) * 1000) / 10}%`
 }
 
-async function loadOverview() {
+async function loadOverview(forceSyncPolicy = false) {
   overviewLoading.value = true
   try {
     const data = await getAiGovernanceOverview()
     overview.value = data
-    policyForm.auto_enabled = data.policy.auto_enabled
-    policyForm.auto_link_min_confidence = Number(data.policy.auto_link_min_confidence.toFixed(2))
-    policyForm.auto_merge_min_confidence = Number(data.policy.auto_merge_min_confidence.toFixed(2))
-    policyForm.daily_token_limit = data.policy.daily_token_limit
-    policyForm.daily_cost_limit_yuan = Math.round(data.policy.daily_cost_limit_fen / 100)
-    policyForm.max_concurrency = data.policy.max_concurrency
+    if (!policyInitialized.value || forceSyncPolicy || !policyDirty.value) {
+      policyForm.auto_enabled = data.policy.auto_enabled
+      policyForm.auto_link_min_confidence = Number(data.policy.auto_link_min_confidence.toFixed(2))
+      policyForm.auto_merge_min_confidence = Number(data.policy.auto_merge_min_confidence.toFixed(2))
+      policyForm.daily_token_limit = data.policy.daily_token_limit
+      policyForm.daily_cost_limit_yuan = Math.round(data.policy.daily_cost_limit_fen / 100)
+      policyForm.max_concurrency = data.policy.max_concurrency
+      policyInitialized.value = true
+      policyDirty.value = false
+    }
   } catch (err) {
     bannerError.value = err instanceof Error ? err.message : '加载 AI 治理总览失败'
   } finally {
@@ -111,8 +124,9 @@ async function handleSavePolicy() {
       daily_cost_limit_fen: Math.max(100, Math.round(Number(policyForm.daily_cost_limit_yuan) * 100)),
       max_concurrency: Math.min(16, Math.max(1, Math.round(Number(policyForm.max_concurrency)))),
     })
+    policyDirty.value = false
     bannerNotice.value = '治理策略已生效'
-    await loadOverview()
+    await loadOverview(true)
   } catch (err) {
     bannerError.value = err instanceof Error ? err.message : '保存策略失败'
   } finally {
@@ -609,6 +623,8 @@ onUnmounted(() => {
       <!-- Compact Policy & Budget Control -->
       <form
         class="rounded-[var(--radius-md)] border border-hairline bg-surface p-5"
+        @input="policyDirty = true"
+        @change="policyDirty = true"
         @submit.prevent="handleSavePolicy"
       >
         <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -649,7 +665,7 @@ onUnmounted(() => {
             <input
               v-model.number="policyForm.daily_token_limit"
               type="number"
-              step="100000"
+              step="1"
               min="10000"
               class="input mt-1 w-full tabular-nums"
             />
@@ -660,7 +676,7 @@ onUnmounted(() => {
             <input
               v-model.number="policyForm.daily_cost_limit_yuan"
               type="number"
-              step="5"
+              step="1"
               min="1"
               class="input mt-1 w-full tabular-nums"
             />

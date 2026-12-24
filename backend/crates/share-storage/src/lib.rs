@@ -307,8 +307,27 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
                 ),
                 include_str!("../../../../infra/postgres/migrations/0006_ai_governance.sql"),
                 include_str!("../../../../infra/postgres/migrations/0007_ai_governance_v4.sql"),
+                include_str!("../../../../infra/postgres/migrations/0008_ai_cost_precision.sql"),
             ] {
                 sqlx::raw_sql(migration_sql).execute(&mut *conn).await?;
+            }
+        } else {
+            let cost_precision_ready: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = current_schema()
+                      AND table_name = 'ai_usage_daily'
+                      AND column_name = 'cost_nano_cny'
+                )",
+            )
+            .fetch_one(&mut *conn)
+            .await?;
+            if !cost_precision_ready {
+                sqlx::raw_sql(include_str!(
+                    "../../../../infra/postgres/migrations/0008_ai_cost_precision.sql"
+                ))
+                .execute(&mut *conn)
+                .await?;
             }
         }
         Ok(())

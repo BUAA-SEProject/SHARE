@@ -1,9 +1,13 @@
 //! 策略行充当跨供应商的短事务互斥锁。网络请求不占用数据库连接。
 use crate::scholar_tx::{Result, db, invalid};
-use chrono::NaiveDate;
+use chrono::{Datelike, FixedOffset, NaiveDate, Timelike, Utc, Weekday};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::PgPool;
+
+/// 1 元 = 100_000_000 nano_cny；1 分 = 1_000_000 nano_cny。
+/// 例如 ¥0.50 / 百万 Token = 50 nano_cny / Token，无舍入误差。
+const NANO_PER_FEN: i64 = 1_000_000;
 
 #[derive(sqlx::FromRow, Serialize, Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
@@ -45,6 +49,7 @@ impl Policy {
 #[derive(Default, Clone, Copy, Debug)]
 pub(crate) struct Usage {
     pub prompt: i32,
+    pub cached_prompt: i32,
     pub completion: i32,
 }
 impl Usage {
@@ -53,61 +58,207 @@ impl Usage {
         if kind == "embedding" {
             Some(Self {
                 prompt: read("total_tokens")?,
+                cached_prompt: 0,
                 completion: 0,
             })
         } else {
+            let prompt = read("prompt_tokens")?;
+            let completion = read("completion_tokens")?;
+            let cached_raw = v["prompt_cache_hit_tokens"]
+                .as_u64()
+                .or_else(|| v["prompt_tokens_details"]["cached_tokens"].as_u64())
+                .and_then(|n| i32::try_from(n).ok())
+                .unwrap_or(0);
             Some(Self {
-                prompt: read("prompt_tokens")?,
-                completion: read("completion_tokens")?,
+                prompt,
+                cached_prompt: cached_raw.clamp(0, prompt),
+                completion,
             })
         }
     }
 }
 
-// 策略表没有模型单价，按每千 Token 一分向上取整估算。
-fn cost(tokens: i64) -> i32 {
-    ((tokens + 999) / 1000) as i32
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ModelRates {
+    /// 缓存未命中输入单价（nano_cny / token，100 = ¥1.00 / 百万 Token）
+    input_miss: i64,
+    /// 缓存命中输入单价（nano_cny / token）
+    input_hit: i64,
+    /// 输出单价（nano_cny / token）
+    output: i64,
 }
+
+/// DeepSeek 官方高峰时段（北京时间 UTC+8：周一至周五 09:00-12:00、14:00-18:00）。
+fn is_cn_peak(utc_now: chrono::DateTime<Utc>) -> bool {
+    let cst = FixedOffset::east_opt(8 * 3600).expect("valid +08:00 offset");
+    let local = utc_now.with_timezone(&cst);
+    let weekday = !matches!(local.weekday(), Weekday::Sat | Weekday::Sun);
+    let hour = local.hour();
+    weekday && ((9..12).contains(&hour) || (14..18).contains(&hour))
+}
+
+/// 官方模型刊例单价（单位：nano_cny / token，即 元/百万Token × 100）：
+/// - 阿里云百炼 `qwen3.7-text-embedding`：输入 ¥0.50 / 百万 Token（输出不计费）
+/// - DeepSeek `deepseek-flash`（DeepSeek-V4.1-Flash）：
+///   - 闲时：未命中输入 ¥1.00 / 命中 ¥0.02 / 输出 ¥4.00
+///   - 高峰：未命中输入 ¥2.00 / 命中 ¥0.04 / 输出 ¥8.00
+/// - DeepSeek `deepseek-v4-pro`：
+///   - 闲时：未命中输入 ¥4.50 / 命中 ¥0.15 / 输出 ¥13.50
+///   - 高峰：未命中输入 ¥9.00 / 命中 ¥0.30 / 输出 ¥27.00
+fn rates_for(kind: &str, model: &str, peak: bool) -> ModelRates {
+    let m = model.to_ascii_lowercase();
+    if kind == "embedding" || m.contains("embedding") {
+        return ModelRates {
+            input_miss: 50,
+            input_hit: 50,
+            output: 0,
+        };
+    }
+    if m.contains("deepseek") && m.contains("pro") {
+        return if peak {
+            ModelRates {
+                input_miss: 900,
+                input_hit: 30,
+                output: 2700,
+            }
+        } else {
+            ModelRates {
+                input_miss: 450,
+                input_hit: 15,
+                output: 1350,
+            }
+        };
+    }
+    if m.contains("deepseek") {
+        return if peak {
+            ModelRates {
+                input_miss: 200,
+                input_hit: 4,
+                output: 800,
+            }
+        } else {
+            ModelRates {
+                input_miss: 100,
+                input_hit: 2,
+                output: 400,
+            }
+        };
+    }
+    ModelRates {
+        input_miss: 200,
+        input_hit: 4,
+        output: 800,
+    }
+}
+
+fn usage_cost_nano(kind: &str, model: &str, usage: Usage, peak: bool) -> i64 {
+    let r = rates_for(kind, model, peak);
+    let hit = i64::from(usage.cached_prompt.clamp(0, usage.prompt));
+    let miss = i64::from(usage.prompt) - hit;
+    let out = i64::from(usage.completion.max(0));
+    miss.saturating_mul(r.input_miss)
+        .saturating_add(hit.saturating_mul(r.input_hit))
+        .saturating_add(out.saturating_mul(r.output))
+}
+
+fn estimate_reserve_nano(kind: &str, model: &str, input_tokens: i64, out_tokens: i64, peak: bool) -> i64 {
+    let r = rates_for(kind, model, peak);
+    input_tokens
+        .max(0)
+        .saturating_mul(r.input_miss)
+        .saturating_add(out_tokens.max(0).saturating_mul(r.output))
+}
+
 fn fits(limit: i64, spent: i64, requested: i64) -> bool {
     requested <= limit - spent
 }
 
-async fn reserve(pool: &PgPool, kind: &str, model: &str, tokens: i64) -> Result<NaiveDate> {
+#[derive(Clone, Copy, Debug)]
+struct Reservation {
+    date: NaiveDate,
+    tokens: i64,
+    cost_nano: i64,
+}
+
+async fn reserve(
+    pool: &PgPool,
+    kind: &str,
+    model: &str,
+    tokens: i64,
+    cost_nano: i64,
+) -> Result<Reservation> {
     let mut tx = pool.begin().await.map_err(db)?;
-    let (limit,fen):(i64,i32)=sqlx::query_as("SELECT daily_token_limit,daily_cost_limit_fen FROM ai_governance_policy WHERE id=1 FOR UPDATE")
-        .fetch_one(&mut *tx).await.map_err(db)?;
-    let (spent, paid): (i64, i64) = sqlx::query_as(
-        "SELECT coalesce(sum(prompt_tokens+completion_tokens+reserved_tokens),0)::bigint,
-        coalesce(sum(estimated_cost_fen),0) FROM ai_usage_daily WHERE usage_date=current_date",
+    let (limit, fen): (i64, i32) = sqlx::query_as(
+        "SELECT daily_token_limit,daily_cost_limit_fen FROM ai_governance_policy WHERE id=1 FOR UPDATE",
     )
     .fetch_one(&mut *tx)
     .await
     .map_err(db)?;
-    if !fits(limit, spent, tokens) || !fits(fen.into(), paid, cost(tokens).into()) {
+    let (spent, paid_nano): (i64, i64) = sqlx::query_as(
+        "SELECT coalesce(sum(prompt_tokens+completion_tokens+reserved_tokens),0)::bigint,
+        coalesce(sum(cost_nano_cny),0)::bigint FROM ai_usage_daily WHERE usage_date=current_date",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
+    let limit_nano = i64::from(fen).saturating_mul(NANO_PER_FEN);
+    if !fits(limit, spent, tokens) || !fits(limit_nano, paid_nano, cost_nano) {
         return Err(invalid("每日模型预算已用尽"));
     }
-    let date=sqlx::query_scalar("INSERT INTO ai_usage_daily(usage_date,provider_kind,model_name,reserved_tokens,estimated_cost_fen,request_count)
-        VALUES(current_date,$1,$2,$3,$4,1) ON CONFLICT(usage_date,provider_kind,model_name) DO UPDATE SET
-        reserved_tokens=ai_usage_daily.reserved_tokens+$3,estimated_cost_fen=ai_usage_daily.estimated_cost_fen+$4,
-        request_count=ai_usage_daily.request_count+1,updated_at=now() RETURNING usage_date")
-        .bind(kind).bind(model).bind(tokens).bind(cost(tokens)).fetch_one(&mut *tx).await.map_err(db)?;
+    let date = sqlx::query_scalar(
+        "INSERT INTO ai_usage_daily(usage_date,provider_kind,model_name,reserved_tokens,cost_nano_cny,estimated_cost_fen,request_count)
+        VALUES(current_date,$1,$2,$3,$4,(($4+500000)/1000000)::int,1)
+        ON CONFLICT(usage_date,provider_kind,model_name) DO UPDATE SET
+        reserved_tokens=ai_usage_daily.reserved_tokens+$3,
+        cost_nano_cny=ai_usage_daily.cost_nano_cny+$4,
+        estimated_cost_fen=((ai_usage_daily.cost_nano_cny+$4+500000)/1000000)::int,
+        request_count=ai_usage_daily.request_count+1,
+        updated_at=now() RETURNING usage_date",
+    )
+    .bind(kind)
+    .bind(model)
+    .bind(tokens)
+    .bind(cost_nano)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
     tx.commit().await.map_err(db)?;
-    Ok(date)
+    Ok(Reservation {
+        date,
+        tokens,
+        cost_nano,
+    })
 }
+
 async fn settle(
     pool: &PgPool,
-    date: NaiveDate,
+    resv: Reservation,
     kind: &str,
     model: &str,
-    tokens: i64,
     usage: Usage,
+    actual_nano: i64,
 ) -> Result<()> {
-    sqlx::query("UPDATE ai_usage_daily SET reserved_tokens=reserved_tokens-$4,prompt_tokens=prompt_tokens+$5,
-        completion_tokens=completion_tokens+$6,estimated_cost_fen=estimated_cost_fen+$7,updated_at=now()
-        WHERE usage_date=$1 AND provider_kind=$2 AND model_name=$3")
-        .bind(date).bind(kind).bind(model).bind(tokens).bind(usage.prompt).bind(usage.completion)
-        .bind(cost(i64::from(usage.prompt)+i64::from(usage.completion))-cost(tokens))
-        .execute(pool).await.map_err(db)?;
+    let delta_nano = actual_nano - resv.cost_nano;
+    sqlx::query(
+        "UPDATE ai_usage_daily SET
+        reserved_tokens=greatest(0,reserved_tokens-$4),
+        prompt_tokens=prompt_tokens+$5,
+        completion_tokens=completion_tokens+$6,
+        cost_nano_cny=greatest(0,cost_nano_cny+$7),
+        estimated_cost_fen=((greatest(0,cost_nano_cny+$7)+500000)/1000000)::int,
+        updated_at=now()
+        WHERE usage_date=$1 AND provider_kind=$2 AND model_name=$3",
+    )
+    .bind(resv.date)
+    .bind(kind)
+    .bind(model)
+    .bind(resv.tokens)
+    .bind(usage.prompt)
+    .bind(usage.completion)
+    .bind(delta_nano)
+    .execute(pool)
+    .await
+    .map_err(db)?;
     Ok(())
 }
 
@@ -120,9 +271,13 @@ pub(super) async fn request(
     body: String,
 ) -> Result<(Value, Usage)> {
     let client = super::shared_http_client().ok_or_else(|| invalid("无法初始化模型客户端"))?;
-    let tokens = body.len() as i64 + if kind == "llm" { 4096 } else { 0 };
+    let input_est = (body.len() as i64).max(1);
+    let out_est = if kind == "llm" { 2048 } else { 0 };
+    let tokens = input_est + out_est;
     for attempt in 0..=3 {
-        let day = reserve(pool, kind, model, tokens).await?;
+        let peak = is_cn_peak(Utc::now());
+        let reserved_nano = estimate_reserve_nano(kind, model, input_est, out_est, peak);
+        let resv = reserve(pool, kind, model, tokens, reserved_nano).await?;
         let res = client
             .post(url.clone())
             .bearer_auth(key)
@@ -143,7 +298,9 @@ pub(super) async fn request(
             }
         }
         let usage = reply.as_ref().and_then(|v| Usage::parse(kind, &v["usage"]));
-        settle(pool, day, kind, model, tokens, usage.unwrap_or_default()).await?;
+        let actual = usage.unwrap_or_default();
+        let actual_nano = usage_cost_nano(kind, model, actual, peak);
+        settle(pool, resv, kind, model, actual, actual_nano).await?;
         if let (Some(v), Some(u)) = (reply, usage) {
             return Ok((v, u));
         }
@@ -158,11 +315,48 @@ pub(super) async fn request(
 mod tests {
     use super::*;
     #[test]
-    fn inclusive_caps() {
+    fn inclusive_caps_and_official_rates() {
         assert!(fits(100, 60, 40));
         assert!(!fits(100, 60, 41));
-        assert!(!fits(1, 0, cost(1001).into()));
-        assert_eq!(cost(0), 0);
+        // qwen3.7-text-embedding: ¥0.50 / 1M tokens -> 44,889 tokens = ¥0.0224445 (2.24 分)
+        let emb_nano = usage_cost_nano(
+            "embedding",
+            "qwen3.7-text-embedding",
+            Usage {
+                prompt: 44_889,
+                cached_prompt: 0,
+                completion: 0,
+            },
+            true,
+        );
+        assert_eq!(emb_nano, 2_244_450);
+        assert_eq!((emb_nano + 500_000) / NANO_PER_FEN, 2);
+
+        // deepseek-flash off-peak: 1M miss in = ¥1.00, 1M hit = ¥0.02, 1M out = ¥4.00
+        let off_peak = usage_cost_nano(
+            "llm",
+            "deepseek-flash",
+            Usage {
+                prompt: 1_000_000,
+                cached_prompt: 500_000,
+                completion: 250_000,
+            },
+            false,
+        );
+        // 0.5M * 1.00 + 0.5M * 0.02 + 0.25M * 4.00 = ¥0.50 + ¥0.01 + ¥1.00 = ¥1.51
+        assert_eq!(off_peak, 151_000_000);
+        // peak is exactly 2x off-peak for deepseek-flash
+        let peak = usage_cost_nano(
+            "llm",
+            "deepseek-flash",
+            Usage {
+                prompt: 1_000_000,
+                cached_prompt: 500_000,
+                completion: 250_000,
+            },
+            true,
+        );
+        assert_eq!(peak, 302_000_000);
     }
     #[tokio::test]
     #[ignore = "需要独立的已迁移 PostgreSQL 测试库"]
@@ -185,33 +379,34 @@ mod tests {
             .await
             .unwrap();
         let (a, b) = tokio::join!(
-            reserve(&pool, "llm", "test", 60),
-            reserve(&pool, "embedding", "test", 60)
+            reserve(&pool, "llm", "test", 60, 600_000),
+            reserve(&pool, "embedding", "test", 60, 600_000)
         );
         assert_ne!(a.is_ok(), b.is_ok());
-        let (kind, date) = if let Ok(day) = a {
-            ("llm", day)
+        let (kind, resv) = if let Ok(r) = a {
+            ("llm", r)
         } else {
             ("embedding", b.unwrap())
         };
-        settle(&pool, date, kind, "test", 60, Usage::default())
+        settle(&pool, resv, kind, "test", Usage::default(), 0)
             .await
             .unwrap();
-        let day = reserve(&pool, "llm", "test", 100).await.unwrap();
+        let resv = reserve(&pool, "llm", "test", 100, 1_000_000).await.unwrap();
         settle(
             &pool,
-            day,
+            resv,
             "llm",
             "test",
-            100,
             Usage {
                 prompt: 30,
+                cached_prompt: 0,
                 completion: 10,
             },
+            14_000,
         )
         .await
         .unwrap();
-        assert!(reserve(&pool, "embedding", "test", 1).await.is_err());
+        assert!(reserve(&pool, "embedding", "test", 1, 1_000_000).await.is_err());
         let totals:(i64,i64,i64)=sqlx::query_as("SELECT sum(reserved_tokens)::bigint,sum(prompt_tokens+completion_tokens)::bigint,sum(request_count) FROM ai_usage_daily")
              .fetch_one(&pool).await.unwrap();
         assert_eq!(totals, (0, 40, 2));
@@ -226,9 +421,14 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn providers_report_distinct_usage_fields() {
-    let value = serde_json::json!({"prompt_tokens":21,"completion_tokens":8,"total_tokens":29});
+    let value = serde_json::json!({
+        "prompt_tokens": 21,
+        "prompt_cache_hit_tokens": 10,
+        "completion_tokens": 8,
+        "total_tokens": 29
+    });
     let chat = Usage::parse("llm", &value).unwrap();
     let embedding = Usage::parse("embedding", &value).unwrap();
-    assert_eq!((chat.prompt, chat.completion), (21, 8));
-    assert_eq!((embedding.prompt, embedding.completion), (29, 0));
+    assert_eq!((chat.prompt, chat.cached_prompt, chat.completion), (21, 10, 8));
+    assert_eq!((embedding.prompt, embedding.cached_prompt, embedding.completion), (29, 0, 0));
 }

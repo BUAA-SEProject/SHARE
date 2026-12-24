@@ -194,7 +194,9 @@ pub(crate) async fn overview(
           'awaiting_evidence',count(*) FILTER(WHERE state='awaiting_evidence'),'needs_human_review',count(*) FILTER(WHERE state='needs_human_review'),
           'resolved',count(*) FILTER(WHERE state='resolved'),'dirty_buckets',(SELECT count(*) FROM governance_dirty_buckets)) FROM governance_cases),
         'today',(SELECT jsonb_build_object('prompt_tokens',coalesce(sum(prompt_tokens),0),'completion_tokens',coalesce(sum(completion_tokens),0),
-          'estimated_cost_fen',coalesce(sum(estimated_cost_fen),0),'request_count',coalesce(sum(request_count),0),
+          'estimated_cost_fen',coalesce(sum(estimated_cost_fen),0),
+          'estimated_cost_yuan',round(coalesce(sum(cost_nano_cny),0)::numeric/100000000.0,4),
+          'request_count',coalesce(sum(request_count),0),
           'auto_decisions',(SELECT count(*) FROM governance_decisions WHERE decided_by_kind IN ('ai','rule') AND created_at>=current_date))
           FROM ai_usage_daily WHERE usage_date=current_date))").fetch_one(&s.pool).await.map_err(db)?;
     let model = ai::configured_model();
