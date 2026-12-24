@@ -557,13 +557,13 @@ impl Block {
                 {
                     let shared_confirmed = a.team.confirmed.intersection(&b.team.confirmed).count();
                     let shared_raw: Vec<_> = a.team.raw.intersection(&b.team.raw).cloned().collect();
-                    if shared_confirmed + shared_raw.len() >= 3 {
+                    if shared_confirmed >= 5 {
                         let (overall, local) = similarities(
                             &sample(&a.works, &self.works, 200),
                             &sample(&b.works, &self.works, 200),
                             vectors,
                         );
-                        if overall.max(local) >= 0.60 {
+                        if overall.max(local) >= 0.70 {
                             let (surv, abs) = if a.rank() >= b.rank() { (a, b) } else { (b, a) };
                             plan.push(Pair {
                                 survivor: surv.id,
