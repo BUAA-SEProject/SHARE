@@ -141,9 +141,56 @@ function detectAdapter(source: Source | undefined): SourceAdapterKind {
   return 'generic'
 }
 
+const DATASET_LABELS: Record<string, string> = {
+  'haidian-lens-patents-2022-2025': '海淀五校 Lens 专利集（2022–2025）',
+  'haidian-awards-2022-2025': '海淀五校官方获奖清单（2022–2025）',
+  'real-seed-487-v1': '官方公开基线种子集（487 条）',
+}
+
+const FAILURE_CODE_LABELS: Record<string, string> = {
+  LEASE_EXPIRED: '进程重启导致租约中断，前序批次已保存',
+  UPSTREAM_RATE_LIMIT: '上游接口触发限流',
+  UPSTREAM_TIMEOUT: '上游接口响应超时',
+  INVALID_SOURCE_RESPONSE: '上游返回结构异常',
+}
+
+const QUARANTINE_REASON_LABELS: Record<string, string> = {
+  missing_project_title: '源站未公开项目标题',
+  invalid_project: '缺少项目标题或必填字段',
+  invalid_patent: '专利号或必填字段异常',
+  invalid_paper: '论文元数据残缺',
+  invalid_award: '获奖元数据残缺',
+}
+
+function formatFailureSummary(item: Task): string {
+  const rec = item as Record<string, unknown>
+  const code = typeof rec.failure_code === 'string' ? rec.failure_code : ''
+  const msg = typeof rec.failure_message === 'string' ? rec.failure_message : ''
+  if (code && FAILURE_CODE_LABELS[code]) return FAILURE_CODE_LABELS[code]
+  if (msg) return msg
+  return ''
+}
+
+function formatQuarantineTooltip(item: Task): string {
+  const counts = item.quarantine_reason_counts
+  if (!counts || typeof counts !== 'object') {
+    return '源数据缺少标题或核心必填字段，已自动拦截不进入公开库'
+  }
+  const parts = Object.entries(counts as Record<string, number>)
+    .filter(([, n]) => n > 0)
+    .map(([k, n]) => `${QUARANTINE_REASON_LABELS[k] ?? k}：${n.toLocaleString('zh-CN')} 条`)
+  return parts.length
+    ? `拦截明细 — ${parts.join('；')}`
+    : '源数据缺少标题或核心必填字段，已自动拦截不进入公开库'
+}
+
 function summarizeScope(scope: Record<string, unknown> | undefined): string {
   if (!scope || typeof scope !== 'object') return '默认范围'
   const parts: string[] = []
+  if (typeof scope.dataset_name === 'string' && scope.dataset_name.trim()) {
+    const key = scope.dataset_name.trim()
+    return DATASET_LABELS[key] ?? `数据集：${key}`
+  }
   if (typeof scope.file_ref === 'string') return '离线文件导入批次'
   if (Array.isArray(scope.institution_ids) && scope.institution_ids.length) {
     const first = KNOWN_INSTITUTION_NAMES[String(scope.institution_ids[0])] ?? String(scope.institution_ids[0])
@@ -164,7 +211,7 @@ function summarizeScope(scope: Record<string, unknown> | undefined): string {
   if (scope.impact_tier === 'top_10_percent') parts.push('Top 10%')
   else if (scope.impact_tier === 'top_1_percent') parts.push('Top 1%')
   if (typeof scope.max_records === 'number') parts.push(`上限 ${scope.max_records.toLocaleString('zh-CN')}`)
-  return parts.join(' · ') || '全量默认窗口'
+  return parts.join(' · ') || '默认采集窗口'
 }
 
 const route = useRoute()
@@ -651,7 +698,9 @@ onUnmounted(() => window.clearInterval(timer))
             <tr>
               <th>数据来源与采集范围</th>
               <th>状态</th>
-              <th>已处理 / 新增 / 去重 / 隔离</th>
+              <th title="已处理 = 新增入库 + 重复跳过 + 拦截异常（源数据缺标题或必填字段）">
+                已处理 / 新增 / 去重 / 拦截异常
+              </th>
               <th>创建时间</th>
               <th>操作</th>
             </tr>
@@ -672,14 +721,29 @@ onUnmounted(() => window.clearInterval(timer))
                 <span class="console-badge" :class="taskBadgeClass(item.status)">
                   {{ taskLabel(item.status) }}
                 </span>
+                <div
+                  v-if="taskLabel(item.status) === '失败' && formatFailureSummary(item)"
+                  class="mt-1 text-[11.5px] text-ink-muted"
+                >
+                  {{ formatFailureSummary(item) }}
+                </div>
               </td>
               <td class="tabular-nums text-[12.5px]">
                 <strong>{{ item.processed_count.toLocaleString('zh-CN') }}</strong> /
                 <span class="text-brand font-medium">{{ item.new_count.toLocaleString('zh-CN') }}</span> /
                 <span>{{ item.duplicate_count.toLocaleString('zh-CN') }}</span> /
-                <span :class="item.quarantined_count > 0 ? 'text-sem-warn font-medium' : 'text-ink-muted'">
+                <span
+                  :class="item.quarantined_count > 0 ? 'text-sem-warn font-medium underline decoration-dotted cursor-help' : 'text-ink-muted'"
+                  :title="item.quarantined_count > 0 ? formatQuarantineTooltip(item) : undefined"
+                >
                   {{ item.quarantined_count.toLocaleString('zh-CN') }}
                 </span>
+                <div
+                  v-if="item.quarantined_count > 0"
+                  class="mt-0.5 text-[11px] text-ink-muted"
+                >
+                  {{ formatQuarantineTooltip(item).replace(/^拦截明细 — /, '') }}
+                </div>
               </td>
               <td>{{ showDate(item.created_at) }}</td>
               <td>

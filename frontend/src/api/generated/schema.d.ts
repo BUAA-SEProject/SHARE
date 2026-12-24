@@ -2247,6 +2247,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/ai/dismiss-candidate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 忽略学者合并或署名关联候选并记录审计 */
+        post: operations["ai_dismiss_candidate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2457,6 +2474,9 @@ export interface components {
             matched_fields: string[];
             conflicting_fields: string[];
             evidence: components["schemas"]["Evidence"][];
+            work_count?: number;
+            organizations?: string[];
+            sample_titles?: string[];
         };
         ImportIssue: {
             code: string;
@@ -3181,6 +3201,7 @@ export interface components {
             decision_payload: components["schemas"]["ReviewDecisionPayload"] | null;
             source_record_ids: string[];
             quarantine_reason: string | null;
+            target_summary?: components["schemas"]["ReviewTargetSummary"] | null;
         };
         /** @description Baseline 2.2 response contract for Achievement */
         Resp_Achievement: {
@@ -3693,6 +3714,7 @@ export interface components {
             claim_state: string;
             portal_url: string;
             missing_fields: string[];
+            aliases: string[];
         };
         /** @description Baseline 2.2 response contract for PublicScholar */
         Resp_PublicScholar: {
@@ -3863,18 +3885,21 @@ export interface components {
         };
         Resp_AiScholarCandidatesResult: {
             ai_configured: boolean;
-            model?: string | null;
-            items: Record<string, never>[];
+            model: string | null;
+            items: components["schemas"]["AiScholarCandidate"][];
         };
         Resp_AiDisambiguateResult: {
+            ai_configured: boolean;
+            model: string | null;
             used_llm: boolean;
-            model?: string | null;
+            notice: string | null;
             /** @enum {string} */
             verdict: "likely_same" | "uncertain" | "different";
             confidence: number;
             recommended_name: string;
+            recommended_aliases: string[];
             reasons: string[];
-            signals: Record<string, never>;
+            signals: components["schemas"]["AiDisambiguationSignals"];
         };
         Resp_CorrectionTargetContext: {
             /** @enum {string} */
@@ -4037,6 +4062,88 @@ export interface components {
             }[];
             stats_version: number;
             reason?: string | null;
+        };
+        AiCandidateScholar: {
+            /** Format: uuid */
+            id: string;
+            version: number;
+            name: string;
+            aliases: string[];
+            work_count: number;
+            sample_titles: string[];
+        };
+        AiUnlinkedContribution: {
+            /** Format: uuid */
+            contribution_id: string;
+            version: number;
+            raw_name: string;
+            role_code: string;
+            /** Format: uuid */
+            achievement_id: string;
+            achievement_type: string;
+            achievement_title: string;
+            statistical_year: number | null;
+            source_url: string | null;
+        };
+        AiScholarCandidate: {
+            /** @enum {string} */
+            pair_kind: "scholar_merge" | "contribution_link";
+            /** Format: uuid */
+            organization_id: string;
+            organization_name: string;
+            /** @enum {string} */
+            match_reason: "exact_name" | "exact_full" | "initial_match";
+            rule_score: number;
+            primary_scholar: components["schemas"]["AiCandidateScholar"];
+            secondary_scholar: components["schemas"]["AiCandidateScholar"] | null;
+            unlinked_count: number;
+            unlinked_contributions: components["schemas"]["AiUnlinkedContribution"][];
+        };
+        AiDisambiguationSignals: {
+            /** @enum {string} */
+            pinyin_match: "none" | "exact_full" | "initial_match" | "exact_name";
+            shared_organizations: string[];
+            shared_topics: string[];
+            shared_coauthors: string[];
+        };
+        Resp_AiDismissCandidateResult: {
+            /** @constant */
+            dismissed: true;
+        };
+        ReviewTargetSummary: {
+            /** @constant */
+            kind: "contribution";
+            raw_name: string;
+            role_code: string;
+            raw_affiliation: string | null;
+            status: string;
+            /** Format: uuid */
+            achievement_id: string;
+            achievement_title: string;
+            achievement_type: string;
+            statistical_year: number | null;
+            organizations: string[];
+        } | {
+            /** @constant */
+            kind: "achievement";
+            title: string;
+            achievement_type: string;
+            statistical_year: number | null;
+            organizations: string[];
+        } | {
+            /** @constant */
+            kind: "scholar";
+            name: string;
+            aliases: string[];
+            work_count: number;
+        } | {
+            /** @constant */
+            kind: "source_record";
+            source_name: string;
+            source_code: string;
+            source_record_key: string;
+            source_url: string | null;
+            quarantine_reason: string | null;
         };
     };
     responses: never;
@@ -8357,6 +8464,7 @@ export interface operations {
             query?: {
                 organization_id?: string;
                 limit?: number;
+                pair_kind?: "scholar_merge" | "contribution_link";
             };
             header?: never;
             path?: never;
@@ -8662,6 +8770,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resp_DirectCollaborationPath"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ai_dismiss_candidate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @constant */
+                    pair_kind: "scholar_merge";
+                    /** Format: uuid */
+                    primary_scholar_id: string;
+                    /** Format: uuid */
+                    secondary_scholar_id: string;
+                    reason?: string | null;
+                    /** Format: uuid */
+                    organization_id?: string | null;
+                    raw_name?: string | null;
+                } | {
+                    /** @constant */
+                    pair_kind: "contribution_link";
+                    /** Format: uuid */
+                    primary_scholar_id: string;
+                    /** Format: uuid */
+                    organization_id: string;
+                    raw_name: string;
+                    reason?: string | null;
+                    /** Format: uuid */
+                    secondary_scholar_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiDismissCandidateResult"];
                 };
             };
             /** @description Error */

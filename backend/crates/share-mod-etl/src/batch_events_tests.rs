@@ -257,7 +257,7 @@ async fn only_confirmed_authors_on_public_work_produce_scholar_events() {
             out.published_scholars.len(),
             out.reviews.len()
         ),
-        (2, 1, 1)
+        (2, 1, 0)
     );
     assert_eq!(publish(&mut tx, &out).await.unwrap(), 2);
     let (scholar, version) = out.published_scholars[0];

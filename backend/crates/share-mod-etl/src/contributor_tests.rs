@@ -88,9 +88,8 @@ async fn strong_ids_are_independent_and_replays_respect_prior_decisions() {
             a.published.len(),
             a.reviews.len()
         ),
-        (3, 2, 0, 1)
+        (3, 2, 0, 0)
     );
-    assert!(a.reviews[0].candidates.as_array().unwrap().is_empty());
     let replay = save(&mut tx, s, &c, &r).await.unwrap();
     assert_eq!(
         (replay.contributions, replay.scholars, replay.reviews.len()),
@@ -157,7 +156,7 @@ async fn upload_orcid_and_ambiguous_names_cannot_claim_identity() {
             a.published.len(),
             a.reviews.len()
         ),
-        (1, 0, 0, 1)
+        (1, 0, 0, 0)
     );
     sqlx::raw_sql("UPDATE data_sources SET acquisition_method='api'; UPDATE collection_tasks SET preview_id=NULL;").execute(&mut *tx).await.unwrap();
     let (s, c, r) = fixture(
@@ -178,7 +177,7 @@ async fn upload_orcid_and_ambiguous_names_cannot_claim_identity() {
             a.published.len(),
             a.reviews.len()
         ),
-        (2, 0, 0, 2)
+        (2, 0, 0, 0)
     );
     let n: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM contributions WHERE status='unresolved' AND scholar_id IS NULL",
@@ -256,8 +255,7 @@ async fn contemporaneous_organizations_coauthors_and_topics_only_rank_reviews() 
         .await
         .unwrap();
     let a = save(&mut tx, s, &c, &r).await.unwrap();
-    assert_eq!(a.reviews[0].severity, "S3");
-    assert_eq!(a.reviews[0].candidates, json!([]));
+    assert!(a.reviews.is_empty());
     tx.rollback().await.unwrap();
 }
 
@@ -496,7 +494,7 @@ async fn local_nsfc_person_is_a_principal_investigator_without_a_public_identity
     sqlx::raw_sql("UPDATE data_sources SET source_code='bundle',acquisition_method='file',allowed_types=ARRAY['project'];
         UPDATE achievements SET type='project';").execute(&mut *tx).await.unwrap();
     let a = save(&mut tx, s, &c, &r).await.unwrap();
-    assert_eq!((a.scholars, a.contributions, a.reviews.len()), (0, 1, 1));
+    assert_eq!((a.scholars, a.contributions, a.reviews.len()), (0, 1, 0));
     let role: String = sqlx::query_scalar(
         "SELECT role_code FROM contributions WHERE status='unresolved' AND scholar_id IS NULL",
     )

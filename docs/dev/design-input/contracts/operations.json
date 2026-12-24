@@ -3230,20 +3230,22 @@
       "actor": "admin",
       "input_fields": [
         "organization_id",
-        "lookup_limit"
+        "pair_kind",
+        "limit"
       ],
       "output": "AiScholarCandidatesResult",
       "rules": [
         "DI11",
         "DI14"
       ],
-      "success": "基于本人署名机构与跨语种拼音规则分页召回待消歧学者与未关联贡献候选",
-      "exceptions": "401 unauthenticated; 403 forbidden",
+      "success": "按机构和候选类型召回学者合并与署名关联候选，按未关联署名总数降序返回署名组，每组最多展示 50 条样本。",
+      "exceptions": "401 unauthenticated; 403 forbidden; 422 invalid_input",
       "mutates": false,
       "required_inputs": [],
       "optional_inputs": [
         "organization_id",
-        "lookup_limit"
+        "pair_kind",
+        "limit"
       ],
       "conditional_inputs": []
     },
@@ -3506,6 +3508,47 @@
         "max_hops"
       ],
       "conditional_inputs": []
+    },
+    {
+      "id": "ai_dismiss_candidate",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "pair_kind",
+        "primary_scholar_id",
+        "secondary_scholar_id",
+        "organization_id",
+        "raw_name",
+        "reason"
+      ],
+      "output": "AiDismissCandidateResult",
+      "rules": [
+        "DI11",
+        "DI14"
+      ],
+      "success": "保存排除决定并记录审计。学者合并按无序学者对排除，署名关联按学者、机构和去除首尾空格并转小写的署名排除。",
+      "exceptions": "401 unauthenticated; 403 forbidden; 404 not_found; 422 invalid_input",
+      "mutates": true,
+      "required_inputs": [
+        "pair_kind",
+        "primary_scholar_id"
+      ],
+      "optional_inputs": [
+        "secondary_scholar_id",
+        "organization_id",
+        "raw_name",
+        "reason"
+      ],
+      "conditional_inputs": [
+        "scholar_merge 需提供另一位学者的 secondary_scholar_id",
+        "contribution_link 需提供 organization_id 和非空 raw_name"
+      ]
     }
   ],
   "version": "2.2"

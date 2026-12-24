@@ -118,9 +118,10 @@ jobs:
             --bin share-api \
             --bin share-collector \
             --bin share-projector \
-            --bin set-admin-role
+            --bin set-admin-role \
+            --bin batch-disambiguate
           tar -czf ../backend-bins.tar.gz -C target/release \
-            share-api share-collector share-projector set-admin-role
+            share-api share-collector share-projector set-admin-role batch-disambiguate
       - uses: actions/upload-artifact@v4
         with:
           name: backend-bins

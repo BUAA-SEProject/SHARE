@@ -13,6 +13,7 @@ use crate::{
     ai::{
         awards::ExtractAwardsRequest,
         candidates::{self, CandidateQuery},
+        dismiss::DismissCandidateRequest,
         profiles::DisambiguateRequest,
     },
     scholar_input::invalid_input,
@@ -72,4 +73,28 @@ pub(crate) async fn disambiguate_scholars(
     verify_csrf_header(&headers, session)?;
     let Json(input) = payload.map_err(map_json_rejection)?;
     Ok((StatusCode::OK, Json(input.disambiguate(&state.pool).await?)))
+}
+
+pub(crate) async fn dismiss_candidate(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    headers: HeaderMap,
+    payload: Result<Json<DismissCandidateRequest>, JsonRejection>,
+) -> Reply {
+    let ctx = authenticate_request(&state.pool, &headers, request_id.0).await?;
+    let session = ctx.require_admin()?;
+    verify_csrf_header(&headers, session)?;
+    let Json(input) = payload.map_err(map_json_rejection)?;
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(share_storage::StorageError::from)?;
+    input
+        .record(&mut tx, session.account_db_id, &ctx.request_id)
+        .await?;
+    tx.commit()
+        .await
+        .map_err(share_storage::StorageError::from)?;
+    Ok((StatusCode::OK, Json(serde_json::json!({"dismissed":true}))))
 }

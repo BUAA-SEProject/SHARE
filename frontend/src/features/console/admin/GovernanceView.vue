@@ -4,10 +4,7 @@ import { RouterLink, useRoute } from 'vue-router'
 import {
   ArrowLeftRight,
   CheckCircle2,
-  ExternalLink,
   GitMerge,
-  Link2,
-  RefreshCw,
   RotateCcw,
   Scissors,
   Search,
@@ -16,12 +13,6 @@ import {
 import { apiClient } from '../../../api/client'
 import { expectData, useMutation, useRequest } from '../console-api'
 import { type Schemas } from './admin-data'
-import {
-  disambiguateScholarsWithAi,
-  listAiScholarCandidates,
-  type AiDisambiguateResponse,
-  type AiScholarCandidate,
-} from './admin-ai'
 
 type Target = 'achievement' | 'scholar'
 type MergeTarget = Target | 'organization'
@@ -29,132 +20,8 @@ type EntityCtx = Schemas['Resp_AdminEntityContext']
 type LookupResult = { id: string; title: string; meta: string; publicPath?: string }
 
 const route = useRoute()
-const activeTab = ref<'ai' | 'merge' | 'split' | 'fields'>('ai')
+const activeTab = ref<'merge' | 'split' | 'fields'>('merge')
 const label: Record<MergeTarget, string> = { achievement: '成果', scholar: '学者', organization: '机构' }
-
-// ===== Tab 1: AI Cross-Lingual Disambiguation =====
-const aiCandidates = ref<AiScholarCandidate[]>([])
-const aiModelLabel = ref<string | null>(null)
-const aiConfigured = ref(false)
-const aiVerdicts = ref<Record<string, AiDisambiguateResponse>>({})
-const aiSelectedContribs = ref<Record<string, string[]>>({})
-const aiJudgingKey = ref('')
-const aiLinkingKey = ref('')
-const aiActionNotice = ref('')
-const aiActionError = ref('')
-const { pending: loadingCandidates, error: candidatesError, run: runLoadCandidates } = useRequest()
-const { runWrite: runBatchLink } = useMutation()
-
-function candidateKey(item: AiScholarCandidate): string {
-  if (item.pair_kind === 'scholar_merge' && item.secondary_scholar) {
-    return `merge:${item.primary_scholar.id}:${item.secondary_scholar.id}`
-  }
-  const raw = item.unlinked_contributions[0]?.raw_name ?? ''
-  return `link:${item.primary_scholar.id}:${raw}`
-}
-
-async function loadAiCandidates() {
-  aiActionError.value = ''
-  const res = await runLoadCandidates(() => listAiScholarCandidates({ limit: 20 }))
-  if (res) {
-    aiCandidates.value = res.items
-    aiConfigured.value = res.ai_configured
-    aiModelLabel.value = res.model
-    const nextSel: Record<string, string[]> = {}
-    for (const item of res.items) {
-      if (item.pair_kind === 'contribution_link') {
-        nextSel[candidateKey(item)] = item.unlinked_contributions.slice(0, 50).map((c) => c.contribution_id)
-      }
-    }
-    aiSelectedContribs.value = nextSel
-  }
-}
-
-async function judgeCandidate(item: AiScholarCandidate) {
-  const key = candidateKey(item)
-  aiJudgingKey.value = key
-  aiActionError.value = ''
-  try {
-    const selectedIds = aiSelectedContribs.value[key] ?? item.unlinked_contributions.slice(0, 50).map((c) => c.contribution_id)
-    const res = await disambiguateScholarsWithAi({
-      primary_scholar_id: item.primary_scholar.id,
-      secondary_scholar_id: item.secondary_scholar?.id,
-      contribution_ids: selectedIds.slice(0, 50),
-      raw_name: item.unlinked_contributions[0]?.raw_name,
-    })
-    aiVerdicts.value = { ...aiVerdicts.value, [key]: res }
-  } catch (err) {
-    aiActionError.value = err instanceof Error ? err.message : 'AI 研判调用失败，请稍后重试。'
-  } finally {
-    aiJudgingKey.value = ''
-  }
-}
-
-function toggleContribSelection(key: string, contribId: string) {
-  const list = aiSelectedContribs.value[key] ?? []
-  if (list.includes(contribId)) {
-    aiSelectedContribs.value = { ...aiSelectedContribs.value, [key]: list.filter((id) => id !== contribId) }
-  } else if (list.length < 50) {
-    aiSelectedContribs.value = { ...aiSelectedContribs.value, [key]: [...list, contribId] }
-  }
-}
-
-async function batchLinkSelected(item: AiScholarCandidate) {
-  const key = candidateKey(item)
-  const chosenIds = (aiSelectedContribs.value[key] ?? []).slice(0, 50)
-  if (!chosenIds.length) {
-    aiActionError.value = '请至少勾选 1 条待关联成果。'
-    return
-  }
-  aiLinkingKey.value = key
-  aiActionError.value = ''
-  aiActionNotice.value = ''
-  const verdict = aiVerdicts.value[key]
-  const chosenItems = item.unlinked_contributions.filter((c) => chosenIds.includes(c.contribution_id))
-  const firstEvidenceUrl = chosenItems.find((c) => c.source_url)?.source_url ?? null
-  const reason = verdict
-    ? `跨语种消歧人工复核确认（AI 置信度 ${verdict.confidence}%）：${verdict.reasons[0] ?? item.match_reason}`
-    : `同机构跨语种学者成果人工确认关联：${item.match_reason}`
-
-  try {
-    const result = await runBatchLink(async (idemKey) =>
-      expectData(
-        await apiClient.POST('/admin/contributions/batch-link', {
-          params: { header: { 'Idempotency-Key': idemKey } },
-          body: {
-            scholar_id: item.primary_scholar.id,
-            contribution_ids: chosenIds,
-            reason,
-            evidence_url: firstEvidenceUrl,
-            evidence_note: `人工逐条核对 ${chosenIds.length} 项署名记录并确认归属「${item.primary_scholar.name}」`,
-          },
-        }),
-      ),
-    )
-    if (result) {
-      aiActionNotice.value = `已完成批量挂接：成功 ${result.succeeded_count} 项${result.failed_count > 0 ? `，失败 ${result.failed_count} 项` : ''}，关联至「${item.primary_scholar.name}」。`
-      await loadAiCandidates()
-    }
-  } catch (err) {
-    aiActionError.value = err instanceof Error ? err.message : '批量关联失败，请稍后重试。'
-  } finally {
-    aiLinkingKey.value = ''
-  }
-}
-
-async function openMergeFromCandidate(item: AiScholarCandidate) {
-  if (!item.secondary_scholar) return
-  merge.target = 'scholar'
-  const verdict = aiVerdicts.value[candidateKey(item)]
-  merge.reason = verdict
-    ? `跨语种学者消歧人工确认（置信度 ${verdict.confidence}%）：${verdict.reasons[0] ?? item.match_reason}`
-    : `同机构学者人工确认合并：${item.match_reason}`
-  activeTab.value = 'merge'
-  await Promise.all([
-    loadMergeEntity('scholar', item.primary_scholar.id, 'survivor'),
-    loadMergeEntity('scholar', item.secondary_scholar.id, 'absorbed'),
-  ])
-}
 
 // ===== Shared Entity Lookup Helper =====
 const lookupKind = ref<MergeTarget>('scholar')
@@ -277,10 +144,38 @@ async function executeMerge() {
       )
     }
     const path = merge.target === 'achievement' ? '/admin/achievements/merge' : '/admin/scholars/merge'
+    const fieldChoices: Schemas['FieldChoices'] = {}
+    const manualChoice = (value: string, explanation: string) => ({
+      kind: 'manual' as const,
+      value,
+      evidence: [
+        {
+          kind: 'public_url' as const,
+          url: `https://share.ubaa.top/${merge.target === 'scholar' ? 'scholars' : 'works'}/${survivor.id}`,
+          explanation,
+        },
+      ],
+    })
+    if (merge.target === 'scholar') {
+      const names = new Set(all.map((i) => String(i.title ?? '').trim()))
+      if (names.size > 1) {
+        fieldChoices.name = manualChoice(String(survivor.title ?? '').trim(), '合并时以主学者规范姓名为准')
+      }
+      const bios = new Set(all.map((i) => String(i.summary ?? '').trim()))
+      if (bios.size > 1) {
+        const chosenBio = String(survivor.summary ?? '').trim() || String(all.find((i) => String(i.summary ?? '').trim())?.summary ?? '').trim()
+        fieldChoices.biography = manualChoice(chosenBio, '合并时保留有效学者简介')
+      }
+    } else if (merge.target === 'achievement') {
+      const titles = new Set(all.map((i) => String(i.title ?? '').trim()))
+      if (titles.size > 1) {
+        fieldChoices.title = manualChoice(String(survivor.title ?? '').trim(), '合并时以主成果题名为准')
+      }
+    }
     return expectData(
       await apiClient.POST(path, {
         params: { header },
-        body: { ...common, absorbed_ids: absorbed.map((i) => i.id), field_choices: {} },
+        body: { ...common, absorbed_ids: absorbed.map((i) => i.id), field_choices: fieldChoices },
       }),
     )
   })
@@ -537,9 +432,13 @@ async function submitFieldDecision() {
 }
 
 onMounted(async () => {
-  void loadAiCandidates()
-  const qTarget = route.query.target
-  const qId = typeof route.query.id === 'string' ? route.query.id : ''
+  const qTarget = route.query.target_type ?? route.query.target
+  const qId =
+    typeof route.query.target_id === 'string'
+      ? route.query.target_id
+      : typeof route.query.id === 'string'
+        ? route.query.id
+        : ''
   const qAction = route.query.action
   if (qId && (qTarget === 'achievement' || qTarget === 'scholar' || qTarget === 'organization')) {
     if (qAction === 'merge') {
@@ -563,27 +462,23 @@ onMounted(async () => {
     <header class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
       <div class="flex items-center gap-2">
         <GitMerge class="h-4 w-4 text-brand" />
-        <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">实体治理</h1>
+        <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">高级实体工具</h1>
       </div>
+      <RouterLink :to="{ name: 'console-admin-reviews' }" class="btn-secondary btn-sm no-underline">
+        <Sparkles class="h-3.5 w-3.5" />
+        <span>前往 AI 消歧与复核</span>
+      </RouterLink>
     </header>
 
-    <!-- 4-Tab Governance Switcher -->
+    <!-- 3-Tab Manual Governance Switcher -->
     <div class="inline-flex flex-wrap rounded-[var(--radius-md)] border border-hairline bg-surface p-1">
-      <button
-        type="button"
-        :class="['inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-3.5 py-1.5 text-[13px] font-medium transition-colors', activeTab === 'ai' ? 'bg-brand text-white' : 'text-ink-secondary hover:text-ink']"
-        @click="activeTab = 'ai'"
-      >
-        <Sparkles class="h-3.5 w-3.5" />
-        <span>AI 跨语种消歧</span>
-      </button>
       <button
         type="button"
         :class="['inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-3.5 py-1.5 text-[13px] font-medium transition-colors', activeTab === 'merge' ? 'bg-brand text-white' : 'text-ink-secondary hover:text-ink']"
         @click="activeTab = 'merge'"
       >
         <GitMerge class="h-3.5 w-3.5" />
-        <span>实体合并</span>
+        <span>手动合并</span>
       </button>
       <button
         type="button"
@@ -603,169 +498,8 @@ onMounted(async () => {
       </button>
     </div>
 
-    <!-- TAB 1: AI Cross-Lingual Disambiguation -->
-    <section v-if="activeTab === 'ai'" class="console-card console-stack">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex flex-wrap items-center gap-2">
-          <h2 class="m-0 text-[15px] font-semibold text-ink">同机构中英文学者消歧队列</h2>
-          <span class="tag" :class="aiConfigured ? 'tag-success' : 'tag-info'">
-            {{ aiConfigured ? `AI 已就绪：${aiModelLabel ?? 'LLM'}` : '规则研判模式' }}
-          </span>
-        </div>
-        <button type="button" class="btn-secondary btn-sm" :disabled="loadingCandidates" @click="loadAiCandidates">
-          <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': loadingCandidates }" />
-          <span>{{ loadingCandidates ? '扫描中…' : '刷新候选队列' }}</span>
-        </button>
-      </div>
-
-      <p v-if="candidatesError" class="console-error m-0">{{ candidatesError }}</p>
-      <p v-if="aiActionError" class="console-error m-0">{{ aiActionError }}</p>
-      <p v-if="aiActionNotice" class="console-notice m-0" role="status">{{ aiActionNotice }}</p>
-
-      <div v-if="loadingCandidates && !aiCandidates.length" class="py-6 text-center text-[13px] text-ink-muted">
-        正在基于本人署名机构与拼音规则扫描候选…
-      </div>
-      <div v-else-if="!aiCandidates.length" class="console-empty">
-        <strong>当前未检出待消歧的跨语种学者候选</strong>
-        <p class="console-muted">当库中同时存在英文论文学者与同校中文项目/专利/获奖署名时，候选会自动出现在此处。</p>
-      </div>
-
-      <div v-else class="space-y-3">
-        <article
-          v-for="item in aiCandidates"
-          :key="candidateKey(item)"
-          class="rounded-[var(--radius-md)] border border-hairline bg-canvas p-3.5 space-y-3"
-        >
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-2 text-[12.5px]">
-              <span class="tag" :class="item.pair_kind === 'scholar_merge' ? 'tag-brand' : 'tag-info'">
-                {{ item.pair_kind === 'scholar_merge' ? '学者合并候选' : '成果跨源归属候选' }}
-              </span>
-              <span class="font-semibold text-ink">{{ item.organization_name }}</span>
-              <span class="text-ink-secondary">· {{ item.match_reason }}</span>
-              <span class="tag tag-neutral tabular-nums">规则匹配 {{ item.deterministic_score }} 分</span>
-            </div>
-            <button
-              type="button"
-              class="btn-secondary btn-sm"
-              :disabled="aiJudgingKey === candidateKey(item)"
-              @click="judgeCandidate(item)"
-            >
-              <Sparkles class="h-3.5 w-3.5" />
-              <span>{{ aiJudgingKey === candidateKey(item) ? '研判中…' : 'AI 语义研判' }}</span>
-            </button>
-          </div>
-
-          <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <div class="rounded-[var(--radius-sm)] border border-hairline bg-surface p-3 space-y-1">
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-[11px] font-semibold text-brand">保留主学者</span>
-                <RouterLink :to="`/scholars/${item.primary_scholar.id}`" class="inline-flex items-center gap-1 text-[11.5px]">
-                  <span>门户</span>
-                  <ExternalLink class="h-3 w-3" />
-                </RouterLink>
-              </div>
-              <div class="text-[14px] font-semibold text-ink">{{ item.primary_scholar.name }}</div>
-              <div class="text-[12px] text-ink-secondary">已关联 {{ item.primary_scholar.work_count }} 项成果</div>
-              <ul v-if="item.primary_scholar.sample_titles.length" class="m-0 pl-4 text-[11.5px] text-ink-muted">
-                <li v-for="(t, i) in item.primary_scholar.sample_titles" :key="i" class="truncate">{{ t }}</li>
-              </ul>
-            </div>
-
-            <div v-if="item.pair_kind === 'scholar_merge' && item.secondary_scholar" class="rounded-[var(--radius-sm)] border border-hairline bg-surface p-3 space-y-1">
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-[11px] font-semibold text-sem-warn">待并入学者</span>
-                <RouterLink :to="`/scholars/${item.secondary_scholar.id}`" class="inline-flex items-center gap-1 text-[11.5px]">
-                  <span>门户</span>
-                  <ExternalLink class="h-3 w-3" />
-                </RouterLink>
-              </div>
-              <div class="text-[14px] font-semibold text-ink">{{ item.secondary_scholar.name }}</div>
-              <div class="text-[12px] text-ink-secondary">已关联 {{ item.secondary_scholar.work_count }} 项成果</div>
-              <ul v-if="item.secondary_scholar.sample_titles.length" class="m-0 pl-4 text-[11.5px] text-ink-muted">
-                <li v-for="(t, i) in item.secondary_scholar.sample_titles" :key="i" class="truncate">{{ t }}</li>
-              </ul>
-            </div>
-
-            <div v-else class="rounded-[var(--radius-sm)] border border-hairline bg-surface p-3 space-y-2">
-              <div class="flex items-center justify-between text-[11.5px]">
-                <span class="font-semibold text-sem-warn">
-                  待确认归属的未关联成果（已勾选 {{ (aiSelectedContribs[candidateKey(item)] ?? []).length }} / {{ item.unlinked_contributions.length }}）
-                </span>
-              </div>
-              <div class="max-h-44 overflow-y-auto divide-y divide-hairline rounded border border-hairline bg-canvas/50">
-                <label
-                  v-for="c in item.unlinked_contributions"
-                  :key="c.contribution_id"
-                  class="flex cursor-pointer items-start gap-2 px-2.5 py-1.5 text-[12px]"
-                >
-                  <input
-                    type="checkbox"
-                    class="mt-0.5 accent-brand"
-                    :checked="(aiSelectedContribs[candidateKey(item)] ?? []).includes(c.contribution_id)"
-                    @change="toggleContribSelection(candidateKey(item), c.contribution_id)"
-                  />
-                  <span class="min-w-0 flex-1">
-                    <span class="block truncate font-medium text-ink">{{ c.achievement_title }}</span>
-                    <span class="block text-[11px] text-ink-muted">
-                      署名 {{ c.raw_name }} · {{ c.achievement_type }} · {{ c.year ?? '年份未知' }}
-                      <a v-if="c.source_url" :href="c.source_url" target="_blank" rel="noopener noreferrer" class="ml-1.5">来源证据</a>
-                    </span>
-                  </span>
-                </label>
-              </div>
-            </div>
-          </div>
-
-          <!-- AI Verdict Card -->
-          <div
-            v-if="aiVerdicts[candidateKey(item)]"
-            class="rounded-[var(--radius-sm)] border border-brand/30 bg-surface p-3 space-y-1.5 text-[12.5px]"
-          >
-            <div class="flex flex-wrap items-center gap-2">
-              <span
-                class="tag"
-                :class="aiVerdicts[candidateKey(item)].verdict === 'likely_same' ? 'tag-success' : aiVerdicts[candidateKey(item)].verdict === 'different' ? 'tag-danger' : 'tag-warn'"
-              >
-                {{ aiVerdicts[candidateKey(item)].verdict === 'likely_same' ? '建议认定同一人' : aiVerdicts[candidateKey(item)].verdict === 'different' ? '建议认定不同人' : '存在不确定性，建议人工复核' }}
-              </span>
-              <span class="tabular-nums font-semibold text-ink">置信度 {{ aiVerdicts[candidateKey(item)].confidence }}%</span>
-              <span class="text-ink-muted">· 建议规范名：{{ aiVerdicts[candidateKey(item)].recommended_name }}</span>
-            </div>
-            <ul class="m-0 pl-4 text-ink-secondary">
-              <li v-for="(r, idx) in aiVerdicts[candidateKey(item)].reasons" :key="idx">{{ r }}</li>
-            </ul>
-          </div>
-
-          <div class="flex flex-wrap items-center justify-end gap-2">
-            <button
-              v-if="item.pair_kind === 'scholar_merge'"
-              type="button"
-              class="btn-primary btn-sm"
-              @click="openMergeFromCandidate(item)"
-            >
-              <GitMerge class="h-3.5 w-3.5" />
-              <span>进入并排合并确认</span>
-            </button>
-            <button
-              v-else
-              type="button"
-              class="btn-primary btn-sm"
-              :disabled="aiLinkingKey === candidateKey(item) || !(aiSelectedContribs[candidateKey(item)] ?? []).length"
-              @click="batchLinkSelected(item)"
-            >
-              <Link2 class="h-3.5 w-3.5" />
-              <span>
-                {{ aiLinkingKey === candidateKey(item) ? '批量关联中…' : `确认关联已勾选的 ${(aiSelectedContribs[candidateKey(item)] ?? []).length} 项成果` }}
-              </span>
-            </button>
-          </div>
-        </article>
-      </div>
-    </section>
-
-    <!-- TAB 2: Visual Entity Merge -->
-    <section v-else-if="activeTab === 'merge'" class="console-stack">
+    <!-- TAB 1: Visual Entity Merge -->
+    <section v-if="activeTab === 'merge'" class="console-stack">
       <div class="console-card console-stack">
         <form class="console-filter-bar" @submit.prevent="searchEntities(merge.target)">
           <label>

@@ -12,6 +12,7 @@ use std::sync::Arc;
 mod affiliations;
 mod ai;
 mod ai_http;
+pub use ai::batch::run as batch_disambiguate;
 pub mod award;
 pub mod batch;
 pub mod cie;
@@ -42,6 +43,8 @@ mod registration;
 mod scholar_http;
 pub mod scholar_input;
 mod scholar_store;
+#[path = "../../share-mod-governance/src/scholar_tx.rs"]
+mod scholar_tx;
 pub mod source;
 mod transport;
 mod worker;
@@ -62,6 +65,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/admin/ai/disambiguate-scholars",
             post(ai_http::disambiguate_scholars),
+        )
+        .route(
+            "/admin/ai/dismiss-candidate",
+            post(ai_http::dismiss_candidate),
         )
         .route("/admin/scholars", post(scholar_http::create_scholar))
 }

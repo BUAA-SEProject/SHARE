@@ -217,11 +217,7 @@ impl Correction<'_> {
                     .execute(&mut **tx).await.map_err(db)?;
             }
             Target::Scholar => {
-                let name = self.row["name"].as_str().unwrap_or_default();
-                sqlx::query("UPDATE scholars SET name=$2,normalized_name=$3,aliases=ARRAY(SELECT jsonb_array_elements_text($4)),biography=$5,
-                    orcid=$6,display_topic_ids=ARRAY(SELECT jsonb_array_elements_text($7)::uuid),version=version+1,updated_at=now() WHERE public_id=$1")
-                    .bind(self.id).bind(name).bind(normalize_name(name)).bind(&self.row["aliases"]).bind(self.row["biography"].as_str())
-                    .bind(self.row["orcid"].as_str()).bind(&self.row["display_topic_ids"]).execute(&mut **tx).await.map_err(db)?;
+                persist_scholar(tx, self.id, &self.row).await?;
             }
         }
         Ok(())

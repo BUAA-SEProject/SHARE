@@ -51,14 +51,14 @@ if [ "${APPLY_BACKEND}" = "true" ] && [ -f "${STAGE_DIR}/backend-bins.tar.gz" ];
   mkdir -p "${BIN_DIR}" "${APP_DIR}/.rollback/bin.prev" "${STAGE_DIR}/bins"
   tar -xzf "${STAGE_DIR}/backend-bins.tar.gz" -C "${STAGE_DIR}/bins"
 
-  for b in share-api share-collector share-projector set-admin-role; do
+  for b in share-api share-collector share-projector set-admin-role batch-disambiguate; do
     if [ -f "${BIN_DIR}/${b}" ]; then
       cp -f "${BIN_DIR}/${b}" "${APP_DIR}/.rollback/bin.prev/${b}"
     fi
   done
 
   sudo systemctl stop share-api share-collector share-projector
-  for b in share-api share-collector share-projector set-admin-role; do
+  for b in share-api share-collector share-projector set-admin-role batch-disambiguate; do
     if [ -f "${STAGE_DIR}/bins/${b}" ]; then
       install -m 0755 "${STAGE_DIR}/bins/${b}" "${BIN_DIR}/${b}"
     fi

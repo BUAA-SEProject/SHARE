@@ -12,6 +12,7 @@ pub enum ProjectError {
     Identity,
     Funding,
     InvalidRecord,
+    MissingTitle,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -388,6 +389,9 @@ fn investigators(row: &SourceRecord) -> Result<Vec<String>, ProjectError> {
 
 pub fn clean_project(row: &SourceRecord, current_year: i32) -> Result<Project, ProjectError> {
     let normalized_title = normalize(&row.title);
+    if normalized_title.is_empty() {
+        return Err(ProjectError::MissingTitle);
+    }
     if row.kind != AchievementType::Project
         || !bounded(&normalized_title, 500)
         || field(row, "type").is_some_and(|v| v != "project")

@@ -1061,6 +1061,7 @@ export function mockScholarSummary(scholar: MockScholar, scope: DataScope): Scho
   return {
     id: scholar.public.id,
     name: scholar.public.name,
+    aliases: [...scholar.public.aliases],
     source_affiliation_and_years: [...scholar.affiliationLabels],
     representative_achievements: representativeAchievements(scholar.public.id, scope),
     claim_state: scholar.public.claim_state,

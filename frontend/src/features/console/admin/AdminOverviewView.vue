@@ -57,7 +57,7 @@ const actionItems = computed(() => {
     { label: '待审归属争议', count: q.disputes ?? 0, to: { name: 'console-admin-claims', query: { tab: 'disputes' } }, icon: AlertTriangle, tone: 'warn' },
     { label: '待审补录与更正', count: q.changes ?? 0, to: { name: 'console-admin-changes' }, icon: FileCheck2, tone: 'brand' },
     { label: '待审隐私异议', count: q.privacy ?? 0, to: { name: 'console-admin-changes', query: { tab: 'privacy' } }, icon: AlertTriangle, tone: 'danger' },
-    { label: '数据质量复核队列', count: q.reviews ?? 0, to: { name: 'console-admin-reviews' }, icon: Activity, tone: 'warn' },
+    { label: 'AI 消歧与异常复核', count: q.reviews ?? 0, to: { name: 'console-admin-reviews', query: { tab: 'cases' } }, icon: Sparkles, tone: 'warn' },
     { label: '邮件投递死信', count: q.dead_letters ?? 0, to: { name: 'console-admin-dead-letters' }, icon: MailWarning, tone: 'danger' },
   ]
 })
@@ -199,15 +199,15 @@ onMounted(load)
         </RouterLink>
 
         <RouterLink
-          :to="{ name: 'console-admin-governance' }"
+          :to="{ name: 'console-admin-reviews' }"
           class="flex items-center gap-3 rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3 no-underline transition-colors hover:border-brand/40 hover:bg-brand-soft/20"
         >
           <span class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand">
             <Sparkles class="h-4 w-4" />
           </span>
           <div class="min-w-0">
-            <div class="text-[13px] font-semibold text-ink">AI 消歧与数据治理</div>
-            <div class="truncate text-[11.5px] text-ink-muted">跨语种学者归并与实体治理</div>
+            <div class="text-[13px] font-semibold text-ink">AI 消歧与复核</div>
+            <div class="truncate text-[11.5px] text-ink-muted">专利/项目归属、同名学者去重与异常复核</div>
           </div>
         </RouterLink>
 

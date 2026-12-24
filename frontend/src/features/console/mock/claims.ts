@@ -345,7 +345,7 @@ export function handleClaims(ctx: MockContext): Response | undefined {
     const name = typeof query.q === 'string' ? query.q.trim() : ''
     const matches = query.data_scope === 'simulated' ? [] : scholars.filter((scholar) => scholar.name.includes(name))
     const results: Schema['Resp_ScholarSummary'][] = matches.map((scholar) => ({
-      id: scholar.id, name: scholar.name, source_affiliation_and_years: ['演示研究机构'], representative_achievements: [],
+      id: scholar.id, name: scholar.name, aliases: [], source_affiliation_and_years: ['演示研究机构'], representative_achievements: [],
       claim_state: activeBindingFor(scholar.id) ? 'claimed' : 'unclaimed', portal_url: '/scholars/' + scholar.id, missing_fields: [],
     }))
     return reply(searchResults(results, query))

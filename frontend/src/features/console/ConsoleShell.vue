@@ -3,7 +3,6 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import {
   Activity,
-  AlertTriangle,
   Bell,
   Building2,
   Database,
@@ -17,6 +16,7 @@ import {
   LogOut,
   MailWarning,
   ScrollText,
+  Sparkles,
   UserCheck,
   UserCircle2,
 } from '@lucide/vue'
@@ -54,10 +54,10 @@ const adminGroups = [
   {
     title: '审核与治理',
     items: [
+      { path: 'reviews', label: 'AI 消歧与复核', icon: Sparkles },
       { path: 'claims', label: '认领审核', icon: UserCheck },
       { path: 'changes', label: '变更与隐私', icon: FileCheck2 },
-      { path: 'reviews', label: '质量复核', icon: AlertTriangle },
-      { path: 'governance', label: '实体治理', icon: GitMerge },
+      { path: 'governance', label: '高级实体工具', icon: GitMerge },
       { path: 'organizations', label: '机构字典', icon: Building2 },
     ],
   },

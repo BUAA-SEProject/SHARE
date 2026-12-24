@@ -1,88 +1,69 @@
 import { apiClient } from '../../../api/client'
 import { expectData } from '../console-api'
-import type { Schemas } from './admin-data'
+import type { components } from '../../../api/generated/schema'
 
-export interface AiExtractedAwardRecord {
-  index: number
-  title: string
-  award_system: string
-  award_year: number | null
-  category: string
-  grade: string | null
-  official_entry_id: string | null
-  issuer: string | null
-  recipients: string[]
-  completing_organizations: string[]
-  status: 'ready' | 'needs_review' | 'invalid'
-  issues: string[]
-}
+type Schemas = components['schemas']
 
-export interface AiExtractAwardsResponse {
-  used_llm: boolean
-  model: string | null
-  total: number
-  ready_count: number
-  records: AiExtractedAwardRecord[]
-  jsonl: string
-  notice: string | null
-}
-
-export interface AiScholarBrief {
-  id: string
-  version: number
-  name: string
-  aliases: string[]
-  work_count: number
-  sample_titles: string[]
-}
-
-export interface AiUnlinkedContribution {
-  contribution_id: string
-  version: number
-  achievement_id: string
-  achievement_title: string
-  achievement_type: string
-  year: number | null
-  raw_name: string
-  role: string
-  source_url: string | null
-}
-
-export interface AiScholarCandidate {
-  pair_kind: 'scholar_merge' | 'contribution_link'
-  organization_id: string
-  organization_name: string
-  match_reason: string
-  deterministic_score: number
-  primary_scholar: AiScholarBrief
-  secondary_scholar: AiScholarBrief | null
-  unlinked_contributions: AiUnlinkedContribution[]
-}
-
-export interface AiScholarCandidatesResponse {
-  ai_configured: boolean
-  model: string | null
-  items: AiScholarCandidate[]
-}
-
-export interface AiDisambiguateResponse {
-  used_llm: boolean
-  model: string | null
-  verdict: 'likely_same' | 'uncertain' | 'different'
-  confidence: number
-  recommended_name: string
-  reasons: string[]
-  signals: {
-    name_score: number
-    shared_organizations: string[]
-    shared_topics: string[]
-    shared_coauthors: string[]
-    year_overlap: boolean
-  }
-}
-
+export type AiExtractAwardsResponse = Schemas['Resp_AiExtractAwardsResult']
+export type AiExtractedAwardRecord = AiExtractAwardsResponse['records'][number]
+export type AiScholarBrief = Schemas['AiCandidateScholar']
+export type AiUnlinkedContribution = Schemas['AiUnlinkedContribution']
+export type AiScholarCandidate = Schemas['AiScholarCandidate']
+export type AiScholarCandidatesResponse = Schemas['Resp_AiScholarCandidatesResult']
+export type AiDisambiguateResponse = Schemas['Resp_AiDisambiguateResult']
+export type AiDismissCandidateResponse = Schemas['Resp_AiDismissCandidateResult']
 export type CollectionLookupItem = Schemas['Resp_CollectionLookupResult']['items'][number]
 export type CollectionEstimateResult = Schemas['Resp_CollectionEstimateResult']
+
+export type DismissCandidatePayload =
+  | {
+      pair_kind: 'scholar_merge'
+      primary_scholar_id: string
+      secondary_scholar_id: string
+      reason?: string | null
+    }
+  | {
+      pair_kind: 'contribution_link'
+      primary_scholar_id: string
+      organization_id: string
+      raw_name: string
+      reason?: string | null
+    }
+
+export const matchReasonLabels: Record<string, string> = {
+  exact_name: '姓名完全一致',
+  exact_full: '拼音全名精确匹配',
+  initial_match: '姓氏与首字母匹配',
+  none: '无规则命中',
+}
+
+export const achievementTypeLabelsShort: Record<string, string> = {
+  paper: '论文',
+  patent: '专利',
+  project: '项目',
+  award: '获奖',
+}
+
+export const roleCodeLabelsShort: Record<string, string> = {
+  author: '作者',
+  inventor: '发明人',
+  individual_applicant: '个人申请人',
+  individual_rightsholder: '个人权利人',
+  principal_investigator: '项目负责人',
+  participant: '参与人',
+  recipient: '获奖人',
+}
+
+export function formatMatchReason(raw: string | undefined | null): string {
+  if (!raw) return '规则召回'
+  return matchReasonLabels[raw] ?? raw
+}
+
+export function formatRuleScore(score: number | undefined | null): string {
+  if (typeof score !== 'number' || Number.isNaN(score)) return '—'
+  const normalized = score <= 1 ? Math.round(score * 100) : Math.round(score)
+  return `${normalized} 分`
+}
 
 export async function extractAwardsWithAi(body: {
   raw_text: string
@@ -91,7 +72,7 @@ export async function extractAwardsWithAi(body: {
   award_year?: number
   source_code?: string
 }): Promise<AiExtractAwardsResponse> {
-  const data = expectData(
+  return expectData(
     await apiClient.POST('/admin/ai/extract-awards', {
       body: {
         raw_text: body.raw_text,
@@ -102,24 +83,24 @@ export async function extractAwardsWithAi(body: {
       },
     }),
   )
-  return data as unknown as AiExtractAwardsResponse
 }
 
 export async function listAiScholarCandidates(params?: {
   organization_id?: string
+  pair_kind?: 'scholar_merge' | 'contribution_link'
   limit?: number
 }): Promise<AiScholarCandidatesResponse> {
-  const data = expectData(
+  return expectData(
     await apiClient.GET('/admin/ai/scholar-candidates', {
       params: {
         query: {
-          organization_id: params?.organization_id,
+          organization_id: params?.organization_id || undefined,
+          pair_kind: params?.pair_kind || undefined,
           limit: params?.limit,
         },
       },
     }),
   )
-  return data as unknown as AiScholarCandidatesResponse
 }
 
 export async function disambiguateScholarsWithAi(body: {
@@ -128,7 +109,7 @@ export async function disambiguateScholarsWithAi(body: {
   contribution_ids?: string[]
   raw_name?: string
 }): Promise<AiDisambiguateResponse> {
-  const data = expectData(
+  return expectData(
     await apiClient.POST('/admin/ai/disambiguate-scholars', {
       body: {
         primary_scholar_id: body.primary_scholar_id,
@@ -138,7 +119,12 @@ export async function disambiguateScholarsWithAi(body: {
       },
     }),
   )
-  return data as unknown as AiDisambiguateResponse
+}
+
+export async function dismissAiCandidate(
+  body: DismissCandidatePayload,
+): Promise<AiDismissCandidateResponse> {
+  return expectData(await apiClient.POST('/admin/ai/dismiss-candidate', { body }))
 }
 
 export async function lookupCollectionEntities(params: {
@@ -158,9 +144,5 @@ export async function estimateCollectionScope(body: {
   source_id: string
   scope: Record<string, unknown>
 }): Promise<CollectionEstimateResult> {
-  return expectData(
-    await apiClient.POST('/admin/collection/estimate', {
-      body,
-    }),
-  )
+  return expectData(await apiClient.POST('/admin/collection/estimate', { body }))
 }

@@ -1,7 +1,7 @@
 {
   "version": "2.2.0",
-  "total_operations": 97,
-  "http_operations": 94,
+  "total_operations": 113,
+  "http_operations": 110,
   "internal_only_operations": 3,
   "operations": [
     {
@@ -2645,6 +2645,30 @@
       "rules": [
         "DI20",
         "DI22"
+      ]
+    },
+    {
+      "operation_id": "ai_dismiss_candidate",
+      "module": "03-etl-pipeline",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/ai/dismiss-candidate",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": true,
+      "actor": "admin",
+      "output": "AiDismissCandidateResult",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "rules": [
+        "DI11",
+        "DI14"
       ]
     }
   ]

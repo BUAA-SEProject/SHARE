@@ -7,7 +7,10 @@ use serde_json::{Value, json};
 use url::Url;
 
 pub(crate) mod awards;
+pub(crate) mod batch;
+mod batch_write;
 pub(crate) mod candidates;
+pub(crate) mod dismiss;
 pub(crate) mod profiles;
 #[cfg(test)]
 mod tests;

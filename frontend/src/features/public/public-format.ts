@@ -485,3 +485,44 @@ export function missingFieldLabels(fields: string[] | null | undefined): string[
 export function formatMonthDay(value: string | null | undefined): string {
   return formatDate(value)
 }
+
+const CJK_RE = /[\u4e00-\u9fff\u3400-\u4dbf]/
+const LATIN_RE = /[A-Za-z]/
+
+export interface BilingualScholarName {
+  primary: string
+  secondary: string | null
+  remainingAliases: string[]
+}
+
+export function formatBilingualScholarName(
+  name: string,
+  aliases?: string[] | null,
+): BilingualScholarName {
+  const cleanName = name.trim()
+  const list = (aliases ?? []).map((a) => a.trim()).filter((a) => a && a.toLowerCase() !== cleanName.toLowerCase())
+  if (!list.length) {
+    return { primary: cleanName, secondary: null, remainingAliases: [] }
+  }
+  const hasCjk = CJK_RE.test(cleanName)
+  if (!hasCjk) {
+    const cjkAlias = list.find((a) => CJK_RE.test(a))
+    if (cjkAlias) {
+      return {
+        primary: cjkAlias,
+        secondary: cleanName,
+        remainingAliases: list.filter((a) => a !== cjkAlias),
+      }
+    }
+  } else {
+    const latinAlias = list.find((a) => LATIN_RE.test(a) && !CJK_RE.test(a))
+    if (latinAlias) {
+      return {
+        primary: cleanName,
+        secondary: latinAlias,
+        remainingAliases: list.filter((a) => a !== latinAlias),
+      }
+    }
+  }
+  return { primary: cleanName, secondary: null, remainingAliases: list }
+}

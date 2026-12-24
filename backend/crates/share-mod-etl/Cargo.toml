@@ -33,3 +33,7 @@ pinyin = { version = "0.10", features = ["with_tone"] }
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 tower.workspace = true
+
+[[bin]]
+name = "batch-disambiguate"
+path = "src/bin/batch_disambiguate.rs"

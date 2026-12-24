@@ -1,3 +1,4 @@
+pub(crate) use crate::scholar_tx::*;
 use axum::{
     Json,
     extract::{FromRequest, FromRequestParts, Path, Query, Request},
@@ -9,48 +10,14 @@ use share_core::{
     AppError, AppState, RequestContext, RequestId, authenticate_request, extract_idempotency_key,
     verify_csrf_header,
 };
-use share_domain::{
-    AuditResult, OutboxConsumer,
-    outbox_events::{PRIORITY_VISIBILITY_TIGHTEN, event_type, object_kind},
-};
+use share_domain::AuditResult;
 use share_storage::{
-    AuditLogInput, IdempotencyAcquire, IdempotencyScope, OutboxEventInput, PgTx,
-    acquire_idempotency, complete_idempotency_in_tx, publish_outbox_in_tx, record_audit_in_tx,
-    release_idempotency, sha256_hex,
+    AuditLogInput, IdempotencyAcquire, IdempotencyScope, PgTx, acquire_idempotency,
+    complete_idempotency_in_tx, record_audit_in_tx, release_idempotency, sha256_hex,
 };
 use uuid::Uuid;
 
-pub type Result<T> = std::result::Result<T, AppError>;
 pub type Reply = Result<(StatusCode, Json<Value>)>;
-
-pub fn invalid(message: &str) -> AppError {
-    AppError::Unprocessable {
-        code: "INVALID_INPUT",
-        message: message.into(),
-    }
-}
-
-pub fn conflict() -> AppError {
-    AppError::Conflict {
-        code: "VERSION_OR_STATE_CONFLICT",
-        message: "版本、状态或唯一标识冲突".into(),
-    }
-}
-
-pub fn db(error: sqlx::Error) -> AppError {
-    match error {
-        sqlx::Error::RowNotFound => AppError::NotFound("对象不存在".into()),
-        sqlx::Error::Database(ref cause) if cause.is_unique_violation() => conflict(),
-        sqlx::Error::Database(ref cause)
-            if cause.is_foreign_key_violation()
-                || cause.is_check_violation()
-                || cause.code().as_deref() == Some("22001") =>
-        {
-            invalid("字段或引用无效")
-        }
-        _ => AppError::Internal("数据库操作失败".into()),
-    }
-}
 
 pub fn check(valid: bool) -> Result<()> {
     valid.then_some(()).ok_or_else(|| invalid("字段不符合约定"))
@@ -58,14 +25,6 @@ pub fn check(valid: bool) -> Result<()> {
 
 pub fn text(value: &str, max: usize) -> Result<()> {
     check(!value.trim().is_empty() && value.chars().count() <= max)
-}
-
-pub fn normalize_name(value: &str) -> String {
-    value
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
 }
 
 pub fn check_version(id: Option<Uuid>, version: i64) -> Result<()> {
@@ -286,21 +245,6 @@ impl Page {
     }
 }
 
-#[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Debug)]
-#[serde(rename_all = "snake_case")]
-pub enum Target {
-    Achievement,
-    Scholar,
-}
-impl Target {
-    pub fn kind(self) -> &'static str {
-        match self {
-            Self::Achievement => object_kind::ACHIEVEMENT,
-            Self::Scholar => object_kind::SCHOLAR,
-        }
-    }
-}
-
 pub async fn recuse(tx: &mut PgTx<'_>, actor: i64, id: Uuid) -> Result<()> {
     let owner=sqlx::query_scalar("SELECT b.account_id FROM ownership_bindings b JOIN scholars s ON s.id=b.scholar_id
         WHERE b.status='active' AND b.account_id=$1 AND (s.public_id=$2 OR EXISTS (
@@ -308,62 +252,6 @@ pub async fn recuse(tx: &mut PgTx<'_>, actor: i64, id: Uuid) -> Result<()> {
             WHERE c.scholar_id=s.id AND c.status='confirmed' AND (a.public_id=$2 OR c.public_id=$2))) LIMIT 1")
         .bind(actor).bind(id).fetch_optional(&mut **tx).await.map_err(db)?;
     ensure_not_same_account(actor, owner)
-}
-
-pub async fn emit(
-    tx: &mut PgTx<'_>,
-    kind: Target,
-    id: Uuid,
-    priority: i16,
-    hidden: bool,
-) -> Result<()> {
-    let (event,sql)=match (kind,hidden){
-        (Target::Achievement,false)=>(event_type::ACHIEVEMENT_UPSERTED,"SELECT version,jsonb_build_object('data_scope',data_scope,'achievement_type',type,'statistical_year',statistical_year) FROM achievements WHERE public_id=$1"),
-        (Target::Achievement,true)=>(event_type::ACHIEVEMENT_HIDDEN,"SELECT version,jsonb_build_object('data_scope',data_scope,'affected_years',CASE WHEN statistical_year IS NULL THEN '{}'::smallint[] ELSE ARRAY[statistical_year] END,
-            'affected_org_ids',ARRAY(SELECT DISTINCT o.public_id FROM organizations o WHERE o.id IN (SELECT organization_id FROM achievement_organizations WHERE achievement_id=a.id UNION SELECT affiliation_org_id FROM contributions WHERE achievement_id=a.id)),
-            'affected_topic_ids',ARRAY(SELECT t.public_id FROM achievement_classifications ac JOIN topics t ON t.id=ac.topic_id WHERE ac.achievement_id=a.id)) FROM achievements a WHERE public_id=$1"),
-        (Target::Scholar,false)=>(event_type::SCHOLAR_UPSERTED,"SELECT version,jsonb_build_object('data_scope',data_scope,'claim_state',CASE WHEN EXISTS(SELECT 1 FROM ownership_bindings WHERE scholar_id=s.id AND status='active') THEN 'claimed' ELSE 'unclaimed' END) FROM scholars s WHERE public_id=$1"),
-        (Target::Scholar,true)=>(event_type::SCHOLAR_HIDDEN,"SELECT version,jsonb_build_object('data_scope',data_scope) FROM scholars WHERE public_id=$1"),
-    };
-    let (version, payload) = sqlx::query_as(sql)
-        .bind(id)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(db)?;
-    let priority = if hidden {
-        PRIORITY_VISIBILITY_TIGHTEN
-    } else {
-        priority
-    };
-    publish_change(tx, kind, id, version, event, priority, payload).await
-}
-
-pub async fn publish_change(
-    tx: &mut PgTx<'_>,
-    kind: Target,
-    id: Uuid,
-    version: i64,
-    event: &str,
-    priority: i16,
-    payload: Value,
-) -> Result<()> {
-    publish_outbox_in_tx(
-        tx,
-        OutboxEventInput {
-            object_kind: kind.kind(),
-            object_public_id: id,
-            object_version: version,
-            event_type: event,
-            priority,
-            payload,
-            consumers: &[
-                OutboxConsumer::SearchProjector,
-                OutboxConsumer::StatsProjector,
-            ],
-        },
-    )
-    .await?;
-    Ok(())
 }
 
 #[derive(Deserialize, Serialize)]

@@ -74,7 +74,45 @@ const VIEW:&str="SELECT jsonb_build_object('id',r.public_id,'severity',r.severit
     'source_record_version',coalesce((SELECT max(content_version) FROM source_records WHERE public_id=ANY(r.source_record_ids)),0),
     'target_version',coalesce((SELECT candidate->'version' FROM jsonb_array_elements(r.candidates) candidate WHERE candidate->>'target_id'=r.target_public_id::text LIMIT 1),
         (SELECT details->'target_version' FROM audit_logs WHERE target_public_id=r.public_id AND operation_id='submit_governance_issue' ORDER BY id DESC LIMIT 1)),
-    'candidates',r.candidates,'proposal',r.proposal,'submitted_by',submitter.public_id,
+    'target_summary',CASE r.target_type
+        WHEN 'contribution' THEN (
+            SELECT jsonb_build_object('kind','contribution','raw_name',c.raw_name,'role_code',c.role_code,
+                'raw_affiliation',c.raw_affiliation,'status',c.status,'achievement_id',a.public_id,
+                'achievement_title',a.title,'achievement_type',a.type,'statistical_year',a.statistical_year,
+                'organizations',ARRAY(SELECT DISTINCT o.canonical_name FROM organizations o
+                    WHERE o.id IN (SELECT c.affiliation_org_id UNION ALL
+                        SELECT organization_id FROM achievement_organizations
+                        WHERE achievement_id=a.id AND c.affiliation_org_id IS NULL) ORDER BY 1))
+            FROM contributions c JOIN achievements a ON a.id=c.achievement_id WHERE c.public_id=r.target_public_id)
+        WHEN 'achievement' THEN (
+            SELECT jsonb_build_object('kind','achievement','title',a.title,'achievement_type',a.type,
+                'statistical_year',a.statistical_year,'organizations',ARRAY(
+                    SELECT DISTINCT o.canonical_name FROM achievement_organizations ao
+                    JOIN organizations o ON o.id=ao.organization_id WHERE ao.achievement_id=a.id ORDER BY 1))
+            FROM achievements a WHERE a.public_id=r.target_public_id)
+        WHEN 'scholar' THEN (
+            SELECT jsonb_build_object('kind','scholar','name',s.name,'aliases',s.aliases,'work_count',
+                (SELECT count(DISTINCT achievement_id) FROM contributions WHERE scholar_id=s.id AND status='confirmed'))
+            FROM scholars s WHERE s.public_id=r.target_public_id)
+        ELSE (SELECT jsonb_build_object('kind','source_record','source_name',ds.name,'source_code',ds.source_code,
+            'source_record_key',sr.source_record_key,'source_url',sr.source_url,'quarantine_reason',sr.quarantine_reason)
+            FROM source_records sr JOIN data_sources ds ON ds.id=sr.source_id WHERE sr.public_id=r.source_record_ids[1])
+        END,
+    'candidates',coalesce((SELECT jsonb_agg(item || CASE WHEN s.id IS NULL THEN '{}'::jsonb ELSE (
+        WITH works AS (
+            SELECT c.achievement_id,c.affiliation_org_id FROM contributions c
+            WHERE c.scholar_id=s.id AND c.status='confirmed'
+        )
+        SELECT jsonb_build_object('work_count',(SELECT count(DISTINCT achievement_id) FROM works),
+            'organizations',ARRAY(SELECT DISTINCT o.canonical_name FROM works w
+                LEFT JOIN achievement_organizations ao ON ao.achievement_id=w.achievement_id AND w.affiliation_org_id IS NULL
+                JOIN organizations o ON o.id=coalesce(w.affiliation_org_id,ao.organization_id) ORDER BY 1 LIMIT 3),
+            'sample_titles',ARRAY(SELECT a.title FROM achievements a WHERE a.id IN (SELECT achievement_id FROM works)
+                ORDER BY a.statistical_year DESC NULLS LAST,a.id LIMIT 2))
+        ) END ORDER BY pos)
+        FROM jsonb_array_elements(r.candidates) WITH ORDINALITY candidates(item,pos)
+        LEFT JOIN scholars s ON item->>'target_type'='scholar' AND s.public_id=(item->>'target_id')::uuid),'[]'::jsonb),
+    'proposal',r.proposal,'submitted_by',submitter.public_id,
     'evidence',coalesce(r.proposal->'evidence','[]') || coalesce((SELECT details->'materials' FROM audit_logs
     WHERE target_public_id=r.public_id AND operation_id='submit_governance_issue' ORDER BY id DESC LIMIT 1),'[]') || coalesce((SELECT details->'evidence' FROM audit_logs
     WHERE target_public_id=r.public_id AND operation_id='resolve_review_case' ORDER BY id DESC LIMIT 1),'[]'),
@@ -98,6 +136,7 @@ fn redact(view: &mut Value) {
         .collect();
     view["decision_payload"] = Value::Null;
     view["candidates"] = json!([]);
+    view["target_summary"] = Value::Null;
     view["quarantine_reason"] = Value::Null;
     view["evidence"] = view["proposal"]
         .get("evidence")
@@ -513,7 +552,12 @@ async fn execute(
         Decision::Quarantine { source_record_ids } | Decision::OutOfScope { source_record_ids } => {
             check(source_record_ids.iter().all(|id| sources.contains(id)))?;
             let (status, reason) = if input.decision == "quarantine" {
-                ("quarantined", case["quarantine_reason"].as_str().unwrap_or("manual_quarantine"))
+                (
+                    "quarantined",
+                    case["quarantine_reason"]
+                        .as_str()
+                        .unwrap_or("manual_quarantine"),
+                )
             } else {
                 ("out_of_scope", "out_of_scope")
             };
@@ -663,10 +707,11 @@ mod tests {
     }
     #[test]
     fn hides_reviewer_material() {
-        let mut case = json!({"proposal":{"evidence":[1]},"evidence":[1,2],"decision_payload":{"private":true},"candidates":[1],"reason":"公开理由","quarantine_reason":"内部"});
+        let mut case = json!({"target_summary":{"kind":"source_record"},"proposal":{"evidence":[1]},"evidence":[1,2],"decision_payload":{"private":true},"candidates":[1],"reason":"公开理由","quarantine_reason":"内部"});
         redact(&mut case);
         assert_eq!(case["evidence"], json!([1]));
         assert_eq!(case["candidates"], json!([]));
+        assert!(case["target_summary"].is_null());
         assert!(case["decision_payload"].is_null() && case["quarantine_reason"].is_null());
         assert_eq!(case["reason"], "公开理由");
     }

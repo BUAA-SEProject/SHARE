@@ -152,6 +152,9 @@ export function handleAdmin({ path, method, body, url, role }: MockContext): Res
       if (id === 'scholar-candidates' && read) {
         return reply({ ai_configured: false, model: null, items: [] })
       }
+      if (id === 'dismiss-candidate' && !read) {
+        return reply({ dismissed: true })
+      }
       if (id === 'extract-awards' && !read) {
         return reply({ used_llm: false, model: null, total: 0, ready_count: 0, records: [], jsonl: '', notice: '本地 Mock 模式未接入实时 LLM。' })
       }

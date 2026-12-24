@@ -595,7 +595,8 @@
       "representative_achievements(max2)",
       "claim_state",
       "portal_url",
-      "missing_fields"
+      "missing_fields",
+      "aliases:string[]"
     ],
     "PublicScholar": [
       "id",
@@ -662,16 +663,19 @@
     "AiScholarCandidatesResult": [
       "ai_configured:boolean",
       "model:string|null",
-      "items:object[]"
+      "items:AiScholarCandidate[]"
     ],
     "AiDisambiguateResult": [
-      "used_llm:boolean",
+      "ai_configured:boolean",
       "model:string|null",
+      "used_llm:boolean",
+      "notice:string|null",
       "verdict:string",
       "confidence:integer",
       "recommended_name:string",
+      "recommended_aliases:string[]",
       "reasons:string[]",
-      "signals:object"
+      "signals:AiDisambiguationSignals"
     ],
     "CorrectionTargetContext": [
       "target_type:string",
@@ -727,6 +731,9 @@
       "path_edges:object[]",
       "stats_version:integer",
       "reason:string|null"
+    ],
+    "AiDismissCandidateResult": [
+      "dismissed:boolean"
     ]
   },
   "nested_schemas": {
@@ -735,6 +742,21 @@
     "ImportPreviewRow": "payload-schemas.json#/$defs/ImportPreviewRow",
     "StatisticsRow": "payload-schemas.json#/$defs/StatisticsRow",
     "PublicAchievement": "payload-schemas.json#/$defs/PublicAchievement",
-    "PublicScholar": "payload-schemas.json#/$defs/PublicScholar"
+    "PublicScholar": "payload-schemas.json#/$defs/PublicScholar",
+    "AiScholarCandidate": "../../contracts/openapi.json#/components/schemas/AiScholarCandidate",
+    "AiCandidateScholar": "../../contracts/openapi.json#/components/schemas/AiCandidateScholar",
+    "AiUnlinkedContribution": "../../contracts/openapi.json#/components/schemas/AiUnlinkedContribution",
+    "AiDisambiguationSignals": "../../contracts/openapi.json#/components/schemas/AiDisambiguationSignals",
+    "ReviewTargetSummary": "../../contracts/openapi.json#/components/schemas/ReviewTargetSummary"
+  },
+  "optional_fields": {
+    "ReviewCase": [
+      "target_summary:ReviewTargetSummary|null"
+    ],
+    "ReviewCandidate": [
+      "work_count:integer",
+      "organizations:string[]",
+      "sample_titles:string[]"
+    ]
   }
 }

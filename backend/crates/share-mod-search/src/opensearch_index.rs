@@ -539,6 +539,7 @@ impl OpenSearchIndex {
         json!({
             "id": source["public_id"],
             "name": source["name"],
+            "aliases": source.get("aliases").cloned().unwrap_or_else(|| json!([])),
             "source_affiliation_and_years": source.get("source_affiliation_and_years").cloned().unwrap_or_else(|| json!([])),
             "representative_achievements": reps,
             "claim_state": source["claim_state"],
@@ -1177,7 +1178,11 @@ mod tests {
         let query = serde_json::from_value(json!({"mode":"scholar","topic_ids":[topic],
             "organization_ids":[org],"year_to":2024,"types":["paper"]}))
         .unwrap();
-        let summary = OpenSearchIndex::scholar_summary(&json!({"confirmed_works":works}), &query);
+        let summary = OpenSearchIndex::scholar_summary(
+            &json!({"confirmed_works":works,"aliases":["郭雷"]}),
+            &query,
+        );
+        assert_eq!(summary["aliases"], json!(["郭雷"]));
         assert_eq!(
             summary["representative_achievements"][0]["title"],
             "符合筛选条件"

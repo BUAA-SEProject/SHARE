@@ -176,7 +176,7 @@ fn bylines<'a>(
     )
 }
 
-fn ambiguous(name: &str) -> bool {
+pub(crate) fn ambiguous(name: &str) -> bool {
     name.is_empty()
         || name.chars().count() > 200
         || name.ends_with(char::is_numeric)
@@ -407,7 +407,7 @@ async fn review(
     orgs: Ids,
     id: Uuid,
     blocked: bool,
-) -> Result<AutoReviewCaseInput, sqlx::Error> {
+) -> Result<Option<AutoReviewCaseInput>, sqlx::Error> {
     let profiles = if blocked || ambiguous(&person.normalized) {
         vec![]
     } else {
@@ -450,9 +450,9 @@ async fn review(
         Some((s, _)) if *s >= 0.85 => "S1",
         Some(_) => "S2",
         None if blocked => "S2",
-        None => "S3",
+        None => return Ok(None),
     };
-    Ok(AutoReviewCaseInput {
+    Ok(Some(AutoReviewCaseInput {
         case_type: if blocked {
             "identifier_conflict"
         } else {
@@ -472,7 +472,7 @@ async fn review(
             .into(),
         ),
         candidates: Value::Array(ranked.into_iter().map(|(_, v)| v).collect()),
-    })
+    }))
 }
 
 async fn organizations<'a>(
@@ -553,7 +553,7 @@ async fn corroborate(
                 true,
             )
             .await?;
-            result.reviews.push(case);
+            result.reviews.extend(case);
             return Ok(());
         }
         if let Some(items) = old.evidence.as_array()
@@ -685,7 +685,7 @@ pub async fn save(
     for (person, orgs, id, blocked) in unresolved {
         result
             .reviews
-            .push(review(tx, &record, work, &person, orgs, id, blocked).await?);
+            .extend(review(tx, &record, work, &person, orgs, id, blocked).await?);
     }
     Ok(result)
 }

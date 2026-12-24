@@ -77,7 +77,9 @@ async fn profile(pool: &PgPool, scholar: Option<Uuid>, ids: &[Uuid]) -> Result<P
         SELECT (SELECT count(*) FROM selected) AS contribution_count,
             ARRAY(SELECT DISTINCT raw_name::text FROM selected ORDER BY 1) AS names,
             ARRAY(SELECT DISTINCT o.canonical_name::text FROM selected c
-                  JOIN organizations o ON o.id=c.affiliation_org_id AND o.status='active'
+                  LEFT JOIN achievement_organizations ao ON ao.achievement_id=c.achievement_id
+                    AND c.affiliation_org_id IS NULL
+                  JOIN organizations o ON o.id=COALESCE(c.affiliation_org_id,ao.organization_id) AND o.status='active'
                   ORDER BY 1 LIMIT 50) AS organizations,
             to_jsonb(ARRAY(SELECT jsonb_build_object(
                 'type',s.type,'statistical_year',s.statistical_year,'title',s.title,'keywords',s.keywords,
@@ -243,6 +245,22 @@ impl DisambiguateRequest {
         let data = json!({"primary":a,"secondary":b,"signals":signals});
         Ok(super::draft(PROMPT, data, |answer| a.result(&b, signals, answer)).await)
     }
+}
+
+pub(crate) async fn evaluate_cluster(
+    pool: &PgPool,
+    primary: Uuid,
+    secondary: Option<Uuid>,
+    ids: &[Uuid],
+) -> Result<Value, AppError> {
+    DisambiguateRequest {
+        primary_scholar_id: primary,
+        secondary_scholar_id: secondary,
+        contribution_ids: ids.to_vec(),
+        raw_name: None,
+    }
+    .disambiguate(pool)
+    .await
 }
 
 #[cfg(test)]

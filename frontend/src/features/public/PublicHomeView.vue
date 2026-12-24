@@ -34,6 +34,7 @@ import { isCursorError, userFacingError } from './public-errors'
 import {
   achievementTypeLabels,
   achievementTypeOrder,
+  formatBilingualScholarName,
   formatGroupedOrganizations,
   formatNumber,
   formatScholarAffiliations,
@@ -995,7 +996,13 @@ onMounted(() => {
                       :to="{ name: 'scholar-detail', params: { id: item.id } }"
                       class="text-ink no-underline transition-colors hover:text-brand hover:underline"
                     >
-                      {{ item.name }}
+                      <span>{{ formatBilingualScholarName(item.name, item.aliases).primary }}</span>
+                      <span
+                        v-if="formatBilingualScholarName(item.name, item.aliases).secondary"
+                        class="ml-1.5 text-[13px] font-normal text-ink-muted"
+                      >
+                        {{ formatBilingualScholarName(item.name, item.aliases).secondary }}
+                      </span>
                     </RouterLink>
                   </h3>
                   <span v-if="item.claim_state === 'claimed'" class="tag tag-success">

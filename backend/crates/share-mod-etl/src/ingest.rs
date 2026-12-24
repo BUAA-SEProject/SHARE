@@ -275,7 +275,7 @@ pub async fn ingest(
     let Some(cleaned) = saved.cleaned.as_ref() else {
         let reason = quality.columns().1.ok_or(IngestError::InvalidState)?;
         out.reason = Some(reason);
-        if quality != Quality::OutOfScope {
+        if !matches!(quality, Quality::OutOfScope | Quality::MissingProjectTitle) {
             let case = match quality {
                 Quality::RejectedLine(_) => "source_format_changed",
                 Quality::MissingIdentity | Quality::MissingApplication => "identity_unknown",

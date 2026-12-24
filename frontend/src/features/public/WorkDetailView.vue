@@ -525,7 +525,14 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
                   >
                     {{ author.name }}
                   </RouterLink>
-                  <span v-else class="px-0.5 text-ink-secondary">{{ author.name }}</span>
+                  <RouterLink
+                    v-else
+                    :to="{ name: 'public-home', query: { q: author.name } }"
+                    :title="`按署名“${author.name}”检索其全部成果`"
+                    class="rounded px-1 py-0.5 text-ink-secondary underline decoration-dotted decoration-ink-muted/60 underline-offset-4 transition-colors hover:bg-brand-soft/60 hover:text-brand hover:decoration-brand"
+                  >
+                    {{ author.name }}
+                  </RouterLink>
                   <span
                     v-if="idx < visibleAuthors.length - 1"
                     class="text-ink-muted/60"

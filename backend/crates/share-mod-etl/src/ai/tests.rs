@@ -162,3 +162,96 @@ fn marks_unconfigured_and_failed_models_separately() {
         }
     }
 }
+
+#[tokio::test]
+#[ignore = "需要已应用 0005 的本地 PostgreSQL"]
+async fn org_fallback_clusters_exclusions_and_atomic_link() {
+    use super::{
+        batch_write,
+        candidates::*,
+        dismiss::{Decision, DismissCandidateRequest},
+    };
+    use uuid::Uuid;
+    let (state, _) = crate::batch::fixtures::setup().await;
+    let pool = &state.pool;
+    sqlx::raw_sql("
+        CREATE TEMP TABLE disambiguation_exclusions (LIKE public.disambiguation_exclusions INCLUDING ALL);
+        ALTER TABLE disambiguation_exclusions ALTER COLUMN id DROP DEFAULT;
+        ALTER TABLE disambiguation_exclusions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY;
+        INSERT INTO organizations(canonical_name,normalized_name) VALUES ('甲大学','甲大学'),('乙大学','乙大学');
+        INSERT INTO scholars(name,normalized_name,publication_status) VALUES ('Lei Guo','lei guo','published');
+        INSERT INTO achievements(type,title,normalized_title,publication_status)
+        SELECT CASE WHEN n=1 THEN 'paper' ELSE 'patent' END,'成果'||n,'成果'||n,'published' FROM generate_series(1,178) n;
+        INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,affiliation_org_id,status)
+        VALUES(1,1,'Lei Guo','author',1,'confirmed');
+        INSERT INTO contributions(achievement_id,raw_name,role_code)
+        SELECT id,'郭雷','inventor' FROM achievements WHERE id>1;
+        INSERT INTO achievement_organizations(achievement_id,organization_id,raw_organization_name,role_code)
+        SELECT id,1,'甲大学',role FROM achievements CROSS JOIN unnest(ARRAY['applicant','rightsholder']) role WHERE id>1;
+        INSERT INTO review_cases(case_type,severity,target_type,target_public_id)
+        SELECT 'identity_unknown','S2','contribution',public_id FROM contributions WHERE status='unresolved';")
+        .execute(pool).await.unwrap();
+    let groups = clusters(pool, None, &["甲大学".into()], 2, None)
+        .await
+        .unwrap();
+    assert_eq!(groups.len(), 1);
+    let group = &groups[0];
+    assert_eq!((group.total, group.works, group.ids.len()), (177, 177, 50));
+    let query = || serde_json::from_value(json!({"pair_kind":"contribution_link"})).unwrap();
+    let result = list(pool, query()).await.unwrap();
+    let item = &result["items"][0];
+    assert_eq!(item["unlinked_count"], 177);
+    assert_eq!(item["unlinked_contributions"].as_array().unwrap().len(), 50);
+    let id: Uuid = serde_json::from_value(item["primary_scholar"]["id"].clone()).unwrap();
+    let decision = Decision {
+        actor: 1,
+        request_id: "test",
+        reason: "确认署名",
+    };
+    let mut tx = pool.begin().await.unwrap();
+    assert_eq!(
+        batch_write::link(&mut tx, group, Some(id), None)
+            .await
+            .unwrap(),
+        177
+    );
+    assert_eq!(
+        batch_write::link(&mut tx, group, Some(id), Some(&decision))
+            .await
+            .unwrap(),
+        177
+    );
+    let changed:bool=sqlx::query_scalar("SELECT
+        (SELECT count(*) FROM contributions WHERE status='confirmed' AND affiliation_org_id=1 AND scholar_id=1)=178
+        AND (SELECT aliases=ARRAY['郭雷'] AND version=2 FROM scholars WHERE id=1)
+        AND (SELECT count(*) FROM review_cases WHERE decision='link' AND reviewer_account_id=1)=177
+        AND (SELECT count(*) FROM outbox_events)=178
+        AND (SELECT count(*) FROM outbox_consumer_deliveries)=356
+        AND (SELECT count(*) FROM audit_logs WHERE operation_id='ai_auto_link_contributions')=1")
+        .fetch_one(&mut *tx).await.unwrap();
+    assert!(changed);
+    tx.rollback().await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    let exclusion: DismissCandidateRequest =
+        serde_json::from_value(json!({"pair_kind":"contribution_link",
+        "organization_id":group.organization_id,"primary_scholar_id":id,"raw_name":" 郭雷 "}))
+        .unwrap();
+    assert!(exclusion.record(&mut tx, 1, "test").await.unwrap());
+    assert!(!exclusion.record(&mut tx, 1, "test").await.unwrap());
+    tx.commit().await.unwrap();
+    assert_eq!(list(pool, query()).await.unwrap()["items"], json!([]));
+    let mut tx = pool.begin().await.unwrap();
+    assert_eq!(
+        batch_write::link(&mut tx, group, None, Some(&decision))
+            .await
+            .unwrap(),
+        177
+    );
+    assert_eq!(
+        batch_write::link(&mut tx, group, None, Some(&decision))
+            .await
+            .unwrap(),
+        0
+    );
+    tx.rollback().await.unwrap();
+}

@@ -55,17 +55,6 @@ fn eligible(row: &Value) -> Result<()> {
     }
 }
 
-async fn check_ownership(tx: &mut PgTx<'_>, keys: &[i64], retained: i64) -> Result<()> {
-    let blocked:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM ownership_bindings WHERE scholar_id=ANY($1) AND scholar_id<>$2 AND status='active')
-        OR EXISTS(SELECT FROM claim_applications WHERE scholar_id=ANY($1) AND claim_status IN ('submitted','verifying','needs_supplement','pending_review'))
-        OR EXISTS(SELECT FROM ownership_disputes WHERE scholar_id=ANY($1) AND status='open')")
-        .bind(keys).bind(retained).fetch_one(&mut **tx).await.map_err(db)?;
-    if blocked {
-        return Err(conflict());
-    }
-    Ok(())
-}
-
 fn field<'a>(row: &'a Value, name: &str) -> &'a Value {
     match name.strip_prefix("type_details.") {
         Some(detail) => &row["type_details"][detail],
@@ -239,40 +228,6 @@ async fn select_fields(
     Ok(())
 }
 
-async fn combine_contributions(
-    tx: &mut PgTx<'_>,
-    kind: Target,
-    kept: i64,
-    keys: &[i64],
-) -> Result<()> {
-    let (column, other) = match kind {
-        Target::Achievement => ("achievement_id", "scholar_id"),
-        Target::Scholar => ("scholar_id", "achievement_id"),
-    };
-    let sql=format!("WITH groups AS (SELECT (array_agg(id ORDER BY ({column}=$1) DESC,id))[1] keeper,array_agg(id) members
-        FROM contributions WHERE {column}=ANY($2) AND status='confirmed' GROUP BY {other},role_code HAVING count(*)>1),
-        combined AS (UPDATE contributions c SET evidence=coalesce((SELECT jsonb_agg(item ORDER BY link.id)
-            FROM contributions link CROSS JOIN LATERAL jsonb_array_elements(link.evidence) item WHERE link.id=ANY(g.members)),'[]'),
-            version=version+1,updated_at=now() FROM groups g WHERE c.id=g.keeper RETURNING c.id)
-        DELETE FROM contributions c USING groups g WHERE c.id=ANY(g.members) AND c.id<>g.keeper");
-    sqlx::query(&sql)
-        .bind(kept)
-        .bind(keys)
-        .execute(&mut **tx)
-        .await
-        .map_err(db)?;
-    let sql = format!(
-        "UPDATE contributions SET {column}=$1,version=version+1,updated_at=now() WHERE {column}=ANY($2) AND {column}<>$1"
-    );
-    sqlx::query(&sql)
-        .bind(kept)
-        .bind(keys)
-        .execute(&mut **tx)
-        .await
-        .map_err(db)?;
-    Ok(())
-}
-
 async fn merge_works(
     tx: &mut PgTx<'_>,
     target: &Correction<'_>,
@@ -296,47 +251,6 @@ async fn merge_works(
         ON CONFLICT(achievement_id,topic_id) DO UPDATE SET confirmed_by_human=achievement_classifications.confirmed_by_human OR EXCLUDED.confirmed_by_human")
         .bind(kept).bind(keys).execute(&mut **tx).await.map_err(db)?;
     sqlx::query("DELETE FROM achievement_classifications WHERE achievement_id=ANY($1) AND achievement_id<>$2").bind(keys).bind(kept).execute(&mut **tx).await.map_err(db)?;
-    Ok(())
-}
-
-fn aliases(name: &str, rows: &[Value]) -> Vec<String> {
-    let mut seen = HashSet::from([normalize_name(name)]);
-    let mut result = Vec::new();
-    for row in rows {
-        for alias in row["aliases"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .chain([&row["name"]])
-            .filter_map(Value::as_str)
-        {
-            if seen.insert(normalize_name(alias)) {
-                result.push(alias.to_owned());
-            }
-        }
-    }
-    result
-}
-
-async fn merge_people(
-    tx: &mut PgTx<'_>,
-    target: &mut Correction<'_>,
-    kept: i64,
-    keys: &[i64],
-    rows: &[Value],
-) -> Result<()> {
-    target.row["aliases"] = json!(aliases(
-        target.row["name"].as_str().ok_or_else(conflict)?,
-        rows
-    ));
-    let topics:Vec<Uuid>=sqlx::query_scalar("SELECT t.public_id FROM scholars s CROSS JOIN LATERAL unnest(s.display_topic_ids) WITH ORDINALITY topic(id,pos)
-        JOIN topics t ON t.public_id=topic.id AND t.active WHERE s.id=ANY($1) GROUP BY t.public_id ORDER BY bool_or(s.id=$2) DESC,min(pos),t.public_id LIMIT 20")
-        .bind(keys).bind(kept).fetch_all(&mut **tx).await.map_err(db)?;
-    target.row["display_topic_ids"] = json!(topics);
-    sqlx::query("UPDATE scholars SET publication_status='merged',merged_into_id=$1,orcid=NULL,version=version+1,updated_at=now() WHERE id=ANY($2) AND id<>$1")
-        .bind(kept).bind(keys).execute(&mut **tx).await.map_err(db)?;
-    sqlx::query("UPDATE scholar_source_mappings SET scholar_id=$1,updated_at=now() WHERE scholar_id=ANY($2) AND scholar_id<>$1")
-        .bind(kept).bind(keys).execute(&mut **tx).await.map_err(db)?;
     Ok(())
 }
 
@@ -656,7 +570,7 @@ async fn merge(
         select_fields(tx,&mut target,&ids,input.field_choices).await?;
         match kind {
             Target::Achievement=>merge_works(tx,&target,key,&keys,&input.absorbed_ids).await?,
-            Target::Scholar=>merge_people(tx,&mut target,key,&keys,&rows).await?,
+            Target::Scholar=>merge_people(tx,&mut target.row,key,&keys,&rows).await?,
         }
         combine_contributions(tx,kind,key,&keys).await?;
         target.persist(tx).await?;
@@ -741,6 +655,25 @@ mod tests {
         for status in ["merged", "split", "candidate", "rejected", "pending_review"] {
             assert!(eligible(&json!({"publication_status":status})).is_err());
         }
+    }
+
+    #[test]
+    fn scholar_merge_requires_choices_for_both_conflicting_fields() {
+        let mut kept = json!({"name":"郭雷","biography":"","data_scope":"real"});
+        let rows = [json!({"name":"Lei Guo","biography":"研究控制理论","data_scope":"real"})];
+        let choice = |value| Choice::Manual {
+            value,
+            evidence: vec![Evidence::PublicUrl {
+                url: "https://example.org/profile".into(),
+                explanation: "机构主页".into(),
+            }],
+        };
+        let mut choices = Choices::new();
+        assert!(reconcile(Target::Scholar, &mut kept, &rows, &choices).is_err());
+        choices.insert("name".into(), choice(json!("郭雷")));
+        assert!(reconcile(Target::Scholar, &mut kept, &rows, &choices).is_err());
+        choices.insert("biography".into(), choice(json!("研究控制理论")));
+        reconcile(Target::Scholar, &mut kept, &rows, &choices).unwrap();
     }
 
     #[test]

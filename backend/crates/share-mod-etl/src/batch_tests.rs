@@ -332,11 +332,11 @@ async fn four_dispositions_reviews_versions_and_terminal_replay() {
     assert_eq!(result.auxiliary_entity_counts["paper"], 1);
     assert_eq!(result.auxiliary_entity_counts["source_records"], 3);
     assert_eq!(result.auxiliary_entity_counts["contributions"], 1);
-    assert_eq!(result.auxiliary_entity_counts["review_cases"], 3);
+    assert_eq!(result.auxiliary_entity_counts["review_cases"], 2);
     assert_eq!(result.auxiliary_entity_counts["outbox_events"], 2);
     assert!(result.publication_pending);
     assert_eq!(result.committed_cursor, "private-watermark-1");
-    let expected = json!({"sources":3,"works":1,"reviews":3,"contributions":1,"events":2,"deliveries":4,
+    let expected = json!({"sources":3,"works":1,"reviews":2,"contributions":1,"events":2,"deliveries":4,
         "audits":3,"receipts":1,"processed":4,"cursor":"private-watermark-1"});
     assert_eq!(snapshot(&state).await, expected);
     let changed: Vec<Value> =
@@ -353,14 +353,7 @@ async fn four_dispositions_reviews_versions_and_terminal_replay() {
     .fetch_all(&state.pool)
     .await
     .unwrap();
-    assert_eq!(
-        cases,
-        [
-            "classification_unmapped",
-            "field_missing",
-            "identity_unknown"
-        ]
-    );
+    assert_eq!(cases, ["classification_unmapped", "field_missing"]);
     let (details,public_id):(Value,Uuid)=sqlx::query_as("SELECT details,target_public_id FROM audit_logs
          WHERE operation_id='process_batch' AND target_kind='collection_task' AND actor_kind='system'")
          .fetch_one(&state.pool).await.unwrap();
@@ -484,7 +477,7 @@ async fn faults_rollback_all_writes_before_reporting_failure_in_a_new_transactio
             "outbox_consumer_deliveries",
             "NEW.consumer_name='stats_projector'",
         ),
-        ("review_cases", "NEW.case_type='identity_unknown'"),
+        ("review_cases", "NEW.case_type='classification_unmapped'"),
         (
             "audit_logs",
             "NEW.target_kind='collection_task' AND NEW.result='succeeded'",
@@ -572,4 +565,26 @@ async fn two_callers_get_identical_receipts_and_one_set_of_effects() {
     assert_eq!(saved["receipts"], 1);
     assert_eq!(saved["processed"], 1);
     assert_eq!(saved["events"], 1);
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL Schema v2"]
+async fn untitled_project_only_increments_quarantine_counts() {
+    let (state, exec) = fixtures::setup().await;
+    let mut row = paper("G123", "");
+    row.kind = share_domain::AchievementType::Project;
+    row.source = "openalex_awards".into();
+    row.source_fields.insert("display_name".into(), Value::Null);
+    let result = process_batch(&state, exec, batch(1, vec![prepare(&row)], true))
+        .await
+        .unwrap();
+    assert_eq!(result.quarantined_count, 1);
+    assert_eq!(
+        result.quarantine_reason_counts,
+        json!({"missing_project_title":1})
+    );
+    assert_eq!(result.auxiliary_entity_counts["review_cases"], 0);
+    let saved:bool = sqlx::query_scalar("SELECT quality_status='quarantined' AND quarantine_reason='missing_project_title' FROM source_records")
+        .fetch_one(&state.pool).await.unwrap();
+    assert!(saved);
 }

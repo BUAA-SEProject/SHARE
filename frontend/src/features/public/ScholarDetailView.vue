@@ -28,6 +28,7 @@ import { isCursorError, isNotFoundError, userFacingError } from './public-errors
 import {
   achievementTypeLabels,
   achievementTypeOrder,
+  formatBilingualScholarName,
   formatGroupedOrganizations,
   formatNumber,
   formatYear,
@@ -324,18 +325,27 @@ watch([scholarId, dataScope], () => void load(), { immediate: true })
               <div class="px-6 py-5">
                 <div class="flex flex-wrap items-start justify-between gap-3">
                   <div class="min-w-0">
-                    <div class="flex flex-wrap items-center gap-2">
+                    <div class="flex flex-wrap items-baseline gap-2">
                       <h1 class="m-0 text-[24px] font-semibold tracking-tight text-ink">
-                        {{ scholar.name }}
+                        {{ formatBilingualScholarName(scholar.name, scholar.aliases).primary }}
                       </h1>
+                      <span
+                        v-if="formatBilingualScholarName(scholar.name, scholar.aliases).secondary"
+                        class="text-[15px] font-normal text-ink-muted"
+                      >
+                        {{ formatBilingualScholarName(scholar.name, scholar.aliases).secondary }}
+                      </span>
                       <span v-if="scholar.claim_state === 'claimed'" class="tag tag-success">
                         <BadgeCheck class="h-3 w-3" />
                         <span>已认证</span>
                       </span>
                     </div>
 
-                    <p v-if="scholar.aliases.length" class="mt-1 mb-0 text-[13px] text-ink-muted">
-                      {{ scholar.aliases.join(' · ') }}
+                    <p
+                      v-if="formatBilingualScholarName(scholar.name, scholar.aliases).remainingAliases.length"
+                      class="mt-1 mb-0 text-[13px] text-ink-muted"
+                    >
+                      {{ formatBilingualScholarName(scholar.name, scholar.aliases).remainingAliases.join(' · ') }}
                     </p>
                   </div>
 

@@ -57,6 +57,7 @@ impl Quality {
             Self::MissingApplication => ("pending_link", Some("missing_application_number")),
             Self::OutOfScope => ("out_of_scope", Some("out_of_scope")),
             Self::InvalidPaper => ("quarantined", Some("invalid_paper")),
+            Self::MissingProjectTitle => ("quarantined", Some("missing_project_title")),
             Self::InvalidProject => ("quarantined", Some("invalid_project")),
             Self::InvalidPatent => ("quarantined", Some("invalid_patent")),
             Self::InvalidAward => ("quarantined", Some("invalid_award")),

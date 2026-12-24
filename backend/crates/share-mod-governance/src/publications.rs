@@ -243,6 +243,7 @@ pub enum Relation {
 #[derive(sqlx::FromRow)]
 struct Contribution {
     achievement: Uuid,
+    raw_name: String,
     scope: String,
     publication_status: String,
     scholar: Option<Uuid>,
@@ -272,14 +273,16 @@ pub async fn change_contribution(
 }
 
 async fn lock_contribution(tx: &mut PgTx<'_>, id: Uuid) -> Result<Option<Contribution>> {
-    sqlx::query_as("SELECT a.public_id achievement,a.data_scope scope,a.publication_status,
-        s.public_id scholar,c.version FROM contributions c
+    sqlx::query_as(
+        "SELECT a.public_id achievement,a.data_scope scope,a.publication_status,
+        s.public_id scholar,c.raw_name,c.version FROM contributions c
         JOIN achievements a ON a.id=c.achievement_id LEFT JOIN scholars s ON s.id=c.scholar_id
-        WHERE c.public_id=$1 FOR UPDATE OF a,c")
-        .bind(id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(db)
+        WHERE c.public_id=$1 FOR UPDATE OF a,c",
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db)
 }
 
 async fn apply_contribution(
@@ -341,18 +344,7 @@ async fn apply_contribution(
     if scholar.is_some_and(|id| !affected.contains(&id)) {
         return Err(conflict());
     }
-    sqlx::query(
-        "UPDATE scholars SET version=version+1,updated_at=now(),
-            publication_status=CASE WHEN public_id=$2 AND $3 AND publication_status='candidate'
-                                    THEN 'published' ELSE publication_status END
-         WHERE public_id=ANY($1)",
-    )
-    .bind(&affected)
-    .bind(scholar)
-    .bind(published)
-    .execute(&mut **tx)
-    .await
-    .map_err(db)?;
+    update_linked_scholars(tx, &affected, scholar, published, &row.raw_name).await?;
     let response=sqlx::query_scalar("UPDATE contributions SET scholar_id=(SELECT id FROM scholars WHERE public_id=$2),status=$3,
         evidence=evidence || $4::jsonb,version=version+1,updated_at=now() WHERE public_id=$1 RETURNING jsonb_build_object(
         'id',public_id,'achievement_id',$5::uuid,'role',role_code,'source_person_ref',coalesce(source_author_key,raw_name),
@@ -369,7 +361,8 @@ async fn apply_contribution(
     for id in affected {
         emit(tx, Target::Scholar, id, priority, false).await?;
     }
-    let mut details = json!({"previous_scholar_id":row.scholar,"scholar_id":scholar,"status":status});
+    let mut details =
+        json!({"previous_scholar_id":row.scholar,"scholar_id":scholar,"status":status});
     if let Some(note) = note {
         details["evidence_note"] = json!(note);
     }
@@ -393,7 +386,7 @@ pub async fn link_contributor(
 ) -> Reply {
     admin
         .run("link_contributor", Some(id), &body, async |tx| {
-            change_contribution(
+            let response = change_contribution(
                 tx,
                 &admin,
                 ContributionChange {
@@ -405,7 +398,9 @@ pub async fn link_contributor(
                     achievement: None,
                 },
             )
-            .await
+            .await?;
+            close_link_reviews(tx, &[id], admin.actor, &input.reason).await?;
+            Ok(response)
         })
         .await
 }
@@ -480,7 +475,7 @@ impl BatchLink {
             achievement: None,
         };
         apply_contribution(tx, admin, row, change, self.evidence_note.as_deref()).await?;
-        Ok(())
+        close_link_reviews(tx, &[id], admin.actor, &self.reason).await
     }
 }
 

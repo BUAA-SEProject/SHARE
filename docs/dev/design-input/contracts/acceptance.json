@@ -173,13 +173,15 @@
       ],
       "operation": "link_contributor",
       "given": "两位同名学者与一个只有姓名的来源作者",
-      "when": "人工确认前后分别检索",
-      "then": "确认前不建同名合并/合作边；确认后只关联指定学者",
+      "when": "人工确认前后分别检索，忽略一组候选后重新查询",
+      "then": "确认前不建同名合并/合作边；确认后只关联指定学者。忽略决定有审计记录，交换学者顺序后仍排除同一对学者。署名排除仅影响指定学者、机构和署名。",
       "status": "not_executed",
       "operations": [
         "link_contributor",
         "create_scholar",
-        "search_scholars"
+        "search_scholars",
+        "ai_list_scholar_candidates",
+        "ai_dismiss_candidate"
       ]
     },
     {

@@ -11,6 +11,7 @@ mod organizations;
 mod privacy;
 mod publications;
 mod review_cases;
+mod scholar_tx;
 mod specifications;
 mod taxonomy;
 

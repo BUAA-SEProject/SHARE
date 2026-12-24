@@ -25,7 +25,16 @@ pub(crate) fn prepare(row: &SourceRecord) -> PreparedSource {
 fn untitled_api_rows_round_trip_as_quarantined_without_relaxing_uploads() {
     for (code, kind, quality) in [
         ("openalex", AchievementType::Paper, Quality::InvalidPaper),
-        ("nsf", AchievementType::Project, Quality::InvalidProject),
+        (
+            "openalex_awards",
+            AchievementType::Project,
+            Quality::MissingProjectTitle,
+        ),
+        (
+            "nsf",
+            AchievementType::Project,
+            Quality::MissingProjectTitle,
+        ),
     ] {
         let mut row = paper("1", "");
         row.kind = kind;

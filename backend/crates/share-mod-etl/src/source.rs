@@ -5,7 +5,7 @@ use crate::{
     envelope::{RowError, SourceRecord, internal_payload, unique_fields},
     paper::{Paper, clean_paper, source_identity},
     patent::{Patent, PatentError, clean_patent, office_and_application},
-    project::{Project, clean_project},
+    project::{Project, ProjectError, clean_project},
 };
 use chrono::{DateTime, Datelike, Utc};
 use serde::{Deserialize, Serialize};
@@ -64,6 +64,7 @@ pub enum Quality {
     InvalidPaper,
     InvalidPatent,
     InvalidProject,
+    MissingProjectTitle,
     InvalidAward,
 }
 
@@ -87,9 +88,14 @@ fn clean(row: &SourceRecord, year: i32) -> Result<Cleaned, Quality> {
                     _ => Quality::InvalidPatent,
                 })
         }
-        AchievementType::Project => clean_project(row, year)
-            .map(Cleaned::Project)
-            .map_err(|_| Quality::InvalidProject),
+        AchievementType::Project => {
+            clean_project(row, year)
+                .map(Cleaned::Project)
+                .map_err(|e| match e {
+                    ProjectError::MissingTitle => Quality::MissingProjectTitle,
+                    _ => Quality::InvalidProject,
+                })
+        }
         AchievementType::Award => clean_award(row, year)
             .map(Cleaned::Award)
             .map_err(|e| match e {
