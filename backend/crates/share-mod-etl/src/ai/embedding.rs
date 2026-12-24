@@ -2,12 +2,14 @@ use super::{budget, setting};
 use crate::scholar_tx::{Result, db, invalid};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
+use tokio::sync::Mutex;
 
 pub(crate) struct Provider {
     pub model: String,
     pub dimensions: i32,
     key: Option<String>,
+    locks: Mutex<HashMap<i64, Arc<Mutex<()>>>>,
 }
 impl Provider {
     pub fn load() -> Self {
@@ -19,6 +21,7 @@ impl Provider {
                 .and_then(|v| v.parse().ok())
                 .filter(|v| *v > 0)
                 .unwrap_or(512),
+            locks: Mutex::default(),
             key: setting("EMBEDDING_API_KEY", "EMBEDDING_API_KEY"),
         }
     }
@@ -33,7 +36,20 @@ impl Provider {
         let Some(key) = self.key.as_ref() else {
             return Ok(None);
         };
-        let ids: Vec<_> = works.keys().copied().collect();
+        // 同轮多个署名桶共享成果。按 ID 顺序加锁，后到者读取已提交的缓存。
+        let mut ids: Vec<_> = works.keys().copied().collect();
+        ids.sort_unstable();
+        let locks: Vec<_> = {
+            let mut map = self.locks.lock().await;
+            ids.iter()
+                .map(|&id| map.entry(id).or_default().clone())
+                .collect()
+        };
+        let mut guards = Vec::with_capacity(locks.len());
+        for lock in locks {
+            guards.push(lock.lock_owned().await);
+        }
+
         let cached:Vec<(i64,String,Vec<f32>)>=sqlx::query_as("SELECT entity_id,content_hash::text,vector FROM semantic_embeddings
             WHERE entity_kind='achievement' AND entity_id=ANY($1) AND model_name=$2 AND dimensions=$3")
             .bind(&ids).bind(&self.model).bind(self.dimensions).fetch_all(pool).await.map_err(db)?;
@@ -62,7 +78,7 @@ impl Provider {
             let body =
                 json!({"model":self.model,"dimensions":self.dimensions,"input":input}).to_string();
             let (v, _) =
-                budget::request(pool, "embedding", &self.model, url.clone(), key, body).await?;
+                budget::request(pool, "embedding", &self.model, url.clone(), key, body, 0).await?;
             let bad = || invalid("向量接口返回的顺序或维度无效");
             let rows = v["data"]
                 .as_array()
@@ -79,12 +95,22 @@ impl Provider {
                 {
                     return Err(bad());
                 }
-                sqlx::query("INSERT INTO semantic_embeddings(entity_kind,entity_id,model_name,dimensions,content_hash,vector)
-                    VALUES('achievement',$1,$2,$3,$4,$5) ON CONFLICT(entity_kind,entity_id,model_name,dimensions)
-                    DO UPDATE SET content_hash=excluded.content_hash,vector=excluded.vector,updated_at=now()")
-                    .bind(id).bind(&self.model).bind(self.dimensions).bind(&hashes[&id]).bind(&vector).execute(pool).await.map_err(db)?;
                 result.insert(id, vector);
             }
+            let mut query = sqlx::QueryBuilder::new(
+                "INSERT INTO semantic_embeddings(entity_kind,entity_id,model_name,dimensions,content_hash,vector) ",
+            );
+            query.push_values(batch, |mut row, id| {
+                row.push("'achievement'")
+                    .push_bind(id)
+                    .push_bind(&self.model)
+                    .push_bind(self.dimensions)
+                    .push_bind(&hashes[id])
+                    .push_bind(&result[id]);
+            });
+            query.push(" ON CONFLICT(entity_kind,entity_id,model_name,dimensions)
+              DO UPDATE SET content_hash=excluded.content_hash,vector=excluded.vector,updated_at=now()")
+                .build().execute(pool).await.map_err(db)?;
         }
         Ok(Some(result))
     }

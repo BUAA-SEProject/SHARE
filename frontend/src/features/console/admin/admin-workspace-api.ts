@@ -361,11 +361,13 @@ export interface AiGovernanceOverview {
     needs_human_review: number
     resolved: number
     dirty_buckets?: number
+    failed_buckets?: number
   }
   today: {
     prompt_tokens: number
     completion_tokens: number
     estimated_cost_fen: number
+    estimated_cost_yuan?: number | string
     request_count: number
     auto_decisions: number
   }

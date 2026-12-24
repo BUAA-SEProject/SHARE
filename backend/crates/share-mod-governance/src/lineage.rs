@@ -577,7 +577,7 @@ async fn merge(
                 result.clone()
             }
             Target::Scholar=>{
-                let (decision,_) = record_decision(tx,"merge_scholar","human",Some(admin.actor),None,&input.reason,result.clone()).await?;
+                let (decision,_) = record_decision(tx,"merge_scholar","human",Some(admin.actor),None,&input.reason,result.clone(),"v5").await?;
                 merge_people(tx,&mut target.row,key,&keys,&rows,decision).await?
             }
         };

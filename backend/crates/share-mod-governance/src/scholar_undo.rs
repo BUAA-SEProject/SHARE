@@ -9,6 +9,7 @@ pub enum UndoConflict {
     ScholarChanged,
     ContributionChanged,
     MappingChanged,
+    ExclusionChanged,
 }
 
 #[derive(Debug)]
@@ -114,6 +115,16 @@ async fn check_rows(
     if changed {
         conflicts.push(UndoConflict::MappingChanged);
     }
+    let changed:bool=sqlx::query_scalar("WITH effects AS (
+ SELECT * FROM governance_decision_effects WHERE decision_id=$1 AND target_kind='exclusion' AND action IN ('migrate','dedup_delete')
+ ), locked AS MATERIALIZED (
+ SELECT x.* FROM disambiguation_exclusions x JOIN effects e ON e.target_id=x.id FOR UPDATE OF x)
+ SELECT EXISTS(SELECT FROM effects e LEFT JOIN locked x ON x.id=e.target_id
+ WHERE coalesce(to_jsonb(x),'{}'::jsonb) IS DISTINCT FROM e.after_snapshot)")
+ .bind(decision).fetch_one(&mut **tx).await.map_err(db)?;
+    if changed {
+        conflicts.push(UndoConflict::ExclusionChanged);
+    }
     Ok(())
 }
 
@@ -191,6 +202,28 @@ async fn restore_rows(
         WHERE e.decision_id=$1 AND e.target_kind='scholar_source_mapping' AND m.source_id=e.target_id
           AND m.external_author_key=e.before_snapshot->>'external_author_key'")
         .bind(decision).execute(&mut **tx).await.map_err(db)?;
+    sqlx::query(
+        "DELETE FROM disambiguation_exclusions x USING governance_decision_effects e
+ WHERE e.decision_id=$1 AND e.target_kind='exclusion' AND e.action='migrate' AND x.id=e.target_id",
+    )
+    .bind(decision)
+    .execute(&mut **tx)
+    .await
+    .map_err(db)?;
+    sqlx::query(
+        "INSERT INTO disambiguation_exclusions OVERRIDING SYSTEM VALUE
+ SELECT x.* FROM governance_decision_effects e CROSS JOIN LATERAL
+ jsonb_populate_record(NULL::disambiguation_exclusions,e.before_snapshot) x
+ WHERE e.decision_id=$1 AND e.target_kind='exclusion' AND e.action IN ('migrate','dedup_delete')",
+    )
+    .bind(decision)
+    .execute(&mut **tx)
+    .await
+    .map_err(db)?;
+    sqlx::query("INSERT INTO governance_decision_effects(decision_id,target_kind,target_id,action,before_snapshot,after_snapshot)
+ SELECT $2,'exclusion',target_id,'restore',after_snapshot,before_snapshot FROM governance_decision_effects
+ WHERE decision_id=$1 AND target_kind='exclusion' AND action IN ('migrate','dedup_delete')")
+ .bind(decision).bind(undo).execute(&mut **tx).await.map_err(db)?;
     Ok((moved.rows_affected() + folded.rows_affected()) as usize + new.len())
 }
 
@@ -285,6 +318,7 @@ pub async fn undo_decision_tx(
             None,
             reason,
             json!({"decision_id":decision_public_id,"add_exclusion":false}),
+            "v5",
         )
         .await?;
         sqlx::query(
@@ -352,6 +386,7 @@ pub async fn undo_decision_tx(
         None,
         reason,
         json!({"decision_id":decision_public_id,"add_exclusion":add_exclusion}),
+        "v5",
     )
     .await?;
     let restored_contributions = restore_rows(tx, decision, undo, &new).await?;

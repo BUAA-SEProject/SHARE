@@ -1,4 +1,9 @@
-use super::{PinyinName, configured_model, name_match, normalized_name};
+use super::{
+    configured_model,
+    indexer::CREDIT_ORGS,
+    name_key::{names_hard_conflict, parse_name},
+    name_match,
+};
 use crate::scholar_tx::{Result, db, invalid};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -17,20 +22,9 @@ pub(crate) struct CandidateQuery {
     limit: Option<usize>,
 }
 
-// 显式署名单位优先。仅缺失单位时才允许使用成果单位。
-pub(super) const SCOPE:&str="(c.affiliation_org_id=o.id OR (c.affiliation_org_id IS NULL AND EXISTS (
-    SELECT FROM achievement_organizations ao WHERE ao.achievement_id=c.achievement_id AND ao.organization_id=o.id)))";
-
-// 扫描全库时先枚举每条署名可能的机构，再按同一条件核对，避免遍历机构笛卡尔积。
-const ORGS: &str = "JOIN LATERAL (
-    SELECT c.affiliation_org_id AS org_id WHERE c.affiliation_org_id IS NOT NULL
-    UNION SELECT ao.organization_id FROM achievement_organizations ao
-      WHERE c.affiliation_org_id IS NULL AND ao.achievement_id=c.achievement_id
-) scope ON true JOIN organizations o ON o.id=scope.org_id";
-
 pub(super) async fn validate_scope(pool: &PgPool, org: Uuid, ids: &[Uuid]) -> Result<()> {
     let count: i64 = sqlx::query_scalar(&format!(
-        "SELECT count(*) FROM contributions c JOIN organizations o ON {SCOPE}
+        "SELECT count(*) FROM contributions c JOIN achievements a ON a.id=c.achievement_id JOIN organizations o ON o.id=ANY(({CREDIT_ORGS})::bigint[])
        WHERE o.public_id=$1 AND o.status='active' AND c.public_id=ANY($2)"
     ))
     .bind(org)
@@ -45,7 +39,7 @@ pub(super) async fn validate_scope(pool: &PgPool, org: Uuid, ids: &[Uuid]) -> Re
 }
 
 #[derive(FromRow, Serialize, Deserialize, Clone, Debug)]
-pub(super) struct Scholar {
+struct Scholar {
     pub id: Uuid,
     pub version: i64,
     pub name: String,
@@ -67,7 +61,7 @@ struct Member {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, FromRow)]
-pub(super) struct Credit {
+struct Credit {
     pub contribution_id: Uuid,
     pub version: i64,
     pub achievement_id: Uuid,
@@ -93,21 +87,17 @@ struct Unlinked {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
-pub(super) struct Card {
+struct Card {
     pub organization_id: Uuid,
     pub organization_name: String,
     pub raw_name: String,
     pub credits: Vec<Credit>,
     pub candidates: Vec<Scholar>,
     pub pair: bool,
-    pub review: Option<super::reviews::Case>,
 }
 
 impl Card {
     pub fn key(&self) -> String {
-        if let Some(case) = &self.review {
-            return format!("review_case:{}", case.id);
-        }
         if self.pair {
             let (a, b) = (self.candidates[0].id, self.candidates[1].id);
             format!(
@@ -178,7 +168,7 @@ impl Card {
     }
 }
 
-pub(super) struct Catalog {
+struct Catalog {
     members: HashMap<(Uuid, Uuid), Member>,
     names: HashMap<(Uuid, String), HashSet<Uuid>>,
 }
@@ -192,17 +182,12 @@ impl Catalog {
         for row in rows {
             let s = &row.scholar;
             for name in std::iter::once(&s.name).chain(&s.aliases) {
-                for key in std::iter::once(normalized_name(name)).chain(
-                    PinyinName::from_han(name)
-                        .into_iter()
-                        .flat_map(|py| py.keys()),
-                ) {
-                    catalog
-                        .names
-                        .entry((row.organization_id, key))
-                        .or_default()
-                        .insert(s.id);
-                }
+                let key = parse_name(name).canonical_key;
+                catalog
+                    .names
+                    .entry((row.organization_id, key))
+                    .or_default()
+                    .insert(s.id);
             }
             catalog.members.insert((row.organization_id, s.id), row);
         }
@@ -210,11 +195,11 @@ impl Catalog {
     }
 
     pub async fn load(conn: &mut PgConnection, org: Option<Uuid>) -> Result<Self> {
-        let sql=format!("WITH memberships AS (
+        let sql="WITH memberships AS (
           SELECT o.id org_id,s.id scholar_id,array_agg(DISTINCT a.id) works
-          FROM contributions c JOIN scholars s ON s.id=c.scholar_id JOIN achievements a ON a.id=c.achievement_id
-          {ORGS}
-          WHERE {SCOPE} AND c.status='confirmed' AND o.status='active' AND ($1::uuid IS NULL OR o.public_id=$1)
+          FROM scholar_org_memberships m JOIN scholars s ON s.id=m.scholar_id JOIN organizations o ON o.id=m.organization_id
+          JOIN contributions c ON c.scholar_id=s.id JOIN achievements a ON a.id=c.achievement_id
+          WHERE c.status='confirmed' AND o.status='active' AND ($1::uuid IS NULL OR o.public_id=$1)
           AND s.data_scope='real' AND s.publication_status IN ('published','candidate')
           AND a.data_scope='real' AND a.publication_status='published' GROUP BY o.id,s.id
         )
@@ -223,9 +208,9 @@ impl Catalog {
               ORDER BY a.statistical_year DESC NULLS LAST,a.id LIMIT 3) sample_titles,
           ARRAY(SELECT lower(btrim(e.raw_name)) FROM disambiguation_exclusions e
               WHERE e.primary_scholar_id=s.id AND e.organization_id=o.id AND e.pair_kind='contribution_link') excluded_names
-        FROM memberships m JOIN scholars s ON s.id=m.scholar_id JOIN organizations o ON o.id=m.org_id");
+        FROM memberships m JOIN scholars s ON s.id=m.scholar_id JOIN organizations o ON o.id=m.org_id";
         Ok(Self::new(
-            sqlx::query_as(&sql)
+            sqlx::query_as(sql)
                 .bind(org)
                 .fetch_all(conn)
                 .await
@@ -233,7 +218,7 @@ impl Catalog {
         ))
     }
 
-    pub fn populate(&self, g: &mut Card, extra: &[Uuid]) {
+    fn populate(&self, g: &mut Card) {
         let raw = g.raw_name.trim().to_lowercase();
         let mapped: HashSet<_> = g
             .credits
@@ -241,22 +226,18 @@ impl Catalog {
             .flat_map(|c| c.mapped.iter().copied())
             .collect();
         let mut ids = mapped.clone();
-        ids.extend(extra);
-        for key in std::iter::once(normalized_name(&raw)).chain(
-            PinyinName::from_han(&raw)
-                .into_iter()
-                .flat_map(|py| py.keys()),
-        ) {
-            if let Some(hits) = self.names.get(&(g.organization_id, key)) {
-                ids.extend(hits);
-            }
+        if let Some(hits) = self
+            .names
+            .get(&(g.organization_id, parse_name(&raw).canonical_key))
+        {
+            ids.extend(hits)
         }
         for id in ids {
             let Some(row) = self.members.get(&(g.organization_id, id)) else {
                 continue;
             };
             let s = &row.scholar;
-            if s.excluded_names.contains(&raw) {
+            if s.excluded_names.contains(&raw) || names_hard_conflict(&raw, &s.name) {
                 continue;
             }
             let reason = if mapped.contains(&id) {
@@ -265,8 +246,6 @@ impl Catalog {
                 reason
             } else if s.aliases.iter().any(|a| name_match(&raw, a).is_some()) {
                 "alias"
-            } else if extra.contains(&id) {
-                "review_candidate"
             } else {
                 continue;
             };
@@ -283,8 +262,8 @@ impl Catalog {
         let sql = format!(
             "SELECT o.public_id organization_id,o.canonical_name organization_name,
             btrim(c.raw_name) raw_name,lower(btrim(c.raw_name)) normalized,{CREDIT}
-            FROM contributions c JOIN achievements a ON a.id=c.achievement_id {ORGS}
-            WHERE {SCOPE} AND c.status='unresolved' AND c.scholar_id IS NULL AND a.data_scope='real'
+            FROM contributions c JOIN achievements a ON a.id=c.achievement_id JOIN organizations o ON o.id=ANY(({CREDIT_ORGS})::bigint[])
+            WHERE c.status='unresolved' AND c.scholar_id IS NULL AND a.data_scope='real'
             AND a.publication_status='published' AND a.type IN ('patent','project','award')
             AND o.status='active' AND ($1::uuid IS NULL OR o.public_id=$1)
             ORDER BY o.public_id,normalized,c.id DESC"
@@ -306,9 +285,8 @@ impl Catalog {
                 credits: chunk.iter().map(|r| r.credit.clone()).collect(),
                 candidates: vec![],
                 pair: false,
-                review: None,
             };
-            self.populate(&mut card, &[]);
+            self.populate(&mut card);
             groups.push(card);
         }
         groups.sort_by_key(|c| std::cmp::Reverse(c.credits.len()));
@@ -317,158 +295,47 @@ impl Catalog {
 
     pub async fn pairs(&self, conn: &mut PgConnection) -> Result<Vec<Card>> {
         let (orgs, ids): (Vec<_>, Vec<_>) = self.members.keys().copied().unzip();
-        let pairs:Vec<(Uuid,Uuid,Uuid,String)>=sqlx::query_as("
-        WITH members AS (
-            SELECT m.org,s.id,s.public_id,s.normalized_name,s.name,s.aliases
-            FROM unnest($1::uuid[],$2::uuid[]) m(org,uid) JOIN scholars s ON s.public_id=m.uid
-        ), hits AS (
-            SELECT s.org,s.id a,t.id b,1 priority FROM members s JOIN members t
-              ON t.org=s.org AND t.normalized_name=s.normalized_name AND t.id>s.id
-            UNION ALL
-            SELECT s.org,s.id,t.id,2 FROM members s JOIN scholars t
-              ON public.share_sorted_latin_tokens(t.name)=public.share_sorted_latin_tokens(s.name)
-              AND t.data_scope='real' AND t.publication_status IN ('published','candidate') AND t.id>s.id
-              AND t.name ~ '^[a-zA-Z .,-]+$' AND s.name ~ '^[a-zA-Z .,-]+$'
-              JOIN members n ON n.org=s.org AND n.id=t.id
-            UNION ALL
-            SELECT s.org,least(s.id,t.id),greatest(s.id,t.id),3 FROM members s
-              CROSS JOIN LATERAL unnest(s.aliases) alias(name)
-              JOIN members t ON t.normalized_name=lower(btrim(alias.name)) AND s.org=t.org AND s.id<>t.id
-        )
-        SELECT h.org,s.public_id,t.public_id,CASE min(h.priority) WHEN 1 THEN 'exact_name'
-            WHEN 2 THEN 'reversed_name' ELSE 'alias' END
-        FROM hits h JOIN scholars s ON s.id=h.a JOIN scholars t ON t.id=h.b
-        WHERE NOT EXISTS(SELECT FROM disambiguation_exclusions e WHERE e.pair_kind='scholar_merge'
-            AND least(e.primary_scholar_id,e.secondary_scholar_id)=h.a
-            AND greatest(e.primary_scholar_id,e.secondary_scholar_id)=h.b)
-        GROUP BY h.org,s.id,t.id ORDER BY h.org,s.id,t.id").bind(orgs).bind(ids).fetch_all(conn).await.map_err(db)?;
-        // 星形拓扑缩减：同一机构同一连通同名簇（如 18 个分身）只保留作品最多的主候选为枢纽，
-        // 把 O(k^2) 配对压缩为 O(k)，按影响力降序优先合并高频学者，大幅减少版本冲突与 Token 消耗。
-        let mut parent: HashMap<(Uuid, Uuid), Uuid> = HashMap::new();
-        fn find_root(parent: &mut HashMap<(Uuid, Uuid), Uuid>, org: Uuid, id: Uuid) -> Uuid {
-            let mut cur = id;
-            while let Some(&p) = parent.get(&(org, cur)) {
-                if p == cur {
-                    break;
-                }
-                cur = p;
-            }
-            let mut node = id;
-            while let Some(&p) = parent.get(&(org, node)) {
-                if p == cur {
-                    break;
-                }
-                parent.insert((org, node), cur);
-                node = p;
-            }
-            cur
-        }
-        for &(org, a, b, _) in &pairs {
-            parent.entry((org, a)).or_insert(a);
-            parent.entry((org, b)).or_insert(b);
-            let ra = find_root(&mut parent, org, a);
-            let rb = find_root(&mut parent, org, b);
-            if ra != rb {
-                parent.insert((org, rb), ra);
-            }
-        }
-        type PairEdge = (Uuid, Uuid, String);
-        let mut components: HashMap<(Uuid, Uuid), Vec<PairEdge>> = HashMap::new();
-        for (org, a, b, reason) in pairs {
-            let root = find_root(&mut parent, org, a);
-            components.entry((org, root)).or_default().push((a, b, reason));
-        }
-
-        let mut cards = Vec::new();
-        for ((org, _), edges) in components {
-            let mut members_in_comp: HashSet<Uuid> = HashSet::new();
-            for &(a, b, _) in &edges {
-                members_in_comp.insert(a);
-                members_in_comp.insert(b);
-            }
-            let Some(&hub) = members_in_comp
-                .iter()
-                .max_by_key(|&&id| (self.members[&(org, id)].scholar.work_count, std::cmp::Reverse(id)))
-            else {
+        let pairs:Vec<(Uuid,Uuid,Uuid)>=sqlx::query_as("WITH members AS (
+ SELECT m.org,s.id,s.public_id,k.name_key FROM unnest($1::uuid[],$2::uuid[]) m(org,uid)
+ JOIN scholars s ON s.public_id=m.uid JOIN scholar_name_keys k ON k.scholar_id=s.id WHERE k.key_kind IN ('canonical','initial'))
+ SELECT DISTINCT a.org,a.public_id,b.public_id FROM members a JOIN members b USING(org,name_key)
+ WHERE a.id<b.id AND NOT EXISTS(SELECT FROM disambiguation_exclusions WHERE pair_kind IN ('scholar_pair','scholar_merge')
+ AND least(primary_scholar_id,secondary_scholar_id)=a.id AND greatest(primary_scholar_id,secondary_scholar_id)=b.id)")
+ .bind(orgs).bind(ids).fetch_all(conn).await.map_err(db)?;
+        let mut cards = vec![];
+        for (org, a, b) in pairs {
+            let first = &self.members[&(org, a)];
+            let mut candidates = vec![
+                first.scholar.clone(),
+                self.members[&(org, b)].scholar.clone(),
+            ];
+            if names_hard_conflict(&candidates[0].name, &candidates[1].name) {
                 continue;
-            };
-            let mut hub_edges: Vec<(Uuid, String)> = Vec::new();
-            let mut covered: HashSet<Uuid> = HashSet::from([hub]);
-            for (a, b, reason) in &edges {
-                let other = if *a == hub {
-                    Some(*b)
-                } else if *b == hub {
-                    Some(*a)
-                } else {
-                    None
-                };
-                if let Some(o) = other
-                    && covered.insert(o)
-                {
-                    hub_edges.push((o, reason.clone()));
-                }
             }
-            // 若枢纽与某个节点已被人工排除、该节点仅与其他节点相连，保留其直接边。
-            for (a, b, reason) in edges {
-                if !covered.contains(&a) && !covered.contains(&b) {
-                    covered.insert(a);
-                    covered.insert(b);
-                    let (first_id, second_id) =
-                        if self.members[&(org, a)].scholar.work_count >= self.members[&(org, b)].scholar.work_count {
-                            (a, b)
-                        } else {
-                            (b, a)
-                        };
-                    let first = &self.members[&(org, first_id)];
-                    let mut candidates = vec![
-                        first.scholar.clone(),
-                        self.members[&(org, second_id)].scholar.clone(),
-                    ];
-                    for s in &mut candidates {
-                        s.excluded_names.clear();
-                        s.match_reason = reason.clone();
-                    }
-                    cards.push(Card {
-                        organization_id: org,
-                        organization_name: first.organization_name.clone(),
-                        raw_name: format!("{} / {}", candidates[0].name, candidates[1].name),
-                        credits: vec![],
-                        candidates,
-                        pair: true,
-                        review: None,
-                    });
-                }
-            }
-            for (other, reason) in hub_edges {
-                let first = &self.members[&(org, hub)];
-                let mut candidates = vec![
-                    first.scholar.clone(),
-                    self.members[&(org, other)].scholar.clone(),
-                ];
-                for s in &mut candidates {
-                    s.excluded_names.clear();
-                    s.match_reason = reason.clone();
-                }
-                cards.push(Card {
-                    organization_id: org,
-                    organization_name: first.organization_name.clone(),
-                    raw_name: format!("{} / {}", candidates[0].name, candidates[1].name),
-                    credits: vec![],
-                    candidates,
-                    pair: true,
-                    review: None,
-                });
-            }
+            candidates[1].match_reason = "canonical".into();
+            cards.push(Card {
+                organization_id: org,
+                organization_name: first.organization_name.clone(),
+                raw_name: format!("{} / {}", candidates[0].name, candidates[1].name),
+                credits: vec![],
+                candidates,
+                pair: true,
+            });
         }
         cards.sort_by_key(|c| {
             let weight: i64 = c.candidates.iter().map(|s| s.work_count).sum();
-            (std::cmp::Reverse(weight), c.organization_id, c.candidates[0].id, c.candidates[1].id)
+            (
+                std::cmp::Reverse(weight),
+                c.organization_id,
+                c.candidates[0].id,
+                c.candidates[1].id,
+            )
         });
         Ok(cards)
     }
 }
 
-pub(super) const CREDIT:&str="c.public_id contribution_id,c.version,c.role_code,a.public_id achievement_id,
+const CREDIT:&str="c.public_id contribution_id,c.version,c.role_code,a.public_id achievement_id,
     a.version achievement_version,a.type achievement_type,a.title achievement_title,a.statistical_year::int statistical_year,
     (SELECT coalesce(jsonb_object_agg(rc.public_id::text,rc.version),'{}'::jsonb) FROM review_cases rc
         WHERE rc.target_type='contribution' AND rc.target_public_id=c.public_id AND rc.status='open') review_versions,
@@ -570,17 +437,16 @@ mod tests {
             }],
             candidates: vec![],
             pair: false,
-            review: None,
         };
-        index.populate(&mut card, &[]);
+        index.populate(&mut card);
         let dto = card.public();
         assert_eq!(dto["work_type_counts"]["patent"], 1);
         assert_eq!(dto["contribution_count"], 1);
-        assert_eq!(dto["candidates"].as_array().unwrap().len(), 5);
-        assert_eq!(dto["candidates"][0]["match_reason"], "source_mapping");
+        assert_eq!(dto["candidates"].as_array().unwrap().len(), 3);
+        assert_eq!(dto["candidates"][0]["match_reason"], "exact_full");
         assert!(card.matches("dayi"));
         let restored: Card = serde_json::from_value(json!(card)).unwrap();
         assert_eq!(restored.sample_ids(), card.sample_ids());
-        assert_eq!(restored.candidates.len(), 5);
+        assert_eq!(restored.candidates.len(), 3);
     }
 }

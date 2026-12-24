@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 mod affiliations;
 mod ai;
+pub use ai::{identity_engine,name_key};
 mod ai_http;
 pub use ai::batch::run as batch_disambiguate;
 pub use ai::indexer::{BackfillSummary, backfill_governance_index, enqueue_dirty_bucket};

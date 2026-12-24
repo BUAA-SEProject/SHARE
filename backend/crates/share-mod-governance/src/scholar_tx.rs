@@ -147,6 +147,7 @@ pub(crate) async fn check_ownership(tx: &mut PgTx<'_>, keys: &[i64], retained: i
 #[path = "scholar_undo.rs"]
 pub mod undo;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn record_decision(
     tx: &mut PgTx<'_>,
     kind: &str,
@@ -155,13 +156,14 @@ pub(crate) async fn record_decision(
     run: Option<i64>,
     reason: &str,
     summary: Value,
+    policy_version: &str,
 ) -> Result<(i64, Uuid)> {
     sqlx::query_as("INSERT INTO governance_decisions
-        (decision_kind,decided_by_kind,actor_account_id,ai_run_id,rationale,summary_payload)
+        (decision_kind,decided_by_kind,actor_account_id,ai_run_id,rationale,summary_payload,policy_version)
         VALUES($1::text,$2,$3,$4,$5,CASE WHEN $1='merge_scholar' THEN
             $6::jsonb || jsonb_build_object('last_contribution_id',(SELECT coalesce(max(id),0) FROM contributions))
-            ELSE $6 END) RETURNING id,public_id")
-        .bind(kind).bind(source).bind(actor).bind(run).bind(reason).bind(summary)
+            ELSE $6 END,$7) RETURNING id,public_id")
+        .bind(kind).bind(source).bind(actor).bind(run).bind(reason).bind(summary).bind(policy_version)
         .fetch_one(&mut **tx).await.map_err(db)
 }
 
@@ -300,6 +302,49 @@ pub(crate) fn aliases(name: &str, rows: &[Value]) -> Vec<String> {
     result
 }
 
+// 按原 ID 迁移。冲突时保留幸存者已有的记录，撤销只需恢复被删行。
+async fn migrate_exclusions(
+    tx: &mut PgTx<'_>,
+    kept: i64,
+    keys: &[i64],
+    decision: i64,
+) -> Result<()> {
+    let absorbed: Vec<_> = keys.iter().copied().filter(|id| *id != kept).collect();
+    let rows: Vec<Value> = sqlx::query_scalar(
+        "DELETE FROM disambiguation_exclusions e
+ WHERE primary_scholar_id=ANY($1) OR secondary_scholar_id=ANY($1) RETURNING to_jsonb(e)",
+    )
+    .bind(&absorbed)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(db)?;
+    for before in rows {
+        let mut row = before.clone();
+        for field in ["primary_scholar_id", "secondary_scholar_id"] {
+            if row[field].as_i64().is_some_and(|id| absorbed.contains(&id)) {
+                row[field] = json!(kept)
+            }
+        }
+        let after: Option<Value> = if row["primary_scholar_id"] == row["secondary_scholar_id"] {
+            None
+        } else {
+            sqlx::query_scalar(
+                "INSERT INTO disambiguation_exclusions AS e OVERRIDING SYSTEM VALUE
+ SELECT * FROM jsonb_populate_record(NULL::disambiguation_exclusions,$1)
+ ON CONFLICT DO NOTHING RETURNING to_jsonb(e)",
+            )
+            .bind(row)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(db)?
+        };
+        sqlx::query("INSERT INTO governance_decision_effects(decision_id,target_kind,target_id,action,before_snapshot,after_snapshot)
+ VALUES($1,'exclusion',($2->>'id')::bigint,$3,$2,coalesce($4,'{}'::jsonb))")
+ .bind(decision).bind(before).bind(if after.is_some(){"migrate"}else{"dedup_delete"}).bind(after).execute(&mut **tx).await.map_err(db)?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn merge_people(
     tx: &mut PgTx<'_>,
     row: &mut Value,
@@ -332,6 +377,7 @@ pub(crate) async fn merge_people(
         scholar_id=$1,version=m.version+1,updated_at=now()
     FROM prior p WHERE m.source_id=p.source_id AND m.external_author_key=p.external_author_key")
         .bind(kept).bind(keys).bind(decision).execute(&mut **tx).await.map_err(db)?;
+    migrate_exclusions(tx, kept, keys, decision).await?;
     combine_contributions(tx, Target::Scholar, kept, keys, Some(decision)).await?;
     let survivor: Uuid =
         serde_json::from_value(row["public_id"].clone()).map_err(|_| conflict())?;

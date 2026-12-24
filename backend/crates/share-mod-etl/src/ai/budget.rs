@@ -94,7 +94,19 @@ fn is_cn_peak(utc_now: chrono::DateTime<Utc>) -> bool {
     let local = utc_now.with_timezone(&cst);
     let weekday = !matches!(local.weekday(), Weekday::Sat | Weekday::Sun);
     let hour = local.hour();
-    weekday && ((9..12).contains(&hour) || (14..18).contains(&hour))
+    // 国办发明电〔2025〕7 号。调休上班的周末也按闲时计价。
+    let holiday = local.year() == 2026
+        && matches!(
+            (local.month(), local.day()),
+            (1, 1..=3)
+                | (2, 15..=23)
+                | (4, 4..=6)
+                | (5, 1..=5)
+                | (6, 19..=21)
+                | (9, 25..=27)
+                | (10, 1..=7)
+        );
+    weekday && !holiday && ((9..12).contains(&hour) || (14..18).contains(&hour))
 }
 
 /// 官方模型刊例单价（单位：nano_cny / token，即 元/百万Token × 100）：
@@ -161,7 +173,13 @@ fn usage_cost_nano(kind: &str, model: &str, usage: Usage, peak: bool) -> i64 {
         .saturating_add(out.saturating_mul(r.output))
 }
 
-fn estimate_reserve_nano(kind: &str, model: &str, input_tokens: i64, out_tokens: i64, peak: bool) -> i64 {
+fn estimate_reserve_nano(
+    kind: &str,
+    model: &str,
+    input_tokens: i64,
+    out_tokens: i64,
+    peak: bool,
+) -> i64 {
     let r = rates_for(kind, model, peak);
     input_tokens
         .max(0)
@@ -203,7 +221,10 @@ async fn reserve(
     .map_err(db)?;
     let limit_nano = i64::from(fen).saturating_mul(NANO_PER_FEN);
     if !fits(limit, spent, tokens) || !fits(limit_nano, paid_nano, cost_nano) {
-        return Err(invalid("每日模型预算已用尽"));
+        return Err(share_core::AppError::Unprocessable {
+            code: "BUDGET_EXHAUSTED",
+            message: "每日模型预算已用尽".into(),
+        });
     }
     let date = sqlx::query_scalar(
         "INSERT INTO ai_usage_daily(usage_date,provider_kind,model_name,reserved_tokens,cost_nano_cny,estimated_cost_fen,request_count)
@@ -269,10 +290,11 @@ pub(super) async fn request(
     url: url::Url,
     key: &str,
     body: String,
+    out_est: i64,
 ) -> Result<(Value, Usage)> {
     let client = super::shared_http_client().ok_or_else(|| invalid("无法初始化模型客户端"))?;
     let input_est = (body.len() as i64).max(1);
-    let out_est = if kind == "llm" { 2048 } else { 0 };
+
     let tokens = input_est + out_est;
     for attempt in 0..=3 {
         let peak = is_cn_peak(Utc::now());
@@ -406,7 +428,11 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(reserve(&pool, "embedding", "test", 1, 1_000_000).await.is_err());
+        assert!(
+            reserve(&pool, "embedding", "test", 1, 1_000_000)
+                .await
+                .is_err()
+        );
         let totals:(i64,i64,i64)=sqlx::query_as("SELECT sum(reserved_tokens)::bigint,sum(prompt_tokens+completion_tokens)::bigint,sum(request_count) FROM ai_usage_daily")
              .fetch_one(&pool).await.unwrap();
         assert_eq!(totals, (0, 40, 2));
@@ -429,6 +455,38 @@ fn providers_report_distinct_usage_fields() {
     });
     let chat = Usage::parse("llm", &value).unwrap();
     let embedding = Usage::parse("embedding", &value).unwrap();
-    assert_eq!((chat.prompt, chat.cached_prompt, chat.completion), (21, 10, 8));
-    assert_eq!((embedding.prompt, embedding.cached_prompt, embedding.completion), (29, 0, 0));
+    assert_eq!(
+        (chat.prompt, chat.cached_prompt, chat.completion),
+        (21, 10, 8)
+    );
+    assert_eq!(
+        (
+            embedding.prompt,
+            embedding.cached_prompt,
+            embedding.completion
+        ),
+        (29, 0, 0)
+    );
+}
+
+#[test]
+fn holiday_and_weekend_are_off_peak() {
+    use chrono::TimeZone;
+    for (m, d) in [
+        (1, 1),
+        (2, 23),
+        (4, 6),
+        (5, 5),
+        (6, 19),
+        (9, 25),
+        (10, 7),
+        (10, 10),
+    ] {
+        assert!(!is_cn_peak(
+            Utc.with_ymd_and_hms(2026, m, d, 2, 0, 0).unwrap()
+        ));
+    }
+    assert!(is_cn_peak(
+        Utc.with_ymd_and_hms(2026, 10, 8, 2, 0, 0).unwrap()
+    ));
 }

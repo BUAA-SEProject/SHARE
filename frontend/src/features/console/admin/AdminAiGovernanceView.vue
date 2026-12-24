@@ -164,7 +164,22 @@ const caseState = ref<'needs_human_review' | 'awaiting_evidence' | 'unassessed' 
 const caseKind = ref<'' | 'contribution_micro_cluster' | 'scholar_pair'>('')
 const caseSearch = ref('')
 const selectedTargets = reactive<Record<string, string>>({})
+const expandedCandidates = reactive<Record<string, boolean>>({})
 const actingCaseId = ref<string | null>(null)
+
+function rankedCandidates(item: AiGovernanceCase) {
+  return [...item.candidates].sort((a, b) => {
+    const coDiff = (b.coauthor_overlap?.length ?? 0) - (a.coauthor_overlap?.length ?? 0)
+    if (coDiff !== 0) return coDiff
+    return Number(b.embedding_similarity ?? -1) - Number(a.embedding_similarity ?? -1)
+  })
+}
+
+function visibleCandidates(item: AiGovernanceCase) {
+  const sorted = rankedCandidates(item)
+  if (expandedCandidates[item.id] || sorted.length <= 5) return sorted
+  return sorted.slice(0, 5)
+}
 
 const casesPage = computed(() => Math.floor(casesOffset.value / casesLimit) + 1)
 const casesPageCount = computed(() => Math.max(1, Math.ceil(casesTotal.value / casesLimit)))
@@ -183,8 +198,9 @@ async function loadCases() {
     cases.value = res.items
     casesTotal.value = res.total
     for (const item of res.items) {
-      if (!selectedTargets[item.id] && item.candidates.length > 0) {
-        selectedTargets[item.id] = item.candidates[0]!.id
+      const top = rankedCandidates(item)[0]
+      if (!selectedTargets[item.id] && top) {
+        selectedTargets[item.id] = top.id
       }
     }
   } catch (err) {
@@ -539,16 +555,21 @@ onUnmounted(() => {
           <div class="flex items-center justify-between text-[12px] text-ink-muted">
             <span>静默待证据</span>
             <span
-              v-if="(overview?.cases.unassessed ?? 0) + (overview?.cases.dirty_buckets ?? 0) > 0"
-              class="rounded bg-brand/10 px-1.5 py-0.5 font-mono text-[11px] text-brand"
+              v-if="(overview?.cases.dirty_buckets ?? 0) + (overview?.cases.unassessed ?? 0) > 0"
+              class="rounded bg-brand/10 px-1.5 py-0.5 font-mono text-[11px] text-brand tabular-nums"
             >
-              处理中 {{ formatNumber((overview?.cases.unassessed ?? 0) + (overview?.cases.dirty_buckets ?? 0)) }}
+              待处理桶 {{ formatNumber((overview?.cases.dirty_buckets ?? 0) + (overview?.cases.unassessed ?? 0)) }}
             </span>
           </div>
           <div class="mt-1.5 text-[24px] font-semibold text-ink tabular-nums">
             {{ formatNumber(overview?.cases.awaiting_evidence) }}
           </div>
-          <div class="mt-1 text-[11.5px] text-ink-muted">新论文入库自动唤醒</div>
+          <div class="mt-1 flex items-center justify-between text-[11.5px] text-ink-muted">
+            <span>新论文入库自动唤醒</span>
+            <span v-if="(overview?.cases.failed_buckets ?? 0) > 0" class="font-mono text-sem-danger tabular-nums">
+              异常桶 {{ formatNumber(overview?.cases.failed_buckets) }}
+            </span>
+          </div>
         </div>
 
         <button
@@ -904,12 +925,15 @@ onUnmounted(() => {
 
             <!-- Right: Candidate Scholars -->
             <div class="space-y-2">
-              <div class="text-[12px] font-medium text-ink-muted">
-                候选学者（{{ item.candidates.length }}）
+              <div class="flex items-center justify-between text-[12px] font-medium text-ink-muted">
+                <span>候选学者（{{ item.candidates.length }}）</span>
+                <span v-if="item.candidates.length > 5 && !expandedCandidates[item.id]" class="text-[11px]">
+                  已按证据分优先展示前 5 位
+                </span>
               </div>
               <div v-if="item.candidates.length" class="space-y-2">
                 <label
-                  v-for="cand in item.candidates"
+                  v-for="cand in visibleCandidates(item)"
                   :key="cand.id"
                   :class="[
                     'block cursor-pointer rounded-[var(--radius-sm)] border px-3 py-2.5 transition-colors',
@@ -971,6 +995,18 @@ onUnmounted(() => {
                     </li>
                   </ul>
                 </label>
+                <button
+                  v-if="item.candidates.length > 5"
+                  type="button"
+                  class="btn-ghost btn-sm w-full justify-center border border-dashed border-hairline text-[12px] text-ink-secondary"
+                  @click="expandedCandidates[item.id] = !expandedCandidates[item.id]"
+                >
+                  {{
+                    expandedCandidates[item.id]
+                      ? '收起至前 5 位候选'
+                      : `展开其余 ${item.candidates.length - 5} 位候选`
+                  }}
+                </button>
               </div>
               <div v-else class="text-[12.5px] text-ink-muted">暂无候选学者</div>
             </div>

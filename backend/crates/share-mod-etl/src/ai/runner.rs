@@ -1,0 +1,521 @@
+//! 脏桶领取、快照装载与结果提交。模型调用期间不持有事务。
+use super::{
+    apply, budget::Policy, embedding, identity_engine::*, indexer::CREDIT_ORGS,
+    name_key::parse_name,
+};
+use crate::scholar_tx::{Result, conflict, db, invalid};
+use serde_json::{Value, json};
+use share_core::AppError;
+use share_storage::PgTx;
+use sqlx::{PgPool, types::Json};
+use std::sync::Arc;
+use std::{
+    collections::{BTreeSet, HashMap},
+    time::Duration,
+};
+use uuid::Uuid;
+
+struct Online {
+    pool: PgPool,
+    provider: embedding::Provider,
+}
+#[async_trait::async_trait]
+impl Models for Online {
+    type Error = AppError;
+    async fn embed(&self, texts: &HashMap<i64, String>) -> Result<Vectors> {
+        Ok(self
+            .provider
+            .vectors(&self.pool, texts)
+            .await?
+            .unwrap_or_default())
+    }
+    async fn judge(&self, system: &str, data: Value, opts: &LlmOptions) -> Result<Answer> {
+        let Some(model) = super::configured_model() else {
+            return Ok(Answer::default());
+        };
+        let (mut answer, usage) =
+            super::complete_with_options::<Answer>(&self.pool, &model, system, data, opts).await?;
+        if !(0.0..=1.0).contains(&answer.confidence) {
+            return Err(invalid("模型置信度无效"));
+        }
+        answer.model = Some(model);
+        answer.prompt_tokens = usage.prompt;
+        answer.completion_tokens = usage.completion;
+        Ok(answer)
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct Bucket {
+    id: i64,
+    organization_id: Option<i64>,
+    name_key: String,
+    evidence_version: i64,
+    lease_owner: String,
+}
+
+async fn claim(pool: &PgPool) -> Result<Vec<Bucket>> {
+    let mut tx = pool.begin().await.map_err(db)?;
+    let limit:i32=sqlx::query_scalar("SELECT CASE WHEN auto_enabled THEN max_concurrency ELSE 0 END FROM ai_governance_policy WHERE id=1 FOR UPDATE")
+ .fetch_one(&mut *tx).await.map_err(db)?;
+    let rows=sqlx::query_as("UPDATE governance_dirty_buckets SET lease_owner=$1,lease_until=now()+interval '5 minutes',claimed_version=evidence_version
+ WHERE id IN (SELECT id FROM governance_dirty_buckets WHERE attempts<5
+ AND (next_retry_at IS NULL OR next_retry_at<=now()) AND (lease_until IS NULL OR lease_until<=now())
+ ORDER BY priority_tier ASC,COALESCE(next_retry_at,updated_at) ASC,id ASC
+ LIMIT (SELECT greatest(0,$2::bigint-count(*)) FROM governance_dirty_buckets WHERE lease_until>now()) FOR UPDATE SKIP LOCKED)
+ RETURNING *").bind(Uuid::new_v4().to_string()).bind(i64::from(limit)).fetch_all(&mut *tx).await.map_err(db)?;
+    tx.commit().await.map_err(db)?;
+    Ok(rows)
+}
+
+async fn scholars(pool: &PgPool, ids: &[i64]) -> Result<Vec<Scholar>> {
+    let rows:Vec<Json<Scholar>>=sqlx::query_scalar("SELECT jsonb_build_object(
+ 'id',s.id,'public_id',s.public_id,'version',s.version,'name',s.name,'aliases',s.aliases,'status',s.publication_status,'scope',s.data_scope,'orcid',s.orcid,
+ 'bound',EXISTS(SELECT FROM ownership_bindings WHERE scholar_id=s.id AND status='active'),
+ 'disputed',EXISTS(SELECT FROM claim_applications WHERE scholar_id=s.id AND claim_status IN ('submitted','verifying','needs_supplement','pending_review'))
+ OR EXISTS(SELECT FROM ownership_disputes WHERE scholar_id=s.id AND status='open'),
+ 'observed',ARRAY(SELECT DISTINCT c.evidence->0->>'orcid' FROM contributions c WHERE c.scholar_id=s.id AND status='confirmed' AND c.evidence->0->>'orcid' IS NOT NULL),
+ 'works',ARRAY(SELECT achievement_id FROM contributions WHERE scholar_id=s.id AND status='confirmed'),
+ 'keys',ARRAY(SELECT name_key FROM scholar_name_keys WHERE scholar_id=s.id AND key_kind IN ('canonical','initial')),
+ 'orgs',ARRAY(SELECT organization_id FROM scholar_org_memberships WHERE scholar_id=s.id),
+ 'organizations',ARRAY(SELECT o.canonical_name FROM scholar_org_memberships m JOIN organizations o ON o.id=m.organization_id WHERE m.scholar_id=s.id),
+ 'excluded',ARRAY(SELECT CASE WHEN primary_scholar_id=s.id THEN secondary_scholar_id ELSE primary_scholar_id END
+ FROM disambiguation_exclusions WHERE pair_kind IN ('scholar_pair','scholar_merge') AND secondary_scholar_id IS NOT NULL AND s.id IN (primary_scholar_id,secondary_scholar_id)))
+ FROM scholars s WHERE s.id=ANY($1) AND publication_status IN ('candidate','published') ORDER BY s.id")
+ .bind(ids).fetch_all(pool).await.map_err(db)?;
+    Ok(rows.into_iter().map(|s| s.0).collect())
+}
+
+async fn credits(pool: &PgPool, b: &Bucket) -> Result<Vec<Credit>> {
+    let rows:Vec<Json<Credit>>=sqlx::query_scalar(&format!("WITH eligible AS (
+ SELECT c.*,a.data_scope,{CREDIT_ORGS} orgs FROM contributions c JOIN achievements a ON a.id=c.achievement_id
+ WHERE c.status='unresolved' AND c.scholar_id IS NULL AND c.canonical_name_key=$1 AND a.publication_status IN ('pending_review','published'))
+ SELECT jsonb_build_object('id',c.id,'public_id',c.public_id,'version',c.version,'scope',c.data_scope,'name',c.raw_name,
+ 'work',c.achievement_id,'orgs',c.orgs,'orcid',c.evidence->0->>'orcid',
+ 'blocked',coalesce(m.blocked,false),'mapped',ARRAY(SELECT unnest(m.active) UNION SELECT s.id FROM scholars s
+ WHERE s.data_scope=c.data_scope AND s.orcid=c.evidence->0->>'orcid' AND c.evidence->0->>'orcid_verified'='true'),
+ 'excluded',ARRAY(SELECT primary_scholar_id FROM disambiguation_exclusions e WHERE e.contribution_id=c.id
+ OR (e.pair_kind='contribution_link' AND (e.organization_id IS NULL OR e.organization_id=ANY(c.orgs)) AND lower(btrim(e.raw_name))=lower(btrim(c.raw_name)))))
+ FROM eligible c LEFT JOIN LATERAL (
+ SELECT array_agg(sm.scholar_id) FILTER(WHERE sm.status='active') active,
+ bool_or(sm.status<>'active' OR s.data_scope<>c.data_scope OR s.publication_status NOT IN ('published','candidate')) OR count(DISTINCT sm.source_id)>1 blocked
+ FROM scholar_source_mappings sm JOIN scholars s ON s.id=sm.scholar_id WHERE sm.external_author_key=c.source_author_key AND
+ (NOT jsonb_path_exists(c.evidence,'$[*].source_record_id') OR EXISTS(SELECT FROM source_records r
+ WHERE r.source_id=sm.source_id AND r.achievement_id=c.achievement_id AND c.evidence @> jsonb_build_array(jsonb_build_object('source_record_id',r.public_id))))
+ ) m ON true WHERE c.orgs[1] IS NOT DISTINCT FROM $2 ORDER BY c.id"))
+ .bind(&b.name_key).bind(b.organization_id).fetch_all(pool).await.map_err(db)?;
+    Ok(rows
+        .into_iter()
+        .map(|Json(mut c)| {
+            c.orcid = c.orcid.as_deref().and_then(crate::paper::normalize_orcid);
+            c
+        })
+        .collect())
+}
+
+#[derive(sqlx::FromRow)]
+struct Byline {
+    id: i64,
+    achievement_id: i64,
+    raw_name: String,
+    scholar_id: Option<i64>,
+    trusted: bool,
+}
+async fn load(pool: &PgPool, b: &Bucket) -> Result<Block> {
+    let mut credits = credits(pool, b).await?;
+    // 只为待定署名扩展上级机构，联合申请的执行机构仍取原始申请校的最小 ID。
+    let orgs: Vec<_> = credits
+        .iter()
+        .flat_map(|c| c.orgs.iter().copied())
+        .chain(b.organization_id)
+        .collect();
+    let ancestors: Vec<(i64,i64)>=sqlx::query_as("WITH RECURSIVE tree(child,parent) AS (
+ SELECT child_org_id,parent_org_id FROM organization_relations WHERE child_org_id=ANY($1)
+ UNION SELECT t.child,r.parent_org_id FROM tree t JOIN organization_relations r ON r.child_org_id=t.parent)
+ SELECT child,parent FROM tree").bind(&orgs).fetch_all(pool).await.map_err(db)?;
+    for c in &mut credits {
+        let parents: Vec<_> = ancestors
+            .iter()
+            .filter(|(child, _)| c.orgs.contains(child))
+            .map(|(_, parent)| *parent)
+            .collect();
+        c.orgs.extend(parents);
+    }
+    let mut orgs = orgs;
+    orgs.extend(ancestors.iter().map(|(_, parent)| *parent));
+    let mut ids: Vec<_> = credits
+        .iter()
+        .flat_map(|c| c.mapped.iter().copied())
+        .collect();
+    let pattern = b
+        .name_key
+        .strip_prefix("initial:")
+        .map(|v| format!("full:{v}%"));
+    let local:Vec<i64>=sqlx::query_scalar("SELECT DISTINCT k.scholar_id FROM scholar_name_keys k JOIN scholar_org_memberships m USING(scholar_id)
+ WHERE m.organization_id=ANY($1) AND (k.name_key=$2 OR k.name_key LIKE $3) AND k.key_kind IN ('canonical','initial')")
+ .bind(&orgs).bind(&b.name_key).bind(pattern).fetch_all(pool).await.map_err(db)?;
+    ids.extend(local);
+    let mut people = scholars(pool, &ids).await?;
+    let work_ids: Vec<_> = people
+        .iter()
+        .flat_map(|s| s.works.iter().copied())
+        .chain(credits.iter().map(|c| c.work))
+        .collect();
+    let works:Vec<Json<Work>>=sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'kind',a.type,'title',a.title,'keywords',a.keywords,
+ 'venue',a.venue,'year',a.statistical_year,'details',a.type_details,'topics',ARRAY(SELECT t.name FROM achievement_classifications ac
+ JOIN topics t ON t.id=ac.topic_id WHERE ac.achievement_id=a.id ORDER BY t.name))
+ FROM achievements a WHERE id=ANY($1) AND publication_status IN ('published','pending_review')")
+ .bind(&work_ids).fetch_all(pool).await.map_err(db)?;
+    let rows: Vec<Byline> = sqlx::query_as(
+        "SELECT id,achievement_id,raw_name,scholar_id,
+ status='confirmed' AND decision_source IN ('source','human','scholar_self') trusted
+ FROM contributions WHERE achievement_id=ANY($1) AND status<>'rejected'",
+    )
+    .bind(&work_ids)
+    .fetch_all(pool)
+    .await
+    .map_err(db)?;
+    let mut authors = HashMap::<_, Vec<_>>::new();
+    for row in rows {
+        authors.entry(row.achievement_id).or_default().push(row)
+    }
+    let team = |work: &Work, owner: Option<i64>, credit: Option<i64>| {
+        let mut team = Team::default();
+        for x in authors.get(&work.id).into_iter().flatten() {
+            if Some(x.id) == credit || owner.is_some() && owner == x.scholar_id {
+                continue;
+            }
+            team.add_raw(&x.raw_name);
+            if x.trusted {
+                team.confirmed.extend(x.scholar_id)
+            }
+        }
+        team
+    };
+    let works: HashMap<_, _> = works.into_iter().map(|Json(w)| (w.id, w)).collect();
+    for s in &mut people {
+        for w in s.works.iter().filter_map(|id| works.get(id)) {
+            if authors
+                .get(&w.id)
+                .is_some_and(|a| a.iter().any(|x| x.scholar_id == Some(s.id) && x.trusted))
+            {
+                let t = team(w, Some(s.id), None);
+                s.team.confirmed.extend(t.confirmed);
+                s.team.raw.extend(t.raw);
+            }
+        }
+    }
+    for c in &mut credits {
+        c.team = team(works.get(&c.work).ok_or_else(conflict)?, None, Some(c.id))
+    }
+    Ok(Block {
+        org: b.organization_id,
+        key: b.name_key.clone(),
+        people,
+        credits,
+        works,
+    })
+}
+
+struct Exception<'a> {
+    org: Option<i64>,
+    key: &'a str,
+    label: &'a str,
+    review: Option<Review>,
+    pair: bool,
+    members: Vec<(i64, Uuid, i64)>,
+    payload: Value,
+}
+async fn persist(tx: &mut PgTx<'_>, mut c: Exception<'_>) -> Result<()> {
+    let (kind, member) = if c.pair {
+        ("scholar_pair", "scholar")
+    } else {
+        ("contribution_micro_cluster", "contribution")
+    };
+    c.members.sort_by_key(|r| r.0);
+    let key = if c.pair {
+        format!("pair:{}:{}", c.members[0].0, c.members[1].0)
+    } else {
+        format!("cluster:{}", c.members[0].0)
+    };
+    let state = if c.review.is_some() {
+        "needs_human_review"
+    } else {
+        "awaiting_evidence"
+    };
+    let count = c.payload["ids"].as_array().unwrap().len() as i32;
+    c.payload["members"] = json!(c.members.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
+    let ids: Vec<_> = c.members.iter().map(|r| r.0).collect();
+    let public: Vec<_> = c.members.iter().map(|r| r.1).collect();
+    if !c.pair {
+        sqlx::query("UPDATE governance_cases SET state='resolved',waiting_reason='superseded',updated_at=now()
+ WHERE state<>'resolved' AND case_key<>$1 AND id IN (SELECT case_id FROM governance_case_members
+ WHERE member_kind='contribution' AND member_id=ANY($2))").bind(&key).bind(&ids).execute(&mut **tx).await.map_err(db)?;
+    }
+    let id:i64=sqlx::query_scalar("INSERT INTO governance_cases AS g
+ (case_kind,case_key,organization_id,name_key,display_label,state,waiting_reason,candidate_count,candidate_payload)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+ ON CONFLICT(case_key) DO UPDATE SET organization_id=excluded.organization_id,name_key=excluded.name_key,
+ display_label=excluded.display_label,state=excluded.state,waiting_reason=excluded.waiting_reason,
+ candidate_count=excluded.candidate_count,candidate_payload=excluded.candidate_payload,evidence_version=g.evidence_version+1,
+ updated_at=now() RETURNING id")
+ .bind(kind).bind(key).bind(c.org).bind(c.key).bind(c.label).bind(state)
+ .bind(c.review.map_or("insufficient_evidence",Review::reason)).bind(count).bind(c.payload)
+ .fetch_one(&mut **tx).await.map_err(db)?;
+    sqlx::query("DELETE FROM governance_case_members WHERE case_id=$1")
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .map_err(db)?;
+    sqlx::query(
+        "INSERT INTO governance_case_members(case_id,member_kind,member_id,member_public_id)
+ SELECT $1,$2,* FROM unnest($3::bigint[],$4::uuid[])",
+    )
+    .bind(id)
+    .bind(member)
+    .bind(ids)
+    .bind(public)
+    .execute(&mut **tx)
+    .await
+    .map_err(db)?;
+    Ok(())
+}
+fn automatic<'a>(answer: &'a Answer, label: &'a str) -> apply::Decision<'a> {
+    apply::Decision {
+        case_id: None,
+        actor: None,
+        label,
+        answer,
+        source: if answer.model.is_some() { "ai" } else { "rule" },
+    }
+}
+async fn save_pairs(
+    tx: &mut PgTx<'_>,
+    people: &[Scholar],
+    pairs: &[Pair],
+    org: Option<i64>,
+) -> Result<()> {
+    for p in pairs {
+        let find = |id| people.iter().find(|s| s.id == id).unwrap();
+        let (a, b) = (find(p.survivor), find(p.absorbed));
+        let label = format!("{} / {}", a.name, b.name);
+        if p.review.is_some() {
+            persist(tx,Exception{org,key:&parse_name(&a.name).canonical_key,label:&label,review:p.review,pair:true,
+ members:vec![(a.id,a.public_id,a.version),(b.id,b.public_id,b.version)],
+ payload:json!({"ids":[a.public_id,b.public_id],"orgs":org.into_iter().collect::<Vec<_>>()})}).await?;
+        } else {
+            apply::apply_merge_tx(tx, &automatic(&p.answer, &label), a.public_id, b.public_id)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+async fn save(tx: &mut PgTx<'_>, block: &Block, plan: &Plan) -> Result<()> {
+    save_pairs(tx, &block.people, &plan.pairs, block.org).await?;
+    for link in &plan.links {
+        let rows: Vec<_> = block
+            .credits
+            .iter()
+            .filter(|c| link.credits.contains(&c.id))
+            .collect();
+        let first = rows[0];
+        let orgs: Vec<_> = first.orgs.iter().copied().collect();
+        if let Some(target) = link.target {
+            let members: Vec<_> = rows.iter().map(|c| (c.public_id, c.version)).collect();
+            apply::apply_link_tx(
+                tx,
+                &automatic(&link.answer, &first.name),
+                target,
+                &members,
+                &orgs,
+            )
+            .await?;
+        } else {
+            let ids: Vec<_> = link.scores.iter().map(|s| s.id).collect();
+            let mut keys = BTreeSet::from([block.key.clone()]);
+            if block.key.starts_with("initial:") {
+                for s in block.people.iter().filter(|s| ids.contains(&s.public_id)) {
+                    keys.extend(s.keys.iter().cloned())
+                }
+            }
+            persist(
+                tx,
+                Exception {
+                    org: block.org,
+                    key: &block.key,
+                    label: &first.name,
+                    review: link.review,
+                    pair: false,
+                    members: rows
+                        .iter()
+                        .map(|c| (c.id, c.public_id, c.version))
+                        .collect(),
+                    payload: json!({"ids":ids,"scores":link.scores,"orgs":orgs,"name_keys":keys}),
+                },
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+async fn lock_snapshot(tx: &mut PgTx<'_>, people: &[Scholar], policy: &Policy) -> Result<bool> {
+    let enabled:bool=sqlx::query_scalar("SELECT auto_enabled AND auto_merge_min_confidence=$1 AND auto_link_min_confidence=$2 FROM ai_governance_policy WHERE id=1 FOR SHARE")
+ .bind(policy.auto_merge_min_confidence).bind(policy.auto_link_min_confidence).fetch_one(&mut **tx).await.map_err(db)?;
+    if !enabled {
+        return Ok(false);
+    }
+    let ids: Vec<_> = people.iter().map(|s| s.id).collect();
+    let versions: Vec<(i64, i64)> =
+        sqlx::query_as("SELECT id,version FROM scholars WHERE id=ANY($1) ORDER BY id FOR UPDATE")
+            .bind(ids)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(db)?;
+    Ok(versions
+        .into_iter()
+        .eq(people.iter().map(|s| (s.id, s.version))))
+}
+
+async fn process(
+    pool: &PgPool,
+    b: &Bucket,
+    policy: &Policy,
+    models: &impl Models<Error = AppError>,
+) -> Result<()> {
+    let block = load(pool, b).await?;
+    let settings = Settings {
+        options: LlmOptions {
+            thinking_disabled: true,
+            reasoning_effort: None,
+            max_tokens: 768,
+        },
+        merge_min: policy.auto_merge_min_confidence,
+        link_min: policy.auto_link_min_confidence,
+    };
+    let plan = block.solve(models, &settings).await?;
+    let mut tx = pool.begin().await.map_err(db)?;
+    let current=sqlx::query("SELECT id FROM governance_dirty_buckets WHERE id=$1 AND lease_owner=$2 AND evidence_version=$3 AND lease_until>clock_timestamp() FOR UPDATE")
+ .bind(b.id).bind(&b.lease_owner).bind(b.evidence_version).fetch_optional(&mut *tx).await.map_err(db)?;
+    if current.is_some() && lock_snapshot(&mut tx, &block.people, policy).await? {
+        save(&mut tx, &block, &plan).await?;
+        sqlx::query("DELETE FROM governance_dirty_buckets WHERE id=$1 AND evidence_version=$2")
+            .bind(b.id)
+            .bind(b.evidence_version)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+    }
+    sqlx::query("UPDATE governance_dirty_buckets SET lease_owner=NULL,lease_until=NULL,claimed_version=NULL WHERE id=$1 AND lease_owner=$2")
+ .bind(b.id).bind(&b.lease_owner).execute(&mut *tx).await.map_err(db)?;
+    tx.commit().await.map_err(db)
+}
+
+async fn run(online: Arc<Online>, b: Bucket, policy: Policy) -> Result<bool> {
+    let pool = &online.pool;
+    let heartbeat = async {
+        loop {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let renewed = sqlx::query(
+                "UPDATE governance_dirty_buckets SET lease_until=now()+interval '5 minutes'
+ WHERE id=$1 AND lease_owner=$2 AND lease_until>now()",
+            )
+            .bind(b.id)
+            .bind(&b.lease_owner)
+            .execute(pool)
+            .await
+            .map_err(db)?;
+            if renewed.rows_affected() == 0 {
+                return Err(conflict());
+            }
+        }
+    };
+
+    let result = tokio::select! {r=process(pool,&b,&policy,online.as_ref())=>r,r=heartbeat=>r};
+    let Err(err) = result else { return Ok(false) };
+    let exhausted = matches!(
+        err,
+        AppError::Unprocessable {
+            code: "BUDGET_EXHAUSTED",
+            ..
+        }
+    );
+    sqlx::query("UPDATE governance_dirty_buckets SET lease_owner=NULL,lease_until=NULL,claimed_version=NULL,
+ attempts=CASE WHEN $3 THEN attempts ELSE attempts+1 END,
+ last_error=CASE WHEN $3 THEN last_error ELSE $4 END,
+ next_retry_at=CASE WHEN $3 THEN NULL ELSE now()+interval '30 seconds'*power(2,attempts) END
+ WHERE id=$1 AND lease_owner=$2")
+ .bind(b.id).bind(b.lease_owner).bind(exhausted).bind(err.to_response("").code).execute(pool).await.map_err(db)?;
+    Ok(exhausted)
+}
+
+// 一次只取 32 组。按组内最小 ID 翻页，冲突组不会阻塞后续组。
+async fn global(pool: &PgPool, policy: &Policy) -> Result<usize> {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static CURSOR: AtomicI64 = AtomicI64::new(0);
+    static NEXT: AtomicI64 = AtomicI64::new(0);
+    let now = chrono::Utc::now().timestamp();
+    if NEXT.load(Ordering::Relaxed) > now {
+        return Ok(0);
+    }
+    let groups:Vec<(i64,Vec<i64>)>=sqlx::query_as("WITH signals AS (
+ SELECT id,orcid::text v FROM scholars WHERE orcid IS NOT NULL
+ UNION ALL SELECT scholar_id,evidence->0->>'orcid' FROM contributions WHERE status='confirmed' AND evidence->0->>'orcid' IS NOT NULL
+ ), normalized AS (SELECT id,upper(btrim(regexp_replace(btrim(v),'^https?://orcid[.]org/','','i'))) v FROM signals),
+ unique_ids AS (SELECT id,min(v) v FROM normalized WHERE v ~ '^[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X]$'
+ GROUP BY id HAVING count(DISTINCT v)=1)
+ SELECT min(s.id),array_agg(s.id ORDER BY s.id) FROM unique_ids u JOIN scholars s USING(id)
+ WHERE s.publication_status IN ('candidate','published') GROUP BY s.data_scope,u.v HAVING count(*)>1 AND min(s.id)>$1
+ ORDER BY min(s.id) LIMIT 32").bind(CURSOR.load(Ordering::Relaxed)).fetch_all(pool).await.map_err(db)?;
+    for (cursor, ids) in &groups {
+        let people = scholars(pool, ids).await?;
+        let pairs = plan_global_orcid_merges(&people);
+        let mut tx = pool.begin().await.map_err(db)?;
+        if lock_snapshot(&mut tx, &people, policy).await? {
+            save_pairs(&mut tx, &people, &pairs, None).await?
+        }
+        tx.commit().await.map_err(db)?;
+        CURSOR.store(*cursor, Ordering::Relaxed);
+    }
+    if groups.len() < 32 {
+        CURSOR.store(0, Ordering::Relaxed);
+        NEXT.store(now + 300, Ordering::Relaxed);
+    }
+    Ok(groups.len())
+}
+
+pub(super) async fn tick(pool: &PgPool) -> Result<usize> {
+    let policy = Policy::read(pool).await?;
+    if !policy.auto_enabled {
+        return Ok(0);
+    }
+    let n = global(pool, &policy).await?;
+    let rows = claim(pool).await?;
+    let total = n + rows.len();
+    let mut jobs = tokio::task::JoinSet::new();
+    let models = Arc::new(Online {
+        pool: pool.clone(),
+        provider: embedding::Provider::load(),
+    });
+    for row in rows {
+        jobs.spawn(run(models.clone(), row, policy.clone()));
+    }
+    let mut paused = false;
+    while let Some(r) = jobs.join_next().await {
+        paused |= r.map_err(|_| AppError::Internal("治理任务中断".into()))??;
+    }
+    Ok(if paused { 0 } else { total })
+}
+
+#[cfg(test)]
+pub(super) async fn run_fixture(
+    pool: &PgPool,
+    models: &impl Models<Error = AppError>,
+) -> Result<()> {
+    let policy = Policy::read(pool).await?;
+    for b in claim(pool).await? {
+        process(pool, &b, &policy, models).await?
+    }
+    Ok(())
+}

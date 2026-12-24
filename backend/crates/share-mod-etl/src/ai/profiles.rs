@@ -79,11 +79,10 @@ async fn profile(pool: &PgPool, scholar: Option<Uuid>, ids: &[Uuid]) -> Result<P
         )
         SELECT (SELECT count(*) FROM selected) AS contribution_count,
             ARRAY(SELECT DISTINCT lower(btrim(raw_name)) FROM selected ORDER BY 1) AS names,
-            ARRAY(SELECT DISTINCT o.canonical_name::text FROM selected c
-                  LEFT JOIN achievement_organizations ao ON ao.achievement_id=c.achievement_id
-                    AND c.affiliation_org_id IS NULL
-                  JOIN organizations o ON o.id=COALESCE(c.affiliation_org_id,ao.organization_id) AND o.status='active'
-                  ORDER BY 1 LIMIT 50) AS organizations,
+            ARRAY(SELECT DISTINCT o.canonical_name::text FROM organizations o WHERE o.status='active' AND o.id IN (
+                SELECT m.organization_id FROM scholar_org_memberships m JOIN scholars s ON s.id=m.scholar_id WHERE s.public_id=$1
+                UNION SELECT affiliation_org_id FROM selected WHERE $1 IS NULL)
+                ORDER BY 1 LIMIT 50) AS organizations,
             to_jsonb(ARRAY(SELECT jsonb_build_object(
                 'type',s.type,'statistical_year',s.statistical_year,'title',s.title,'keywords',s.keywords,
                 'topics',ARRAY(SELECT name FROM labels WHERE achievement_id=s.id ORDER BY name))
@@ -159,126 +158,6 @@ const PROMPT: &str = r#"你是学术实体消歧审核专家。请根据给定�
 5. reasons 返回 1–2 条精炼中文要点（总字数不超过 120 字），直接指出最核心的研究方向、代表作、合作者或 ORCID 证据；禁止重复“姓名拼音相同”“大小写不同”“同属某校”等套话。
 只输出严格 JSON 对象：
 {"verdict":"likely_same","confidence":85,"recommended_name":"规范姓名","recommended_aliases":["别名"],"reasons":["精炼中文结论"]}"#;
-
-#[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Debug)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum MultiDecision {
-    Match,
-    None,
-    Uncertain,
-}
-
-#[derive(Deserialize, Serialize, Clone, Debug)]
-pub(super) struct MultiSelection {
-    pub decision: MultiDecision,
-    #[serde(default)]
-    pub matched_index: Option<usize>,
-    #[serde(default)]
-    pub finalist_indices: Vec<usize>,
-    pub confidence: i64,
-    #[serde(default)]
-    pub summary: String,
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct MultiOutcome {
-    #[cfg(test)]
-    pub used_llm: bool,
-    #[cfg(test)]
-    pub deterministic_verified: bool,
-    pub decision: MultiDecision,
-    pub winner: Option<Uuid>,
-    pub confidence: Option<f32>,
-    pub summary: String,
-}
-
-#[cfg(test)]
-pub(super) fn is_full_person_name(name: &str) -> bool {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let han_count = trimmed
-        .chars()
-        .filter(|c| ('\u{4E00}'..='\u{9FFF}').contains(c))
-        .count();
-    if han_count > 0 {
-        return han_count >= 2;
-    }
-    let tokens: Vec<_> = trimmed
-        .split(|c: char| !c.is_ascii_alphabetic())
-        .filter(|s| !s.is_empty())
-        .collect();
-    tokens.len() >= 2 && tokens.iter().all(|t| t.len() >= 2)
-}
-
-fn sanitize_summary(raw: &str, fallback: &str) -> String {
-    let cleaned = raw
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .trim_matches(['。', '；', ';', ' '])
-        .to_owned();
-    let text = if cleaned.is_empty() {
-        fallback.to_owned()
-    } else {
-        cleaned
-    };
-    let clipped: String = text.chars().take(240).collect();
-    if clipped.ends_with('。') {
-        clipped
-    } else {
-        format!("{clipped}。")
-    }
-}
-
-pub(super) fn validate_multi_selection(
-    selection: MultiSelection,
-    candidate_ids: &[Uuid],
-) -> Option<MultiOutcome> {
-    if !(0..=100).contains(&selection.confidence) {
-        return None;
-    }
-    let conf = selection.confidence as f32 / 100.0;
-    match selection.decision {
-        MultiDecision::Match => {
-            let idx = selection.matched_index?;
-            if idx == 0 || idx > candidate_ids.len() {
-                return None;
-            }
-            Some(MultiOutcome {
-                #[cfg(test)]
-                used_llm: true,
-                #[cfg(test)]
-                deterministic_verified: false,
-                decision: MultiDecision::Match,
-                winner: Some(candidate_ids[idx - 1]),
-                confidence: Some(conf),
-                summary: sanitize_summary(&selection.summary, "唯一匹配目标学者"),
-            })
-        }
-        MultiDecision::None => Some(MultiOutcome {
-            #[cfg(test)]
-            used_llm: true,
-            #[cfg(test)]
-            deterministic_verified: false,
-            decision: MultiDecision::None,
-            winner: None,
-            confidence: Some(conf),
-            summary: sanitize_summary(&selection.summary, "全部候选学者研究方向与待归属成果无关"),
-        }),
-        MultiDecision::Uncertain => Some(MultiOutcome {
-            #[cfg(test)]
-            used_llm: true,
-            #[cfg(test)]
-            deterministic_verified: false,
-            decision: MultiDecision::Uncertain,
-            winner: None,
-            confidence: Some(conf),
-            summary: sanitize_summary(&selection.summary, "多位候选存在歧义或证据不足，转人工确认"),
-        }),
-    }
-}
 
 impl Profile {
     fn signals(&self, other: &Self) -> Signals {

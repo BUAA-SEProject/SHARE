@@ -147,7 +147,7 @@ pub(crate) async fn detail(
     Ok((StatusCode::OK, Json(runs::detail(&mut conn, id).await?)))
 }
 
-use crate::ai::{self, budget::Policy, decisions, engine::Verdict, indexer};
+use crate::ai::{self, apply, budget::Policy, indexer};
 use crate::scholar_tx::{
     conflict,
     undo::{self, UndoResult},
@@ -192,7 +192,8 @@ pub(crate) async fn overview(
           'unresolved',unresolved,'coverage_rate',coalesce(confirmed::numeric/nullif(confirmed+unresolved,0),0))) FROM coverage),
         'cases',(SELECT jsonb_build_object('unassessed',count(*) FILTER(WHERE state='unassessed'),
           'awaiting_evidence',count(*) FILTER(WHERE state='awaiting_evidence'),'needs_human_review',count(*) FILTER(WHERE state='needs_human_review'),
-          'resolved',count(*) FILTER(WHERE state='resolved'),'dirty_buckets',(SELECT count(*) FROM governance_dirty_buckets)) FROM governance_cases),
+          'resolved',count(*) FILTER(WHERE state='resolved'),'dirty_buckets',(SELECT count(*) FROM governance_dirty_buckets WHERE attempts<5),
+          'failed_buckets',(SELECT count(*) FROM governance_dirty_buckets WHERE attempts>=5)) FROM governance_cases),
         'today',(SELECT jsonb_build_object('prompt_tokens',coalesce(sum(prompt_tokens),0),'completion_tokens',coalesce(sum(completion_tokens),0),
           'estimated_cost_fen',coalesce(sum(estimated_cost_fen),0),
           'estimated_cost_yuan',round(coalesce(sum(cost_nano_cny),0)::numeric/100000000.0,4),
@@ -233,9 +234,8 @@ pub(crate) async fn sweep(
     if !body.is_empty() {
         serde_json::from_slice::<Sweep>(&body).map_err(|_| invalid_input("巡检不接受参数"))?;
     }
-    let reset=sqlx::query("UPDATE governance_cases SET state='unassessed',attempts=0,lease_owner=NULL,lease_until=NULL,
-        last_error=NULL,waiting_reason=NULL,updated_at=now() WHERE state='unassessed' AND (lease_until<now()
-        OR (lease_until IS NULL AND (attempts>0 OR last_error IS NOT NULL)))")
+    let reset=sqlx::query("UPDATE governance_dirty_buckets SET attempts=0,next_retry_at=NULL,lease_owner=NULL,lease_until=NULL,
+ claimed_version=NULL,last_error=NULL WHERE lease_until<now() OR (lease_until IS NULL AND (attempts>0 OR last_error IS NOT NULL))")
         .execute(&s.pool).await.map_err(db)?.rows_affected();
     let started = SWEEP_RUNNING
         .compare_exchange(
@@ -249,8 +249,8 @@ pub(crate) async fn sweep(
         let pool = s.pool.clone();
         tokio::spawn(async move {
             match indexer::backfill_governance_index(&pool).await {
-                Ok(summary) => tracing::info!(?summary, "v4 治理后台增量回填完成"),
-                Err(err) => tracing::error!(error = %err, "v4 治理后台增量回填失败"),
+                Ok(summary) => tracing::info!(?summary, "v5 治理后台增量回填完成"),
+                Err(err) => tracing::error!(error = %err, "v5 治理后台增量回填失败"),
             }
             SWEEP_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
         });
@@ -313,7 +313,7 @@ pub(crate) async fn cases(
         coalesce((SELECT jsonb_agg(jsonb_build_object('id',s.public_id,'name',s.name,'orcid',s.orcid,
           'organization_name',(SELECT org.canonical_name FROM scholar_org_memberships sm JOIN organizations org ON org.id=sm.organization_id
              WHERE sm.scholar_id=s.id ORDER BY work_count DESC,org.id LIMIT 1),
-          'coauthor_overlap',coalesce(score->'coauthor_overlap',to_jsonb(ARRAY(
+          'score',score->'score','coauthor_overlap',coalesce(score->'coauthor_overlap',to_jsonb(ARRAY(
              SELECT DISTINCT x.raw_name FROM governance_case_members m
              JOIN contributions a ON (m.member_kind='contribution' AND a.id=m.member_id)
                 OR (m.member_kind='scholar' AND a.scholar_id=m.member_id AND m.member_id<>s.id AND a.status='confirmed')
@@ -356,13 +356,17 @@ pub(crate) async fn decide(
         return Err(invalid_input("裁决操作无效"));
     }
     let mut tx = s.pool.begin().await.map_err(db)?;
-    let c = decisions::lock(&mut tx, id).await?;
-    let v = Verdict {
-        target: d.target_scholar_id,
-        reason: d.reason.unwrap_or_else(|| "管理员裁决".into()),
-        ..Default::default()
-    };
-    let result = decisions::decide(&mut tx, &c, &d.action, "human", Some(actor), &v).await?;
+    let c = apply::lock(&mut tx, id).await?;
+    let result = apply::decide_case_tx(
+        &mut tx,
+        &c,
+        &d.action,
+        "human",
+        actor,
+        d.target_scholar_id,
+        d.reason.as_deref().unwrap_or("管理员裁决"),
+    )
+    .await?;
     tx.commit().await.map_err(db)?;
     ok(result)
 }
@@ -405,7 +409,7 @@ pub(crate) async fn stream(
     let items:Vec<Value>=sqlx::query_scalar(&format!("WITH page AS MATERIALIZED (SELECT * FROM governance_decisions d
         WHERE ($1::text IS NULL OR decided_by_kind=$1) AND ($2::text IS NULL OR decision_kind=$2)
         AND ($3::bool IS NULL OR (undone_by_decision_id IS NOT NULL)=$3) ORDER BY {order} LIMIT $4 OFFSET $5)
-      SELECT jsonb_build_object('id',d.public_id,'case_id',g.public_id,'display_label',coalesce(g.display_label,''),
+      SELECT jsonb_build_object('id',d.public_id,'case_id',g.public_id,'display_label',COALESCE(NULLIF(g.display_label,''),d.summary_payload->>'display_label',''),
         'target_scholar_id',ts.public_id,'target_scholar_name',ts.name,
         'decision_kind',d.decision_kind,'decided_by_kind',d.decided_by_kind,
         'actor',a.display_name,'actor_id',a.public_id,'model',d.model_name,'prompt_tokens',d.prompt_tokens,'completion_tokens',d.completion_tokens,
@@ -486,9 +490,9 @@ pub(crate) async fn undo_decision(
                     .await
                     .map_err(db)?;
             indexer::wake_works(&mut tx, &works).await.map_err(db)?;
-            let bucket:Option<(Option<i64>,String)>=sqlx::query_as("UPDATE governance_cases g SET state='awaiting_evidence',waiting_reason='undo',
+            let bucket:Option<(Option<i64>,String)>=sqlx::query_as("UPDATE governance_cases g SET state=CASE WHEN g.case_kind='scholar_pair' THEN 'needs_human_review' ELSE 'awaiting_evidence' END,waiting_reason='undo',
                attempts=0,evidence_version=evidence_version+1,updated_at=now() FROM governance_decisions d WHERE d.public_id=$1 AND g.last_decision_id=d.id
-               RETURNING CASE WHEN g.candidate_payload->>'cross_org'='true' THEN NULL ELSE g.organization_id END,g.name_key").bind(id).fetch_optional(&mut *tx).await.map_err(db)?;
+               RETURNING g.organization_id,g.name_key").bind(id).fetch_optional(&mut *tx).await.map_err(db)?;
             if let Some((org, key)) = bucket {
                 indexer::enqueue_dirty_bucket(&mut tx, org, &key, "undo")
                     .await
@@ -511,15 +515,18 @@ pub(crate) const SUGGESTIONS:&str="WITH RECURSIVE owned AS (
     UNION SELECT p.scholar_id,r.child_org_id FROM scopes p JOIN organization_relations r ON r.parent_org_id=p.org
 ), eligible AS (
     SELECT DISTINCT g.id case_id,s.public_id scholar,s.binding FROM owned s JOIN scopes p ON p.scholar_id=s.id
-    JOIN scholar_name_keys k ON k.scholar_id=s.id JOIN governance_cases g ON g.organization_id=p.org AND (g.name_key=k.name_key OR g.candidate_payload->'name_keys' ? k.name_key::text)
-    WHERE g.case_kind='contribution_micro_cluster' AND g.state IN ('awaiting_evidence','needs_human_review','unassessed')
+    JOIN scholar_name_keys k ON k.scholar_id=s.id AND k.key_kind IN ('canonical','initial') JOIN governance_cases g ON (g.organization_id=p.org OR g.candidate_payload->'orgs' @> jsonb_build_array(p.org)) AND (g.name_key=k.name_key OR g.candidate_payload->'name_keys' ? k.name_key::text)
+    WHERE g.case_kind='contribution_micro_cluster' AND g.state IN ('awaiting_evidence','needs_human_review')
       AND ($2::uuid IS NULL OR g.public_id=$2)
-      AND (g.candidate_payload->>'hard' IS DISTINCT FROM 'true' OR g.candidate_payload->'ids' ? s.public_id::text)
+      AND g.candidate_payload->'ids' ? s.public_id::text
       AND EXISTS(SELECT FROM governance_case_members m WHERE m.case_id=g.id AND m.member_kind='contribution')
       AND NOT EXISTS(SELECT FROM governance_case_members m LEFT JOIN contributions c ON c.id=m.member_id
         LEFT JOIN achievements a ON a.id=c.achievement_id WHERE m.case_id=g.id AND
         (c.status IS DISTINCT FROM 'unresolved' OR a.publication_status<>'published' OR a.data_scope<>s.data_scope
-         OR EXISTS(SELECT FROM disambiguation_exclusions e WHERE e.primary_scholar_id=s.id AND e.contribution_id=c.id)))
+         OR EXISTS(SELECT FROM contributions x WHERE x.achievement_id=c.achievement_id AND x.scholar_id=s.id AND x.status='confirmed')
+         OR EXISTS(SELECT FROM disambiguation_exclusions e WHERE e.primary_scholar_id=s.id AND (e.contribution_id=c.id
+           OR (e.pair_kind='contribution_link' AND (e.organization_id IS NULL OR e.organization_id=p.org)
+           AND lower(btrim(e.raw_name))=lower(btrim(c.raw_name)))))))
 )";
 pub(crate) async fn suggested(
     State(s): State<AppState>,
@@ -555,19 +562,23 @@ pub(crate) async fn respond(
         _ => return Err(invalid_input("请选择确认或排除")),
     };
     let mut tx = s.pool.begin().await.map_err(db)?;
-    let c = decisions::lock(&mut tx, id).await?;
+    let c = apply::lock(&mut tx, id).await?;
     let ids:Vec<Uuid>=sqlx::query_scalar(&format!("{SUGGESTIONS} SELECT e.scholar FROM eligible e JOIN ownership_bindings b ON b.id=e.binding
         WHERE b.status='active' AND b.account_id=$1 AND ($3::uuid IS NULL OR e.scholar=$3) FOR UPDATE OF b"))
         .bind(actor).bind(id).bind(d.scholar_id).fetch_all(&mut *tx).await.map_err(db)?;
     let [target] = ids.as_slice() else {
         return Err(conflict());
     };
-    let v = Verdict {
-        target: Some(*target),
-        reason: reason.into(),
-        ..Default::default()
-    };
-    let result = decisions::decide(&mut tx, &c, action, "scholar_self", Some(actor), &v).await?;
+    let result = apply::decide_case_tx(
+        &mut tx,
+        &c,
+        action,
+        "scholar_self",
+        actor,
+        Some(*target),
+        reason,
+    )
+    .await?;
     tx.commit().await.map_err(db)?;
     ok(result)
 }

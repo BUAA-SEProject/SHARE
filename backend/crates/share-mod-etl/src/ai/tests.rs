@@ -2,36 +2,6 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn matches_full_initial_and_compound_surnames() {
-    for name in ["Dayi Zhang", "Zhang Dayi", "Da Yi Zhang", "Zhang Da-Yi"] {
-        assert_eq!(
-            match_cross_lingual_name("张大义", name),
-            Some(("exact_full", 0.9))
-        );
-    }
-    for name in ["D. Zhang", "D.Y. Zhang", "Zhang D", "Zhang D Y"] {
-        assert_eq!(
-            match_cross_lingual_name("张大义", name),
-            Some(("initial_match", 0.68))
-        );
-    }
-    for (han, latin) in [
-        ("单明", "Ming Shan"),
-        ("曾林", "Zeng Lin"),
-        ("欧阳华", "Hua Ouyang"),
-        ("解明", "Xie Ming"),
-    ] {
-        assert_eq!(
-            match_cross_lingual_name(han, latin),
-            Some(("exact_full", 0.9))
-        );
-    }
-    for name in ["D. Wang", "D. X. Zhang", "Zhang", "Daniel Zhang", "张大义"] {
-        assert_eq!(match_cross_lingual_name("张大义", name), None);
-    }
-}
-
-#[test]
 fn builds_completion_url_and_decodes_fenced_json() {
     for base in [
         "https://api.deepseek.com",
@@ -83,7 +53,7 @@ fn award_lines_round_trip_through_import_cleaner() {
 
 #[test]
 fn rejects_misaligned_surname_and_matches_normalized_names() {
-    assert_eq!(match_cross_lingual_name("王安", "Wan Gan"), None);
+    assert_eq!(name_match("王安", "Wan Gan"), None);
     assert_eq!(
         name_match("D. Zhang", "d zhang"),
         Some(("exact_name", 0.85))
@@ -167,185 +137,6 @@ fn marks_unconfigured_and_failed_models_separately() {
     }
 }
 
-#[tokio::test]
-#[ignore = "需要已应用 0007 的本地 PostgreSQL"]
-async fn org_fallback_clusters_exclusions_and_atomic_link() {
-    use super::{batch_write, candidates::*, dismiss::DismissCandidateRequest};
-    use uuid::Uuid;
-    let (state, _) = crate::batch::fixtures::setup().await;
-    let pool = &state.pool;
-    sqlx::raw_sql("
-        CREATE TEMP TABLE claim_applications (LIKE public.claim_applications INCLUDING ALL);
-        CREATE TEMP TABLE ownership_disputes (LIKE public.ownership_disputes INCLUDING ALL);
-        CREATE TEMP TABLE contribution_history (LIKE public.contribution_history INCLUDING ALL);
-        CREATE TEMP TABLE governance_decisions (LIKE public.governance_decisions INCLUDING ALL);
-        CREATE TEMP TABLE governance_decision_effects (LIKE public.governance_decision_effects INCLUDING ALL);
-        CREATE TEMP TABLE ai_governance_runs (LIKE public.ai_governance_runs INCLUDING ALL);
-        INSERT INTO ai_governance_runs(mode,status) VALUES ('apply','completed');
-        CREATE TEMP TABLE ai_governance_items (LIKE public.ai_governance_items INCLUDING ALL);
-        CREATE TEMP TABLE disambiguation_exclusions (LIKE public.disambiguation_exclusions INCLUDING ALL);
-        ALTER TABLE disambiguation_exclusions ALTER COLUMN id DROP DEFAULT;
-        ALTER TABLE disambiguation_exclusions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY;
-        INSERT INTO organizations(canonical_name,normalized_name) VALUES ('甲大学','甲大学'),('乙大学','乙大学');
-        INSERT INTO scholars(name,normalized_name,publication_status) VALUES ('Lei Guo','lei guo','published');
-        INSERT INTO achievements(type,title,normalized_title,publication_status)
-        SELECT CASE WHEN n=1 THEN 'paper' ELSE 'patent' END,'成果'||n,'成果'||n,'published' FROM generate_series(1,178) n;
-        INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,affiliation_org_id,status)
-        VALUES(1,1,'Lei Guo','author',1,'confirmed');
-        INSERT INTO contributions(achievement_id,raw_name,role_code)
-        SELECT id,'郭雷','inventor' FROM achievements WHERE id>1;
-        INSERT INTO achievement_organizations(achievement_id,organization_id,raw_organization_name,role_code)
-        SELECT id,1,'甲大学',role FROM achievements CROSS JOIN unnest(ARRAY['applicant','rightsholder']) role WHERE id>1;
-        INSERT INTO review_cases(case_type,severity,target_type,target_public_id)
-        SELECT 'identity_unknown','S2','contribution',public_id FROM contributions WHERE status='unresolved';")
-        .execute(pool).await.unwrap();
-    let query = || serde_json::from_value(json!({"kind":"contribution_link"})).unwrap();
-    let result = list(pool, query()).await.unwrap();
-    assert_eq!(result["total"], 1);
-    let item = &result["items"][0];
-    assert_eq!(item["contribution_count"], 177);
-    assert_eq!(item["sample_works"].as_array().unwrap().len(), 50);
-    let id: Uuid = serde_json::from_value(item["candidates"][0]["id"].clone()).unwrap();
-    let mut tx = pool.begin().await.unwrap();
-    let catalog = Catalog::load(&mut tx, None).await.unwrap();
-    let groups = catalog.groups(&mut tx, None).await.unwrap();
-    let group = &groups[0];
-    let plan = worker::Plan::score(
-        &[(
-            id,
-            json!({"used_llm":true,"verdict":"likely_same","confidence":99}),
-        )],
-        false,
-        0.9,
-    );
-    sqlx::query("UPDATE scholars SET publication_status='candidate' WHERE id=1")
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    let outcome = batch_write::execute(&mut tx, 1, group, &plan, true)
-        .await
-        .unwrap();
-    assert_eq!(outcome["linked"], 177);
-    let changed:bool=sqlx::query_scalar("SELECT
-        (SELECT count(*) FROM contributions WHERE status='confirmed' AND affiliation_org_id IS NULL AND scholar_id=1 AND decision_source='ai')=177
-        AND (SELECT count(*) FROM governance_decision_effects WHERE target_kind='contribution')=177
-        AND (SELECT aliases=ARRAY['郭雷'] AND version=2 AND publication_status='published' FROM scholars WHERE id=1)
-        AND (SELECT count(*) FROM review_cases WHERE decision='link' AND reviewer_account_id IS NULL AND resolved_by_kind='system_ai' AND ai_run_id=1)=177
-        AND (SELECT count(*) FROM outbox_events)=178
-        AND (SELECT count(*) FROM outbox_consumer_deliveries)=356
-        AND (SELECT count(*) FROM outbox_events WHERE object_kind='achievement' AND payload->>'change_kind'='contribution_link' AND payload->>'achievement_type'='patent')=177")
-        .fetch_one(&mut *tx).await.unwrap();
-    assert!(changed);
-    let decision = sqlx::query_scalar(
-        "SELECT public_id FROM governance_decisions WHERE decision_kind='link_contributions'",
-    )
-    .fetch_one(&mut *tx)
-    .await
-    .unwrap();
-    use crate::scholar_tx::undo::{UndoResult, undo_decision_tx};
-    sqlx::query("UPDATE achievements SET publication_status='hidden' WHERE id=1")
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    let result = undo_decision_tx(&mut tx, decision, 1, true, "误关联")
-        .await
-        .unwrap();
-    assert!(matches!(
-        result,
-        UndoResult::Undone {
-            restored_contributions: 177,
-            ..
-        }
-    ));
-    let restored:bool=sqlx::query_scalar("SELECT
-        (SELECT count(*) FROM contributions WHERE status='unresolved' AND scholar_id IS NULL AND decision_source='source')=177
-        AND (SELECT cardinality(aliases)=0 AND publication_status='candidate' FROM scholars WHERE id=1)
-        AND (SELECT count(*) FROM disambiguation_exclusions WHERE pair_kind='contribution_target')=177
-        AND (SELECT count(*) FROM review_cases WHERE status='resolved')=177
-        AND (SELECT count(*) FROM outbox_events WHERE priority=1 AND jsonb_array_length(payload->'before_scholar_ids')=1
-            AND payload->'after_scholar_ids'='[]' AND jsonb_array_length(payload->'affected_achievement_ids')=177)=178")
-        .fetch_one(&mut *tx).await.unwrap();
-    assert!(restored);
-    assert!(matches!(
-        undo_decision_tx(&mut tx, decision, 1, false, "重复")
-            .await
-            .unwrap(),
-        UndoResult::Blocked { .. }
-    ));
-    tx.rollback().await.unwrap();
-    let mut tx = pool.begin().await.unwrap();
-    let other: Uuid = sqlx::query_scalar(
-        "INSERT INTO scholars(name,normalized_name,publication_status)
-        VALUES('Guo Lei','guo lei','published') RETURNING public_id",
-    )
-    .fetch_one(&mut *tx)
-    .await
-    .unwrap();
-    sqlx::query("INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,affiliation_org_id,status)
-        SELECT 2,id,name,'inventor',1,'confirmed' FROM scholars WHERE public_id=$1")
-        .bind(other).execute(&mut *tx).await.unwrap();
-    let mut pair = group.clone();
-    pair.pair = true;
-    pair.credits.clear();
-    let mut second = pair.candidates[0].clone();
-    second.id = other;
-    pair.candidates.push(second);
-    let plan_merge = worker::Plan::score(
-        &[(
-            id,
-            json!({"used_llm":true,"verdict":"likely_same","confidence":98}),
-        )],
-        true,
-        0.9,
-    );
-    batch_write::execute(&mut tx, 1, &pair, &plan_merge, false)
-        .await
-        .unwrap();
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM governance_decisions")
-            .fetch_one(&mut *tx)
-            .await
-            .unwrap(),
-        0
-    );
-    batch_write::execute(&mut tx, 1, &pair, &plan_merge, true)
-        .await
-        .unwrap();
-    let logged:bool=sqlx::query_scalar("SELECT (SELECT count(*)=1 FROM governance_decisions WHERE ai_run_id=1 AND decision_kind='merge_scholar')
-        AND (SELECT count(*)=2 FROM governance_decision_effects WHERE target_kind='scholar')
-        AND (SELECT count(*)=1 FROM governance_decision_effects WHERE target_kind='contribution' AND action='move')
-        AND (SELECT jsonb_array_length(payload->'before_scholar_ids')=2 AND jsonb_array_length(payload->'after_scholar_ids')=1
-            AND jsonb_array_length(payload->'affected_achievement_ids')=1 FROM outbox_events WHERE event_type='SCHOLAR_MERGED')")
-        .fetch_one(&mut *tx).await.unwrap();
-    assert!(logged);
-    tx.rollback().await.unwrap();
-    let mut tx = pool.begin().await.unwrap();
-    let exclusion: DismissCandidateRequest =
-        serde_json::from_value(json!({"pair_kind":"contribution_link",
-        "organization_id":group.organization_id,"primary_scholar_id":id,"raw_name":" 郭雷 "}))
-        .unwrap();
-    assert!(exclusion.record(&mut tx, 1, "test").await.unwrap());
-    assert!(!exclusion.record(&mut tx, 1, "test").await.unwrap());
-    tx.commit().await.unwrap();
-    assert_eq!(list(pool, query()).await.unwrap()["items"], json!([]));
-    let mut tx = pool.begin().await.unwrap();
-    assert!(
-        batch_write::execute(&mut tx, 1, group, &plan, true)
-            .await
-            .is_err()
-    );
-    tx.rollback().await.unwrap();
-    let history = runs::page(pool, None, Default::default()).await.unwrap();
-    assert_eq!(history["total"], 1);
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM scholars")
-            .fetch_one(pool)
-            .await
-            .unwrap(),
-        1
-    );
-}
-
 #[test]
 fn grouped_requests_and_reversed_names() {
     let ids = [uuid::Uuid::new_v4(), uuid::Uuid::new_v4()];
@@ -362,41 +153,9 @@ fn grouped_requests_and_reversed_names() {
         }))
         .is_ok()
     );
-    assert!(name_match("Xue Feng", "Feng Xue").is_some());
+    assert!(name_match("Xue Feng", "Feng Xue").is_none());
 }
 
-#[test]
-fn common_coauthor_does_not_bridge_labs() {
-    let names = [
-        ["张伟", "李明"],
-        ["张伟", "李明"],
-        ["张伟", "王青"],
-        ["张伟", "王青"],
-        ["张伟", "赵文"],
-    ];
-    let teams = names
-        .iter()
-        .map(|a| a.iter().map(|s| s.to_string()).collect())
-        .collect::<Vec<_>>();
-    let frequency = [
-        ("张伟".to_string(), 16),
-        ("李明".into(), 2),
-        ("王青".into(), 2),
-    ]
-    .into();
-    assert_eq!(
-        cases::clusters(&teams, &frequency),
-        vec![vec![0, 1], vec![2, 3], vec![4]]
-    );
-}
-#[test]
-fn matching_reassigns_without_double_counting() {
-    assert_eq!(
-        engine::matching(&[vec![0, 1], vec![0], vec![0]], 2).len(),
-        2
-    );
-    assert_eq!(engine::matching(&[vec![0], vec![0]], 1).len(), 1);
-}
 #[test]
 fn vector_batches_and_geometry() {
     assert_eq!(
@@ -409,28 +168,18 @@ fn vector_batches_and_geometry() {
     assert_eq!(embedding::cosine(&[1., 0.], &[-1., 0.]), Some(-1.));
     assert_eq!(embedding::cosine(&[0.], &[1.]), None);
 }
-#[test]
-fn truncated_none_only_defers() {
-    assert_eq!(engine::none_reason(75, 8), "truncated");
-    assert_eq!(engine::none_reason(8, 8), "none");
-}
-#[test]
-fn ai_links_cannot_reinforce_the_graph() {
-    assert!(!engine::strong("ai"));
-    assert!(
-        ["human", "source", "scholar_self"]
-            .into_iter()
-            .all(engine::strong)
-    );
-}
-
 async fn governance_pool() -> sqlx::PgPool {
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .connect(&std::env::var("SHARE_DISPOSABLE_TEST_DB").unwrap())
         .await
         .unwrap();
+    share_storage::ensure_initial_schema(&pool).await.unwrap();
     for table in [
+        "topics",
+        "achievement_classifications",
+        "contribution_history",
+        "ai_governance_policy",
         "organizations",
         "organization_relations",
         "scholars",
@@ -462,7 +211,7 @@ async fn governance_pool() -> sqlx::PgPool {
         .await
         .unwrap();
     }
-    sqlx::raw_sql("ALTER TABLE disambiguation_exclusions ALTER COLUMN id DROP DEFAULT;
+    sqlx::raw_sql("INSERT INTO ai_governance_policy(id) VALUES (1); ALTER TABLE disambiguation_exclusions ALTER COLUMN id DROP DEFAULT;
         ALTER TABLE disambiguation_exclusions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY;")
         .execute(&pool)
         .await
@@ -471,67 +220,7 @@ async fn governance_pool() -> sqlx::PgPool {
 }
 
 #[tokio::test]
-#[ignore = "需要独立的已迁移 PostgreSQL 测试库"]
-async fn automatic_separation_records_and_undo_removes_exclusion() {
-    use crate::scholar_tx::undo::{UndoResult, undo_decision_tx};
-    use uuid::Uuid;
-
-    let pool = governance_pool().await;
-    sqlx::raw_sql(
-        "INSERT INTO organizations(canonical_name,normalized_name) VALUES ('甲大学','甲大学');
-         INSERT INTO scholars(name,normalized_name,publication_status)
-           VALUES ('周远','周远','published'),('周远','周远','published');
-         INSERT INTO achievements(type,title,normalized_title,publication_status)
-           VALUES ('paper','甲','甲','published'),('paper','乙','乙','published');
-         INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,affiliation_org_id,status)
-           VALUES (1,1,'周远','author',1,'confirmed'),(2,2,'周远','author',1,'confirmed');",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    indexer::backfill_governance_index(&pool).await.unwrap();
-    cases::drain(&pool, 64).await.unwrap();
-    let mut tx = pool.begin().await.unwrap();
-    let c = sqlx::query_as("SELECT * FROM governance_cases WHERE case_kind='scholar_pair' LIMIT 1 FOR UPDATE")
-        .fetch_one(&mut *tx)
-        .await
-        .unwrap();
-    let v = engine::Verdict {
-        separate: true,
-        reason: "双方无合作者重合且研究主题不同。".into(),
-        ..Default::default()
-    };
-    let action = worker::automatic_action(true, &v, 0.95).unwrap();
-    let result = decisions::decide(&mut tx, &c, action, "rule", None, &v).await.unwrap();
-    assert_eq!(result["state"], "resolved");
-    let id: Uuid = serde_json::from_value(result["decision_id"].clone()).unwrap();
-    let recorded: bool = sqlx::query_scalar(
-        "SELECT count(*)=1 FROM governance_cases g JOIN governance_decisions d ON d.id=g.last_decision_id
-         JOIN governance_decision_effects e ON e.decision_id=d.id AND e.target_kind='exclusion'
-         JOIN disambiguation_exclusions x ON x.id=e.target_id
-         JOIN ai_governance_runs r ON r.id=d.ai_run_id
-         WHERE d.public_id=$1 AND d.decision_kind='keep_separate' AND g.state='resolved'
-           AND x.pair_kind='scholar_pair' AND x.source_kind='system_ai' AND r.merged_scholars=0",
-    )
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await
-    .unwrap();
-    assert!(recorded);
-    assert!(matches!(
-        undo_decision_tx(&mut tx, id, 1, false, "撤销排除").await.unwrap(),
-        UndoResult::Undone { .. }
-    ));
-    let removed: bool = sqlx::query_scalar("SELECT NOT EXISTS(SELECT FROM disambiguation_exclusions)")
-        .fetch_one(&mut *tx)
-        .await
-        .unwrap();
-    assert!(removed);
-    tx.rollback().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "需要已应用 0007 的独立 PostgreSQL 测试库"]
+#[ignore = "需要已应用 0009 的独立 PostgreSQL 测试库"]
 async fn online_backfill_and_self_claim_round_trip() {
     use crate::ai_http::SUGGESTIONS;
     use uuid::Uuid;
@@ -557,7 +246,15 @@ async fn online_backfill_and_self_claim_round_trip() {
             .buckets,
         0
     );
-    cases::drain(&pool, 64).await.unwrap();
+    runner::run_fixture(
+        &pool,
+        &Offline {
+            vectors: HashMap::new(),
+            confidence: Some(0.),
+        },
+    )
+    .await
+    .unwrap();
     let suggested = |actor: i64| {
         let pool = pool.clone();
         async move {
@@ -570,18 +267,29 @@ async fn online_backfill_and_self_claim_round_trip() {
     assert_eq!(items.len(), 4);
     for (i, action) in ["reject", "link"].iter().enumerate() {
         let mut tx = pool.begin().await.unwrap();
-        let c = decisions::lock(&mut tx, items[i].0).await.unwrap();
-        let verdict = engine::Verdict {
-            target: Some(items[i].1),
-            reason: "本人裁决".into(),
-            ..Default::default()
-        };
-        decisions::decide(&mut tx, &c, action, "scholar_self", Some(7), &verdict)
-            .await
-            .unwrap();
+        let c = apply::lock(&mut tx, items[i].0).await.unwrap();
+        apply::decide_case_tx(
+            &mut tx,
+            &c,
+            action,
+            "scholar_self",
+            7,
+            Some(items[i].1),
+            "本人裁决",
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
     }
-    cases::drain(&pool, 64).await.unwrap();
+    runner::run_fixture(
+        &pool,
+        &Offline {
+            vectors: HashMap::new(),
+            confidence: Some(0.),
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(suggested(7).await, items[2..]);
     let result:bool=sqlx::query_scalar("SELECT
         (SELECT count(*) FROM contributions WHERE decision_source='scholar_self' AND status='confirmed')=1
@@ -593,10 +301,485 @@ async fn online_backfill_and_self_claim_round_trip() {
     assert!(result);
 }
 
+use identity_engine::*;
+use name_key::*;
+use std::collections::HashMap;
+use uuid::Uuid;
+
 #[test]
-fn index_keys_preserve_latin_and_chinese_forms() {
-    let keys = indexer::keys("Yang Liu");
-    assert!(keys.contains(&("yangliu".into(), "exact")));
-    assert!(keys.contains(&("liuyang".into(), "sorted_latin")));
-    assert!(indexer::keys("刘洋").contains(&("yangliu".into(), "pinyin")));
+fn canonical_boundaries_and_han_guard() {
+    for n in ["王超", "Chao Wang", "Wang Chao", "Wang, Chao", "Chao WANG"] {
+        assert_eq!(parse_name(n).canonical_key, "full:wang|chao");
+    }
+    for (n, key) in [
+        ("Yang Liu", "full:liu|yang"),
+        ("Liu, Yang", "full:liu|yang"),
+        ("刘洋", "full:liu|yang"),
+        ("Liu Yang", "full:yang|liu"),
+        ("Yang, Liu", "full:yang|liu"),
+        ("杨柳", "full:yang|liu"),
+        ("单志广", "full:shan|zhiguang"),
+        ("解晓东", "full:xie|xiaodong"),
+        ("欧阳华", "full:ouyang|hua"),
+        ("尉迟明", "full:yuchi|ming"),
+        ("H. Huang", "initial:huang|h"),
+        ("Huang, H.", "initial:huang|h"),
+        ("C. Wang", "initial:wang|c"),
+    ] {
+        assert_eq!(parse_name(n).canonical_key, key, "{n}")
+    }
+    let mixed = parse_name("Xiao-Feng 晓锋 Wang 王");
+    assert_eq!(mixed.canonical_key, "full:wang|xiaofeng");
+    assert_eq!(mixed.han_name.as_deref(), Some("王晓锋"));
+    assert_ne!(
+        parse_name("Xiao-Feng 晓锋 Li 王").canonical_key,
+        mixed.canonical_key
+    );
+    for n in ["Chen Wang", "Chun Wang", "王超"] {
+        assert_eq!(parse_name(n).kind, NameKeyKind::Canonical)
+    }
+    assert!(!names_orcid_compatible("Chen Wang", "王超"));
+    assert_ne!(
+        parse_name("Yang Liu").canonical_key,
+        parse_name("Liu Yang").canonical_key
+    );
+    assert!(names_orcid_compatible("Yang Liu", "Liu Yang"));
+    assert!(!names_orcid_compatible("刘洋", "杨柳"));
+    assert!(names_orcid_compatible("H. R. Huang", "Hao-Ran Huang"));
+    assert!(names_orcid_compatible("H. Huang", "黄浩"));
+    assert!(names_orcid_compatible("H. Huang", "Hao Huang"));
+    assert!(!names_orcid_compatible("Alice Smith", "Bob Jones"));
+    for (a, b) in [
+        ("张伟", "章伟"),
+        ("王超", "王潮"),
+        ("Xiao-Feng 晓锋 Wang 王", "王晓峰"),
+    ] {
+        assert!(names_hard_conflict(a, b));
+        assert!(!names_orcid_compatible(a, b))
+    }
+}
+fn scholar(id: i64, name: &str) -> Scholar {
+    Scholar {
+        id,
+        public_id: Uuid::from_u128(id as u128),
+        name: name.into(),
+        keys: [parse_name(name).canonical_key].into(),
+        status: "candidate".into(),
+        orgs: [1].into(),
+        works: [id].into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn orcid_scope_visibility_conflicts_and_survivor() {
+    let mut a = scholar(1, "黄浩");
+    a.orcid = Some("0000-0002-1825-009X".into());
+    let mut b = scholar(2, "H. Huang");
+    b.observed
+        .insert("https://orcid.org/0000-0002-1825-009x".into());
+    b.orgs = [2].into();
+    b.bound = true;
+    let pair = |b: &Scholar| plan_global_orcid_merges(&[a.clone(), b.clone()]);
+    assert_eq!(pair(&b)[0].survivor, 2);
+    assert_eq!(pair(&b)[0].review, None);
+    for status in ["hidden", "merged", "rejected"] {
+        b.status = status.into();
+        assert!(pair(&b).is_empty())
+    }
+    b.status = "published".into();
+    b.name = "黄昊".into();
+    assert_eq!(pair(&b)[0].review, Some(Review::Identity));
+    b.name = "Hao Huang".into();
+    b.works.insert(1);
+    assert_eq!(pair(&b)[0].review, Some(Review::Mapping));
+    b.excluded.insert(1);
+    assert!(pair(&b).is_empty());
+    b.excluded.clear();
+    b.scope = "simulated".into();
+    assert!(pair(&b).is_empty());
+    b.scope.clear();
+    b.observed.insert("0000-0001-1234-5678".into());
+    assert!(pair(&b).is_empty());
+}
+
+#[test]
+fn local_mean_sampling_and_work_text() {
+    let v = HashMap::from([
+        (1, vec![1., 0.]),
+        (2, vec![1., 0.]),
+        (3, vec![0., 1.]),
+        (4, vec![0., 1.]),
+        (5, vec![-1., 0.]),
+    ]);
+    let (overall, local) = similarities(&[1], &[2, 3, 4, 5], &v);
+    assert_eq!(overall, 0.);
+    assert_eq!(local, 1. / 3.);
+    assert_eq!(similarities(&[1], &[2, 3], &v).1, 0.5);
+    let works: HashMap<_, _> = (1..=400)
+        .map(|id| {
+            (
+                id,
+                Work {
+                    id,
+                    year: Some(if id == 1 { 2000 } else { 2020 }),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    let ids = sample(&works.keys().copied().collect(), &works, 200);
+    assert_eq!(ids.len(), 200);
+    assert!(ids.contains(&1));
+    let mut w = Work {
+        title: "题名".into(),
+        venue: Some("期刊".into()),
+        keywords: vec!["词".into()],
+        topics: vec!["主题".into()],
+        details: json!({"patent_kind":"发明","category":"类别","award_system":"奖项","grade":"等级","program":"计划","funder":"基金","issuer":"机构","author":"人名","approval_number":"编号"}),
+        ..Default::default()
+    };
+    for (kind, expected) in [
+        ("paper", "题名 词 主题 期刊"),
+        ("patent", "题名 发明"),
+        ("project", "题名 主题 计划 基金"),
+        ("award", "题名 类别 奖项 等级"),
+    ] {
+        w.kind = kind.into();
+        assert_eq!(w.text(), expected)
+    }
+}
+
+struct Offline {
+    vectors: Vectors,
+    confidence: Option<f32>,
+}
+#[async_trait::async_trait]
+impl Models for Offline {
+    type Error = share_core::AppError;
+    async fn embed(&self, _: &HashMap<i64, String>) -> Result<Vectors, Self::Error> {
+        Ok(self.vectors.clone())
+    }
+    async fn judge(&self, _: &str, _: Value, opts: &LlmOptions) -> Result<Answer, Self::Error> {
+        assert_eq!(opts.max_tokens, 768);
+        Ok(Answer {
+            choice: 1,
+            confidence: self.confidence.expect("规则命中时不应调用模型"),
+            ..Default::default()
+        })
+    }
+}
+fn settings() -> Settings {
+    Settings {
+        options: LlmOptions {
+            thinking_disabled: true,
+            reasoning_effort: None,
+            max_tokens: 768,
+        },
+        merge_min: 0.9,
+        link_min: 0.82,
+    }
+}
+fn block() -> Block {
+    let works = (1..=30)
+        .map(|id| {
+            (
+                id,
+                Work {
+                    id,
+                    kind: if id < 10 { "paper" } else { "patent" }.into(),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    Block {
+        org: Some(1),
+        key: parse_name("王超").canonical_key,
+        works,
+        people: vec![scholar(1, "Chao Wang"), scholar(2, "王超")],
+        credits: vec![],
+    }
+}
+#[tokio::test]
+async fn constrained_merges_and_high_output() {
+    let mut b = block();
+    let mut m = Offline {
+        vectors: (1..=30).map(|id| (id, vec![1., 0.])).collect(),
+        confidence: Some(0.99),
+    };
+    assert!(b.solve(&m, &settings()).await.unwrap().pairs.is_empty());
+    b.people[0].works.extend(3..=21);
+    let p = b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(p.pairs[0].review, Some(Review::HighOutput));
+    b.people[0].works = [1].into();
+    b.people.push(scholar(3, "王潮"));
+    for s in &mut b.people {
+        s.team.confirmed = [100, 101].into()
+    }
+    let p = b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(p.pairs.len(), 1);
+    assert_eq!(p.pairs[0].survivor, 1);
+    b.people.pop();
+    m.confidence = None;
+    assert_eq!(b.solve(&m, &settings()).await.unwrap().pairs.len(), 1);
+    b.people[1].team.confirmed.clear();
+    m.vectors.insert(2, vec![0., 1.]);
+    assert!(b.solve(&m, &settings()).await.unwrap().pairs.is_empty());
+}
+fn patent() -> Block {
+    let mut b = block();
+    b.people[1].orgs = [2].into();
+    b.credits.push(Credit {
+        id: 10,
+        work: 10,
+        name: "王超".into(),
+        orgs: [1, 2].into(),
+        ..Default::default()
+    });
+    b
+}
+#[tokio::test]
+async fn raw_teams_filtering_and_competition() {
+    let mut b = patent();
+    let m = Offline {
+        vectors: HashMap::new(),
+        confidence: None,
+    };
+    for n in ["张伟", "李明"] {
+        b.credits[0].team.add_raw(n)
+    }
+    for n in ["Wei Zhang", "Ming Li"] {
+        b.people[1].team.add_raw(n)
+    }
+    let p = b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(p.links[0].target, Some(b.people[1].public_id));
+    assert_eq!(p.links[0].scores[0].id, b.people[1].public_id);
+    b.people[0].team = b.people[1].team.clone();
+    assert_eq!(
+        b.solve(&m, &settings()).await.unwrap().links[0].review,
+        Some(Review::Competition)
+    );
+    b.credits[0].excluded.insert(1);
+    b.people[1].bound = true;
+    assert_eq!(
+        b.solve(&m, &settings()).await.unwrap().links[0].review,
+        Some(Review::Ownership)
+    );
+    b.people[1].name = "王潮".into();
+    assert!(
+        b.solve(&m, &settings()).await.unwrap().links[0]
+            .scores
+            .is_empty()
+    );
+    b.people[1].works.insert(10);
+    assert_eq!(
+        b.solve(&m, &settings()).await.unwrap().links[0].review,
+        Some(Review::Mapping)
+    );
+}
+#[tokio::test]
+async fn weak_competition_waits_and_microclusters_require_all_pairs() {
+    let mut b = patent();
+    for (confidence, second, link) in [
+        (0.87, 0.8_f32, false),
+        (0.99, 0.96, false),
+        (0.88, 0.92, true),
+    ] {
+        let m = Offline {
+            vectors: HashMap::from([
+                (1, vec![1., 0.]),
+                (2, vec![second, (1. - second * second).sqrt()]),
+                (10, vec![1., 0.]),
+            ]),
+            confidence: Some(confidence),
+        };
+        let p = b.solve(&m, &settings()).await.unwrap();
+        assert_eq!(p.links[0].review, None);
+        assert_eq!(p.links[0].target.is_some(), link);
+    }
+    b.people.clear();
+    b.credits.clear();
+    for (i, (work, names)) in [(10, "甲乙"), (11, "甲乙丙丁"), (12, "丙丁"), (12, "丙丁")]
+        .into_iter()
+        .enumerate()
+    {
+        let mut c = Credit {
+            id: i as i64,
+            work,
+            ..Default::default()
+        };
+        for n in names.chars() {
+            c.team.add_raw(&n.to_string())
+        }
+        b.credits.push(c)
+    }
+    let p = b
+        .solve(
+            &Offline {
+                vectors: HashMap::new(),
+                confidence: None,
+            },
+            &settings(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        p.links.iter().map(|l| l.credits.len()).collect::<Vec<_>>(),
+        [2, 1, 1]
+    );
+}
+
+#[tokio::test]
+#[ignore = "需要已应用 0009 的独立 PostgreSQL 测试库"]
+async fn merge_exclusions_round_trip() {
+    use crate::scholar_tx::undo::{UndoResult, undo_decision_tx};
+    let pool = governance_pool().await;
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::raw_sql("INSERT INTO scholars(name,normalized_name) VALUES ('王超','王超'),('Chao Wang','chao wang'),('王甲','王甲'),('王乙','王乙');
+ INSERT INTO achievements(type,title,normalized_title) VALUES ('paper','甲','甲'),('paper','乙','乙'),('patent','丙','丙'),('patent','丁','丁');
+ INSERT INTO contributions(achievement_id,raw_name,role_code,status,scholar_id,evidence)
+ SELECT id,'王超','author','confirmed',id,'[{\"orcid\":\"0000-0002-1825-009X\"}]'::jsonb FROM achievements WHERE id<3;
+ INSERT INTO contributions(achievement_id,raw_name,role_code) VALUES(3,'王超','inventor'),(4,'王超','inventor');
+ INSERT INTO disambiguation_exclusions(pair_kind,primary_scholar_id,secondary_scholar_id) VALUES
+ ('scholar_pair',1,3),('scholar_pair',3,2),('scholar_pair',4,2);
+ INSERT INTO disambiguation_exclusions(pair_kind,primary_scholar_id,contribution_id) VALUES
+ ('contribution_target',1,3),('contribution_target',2,3),('contribution_target',2,4);")
+ .execute(&mut *tx).await.unwrap();
+    let snapshot = "SELECT jsonb_agg(to_jsonb(e) ORDER BY id) FROM disambiguation_exclusions e";
+    let before: Value = sqlx::query_scalar(snapshot)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT public_id FROM scholars ORDER BY id")
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+    let d = apply::Decision {
+        case_id: None,
+        actor: None,
+        source: "rule",
+        label: "王超",
+        answer: &Answer::default(),
+    };
+    let decision = apply::apply_merge_tx(&mut tx, &d, ids[0], ids[1])
+        .await
+        .unwrap();
+    let ok:bool=sqlx::query_scalar("SELECT (SELECT count(*)=4 AND bool_and(primary_scholar_id<>2 AND secondary_scholar_id IS DISTINCT FROM 2) FROM disambiguation_exclusions)
+ AND (SELECT count(*) FILTER(WHERE action='migrate')=2 AND count(*) FILTER(WHERE action='dedup_delete')=2 FROM governance_decision_effects WHERE target_kind='exclusion')
+ AND (SELECT orcid='0000-0002-1825-009X' FROM scholars WHERE id=1)
+ AND (SELECT case_id IS NULL AND policy_version='v5' AND summary_payload->>'display_label'='王超' FROM governance_decisions WHERE public_id=$1)")
+ .bind(decision).fetch_one(&mut *tx).await.unwrap();
+    assert!(ok);
+    assert!(matches!(
+        undo_decision_tx(&mut tx, decision, 7, false, "恢复署名")
+            .await
+            .unwrap(),
+        UndoResult::Undone { .. }
+    ));
+    let after: Value = sqlx::query_scalar(snapshot)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(before, after);
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn merged_profile_respects_prior_exclusion_and_mapping() {
+    let mut b = block();
+    for s in &mut b.people {
+        s.team.confirmed = [91, 92].into()
+    }
+    let m = Offline {
+        confidence: None,
+        vectors: HashMap::from([(1, vec![1.]), (2, vec![1.])]),
+    };
+    b.credits.push(Credit {
+        id: 10,
+        work: 10,
+        name: "王超".into(),
+        orgs: [1].into(),
+        excluded: [2].into(),
+        ..Default::default()
+    });
+    b.credits.push(Credit {
+        id: 11,
+        work: 11,
+        name: "王超".into(),
+        orgs: [1].into(),
+        mapped: [2].into(),
+        ..Default::default()
+    });
+    let p = b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(p.pairs.len(), 1);
+    assert!(p.links[0].scores.is_empty());
+    assert_eq!(p.links[1].target, Some(b.people[0].public_id));
+}
+#[tokio::test]
+async fn initials_need_trusted_overlap_and_alias_overflow_is_reviewed() {
+    let mut b = block();
+    b.key = "initial:huang|h".into();
+    b.people = vec![scholar(1, "H. Huang"), scholar(2, "黄浩")];
+    let m = Offline {
+        confidence: None,
+        vectors: HashMap::from([(1, vec![1.]), (2, vec![1.])]),
+    };
+    assert!(b.solve(&m, &settings()).await.unwrap().pairs.is_empty());
+    for s in &mut b.people {
+        s.team.confirmed = [91, 92].into()
+    }
+    assert_eq!(
+        b.solve(&m, &settings()).await.unwrap().pairs[0].review,
+        None
+    );
+    b.people[0].aliases = (0..20).map(|i| format!("alias {i}")).collect();
+    assert_eq!(
+        b.solve(&m, &settings()).await.unwrap().pairs[0].review,
+        Some(Review::AliasLimit)
+    );
+}
+#[tokio::test]
+#[ignore = "需要已应用 0009 的独立 PostgreSQL 测试库"]
+async fn joint_patent_direct_memberships_and_case_free_link() {
+    let pool = governance_pool().await;
+    sqlx::raw_sql("INSERT INTO organizations(canonical_name,normalized_name) VALUES ('甲校','甲校'),('乙校','乙校'),('丙校','丙校');
+ INSERT INTO scholars(name,normalized_name) VALUES ('Chao Wang','chao wang'),('Wang Chao','wang chao');
+ INSERT INTO achievements(type,title,normalized_title,publication_status) VALUES ('paper','甲','甲','published'),('patent','乙','乙','published');
+ INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,status,evidence) VALUES
+ (1,1,'Chao Wang','author','confirmed','[{\"org_ids\":[2,3]}]'),(1,2,'Wang Chao','author','confirmed','[]');
+ INSERT INTO contributions(achievement_id,raw_name,role_code) VALUES (1,'Ming Li','author'),(1,'Wei Zhang','author'),
+ (2,'王超','inventor'),(2,'李明','inventor'),(2,'张伟','inventor');
+ INSERT INTO achievement_organizations(achievement_id,organization_id,role_code,raw_organization_name) VALUES
+ (1,1,'affiliation','甲校'),(2,1,'applicant','甲校'),(2,2,'applicant','乙校');
+ INSERT INTO review_cases(case_type,severity,target_type,target_public_id)
+ SELECT 'identity_unknown','S2','contribution',public_id FROM contributions WHERE raw_name='王超';")
+ .execute(&pool).await.unwrap();
+    indexer::backfill_governance_index(&pool).await.unwrap();
+    let ok:bool=sqlx::query_scalar("SELECT (SELECT count(*)=2 AND bool_and(scholar_id=1 AND organization_id IN (2,3)) FROM scholar_org_memberships)
+ AND (SELECT count(*)=1 AND bool_and(organization_id=1 AND priority_tier=0) FROM governance_dirty_buckets WHERE name_key='full:wang|chao')")
+ .fetch_one(&pool).await.unwrap();
+    assert!(ok);
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("DELETE FROM governance_dirty_buckets")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    indexer::changed_people(&mut tx, &[1]).await.unwrap();
+    tx.commit().await.unwrap();
+    runner::run_fixture(
+        &pool,
+        &Offline {
+            vectors: HashMap::new(),
+            confidence: None,
+        },
+    )
+    .await
+    .unwrap();
+    let ok:bool=sqlx::query_scalar("SELECT (SELECT scholar_id=1 AND status='confirmed' FROM contributions WHERE raw_name='王超')
+ AND (SELECT status='resolved' AND decision='link' FROM review_cases)
+ AND (SELECT count(*)=1 AND bool_and(case_id IS NULL AND policy_version='v5') FROM governance_decisions)
+ AND NOT EXISTS(SELECT FROM governance_cases)
+ AND (SELECT count(*)=2 FROM outbox_events)").fetch_one(&pool).await.unwrap();
+    assert!(ok);
 }

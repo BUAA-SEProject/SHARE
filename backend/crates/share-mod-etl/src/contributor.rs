@@ -231,12 +231,7 @@ fn compatible_owner(status: &str, name: &str, normalized: &str) -> bool {
     if !matches!(status, "candidate" | "published") {
         return false;
     }
-    let folded = caseless::default_case_fold_str(&normalize(name));
-    let separator = |c: char| !c.is_alphanumeric();
-    crate::ai::name_match(&folded, normalized).is_some()
-        || folded
-            .split(separator)
-            .any(|part| !part.is_empty() && normalized.split(separator).any(|other| other == part))
+    crate::ai::name_key::names_orcid_compatible(name, normalized)
 }
 
 #[derive(sqlx::FromRow)]
@@ -244,7 +239,6 @@ struct OrcidOwner {
     id: i64,
     version: i64,
     name: String,
-    normalized_name: String,
     publication_status: String,
 }
 
@@ -333,7 +327,7 @@ async fn identity(
     let mut reuse = None;
     if let Some(value) = orcid {
         let owner: Option<OrcidOwner> = sqlx::query_as(
-            "SELECT id,version,name,normalized_name,publication_status FROM scholars
+            "SELECT id,version,name,publication_status FROM scholars
              WHERE data_scope=$1 AND orcid=$2 FOR NO KEY UPDATE",
         )
         .bind(&record.data_scope)
@@ -342,8 +336,7 @@ async fn identity(
         .await?;
         if let Some(s) = owner {
             orcid = None;
-            if (compatible_owner(&s.publication_status, &s.name, &p.normalized)
-                || compatible_owner(&s.publication_status, &s.normalized_name, &p.normalized))
+            if compatible_owner(&s.publication_status, &s.name, p.name)
                 && !excluded(tx, s.id, record, p, orgs).await?
             {
                 reuse = Some(s);

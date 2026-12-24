@@ -95,12 +95,12 @@ pub(super) async fn progress(
         UPDATE ai_governance_runs SET processed_total=processed_total+1,discovered_total=discovered_total+1,
           applied_total=applied_total+1,linked_contributions=linked_contributions+$1,merged_scholars=merged_scholars+$2,
           resolved_review_cases=resolved_review_cases+$3,updated_at=now(),finished_at=now()
-        WHERE id=(SELECT id FROM ai_governance_runs WHERE policy_version='v4' AND trigger_source='system'
+        WHERE id=(SELECT id FROM ai_governance_runs WHERE policy_version='v5' AND trigger_source='system'
           AND created_at>=current_date AND processed_total<max_items ORDER BY id DESC LIMIT 1) RETURNING id
     ), added AS (
         INSERT INTO ai_governance_runs(mode,status,current_phase,policy_version,trigger_source,started_at,finished_at,
           processed_total,discovered_total,applied_total,linked_contributions,merged_scholars,resolved_review_cases,max_items)
-        SELECT 'apply','completed','completed','v4','system',now(),now(),1,1,1,$1,$2,$3,20000
+        SELECT 'apply','completed','completed','v5','system',now(),now(),1,1,1,$1,$2,$3,20000
         WHERE NOT EXISTS(SELECT FROM prior) RETURNING id)
     SELECT id FROM prior UNION ALL SELECT id FROM added").bind(linked).bind(merged).bind(resolved)
         .fetch_one(conn).await.map_err(db)

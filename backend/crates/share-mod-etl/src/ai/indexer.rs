@@ -1,9 +1,9 @@
 //! 采集和回填都在学者行锁内刷新派生索引。回填只补缺，不接管采集租约。
-use super::{PinyinName, normalized_name};
+use super::name_key::{NameKeyKind, parse_name};
 use crate::scholar_tx::{Result, db};
 use share_storage::PgTx;
 use sqlx::PgPool;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Default, serde::Serialize)]
 pub struct BackfillSummary {
@@ -18,30 +18,52 @@ pub async fn enqueue_dirty_bucket(
     name_key: &str,
     reason: &str,
 ) -> sqlx::Result<()> {
-    sqlx::query("INSERT INTO governance_dirty_buckets(organization_id,name_key,reason) VALUES ($1,$2,$3)
-        ON CONFLICT ((COALESCE(organization_id,0)),name_key) DO UPDATE SET
-        evidence_version=governance_dirty_buckets.evidence_version+1,reason=EXCLUDED.reason,updated_at=now()")
-        .bind(org_id).bind(name_key).bind(reason).execute(&mut **tx).await?;
+    queue(tx, &[(org_id, name_key.to_owned())], reason, true).await?;
     Ok(())
 }
 
-pub(super) fn keys(name: &str) -> Vec<(String, &'static str)> {
-    let mut keys = vec![(normalized_name(name), "exact")];
-    if name.is_ascii() {
-        let mut parts: Vec<_> = name
-            .split(|c: char| !c.is_ascii_alphabetic())
-            .filter(|s| !s.is_empty())
-            .map(str::to_ascii_lowercase)
-            .collect();
-        if parts.len() > 1 {
-            parts.sort();
-            keys.push((parts.concat(), "sorted_latin"));
-        }
-    } else if let Some(py) = PinyinName::from_han(name) {
-        keys.extend(py.keys().into_iter().map(|k| (k, "pinyin")));
+// 成果单位只限定待定署名的检索范围，不参与学者成员资格计算。
+pub(super) const CREDIT_ORGS:&str="ARRAY(SELECT org FROM (
+ SELECT c.affiliation_org_id org
+ UNION SELECT value::bigint FROM jsonb_array_elements_text(c.evidence->0->'org_ids')
+ UNION SELECT o.organization_id FROM achievement_organizations o WHERE o.achievement_id=c.achievement_id
+ AND ((a.type='patent' AND o.role_code='applicant') OR (a.type IN ('award','project') AND c.affiliation_org_id IS NULL))
+ ) scope WHERE org IS NOT NULL ORDER BY org)";
+
+async fn queue(
+    tx: &mut PgTx<'_>,
+    rows: &[(Option<i64>, String)],
+    reason: &str,
+    live: bool,
+) -> sqlx::Result<u64> {
+    if rows.is_empty() {
+        return Ok(0);
     }
-    keys.retain(|(k, _)| !k.is_empty() && k.chars().count() <= 200);
-    keys
+    let (orgs, names): (Vec<_>, Vec<_>) = rows.iter().cloned().unzip();
+    let action = if live {
+        "DO UPDATE SET evidence_version=governance_dirty_buckets.evidence_version+1,
+ priority_tier=excluded.priority_tier,reason=excluded.reason,updated_at=now()"
+    } else {
+        "DO NOTHING"
+    };
+    Ok(sqlx::query(&format!("WITH input AS (SELECT DISTINCT * FROM unnest($1::bigint[],$2::text[]) i(org,k))
+ INSERT INTO governance_dirty_buckets(organization_id,name_key,reason,priority_tier)
+ SELECT i.org,i.k,$3,CASE WHEN i.k LIKE 'initial:%' THEN 3 WHEN count(m.scholar_id)<=1 THEN 0
+ WHEN count(m.scholar_id)<=10 THEN 1 ELSE 2 END FROM input i
+ LEFT JOIN scholar_name_keys n ON n.name_key=i.k LEFT JOIN scholar_org_memberships m ON m.scholar_id=n.scholar_id AND m.organization_id=i.org
+ GROUP BY i.org,i.k ORDER BY 1,2 ON CONFLICT ((coalesce(organization_id,0)),name_key) {action}"))
+ .bind(orgs).bind(names).bind(reason).execute(&mut **tx).await?.rows_affected())
+}
+
+fn key(name: &str) -> (String, &'static str) {
+    let parsed = parse_name(name);
+    (
+        parsed.canonical_key,
+        match parsed.kind {
+            NameKeyKind::Canonical => "canonical",
+            NameKeyKind::Initial => "initial",
+        },
+    )
 }
 
 pub(super) async fn refresh(tx: &mut PgTx<'_>, ids: &[i64]) -> sqlx::Result<()> {
@@ -55,29 +77,20 @@ pub(super) async fn refresh(tx: &mut PgTx<'_>, ids: &[i64]) -> sqlx::Result<()> 
         if !matches!(status.as_str(), "candidate" | "published") {
             continue;
         }
-        for (key, kind) in keys(&name) {
-            entries.insert((id, key, kind), "source".to_owned());
-        }
-        for alias in aliases {
-            for (key, _) in keys(&alias) {
-                entries.insert((id, key, "alias"), "human".to_owned());
-            }
+        for (n, source) in
+            std::iter::once((name, "source")).chain(aliases.into_iter().map(|a| (a, "human")))
+        {
+            let (k, kind) = key(&n);
+            entries.entry((id, k, kind)).or_insert(source.to_owned());
         }
     }
-    let canonical: BTreeSet<_> = entries
-        .keys()
-        .map(|(id, key, _)| (*id, key.clone()))
-        .collect();
     let bylines:Vec<(i64,String,String)>=sqlx::query_as("SELECT DISTINCT c.scholar_id,c.raw_name,c.decision_source
       FROM contributions c JOIN scholars s ON s.id=c.scholar_id WHERE c.scholar_id=ANY($1) AND c.status='confirmed'
       AND s.publication_status IN ('candidate','published') ORDER BY 3")
         .bind(ids).fetch_all(&mut **tx).await?;
     for (id, name, source) in bylines {
-        for (key, _) in keys(&name) {
-            if !canonical.contains(&(id, key.clone())) {
-                entries.insert((id, key, "alias"), source.clone());
-            }
-        }
+        let (k, kind) = key(&name);
+        entries.entry((id, k, kind)).or_insert(source);
     }
     let mut people = vec![];
     let mut names = vec![];
@@ -97,15 +110,15 @@ pub(super) async fn refresh(tx: &mut PgTx<'_>, ids: &[i64]) -> sqlx::Result<()> 
         WHERE scholar_name_keys.source_kind<>excluded.source_kind")
         .bind(ids).bind(people).bind(names).bind(kinds).bind(sources).execute(&mut **tx).await?;
     sqlx::query("WITH RECURSIVE base AS (
-        SELECT c.scholar_id,c.achievement_id,coalesce(c.affiliation_org_id,o.organization_id) org,
-            CASE WHEN c.affiliation_org_id IS NOT NULL THEN 1 ELSE 2 END rank
+        SELECT c.scholar_id,c.achievement_id,f.org,true AS direct
         FROM contributions c JOIN scholars s ON s.id=c.scholar_id
-        LEFT JOIN achievement_organizations o ON c.affiliation_org_id IS NULL AND o.achievement_id=c.achievement_id
+        CROSS JOIN LATERAL (SELECT c.affiliation_org_id org UNION ALL
+          SELECT value::bigint FROM jsonb_array_elements_text(c.evidence->0->'org_ids')) f
         WHERE c.scholar_id=ANY($1) AND c.status='confirmed' AND s.publication_status IN ('published','candidate')
     ), tree AS (SELECT * FROM base WHERE org IS NOT NULL UNION
-        SELECT t.scholar_id,t.achievement_id,r.parent_org_id,3 FROM tree t JOIN organization_relations r ON r.child_org_id=t.org
+        SELECT t.scholar_id,t.achievement_id,r.parent_org_id,false FROM tree t JOIN organization_relations r ON r.child_org_id=t.org
     ), wanted AS MATERIALIZED (
-        SELECT org,scholar_id,(ARRAY['direct','achievement_org','parent_relation'])[min(rank)] kind,
+        SELECT org,scholar_id,CASE WHEN bool_or(direct) THEN 'direct' ELSE 'parent_relation' END kind,
             count(DISTINCT achievement_id)::int n FROM tree GROUP BY org,scholar_id
     ), removed AS (DELETE FROM scholar_org_memberships m WHERE scholar_id=ANY($1)
         AND NOT EXISTS(SELECT FROM wanted w WHERE w.org=m.organization_id AND w.scholar_id=m.scholar_id))
@@ -116,60 +129,53 @@ pub(super) async fn refresh(tx: &mut PgTx<'_>, ids: &[i64]) -> sqlx::Result<()> 
     Ok(())
 }
 
-async fn seed_people(tx: &mut PgTx<'_>, ids: &[i64], live: bool) -> sqlx::Result<u64> {
-    let action = if live {
-        "DO UPDATE SET evidence_version=governance_dirty_buckets.evidence_version+1,updated_at=now(),reason='scholar'"
-    } else {
-        "DO NOTHING"
-    };
-    Ok(sqlx::query(&format!("INSERT INTO governance_dirty_buckets(organization_id,name_key,reason)
-        WITH RECURSIVE scopes(scholar_id,organization_id) AS (
-            SELECT scholar_id,organization_id FROM scholar_org_memberships WHERE scholar_id=ANY($1)
-            UNION SELECT sc.scholar_id,r.child_org_id FROM scopes sc JOIN organization_relations r ON r.parent_org_id=sc.organization_id)
-        SELECT DISTINCT m.organization_id,k.name_key,'scholar' FROM scholar_name_keys k
-        LEFT JOIN scopes m USING(scholar_id) WHERE k.scholar_id=ANY($1) ORDER BY 1,2
-        ON CONFLICT ((coalesce(organization_id,0)),name_key) {action}"))
-        .bind(ids).execute(&mut **tx).await?.rows_affected())
-}
-
 pub(crate) async fn changed_people(tx: &mut PgTx<'_>, ids: &[i64]) -> sqlx::Result<()> {
     refresh(tx, ids).await?;
-    seed_people(tx, ids, true).await?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    // 联合申请由最小机构处理。任一申请校的候选变化都要唤醒该机构。
+    let rows=sqlx::query_as(&format!("WITH local AS MATERIALIZED (
+ SELECT DISTINCT m.organization_id org,k.name_key k FROM scholar_name_keys k JOIN scholar_org_memberships m USING(scholar_id)
+ WHERE k.scholar_id=ANY($1))
+ SELECT org,k FROM local UNION
+ SELECT ({CREDIT_ORGS})[1],l.k FROM local l JOIN contributions c ON c.canonical_name_key=l.k
+ JOIN achievements a ON a.id=c.achievement_id
+ WHERE c.status='unresolved' AND c.scholar_id IS NULL AND l.org=ANY(({CREDIT_ORGS})::bigint[])"))
+ .bind(ids).fetch_all(&mut **tx).await?;
+    queue(tx, &rows, "scholar", true).await?;
     Ok(())
 }
 
-// 返回已刷新的学者。大型合作成果由调用方单独刷新本次变更的学者。
+async fn index_credits(
+    tx: &mut PgTx<'_>,
+    credits: Vec<(i64, String)>,
+    live: bool,
+) -> sqlx::Result<u64> {
+    let (ids, keys): (Vec<_>, Vec<_>) = credits
+        .into_iter()
+        .map(|(id, name)| (id, key(&name).0))
+        .unzip();
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    sqlx::query("UPDATE contributions c SET canonical_name_key=i.k FROM unnest($1::bigint[],$2::text[]) i(id,k)
+ WHERE c.id=i.id AND c.canonical_name_key IS DISTINCT FROM i.k AND c.status='unresolved' AND c.scholar_id IS NULL")
+ .bind(&ids).bind(keys).execute(&mut **tx).await?;
+    let rows=sqlx::query_as(&format!("SELECT DISTINCT ({CREDIT_ORGS})[1],c.canonical_name_key
+ FROM contributions c JOIN achievements a ON a.id=c.achievement_id
+ WHERE c.id=ANY($1) AND c.status='unresolved' AND c.scholar_id IS NULL AND a.publication_status IN ('published','pending_review')"))
+ .bind(ids).fetch_all(&mut **tx).await?;
+    queue(tx, &rows, "contribution", live).await
+}
+
 pub(crate) async fn wake_works(tx: &mut PgTx<'_>, works: &[i64]) -> sqlx::Result<Vec<i64>> {
-    let works: Vec<i64> = sqlx::query_scalar(
-        "SELECT achievement_id FROM contributions WHERE achievement_id=ANY($1)
-         AND status<>'rejected' GROUP BY achievement_id HAVING count(*)<=50",
-    )
-    .bind(works)
-    .fetch_all(&mut **tx)
-    .await?;
-    if works.is_empty() {
-        return Ok(vec![]);
-    }
     let people:Vec<i64>=sqlx::query_scalar("SELECT DISTINCT scholar_id FROM contributions WHERE achievement_id=ANY($1) AND status='confirmed'")
-        .bind(&works).fetch_all(&mut **tx).await?;
+ .bind(works).fetch_all(&mut **tx).await?;
     changed_people(tx, &people).await?;
-    // 同篇全部署名一起唤醒，包含这次没有改动的合作者。
-    let rows:Vec<(Option<i64>,String,bool)>=sqlx::query_as("SELECT DISTINCT coalesce(c.affiliation_org_id,o.organization_id),c.raw_name,
-        c.source_author_key IS NOT NULL OR jsonb_path_exists(c.evidence,'$[*].orcid')
-        FROM contributions c LEFT JOIN achievement_organizations o ON c.affiliation_org_id IS NULL AND o.achievement_id=c.achievement_id
-        WHERE c.achievement_id=ANY($1) AND c.status<>'rejected'")
-        .bind(&works).fetch_all(&mut **tx).await?;
-    let mut buckets = BTreeSet::new();
-    for (org, name, stable) in rows {
-        let key = normalized_name(&name);
-        buckets.insert((org, key.clone()));
-        if stable {
-            buckets.insert((None, key));
-        }
-    }
-    for (org, key) in buckets {
-        enqueue_dirty_bucket(tx, org, &key, "ingest").await?;
-    }
+    let credits=sqlx::query_as("SELECT id,raw_name FROM contributions WHERE achievement_id=ANY($1) AND status='unresolved' AND scholar_id IS NULL")
+ .bind(works).fetch_all(&mut **tx).await?;
+    index_credits(tx, credits, true).await?;
     Ok(people)
 }
 
@@ -190,39 +196,27 @@ pub async fn backfill_governance_index(pool: &PgPool) -> Result<BackfillSummary>
         tx.commit().await.map_err(db)?;
         summary.scholars += ids.len();
     }
-    // 仅将存在同名冲突（>=2 位学者）的桶入队，避免 30 万单人唯一桶空转。
-    let pair_buckets = sqlx::query(
-        "INSERT INTO governance_dirty_buckets(organization_id,name_key,reason)
-         SELECT m.organization_id,k.name_key,'backfill_pair'
-         FROM scholar_name_keys k
-         JOIN scholar_org_memberships m ON m.scholar_id=k.scholar_id
-         GROUP BY m.organization_id,k.name_key
-         HAVING count(DISTINCT k.scholar_id)>=2
-         ON CONFLICT ((coalesce(organization_id,0)),name_key) DO NOTHING",
+    let mut tx = pool.begin().await.map_err(db)?;
+    let rows = sqlx::query_as(
+        "SELECT m.organization_id,k.name_key FROM scholar_name_keys k
+ JOIN scholar_org_memberships m USING(scholar_id) GROUP BY m.organization_id,k.name_key
+ HAVING count(*)>=2 OR k.name_key LIKE 'initial:%'",
     )
-    .execute(pool)
+    .fetch_all(&mut *tx)
     .await
-    .map_err(db)?
-    .rows_affected();
-    summary.buckets += pair_buckets;
+    .map_err(db)?;
+    summary.buckets = queue(&mut tx, &rows, "scholar", false).await.map_err(db)?;
+    tx.commit().await.map_err(db)?;
     cursor = 0;
     loop {
-        let (last,n,added):(Option<i64>,i64,i64)=sqlx::query_as("WITH batch AS MATERIALIZED (
-            SELECT id,achievement_id,affiliation_org_id,regexp_replace(lower(raw_name),'[^[:alnum:]一-鿿]','','g') k,
-                source_author_key IS NOT NULL OR jsonb_path_exists(evidence,'$[*].orcid') stable
-            FROM contributions WHERE id>$1 AND status='unresolved' ORDER BY id LIMIT 4096
-        ), added AS (INSERT INTO governance_dirty_buckets(organization_id,name_key,reason)
-            SELECT coalesce(b.affiliation_org_id,o.organization_id),b.k,'backfill_unresolved' FROM batch b
-            LEFT JOIN achievement_organizations o ON b.affiliation_org_id IS NULL AND o.achievement_id=b.achievement_id
-            UNION SELECT NULL,k,'backfill_unresolved' FROM batch WHERE stable ORDER BY 1,2
-            ON CONFLICT ((coalesce(organization_id,0)),name_key) DO UPDATE SET reason='backfill_unresolved',updated_at=now()
-            WHERE governance_dirty_buckets.reason='backfill_pair' RETURNING id)
-        SELECT max(id),count(*),(SELECT count(*) FROM added) FROM batch")
-            .bind(cursor).fetch_one(pool).await.map_err(db)?;
-        let Some(last) = last else { break };
-        cursor = last;
-        summary.contributions += n as usize;
-        summary.buckets += added as u64;
+        let mut tx = pool.begin().await.map_err(db)?;
+        let credits:Vec<(i64,String)>=sqlx::query_as("SELECT id,raw_name FROM contributions WHERE id>$1 AND status='unresolved' AND scholar_id IS NULL ORDER BY id LIMIT 4096")
+ .bind(cursor).fetch_all(&mut *tx).await.map_err(db)?;
+        let Some(last) = credits.last() else { break };
+        cursor = last.0;
+        summary.contributions += credits.len();
+        summary.buckets += index_credits(&mut tx, credits, false).await.map_err(db)?;
+        tx.commit().await.map_err(db)?;
     }
     Ok(summary)
 }

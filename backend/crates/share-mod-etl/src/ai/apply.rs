@@ -1,0 +1,444 @@
+//! 自动、管理员和学者本人共用同一写入事务。外部请求在进入事务前完成。
+use super::{identity_engine::Answer, indexer, name_key, runs};
+use crate::scholar_tx::*;
+use serde_json::{Value, json};
+use share_domain::outbox_events::{PRIORITY_NORMAL, PRIORITY_VISIBILITY_TIGHTEN, event_type};
+use share_storage::PgTx;
+use sqlx::FromRow;
+use uuid::Uuid;
+
+#[derive(FromRow)]
+pub(crate) struct Case {
+    pub id: i64,
+    pub case_kind: String,
+    pub display_label: String,
+    pub organization_id: Option<i64>,
+    pub name_key: String,
+    pub candidate_payload: Value,
+}
+impl Case {
+    fn pair(&self) -> bool {
+        self.case_kind == "scholar_pair"
+    }
+}
+pub(super) struct Decision<'a> {
+    pub case_id: Option<i64>,
+    pub source: &'a str,
+    pub actor: Option<i64>,
+    pub label: &'a str,
+    pub answer: &'a Answer,
+}
+impl Decision<'_> {
+    async fn record(
+        &self,
+        tx: &mut PgTx<'_>,
+        kind: &str,
+        summary: Value,
+        run: Option<i64>,
+    ) -> Result<(i64, Uuid)> {
+        let (decision, public) = record_decision(
+            tx,
+            kind,
+            self.source,
+            self.actor,
+            run,
+            &self.answer.reason,
+            summary,
+            "v5",
+        )
+        .await?;
+        sqlx::query("UPDATE governance_decisions SET case_id=$2,model_name=$3,confidence=$4,prompt_tokens=$5,completion_tokens=$6 WHERE id=$1")
+ .bind(decision).bind(self.case_id).bind(&self.answer.model).bind(self.actor.is_none().then_some(self.answer.confidence))
+ .bind(self.answer.prompt_tokens).bind(self.answer.completion_tokens).execute(&mut **tx).await.map_err(db)?;
+        Ok((decision, public))
+    }
+}
+
+pub(crate) async fn lock(tx: &mut PgTx<'_>, id: Uuid) -> Result<Case> {
+    sqlx::query_as(
+        "SELECT * FROM governance_cases WHERE public_id=$1 AND state<>'resolved' FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db)?
+    .ok_or_else(conflict)
+}
+
+#[derive(FromRow)]
+struct Credit {
+    public_id: Uuid,
+    achievement_id: i64,
+    version: i64,
+    raw_name: String,
+    data_scope: String,
+    published: bool,
+    orcids: Vec<String>,
+    occupied: bool,
+    excluded: bool,
+    blocked: bool,
+}
+async fn credits(
+    tx: &mut PgTx<'_>,
+    members: &[(Uuid, i64)],
+    target: i64,
+    orgs: &[i64],
+) -> Result<Vec<Credit>> {
+    let rows:Vec<Credit>=sqlx::query_as("SELECT x.public_id,x.raw_name,x.achievement_id,x.version,a.data_scope,a.publication_status='published' published,
+       ARRAY(SELECT ev->>'orcid' FROM jsonb_array_elements(x.evidence) ev WHERE ev->>'orcid' IS NOT NULL) orcids,
+       EXISTS(SELECT FROM contributions y WHERE y.achievement_id=x.achievement_id AND y.scholar_id=$2 AND y.status='confirmed') occupied,
+       EXISTS(SELECT FROM disambiguation_exclusions e WHERE e.primary_scholar_id=$2 AND (e.contribution_id=x.id
+         OR (e.pair_kind='contribution_link' AND (e.organization_id=ANY($3) OR e.organization_id IS NULL) AND lower(btrim(e.raw_name))=lower(btrim(x.raw_name))))) excluded,
+       EXISTS(SELECT FROM scholar_source_mappings sm WHERE sm.external_author_key=x.source_author_key AND
+         (sm.status<>'active' OR sm.scholar_id<>$2) AND (NOT jsonb_path_exists(x.evidence,'$[*].source_record_id') OR EXISTS(
+           SELECT FROM source_records r WHERE r.source_id=sm.source_id AND r.achievement_id=x.achievement_id AND
+            x.evidence @> jsonb_build_array(jsonb_build_object('source_record_id',r.public_id))))) blocked
+       FROM contributions x
+       JOIN achievements a ON a.id=x.achievement_id WHERE x.public_id=ANY($1)
+       AND a.publication_status IN ('published','pending_review') AND x.status='unresolved' AND x.scholar_id IS NULL
+       ORDER BY x.id FOR UPDATE OF x,a").bind(members.iter().map(|r|r.0).collect::<Vec<_>>()).bind(target).bind(orgs).fetch_all(&mut **tx).await.map_err(db)?;
+    if rows.is_empty()
+        || !rows
+            .iter()
+            .map(|r| (r.public_id, r.version))
+            .eq(members.iter().copied())
+    {
+        return Err(conflict());
+    }
+    Ok(rows)
+}
+
+async fn link(
+    tx: &mut PgTx<'_>,
+    decision: i64,
+    run: Option<i64>,
+    source: &str,
+    (key, target): (i64, Uuid),
+    rows: &[Credit],
+    reviews: &[Uuid],
+) -> Result<()> {
+    let ids: Vec<_> = rows.iter().map(|c| c.public_id).collect();
+    record_effect(tx, decision, "scholar", "link", &[target]).await?;
+    record_effect(tx, decision, "contribution", "link", &ids).await?;
+    record_effect(tx, decision, "review_case", "resolve", reviews).await?;
+    let origin = if source == "rule" { "ai" } else { source };
+    let works:Vec<i64>=sqlx::query_scalar("UPDATE contributions c SET status='confirmed',scholar_id=s.id,
+        decision_source=$3,version=c.version+1,updated_at=now() FROM scholars s WHERE s.public_id=$1 AND c.public_id=ANY($2)
+        AND c.status='unresolved' AND c.scholar_id IS NULL RETURNING c.achievement_id")
+        .bind(target).bind(&ids).bind(origin).fetch_all(&mut **tx).await.map_err(db)?;
+    if works.len() != ids.len() {
+        return Err(conflict());
+    }
+    sqlx::query("UPDATE review_cases SET status='resolved',decision='link',reason=(SELECT rationale FROM governance_decisions WHERE id=$2),version=version+1,resolved_at=now(),
+        ai_run_id=$3,resolved_by_kind=CASE WHEN $3::bigint IS NULL THEN 'human' ELSE 'system_ai' END,
+        reviewer_account_id=(SELECT actor_account_id FROM governance_decisions WHERE id=$2)
+        WHERE public_id=ANY($1)").bind(reviews).bind(decision).bind(run).execute(&mut **tx).await.map_err(db)?;
+    update_linked_scholars(
+        tx,
+        &[target],
+        Some(target),
+        rows.iter().any(|r| r.published),
+        "",
+    )
+    .await?;
+    finish_effects(tx, decision).await?;
+    let changed:Vec<Uuid>=sqlx::query_scalar("UPDATE achievements SET version=version+1,updated_at=now() WHERE id=ANY($1) RETURNING public_id")
+        .bind(&works).fetch_all(&mut **tx).await.map_err(db)?;
+    let change = identity_change(&[], &[target], &changed);
+    emit_change(
+        tx,
+        Target::Scholar,
+        target,
+        PRIORITY_NORMAL,
+        false,
+        Some(&change),
+    )
+    .await?;
+    for id in changed {
+        emit_change(
+            tx,
+            Target::Achievement,
+            id,
+            PRIORITY_NORMAL,
+            false,
+            Some(&change),
+        )
+        .await?;
+    }
+    let refreshed = indexer::wake_works(tx, &works).await.map_err(db)?;
+    if !refreshed.contains(&key) {
+        indexer::changed_people(tx, &[key]).await.map_err(db)?;
+    }
+    Ok(())
+}
+
+async fn exclude(
+    tx: &mut PgTx<'_>,
+    case: &Case,
+    decision: i64,
+    targets: &[i64],
+    actor: i64,
+    reason: &str,
+) -> Result<()> {
+    let inserted = sqlx::query("WITH inserted AS (
+      INSERT INTO disambiguation_exclusions(pair_kind,primary_scholar_id,secondary_scholar_id,contribution_id,reason,decided_by,source_kind)
+      SELECT CASE WHEN $3 THEN 'scholar_pair' ELSE 'contribution_target' END,t,
+        CASE WHEN $3 THEN m.member_id END,CASE WHEN NOT $3 THEN m.member_id END,$4,$5,
+        'human'
+        FROM governance_case_members m CROSS JOIN unnest($2::bigint[]) t WHERE m.case_id=$1 AND (NOT $3 OR m.member_id<>t)
+        ON CONFLICT DO NOTHING RETURNING *)
+      INSERT INTO governance_decision_effects(decision_id,target_kind,target_id,action,after_snapshot)
+      SELECT $6,'exclusion',id,'exclude',to_jsonb(i) FROM inserted i")
+        .bind(case.id).bind(targets).bind(case.pair()).bind(reason).bind(actor).bind(decision).execute(&mut **tx).await.map_err(db)?;
+    if case.pair() && inserted.rows_affected() != 1 {
+        return Err(conflict());
+    }
+    Ok(())
+}
+
+async fn people(tx: &mut PgTx<'_>, ids: &[Uuid]) -> Result<Vec<Value>> {
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(s)||jsonb_build_object(
+ 'observed',ARRAY(SELECT DISTINCT evidence->0->>'orcid' FROM contributions WHERE scholar_id=s.id AND status='confirmed' AND evidence->0->>'orcid' IS NOT NULL),
+ 'bound',EXISTS(SELECT FROM ownership_bindings WHERE scholar_id=s.id AND status='active'))
+ FROM scholars s WHERE s.public_id=ANY($1) AND publication_status IN ('published','candidate') ORDER BY s.id FOR UPDATE")
+ .bind(ids).fetch_all(&mut **tx).await.map_err(db)?;
+    if rows.len() != ids.len()
+        || rows.is_empty()
+        || rows
+            .iter()
+            .any(|r| r["data_scope"] != rows[0]["data_scope"])
+    {
+        return Err(conflict());
+    }
+    Ok(rows)
+}
+fn orcids(rows: &[Value]) -> std::collections::BTreeSet<String> {
+    rows.iter()
+        .flat_map(|s| {
+            s["observed"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .chain([&s["orcid"]])
+        })
+        .filter_map(|v| crate::paper::normalize_orcid(v.as_str()?))
+        .collect()
+}
+async fn resolve_related(tx: &mut PgTx<'_>, decision: i64, kind: &str, ids: &[Uuid]) -> Result<()> {
+    sqlx::query("UPDATE governance_cases SET state='resolved',waiting_reason=NULL,last_decision_id=$1,updated_at=now()
+ WHERE state<>'resolved' AND id IN (SELECT case_id FROM governance_case_members WHERE member_kind=$2 AND member_public_id=ANY($3))")
+ .bind(decision).bind(kind).bind(ids).execute(&mut **tx).await.map_err(db)?;
+    Ok(())
+}
+
+pub(super) async fn apply_merge_tx(
+    tx: &mut PgTx<'_>,
+    d: &Decision<'_>,
+    target: Uuid,
+    other: Uuid,
+) -> Result<Uuid> {
+    let rows = people(tx, &[target, other]).await?;
+    let mut kept = rows
+        .iter()
+        .find(|r| r["public_id"] == json!(target))
+        .unwrap()
+        .clone();
+    let key = kept["id"].as_i64().ok_or_else(conflict)?;
+    let keys: Vec<_> = rows.iter().map(|r| r["id"].as_i64().unwrap()).collect();
+    check_ownership(tx, &keys, key).await?;
+    let blocked:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM disambiguation_exclusions WHERE pair_kind IN ('scholar_pair','scholar_merge')
+ AND primary_scholar_id=ANY($1) AND secondary_scholar_id=ANY($1))
+ OR EXISTS(SELECT FROM contributions WHERE scholar_id=ANY($1) AND status='confirmed' GROUP BY achievement_id HAVING count(DISTINCT scholar_id)>1)")
+ .bind(&keys).fetch_one(&mut **tx).await.map_err(db)?;
+    let ids = orcids(&rows);
+    if blocked || ids.len() > 1 || aliases(kept["name"].as_str().unwrap(), &rows).len() > 20 {
+        return Err(conflict());
+    }
+    if d.actor.is_none()
+        && name_key::names_hard_conflict(
+            rows[0]["name"].as_str().unwrap(),
+            rows[1]["name"].as_str().unwrap(),
+        )
+    {
+        return Err(conflict());
+    }
+    if let Some(id) = ids.first()
+        && (rows.iter().any(|s| !s["orcid"].is_null())
+            || rows
+                .iter()
+                .all(|s| !orcids(std::slice::from_ref(s)).is_empty()))
+    {
+        let free:bool=sqlx::query_scalar("SELECT NOT EXISTS(SELECT FROM scholars WHERE data_scope=$1 AND orcid=$2 AND NOT(id=ANY($3)))")
+ .bind(kept["data_scope"].as_str()).bind(id).bind(&keys).fetch_one(&mut **tx).await.map_err(db)?;
+        if free {
+            kept["orcid"] = json!(id)
+        }
+    }
+    let run = if d.actor.is_none() {
+        Some(runs::progress(tx, 0, 1, 0).await?)
+    } else {
+        None
+    };
+    let summary = json!({"survivor_id":target,"absorbed_ids":[other],"name":kept["name"],"display_label":d.label});
+    let (decision, public) = d.record(tx, "merge_scholar", summary, run).await?;
+    let change = merge_people(tx, &mut kept, key, &keys, &rows, decision).await?;
+    publish_change(
+        tx,
+        Target::Scholar,
+        target,
+        kept["version"].as_i64().unwrap() + 1,
+        event_type::SCHOLAR_MERGED,
+        PRIORITY_VISIBILITY_TIGHTEN,
+        change,
+    )
+    .await?;
+    resolve_related(tx, decision, "scholar", &[other]).await?;
+    indexer::changed_people(tx, &keys).await.map_err(db)?;
+    Ok(public)
+}
+
+pub(super) async fn apply_link_tx(
+    tx: &mut PgTx<'_>,
+    d: &Decision<'_>,
+    target: Uuid,
+    members: &[(Uuid, i64)],
+    orgs: &[i64],
+) -> Result<Uuid> {
+    let people = people(tx, &[target]).await?;
+    let kept = &people[0];
+    let key = kept["id"].as_i64().unwrap();
+    if d.actor.is_none() {
+        check_ownership(tx, &[key], key).await?;
+        if kept["bound"] == true {
+            return Err(conflict());
+        }
+    }
+    let rows = credits(tx, members, key, orgs).await?;
+    let mut ids = orcids(&people);
+    ids.extend(
+        rows.iter()
+            .flat_map(|r| &r.orcids)
+            .filter_map(|s| crate::paper::normalize_orcid(s)),
+    );
+    let mut seen = std::collections::HashSet::new();
+    if ids.len() > 1
+        || rows.iter().any(|r| {
+            kept["data_scope"] != r.data_scope
+                || r.excluded
+                || r.occupied
+                || !seen.insert(r.achievement_id)
+                || d.source != "human"
+                    && (r.blocked
+                        || name_key::names_hard_conflict(
+                            &r.raw_name,
+                            kept["name"].as_str().unwrap(),
+                        ))
+        })
+    {
+        return Err(conflict());
+    }
+    let member_ids: Vec<_> = rows.iter().map(|r| r.public_id).collect();
+    let reviews:Vec<Uuid>=sqlx::query_scalar("SELECT public_id FROM review_cases WHERE status='open' AND severity IN ('S1','S2')
+ AND case_type='identity_unknown' AND submitter_account_id IS NULL AND target_type='contribution' AND target_public_id=ANY($1) FOR UPDATE")
+ .bind(&member_ids).fetch_all(&mut **tx).await.map_err(db)?;
+    let run = if d.actor.is_none() {
+        Some(runs::progress(tx, rows.len() as i32, 0, reviews.len() as i32).await?)
+    } else {
+        None
+    };
+    let summary = json!({"scholar_id":target,"name":kept["name"],"contribution_ids":member_ids,"display_label":d.label});
+    let (decision, public) = d.record(tx, "link_contributions", summary, run).await?;
+    link(tx, decision, run, d.source, (key, target), &rows, &reviews).await?;
+    resolve_related(tx, decision, "contribution", &member_ids).await?;
+    Ok(public)
+}
+
+pub(crate) async fn decide_case_tx(
+    tx: &mut PgTx<'_>,
+    c: &Case,
+    action: &str,
+    source: &str,
+    actor: i64,
+    target: Option<Uuid>,
+    reason: &str,
+) -> Result<Value> {
+    if action == "defer" {
+        sqlx::query("UPDATE governance_cases SET state=CASE WHEN case_kind='scholar_pair' THEN 'needs_human_review' ELSE 'awaiting_evidence' END,
+ candidate_payload=jsonb_set(candidate_payload,'{defer_reason}',to_jsonb($2::text)),updated_at=now() WHERE id=$1")
+ .bind(c.id).bind(reason).execute(&mut **tx).await.map_err(db)?;
+        return Ok(json!({"state":if c.pair(){"needs_human_review"}else{"awaiting_evidence"}}));
+    }
+    let ids: Vec<Uuid> =
+        serde_json::from_value(c.candidate_payload["ids"].clone()).map_err(|_| conflict())?;
+    let members: Vec<(Uuid, i64)> =
+        serde_json::from_value(c.candidate_payload["members"].clone()).map_err(|_| conflict())?;
+    let orgs: Vec<i64> =
+        serde_json::from_value(c.candidate_payload["orgs"].clone()).map_err(|_| conflict())?;
+    let answer = Answer {
+        reason: reason.into(),
+        ..Default::default()
+    };
+    let d = Decision {
+        case_id: Some(c.id),
+        source,
+        actor: Some(actor),
+        label: &c.display_label,
+        answer: &answer,
+    };
+    let mut linked = 0;
+    let mut state = "resolved";
+    let public = match action {
+        "merge" if c.pair() && ids.len() == 2 => {
+            let kept = target.unwrap_or(ids[0]);
+            if !ids.contains(&kept) {
+                return Err(conflict());
+            }
+            apply_merge_tx(tx, &d, kept, ids[usize::from(kept == ids[0])]).await?
+        }
+        "link" if !c.pair() => {
+            let kept = target.ok_or_else(|| invalid("请指定学者"))?;
+            if source == "scholar_self" && !ids.contains(&kept) {
+                return Err(conflict());
+            }
+            linked = members.len();
+            apply_link_tx(tx, &d, kept, &members, &orgs).await?
+        }
+        "keep_separate" | "reject" => {
+            let selected = if c.pair() {
+                &ids[..1]
+            } else if let Some(ref id) = target {
+                std::slice::from_ref(id)
+            } else {
+                &ids[..]
+            };
+            let rows = people(tx, selected).await?;
+            let keys: Vec<_> = rows.iter().map(|r| r["id"].as_i64().unwrap()).collect();
+            if !c.pair() {
+                credits(tx, &members, keys[0], &orgs).await?;
+            }
+            let (decision, public) = d
+                .record(
+                    tx,
+                    if action == "reject" {
+                        "exclude"
+                    } else {
+                        "keep_separate"
+                    },
+                    json!({"display_label":d.label,"scholar_id":target}),
+                    None,
+                )
+                .await?;
+            exclude(tx, c, decision, &keys, actor, reason).await?;
+            if !c.pair() && target.is_some() {
+                state = "awaiting_evidence";
+                indexer::enqueue_dirty_bucket(tx, c.organization_id, &c.name_key, "reject")
+                    .await
+                    .map_err(db)?
+            }
+            sqlx::query("UPDATE governance_cases SET state=$2,last_decision_id=$3,updated_at=now() WHERE id=$1").bind(c.id).bind(state).bind(decision).execute(&mut **tx).await.map_err(db)?;
+            public
+        }
+        _ => return Err(invalid("操作与案件类型不符")),
+    };
+    Ok(json!({"state":state,"decision_id":public,"linked":linked}))
+}

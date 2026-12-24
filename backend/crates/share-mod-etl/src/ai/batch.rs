@@ -5,7 +5,7 @@ use share_storage::{AppConfig, connect_pg_pool};
 pub async fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     match args.next().as_deref() {
         Some("--help" | "-h") => {
-            println!("使用 --backfill 在线补齐治理索引，后台按当前策略处理案件");
+            println!("使用 --backfill 在线补齐治理索引，后台按优先级处理脏桶");
             return Ok(());
         }
         Some("--backfill") if args.next().is_none() => {}
