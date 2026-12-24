@@ -10,6 +10,20 @@ use sqlx::{PgConnection, PgPool};
 /// DI21 and AC33 give a takedown 60 seconds to reach a rebuilt view.
 const REBUILD_TARGET: Duration = Duration::from_secs(60);
 
+/// 统计进程在合并普通更新前检查下架投递。
+pub async fn has_urgent_takedown_pending(pool: &PgPool) -> Result<bool, AppError> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM outbox_consumer_deliveries d
+         JOIN outbox_events e ON e.id=d.outbox_event_id
+         WHERE d.consumer_name=$1 AND d.status='pending' AND e.priority=$2)",
+    )
+    .bind(OutboxConsumer::StatsProjector.as_str())
+    .bind(PRIORITY_VISIBILITY_TIGHTEN)
+    .fetch_one(pool)
+    .await
+    .map_err(internal)
+}
+
 pub(crate) async fn run(pool: &PgPool) -> Result<usize, AppError> {
     let started = Instant::now();
     let backlog = Backlog::load(pool).await.map_err(internal)?;

@@ -363,6 +363,10 @@ impl PreparedSource {
             .map_err(|_| InputError::Envelope)
     }
 
+    pub(crate) fn cleaned(&self) -> Option<&Cleaned> {
+        self.cleaned.as_ref()
+    }
+
     pub fn quality(&self) -> Quality {
         self.quality
     }

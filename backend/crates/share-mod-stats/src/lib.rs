@@ -14,6 +14,7 @@ pub mod collaboration;
 mod collaboration_http;
 mod collaboration_store;
 mod projector;
+pub use projector::has_urgent_takedown_pending;
 mod statistics;
 
 pub const MODULE_ID: &str = "07-stats-coauthor";

@@ -503,3 +503,12 @@ cargo test -p share-mod-etl -- --include-ignored \
 - `paper.rs` 统一 ORCID 格式。`contributor.rs` 按数据范围检查标识占用，只复用姓名相容、未被排除的候选或已发布学者。署名保留来源、未验证标记和全部已确认机构编号。
 - `source.rs` 和 `worker_store.rs` 读取采集器信封及普通 JSONL。`backfill-s3-signals` 合并两端的署名证据。单人多标识、多人共用标识和已有占用均跳过学者回填。机构关系根据已确认署名重建，同一学者在同一机构的同一成果只计一次。
 - 限定检查覆盖 ETL 全目标 Clippy、论文清洗和署名单元测试。19 项通过，10 项依赖 PostgreSQL 的测试跳过。尚未连接 PostgreSQL、S3 或 OpenSearch 验证回填和撤销，AC09 保持 `not_executed`。
+
+## 2026-12-25 · 批量入库与投递
+
+多作者论文曾逐条查询机构、分类和学者映射，并为每个事件分别写入两个消费队列。此次调整涉及 DI04、DI06、DI08、DI10、AC06 和 AC08。
+
+- 四类成果共用 `batch.rs` 的回执重放与提交检查。`worker.rs` 最多并发归档 16 条记录，按输入顺序交给入库流程。`batch_context.rs` 只在批次内共享来源信息、已确认机构和任务开始时生效的分类映射。
+- `ingest.rs` 在记录保存点内完成弱匹配和关系写入。`contributor_identities.rs` 按署名顺序处理来源键、ORCID 和排除记录。已公开学者新增署名时仍推进版本，同一学者在同一篇论文中出现多次时按顺序投递版本。
+- `batch_events.rs` 逐次核对成果版本、学者版本和认领状态，再由 `share-storage` 在一条 SQL 中写入事件与消费队列。批次结束后统一唤醒涉及的成果，再写回执。
+- 单元测试覆盖归档并发与顺序、重复事件合并、映射冲突和版本顺序。PostgreSQL 回滚与重放、RustFS 归档及两组吞吐基准待主机验证，AC06、AC08 保持 `not_executed`。

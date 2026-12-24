@@ -175,3 +175,9 @@ https://github.com/BUAA-SEProject/SHARE/blob/main/openspec/DISPATCH.md 你看这
 - **发现方式**：负责人要求以 `DISPATCH.md` 为准核对第 7 项，AI 逐条对照后指出该改动越界，并给出「保留并先上报」和「移回本模块」两个方案，建议前者。
 - **人工决策与修正**：负责人没有采纳 AI 的建议，决定移回本模块。`projector.rs` 改为在投影事务内更新 `stats_projector` 自己的投递行，`share-storage` 恢复为团队 `main` 的版本。
 - **复测结果**：原有的确认失败、回滚和重试用例无需修改即通过；17 项模块测试、全仓 Clippy 和 `make check-all` 通过，本分支相对团队 `main` 的改动全部在白名单内。
+
+## 2026-12-25 · 统计投影合并（DI21、AC33）
+
+为减少连续入库时的重复重建，`projector_pending.sql` 按优先级每轮最多领取 5000 条投递。常驻 `share-projector` 成功处理事件后，默认等待 5000 毫秒再刷新统计。设置 `STATS_COALESCE_MS=0` 可关闭等待。`--once` 只执行一轮。
+
+`has_urgent_takedown_pending` 检查统计队列中的待处理下架投递。发现下架或查询失败时直接进入下一轮。等待期间每隔一个轮询周期复查，间隔最长一秒。单元测试覆盖正常等待、禁用、下架和查询失败。实际重建次数和下架后 60 秒内恢复的目标待 PostgreSQL 验证，AC33 保持 `not_executed`。

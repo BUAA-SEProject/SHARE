@@ -6,7 +6,7 @@ use share_domain::{
     OutboxConsumer,
     outbox_events::{PRIORITY_NORMAL, event_type, object_kind},
 };
-use share_storage::{OutboxEventInput, PgTx, StorageError, publish_outbox_in_tx};
+use share_storage::{OutboxEventInput, PgTx, StorageError, publish_outbox_batch_in_tx};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -73,42 +73,32 @@ pub(super) async fn publish(tx: &mut PgTx<'_>, out: &Outcome) -> Result<i64, Sto
     .fetch_one(&mut **tx)
     .await?;
     let claimed = claimed_scholars(tx, out, &scope).await?;
-    publish_outbox_in_tx(
-        tx,
-        OutboxEventInput {
-            object_kind: object_kind::ACHIEVEMENT,
-            object_public_id: achievement.into_inner(),
-            object_version: version,
-            event_type: event_type::ACHIEVEMENT_UPSERTED,
-            priority: PRIORITY_NORMAL,
-            payload: json!({"data_scope":scope,"achievement_type":kind,"statistical_year":year}),
-            consumers: CONSUMERS,
-        },
-    )
-    .await?;
-    let mut count = 1;
+    let mut events = vec![OutboxEventInput {
+        object_kind: object_kind::ACHIEVEMENT,
+        object_public_id: achievement.into_inner(),
+        object_version: version,
+        event_type: event_type::ACHIEVEMENT_UPSERTED,
+        priority: PRIORITY_NORMAL,
+        payload: json!({"data_scope":scope,"achievement_type":kind,"statistical_year":year}),
+        consumers: CONSUMERS,
+    }];
     for (id, version) in &out.published_scholars {
         let state = if claimed[&id.into_inner()] {
             "claimed"
         } else {
             "unclaimed"
         };
-        publish_outbox_in_tx(
-            tx,
-            OutboxEventInput {
-                object_kind: object_kind::SCHOLAR,
-                object_public_id: id.into_inner(),
-                object_version: *version,
-                event_type: event_type::SCHOLAR_UPSERTED,
-                priority: PRIORITY_NORMAL,
-                payload: json!({"data_scope":scope,"claim_state":state}),
-                consumers: CONSUMERS,
-            },
-        )
-        .await?;
-        count += 1;
+        events.push(OutboxEventInput {
+            object_kind: object_kind::SCHOLAR,
+            object_public_id: id.into_inner(),
+            object_version: *version,
+            event_type: event_type::SCHOLAR_UPSERTED,
+            priority: PRIORITY_NORMAL,
+            payload: json!({"data_scope":scope,"claim_state":state}),
+            consumers: CONSUMERS,
+        });
     }
-    Ok(count)
+    Ok(publish_outbox_batch_in_tx(tx, &events).await? as i64)
 }
 
 #[cfg(test)]

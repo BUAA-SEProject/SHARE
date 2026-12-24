@@ -2,7 +2,7 @@ WITH due AS MATERIALIZED (
     SELECT d.id, d.outbox_event_id
     FROM outbox_consumer_deliveries d JOIN outbox_events e ON e.id=d.outbox_event_id
     WHERE consumer_name = $1 AND status = 'pending' AND available_at <= CURRENT_TIMESTAMP
-    ORDER BY e.priority,d.id LIMIT 500
+    ORDER BY e.priority,d.id LIMIT 5000
     FOR UPDATE OF d SKIP LOCKED
 )
 SELECT d.id,

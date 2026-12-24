@@ -32,7 +32,17 @@ pub enum Disposition {
     Duplicate,
     Quarantined,
 }
+#[derive(Clone, Copy)]
+pub(crate) struct VerifiedLink<'a> {
+    pub batch: &'a affiliations::BatchContext,
+    pub work: i64,
+    pub target: Uuid,
+    pub content_version: i32,
+    pub published: bool,
+}
+
 pub struct Outcome {
+    pub(crate) wake_work: Option<i64>,
     pub source_id: Uuid,
     pub published: bool,
     pub disposition: Disposition,
@@ -54,6 +64,7 @@ impl From<sqlx::Error> for IngestError {
 impl Outcome {
     fn initial(saved: &Saved) -> Self {
         Self {
+            wake_work: None,
             source_id: saved.public_id,
             published: false,
             disposition: if saved.duplicate {
@@ -263,6 +274,16 @@ pub async fn ingest(
     source: PreparedSource,
     object_key: &str,
 ) -> Result<Outcome, IngestError> {
+    ingest_in_batch(tx, task, source, object_key, None).await
+}
+
+pub(crate) async fn ingest_in_batch(
+    tx: &mut PgTx<'_>,
+    task: TaskId,
+    source: PreparedSource,
+    object_key: &str,
+    ctx: Option<&affiliations::BatchContext>,
+) -> Result<Outcome, IngestError> {
     let quality = source.quality();
     let raw = source.raw_record().map_err(|_| IngestError::InvalidState)?;
     let saved = source::save(tx, task, source, object_key)
@@ -322,10 +343,19 @@ pub async fn ingest(
         Choices::new(&d)
     };
 
+    let mut sp = tx.begin().await?;
+    let mut identities = None;
     let mut candidates = vec![];
     if old.is_none() && d.primary.is_none() && d.kind == "paper" && d.year.is_some() {
-        let authors = contributor::mapped_authors(tx, saved.public_id, cleaned, &raw).await?;
-        for r in matching::weak(tx, scope, &d, &authors).await? {
+        let authors = if let Some(batch) = ctx {
+            let (authors, loaded) =
+                contributor::mapped_in_batch(&mut sp, &saved, cleaned, &raw, batch).await?;
+            identities = Some(loaded);
+            authors
+        } else {
+            contributor::mapped_authors(&mut sp, saved.public_id, cleaned, &raw).await?
+        };
+        for r in matching::weak(&mut sp, scope, &d, &authors).await? {
             candidates.push(candidate(
                 &saved,
                 r.public_id,
@@ -338,7 +368,6 @@ pub async fn ingest(
     }
 
     let published = old.is_some() || (d.review.is_none() && candidates.is_empty());
-    let mut sp = tx.begin().await?;
     let row = persist(&mut sp, old, scope, &d, published).await?;
     if link(&mut sp, saved.public_id, &row, cleaned).await? == Change::ReviewRequired {
         sp.rollback().await?;
@@ -391,8 +420,42 @@ pub async fn ingest(
         out.review("field_missing", reason, Some(row.public_id), vec![]);
     }
     if !d.supplement {
-        let relations = affiliations::save(&mut sp, saved.public_id, cleaned, &raw).await?;
-        let authors = contributor::save(&mut sp, saved.public_id, cleaned, &raw).await?;
+        let (relations, authors) = if let Some(batch) = ctx {
+            let link = VerifiedLink {
+                batch,
+                work: row.id,
+                target: row.public_id,
+                content_version: saved.content_version,
+                published,
+            };
+            let relations = affiliations::save_with_ctx(
+                &mut sp,
+                saved.public_id,
+                cleaned,
+                &raw,
+                Some(link),
+                old.is_none(),
+            )
+            .await?;
+            let authors = contributor::save_with_ctx(
+                &mut sp,
+                saved.public_id,
+                cleaned,
+                &raw,
+                Some(link),
+                old.is_none(),
+                identities,
+            )
+            .await?;
+            if authors.contributions > 0 || !authors.published.is_empty() {
+                out.wake_work = Some(row.id);
+            }
+            (relations, authors)
+        } else {
+            let relations = affiliations::save(&mut sp, saved.public_id, cleaned, &raw).await?;
+            let authors = contributor::save(&mut sp, saved.public_id, cleaned, &raw).await?;
+            (relations, authors)
+        };
         out.organizations = relations.organizations;
         out.classifications = relations.classifications;
         out.contributions = authors.contributions;

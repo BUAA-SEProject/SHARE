@@ -588,3 +588,66 @@ async fn untitled_project_only_increments_quarantine_counts() {
         .fetch_one(&state.pool).await.unwrap();
     assert!(saved);
 }
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL 17"]
+async fn repeated_keys_orcid_exclusion_and_ordered_versions_survive_replay() {
+    let (state, exec) = fixtures::setup().await;
+    sqlx::raw_sql(
+        r#"CREATE TEMP TABLE disambiguation_exclusions (LIKE public.disambiguation_exclusions INCLUDING ALL);
+           UPDATE collection_tasks SET scope_params='{"dataset_name":"normalized-records.jsonl"}';
+           INSERT INTO scholars(name,normalized_name,orcid,publication_status)
+             VALUES ('李明','李明','0000-0002-1825-0097','published');
+           INSERT INTO organizations(canonical_name,normalized_name) VALUES ('甲大学','甲大学');
+           INSERT INTO organization_source_mappings(source_id,external_org_key,organization_id)
+             SELECT source_id,'ror-a',1 FROM collection_tasks;
+           INSERT INTO disambiguation_exclusions(id,pair_kind,primary_scholar_id,organization_id,raw_name)
+             VALUES (1,'contribution_link',1,1,'李明');"#,
+    ).execute(&state.pool).await.unwrap();
+    let page = || {
+        let a = json!({"name":"张华","id":"a","orcid":"0000-0002-1825-009X"});
+        let b = json!({"name":"张华","id":"b","orcid":"0000-0002-1825-009X"});
+        let c = json!({"name":"李明","id":"c","orcid":"0000-0002-1825-0097",
+            "institutions":[{"name":"甲大学","id":"unmapped","ror":"ror-a"}]});
+        batch(
+            1,
+            vec![
+                article(
+                    "one",
+                    "研究甲",
+                    json!({"doi":"10.1234/one","authors":[a,a,c,b]}),
+                ),
+                article("two", "研究乙", json!({"doi":"10.1234/two","authors":[b]})),
+            ],
+            true,
+        )
+    };
+    let first = process_batch(&state, exec, page()).await.unwrap();
+    let counts = &first.auxiliary_entity_counts;
+    assert_eq!(counts["contributions"], 4);
+    assert_eq!(counts["scholars"], 2);
+    assert_eq!(counts["outbox_events"], 6);
+    assert!(first == process_batch(&state, exec, page()).await.unwrap());
+    let versions:Vec<(String,i64)> = sqlx::query_as(
+        "SELECT s.name,e.object_version FROM outbox_events e JOIN scholars s ON s.public_id=e.object_public_id
+         WHERE e.object_kind='scholar' ORDER BY e.id")
+        .fetch_all(&state.pool).await.unwrap();
+    assert_eq!(
+        versions,
+        [
+            ("张华".into(), 2),
+            ("李明".into(), 2),
+            ("张华".into(), 3),
+            ("张华".into(), 4)
+        ]
+    );
+    let valid: bool = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM outbox_consumer_deliveries)=12 AND
+         EXISTS(SELECT FROM contributions c JOIN scholars s ON c.scholar_id=s.id
+                WHERE c.source_author_key='c' AND s.orcid IS NULL AND c.affiliation_org_id=1)",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    assert!(valid);
+}

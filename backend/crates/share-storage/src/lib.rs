@@ -458,6 +458,119 @@ pub async fn publish_outbox_in_tx(
     Ok(event_public_id)
 }
 
+#[derive(Serialize)]
+struct BatchedEvent<'a> {
+    object_kind: &'a str,
+    object_public_id: Uuid,
+    object_version: i64,
+    event_type: &'a str,
+    payload: &'a serde_json::Value,
+    priority: i16,
+    consumers: Vec<&'static str>,
+    position: usize,
+}
+
+fn group_events<'a>(inputs: &'a [OutboxEventInput<'_>]) -> Vec<BatchedEvent<'a>> {
+    let mut positions = std::collections::HashMap::new();
+    let mut events = Vec::new();
+    for input in inputs {
+        let key = (
+            input.object_kind,
+            input.object_public_id,
+            input.object_version,
+            input.event_type,
+        );
+        let position = *positions.entry(key).or_insert_with(|| {
+            let position = events.len();
+            events.push(BatchedEvent {
+                object_kind: input.object_kind,
+                object_public_id: input.object_public_id,
+                object_version: input.object_version,
+                event_type: input.event_type,
+                payload: &input.payload,
+                priority: input.priority,
+                consumers: Vec::new(),
+                position,
+            });
+            position
+        });
+        let event = &mut events[position];
+        event.priority = event.priority.min(input.priority);
+        for consumer in input.consumers {
+            if !event.consumers.contains(&consumer.as_str()) {
+                event.consumers.push(consumer.as_str());
+            }
+        }
+    }
+    events
+}
+
+/// 同一事件保留首份载荷、最高优先级和全部消费者。返回不同事件键的数量。
+pub async fn publish_outbox_batch_in_tx(
+    tx: &mut PgTx<'_>,
+    inputs: &[OutboxEventInput<'_>],
+) -> Result<usize, StorageError> {
+    let events = group_events(inputs);
+    if events.is_empty() {
+        return Ok(0);
+    }
+    sqlx::query(
+        "WITH input AS MATERIALIZED (
+            SELECT * FROM jsonb_to_recordset($1) AS x(object_kind text, object_public_id uuid,
+                object_version bigint, event_type text, priority smallint, payload jsonb,
+                consumers text[], position bigint)
+         ), saved AS (
+            INSERT INTO outbox_events(object_kind,object_public_id,object_version,event_type,priority,payload)
+            SELECT object_kind,object_public_id,object_version,event_type,priority,payload
+            FROM input ORDER BY position
+            ON CONFLICT (object_kind,object_public_id,object_version,event_type)
+            DO UPDATE SET priority=LEAST(outbox_events.priority, EXCLUDED.priority)
+            RETURNING id,object_kind,object_public_id,object_version,event_type
+         )
+         INSERT INTO outbox_consumer_deliveries(outbox_event_id,consumer_name)
+         SELECT s.id,c.consumer FROM saved s JOIN input i
+         USING(object_kind,object_public_id,object_version,event_type)
+         CROSS JOIN LATERAL unnest(i.consumers) WITH ORDINALITY AS c(consumer,ord)
+         ORDER BY i.position,c.ord
+         ON CONFLICT (outbox_event_id,consumer_name) DO NOTHING",
+    )
+    .bind(sqlx::types::Json(&events))
+    .execute(&mut **tx)
+    .await?;
+    Ok(events.len())
+}
+
+#[test]
+fn repeated_event_retains_first_payload_and_all_consumers() {
+    let first = OutboxEventInput {
+        object_kind: "achievement",
+        object_public_id: Uuid::nil(),
+        object_version: 2,
+        event_type: "ACHIEVEMENT_UPSERTED",
+        priority: 10,
+        payload: serde_json::json!({"year":2020}),
+        consumers: &[OutboxConsumer::SearchProjector],
+    };
+    let second = OutboxEventInput {
+        priority: 1,
+        payload: serde_json::json!({}),
+        consumers: &[
+            OutboxConsumer::SearchProjector,
+            OutboxConsumer::StatsProjector,
+        ],
+        ..first
+    };
+    let inputs = [first, second];
+    let grouped = group_events(&inputs);
+    assert_eq!(grouped.len(), 1);
+    assert_eq!(grouped[0].priority, 1);
+    assert_eq!(grouped[0].payload, &inputs[0].payload);
+    assert_eq!(
+        grouped[0].consumers,
+        ["search_projector", "stats_projector"]
+    );
+}
+
 /// 写入追加式审计日志（FR15 / DI27）。
 pub struct AuditLogInput<'a> {
     pub actor_kind: &'a str,

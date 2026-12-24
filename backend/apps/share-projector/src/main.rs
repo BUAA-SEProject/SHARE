@@ -100,6 +100,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    let coalesce = Duration::from_millis(
+        std::env::var("STATS_COALESCE_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(5000),
+    );
     let (shutdown, stop) = watch::channel(false);
     let poll = Duration::from_millis(poll_ms);
     let workers = [
@@ -107,6 +113,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             state.clone(),
             stop.clone(),
             poll,
+            Duration::ZERO,
             "search_projector",
             share_mod_search::run_projector_tick,
         )),
@@ -114,6 +121,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             state.clone(),
             stop.clone(),
             poll,
+            coalesce,
             "stats_projector",
             share_mod_stats::run_projector_tick,
         )),
@@ -121,6 +129,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             state.clone(),
             stop.clone(),
             poll,
+            Duration::ZERO,
             "claim_maintenance",
             share_mod_claim::run_claim_maintenance_tick,
         )),
@@ -128,6 +137,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             state,
             stop,
             poll,
+            Duration::ZERO,
             "notifier",
             share_mod_ops::run_notifier_tick,
         )),
@@ -147,16 +157,36 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn should_wait(remaining: Duration, urgent: Result<bool, share_core::AppError>) -> bool {
+    !remaining.is_zero() && matches!(urgent, Ok(false))
+}
+
 async fn worker(
     state: AppState,
     mut stop: watch::Receiver<bool>,
     poll: Duration,
+    coalesce: Duration,
     stage: &'static str,
     tick: impl AsyncFn(&AppState) -> Result<usize, share_core::AppError>,
 ) {
     while !*stop.borrow() {
         match tick(&state).await {
-            Ok(n) if n > 0 => continue,
+            Ok(n) if n > 0 => {
+                // 等待期间按轮询周期检查新到的下架事件，避免大窗口延迟下架。
+                let start = tokio::time::Instant::now();
+                while start.elapsed() < coalesce {
+                    let urgent = share_mod_stats::has_urgent_takedown_pending(&state.pool).await;
+                    let remaining = coalesce.saturating_sub(start.elapsed());
+                    if !should_wait(remaining, urgent) {
+                        break;
+                    }
+                    tokio::select! {
+                        _ = stop.changed() => return,
+                        _ = tokio::time::sleep(remaining.min(poll).min(Duration::from_secs(1))) => {}
+                    }
+                }
+                continue;
+            }
             Ok(_) => {}
             Err(err) => tracing::error!(stage, error = %err, "后台任务执行失败"),
         }
@@ -170,6 +200,18 @@ async fn worker(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_normal_stats_updates_wait() {
+        let window = Duration::from_secs(5);
+        assert!(should_wait(window, Ok(false)));
+        assert!(!should_wait(Duration::ZERO, Ok(false)));
+        assert!(!should_wait(window, Ok(true)));
+        assert!(!should_wait(
+            window,
+            Err(share_core::AppError::Internal("查询失败".into()))
+        ));
+    }
 
     #[test]
     fn pass_isolates_failures_and_propagates_first_error_for_once_mode() {

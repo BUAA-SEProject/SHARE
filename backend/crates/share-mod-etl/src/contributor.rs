@@ -1,13 +1,21 @@
 //! DI10 / SP02. Resolve source bylines without inferring identity from names.
 use crate::{
-    affiliations::confirmed_org, envelope::SourceRecord, evidence::scope_name,
-    normalize::normalize, paper::Institution, source::Cleaned,
+    affiliations::{BatchContext, Metadata, SOURCE_COLUMNS, confirmed_org},
+    envelope::SourceRecord,
+    evidence::scope_name,
+    ingest::VerifiedLink,
+    normalize::normalize,
+    paper::Institution,
+    source::Cleaned,
 };
 use serde_json::{Value, json};
 use share_core::tx_handoffs::AutoReviewCaseInput;
 use share_domain::{AchievementType, DataScope, ScholarId};
 use share_storage::{PgTx, sha256_hex};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
+#[path = "contributor_identities.rs"]
+mod identities;
+use identities::{Identities, Identity};
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -48,18 +56,42 @@ pub fn scoped_external_key(
 }
 
 #[derive(sqlx::FromRow)]
+struct SourceRow {
+    content_version: i32,
+    achievement_id: Option<i64>,
+    #[sqlx(flatten)]
+    meta: Metadata,
+}
+
 struct Source {
     public_id: Uuid,
     source_id: i64,
     content_version: i32,
-    #[sqlx(flatten)]
-    registration: crate::registration::Registration,
+    registered: String,
     trusted: bool,
     data_scope: String,
     achievement_id: Option<i64>,
 }
 
 impl Source {
+    fn new(
+        public_id: Uuid,
+        content_version: i32,
+        achievement_id: Option<i64>,
+        meta: &Metadata,
+        raw: &SourceRecord,
+    ) -> Self {
+        Self {
+            public_id,
+            source_id: meta.source_id,
+            content_version,
+            registered: meta.registration.source_code.clone(),
+            trusted: meta.trusts(raw),
+            data_scope: scope_name(raw.data_scope).into(),
+            achievement_id,
+        }
+    }
+
     fn evidence(&self, description: &str) -> Value {
         json!([{"kind":"source_record","source_record_id":self.public_id,
             "source_version":self.content_version,"explanation":description}])
@@ -80,31 +112,24 @@ async fn context(
         (Cleaned::Award(v), AchievementType::Award) => &v.source_record_key,
         _ => return Err(sqlx::Error::RowNotFound),
     };
-    let mut record: Source = sqlx::query_as(
-        "SELECT r.public_id,r.source_id,r.content_version,d.source_code,d.name,d.acquisition_method,d.entrypoints,d.allowed_hosts,r.data_scope,r.achievement_id,
-            t.preview_id IS NULL AND CASE d.acquisition_method
-                WHEN 'api' THEN true
-                WHEN 'html' THEN d.source_code=$4
-                WHEN 'file' THEN COALESCE(CASE WHEN r.data_scope='simulated'
-                    THEN btrim(t.scope_params->>'dataset_name')<>''
-                    ELSE (d.source_code='real_seed_487' AND t.scope_params->>'dataset_name'='real-seed-487-v1')
-                    OR t.scope_params->>'dataset_name' IN ('normalized-records.jsonl',
-                    'docs/dev/evidence/data-source-tests/2026-10-24/normalized-records.jsonl')
-                    END,false)
-                ELSE false END AS trusted
+    let record: SourceRow = sqlx::query_as(&format!(
+        "SELECT r.content_version,r.achievement_id,{SOURCE_COLUMNS}
          FROM source_records r JOIN data_sources d ON d.id=r.source_id
          JOIN collection_tasks t ON t.id=r.task_id AND t.source_id=r.source_id AND t.data_scope=r.data_scope
          WHERE r.public_id=$1 AND r.source_record_key=$2 AND r.data_scope=$3
            AND r.quality_status='normalized' AND d.status='enabled'
            AND NOT EXISTS (SELECT 1 FROM source_records newer WHERE newer.source_id=r.source_id
                  AND newer.source_record_key=r.source_record_key AND newer.content_version>r.content_version)
-         FOR UPDATE OF r")
-        .bind(source).bind(key).bind(scope_name(raw.data_scope)).bind(&raw.source)
+         FOR UPDATE OF r"))
+        .bind(source).bind(key).bind(scope_name(raw.data_scope))
         .fetch_one(&mut **tx).await?;
-    if record.registration.acquisition_method == "api" {
-        record.trusted &= record.registration.adapter() == raw.source;
-    }
-    Ok(record)
+    Ok(Source::new(
+        source,
+        record.content_version,
+        record.achievement_id,
+        &record.meta,
+        raw,
+    ))
 }
 
 struct Byline<'a> {
@@ -132,9 +157,10 @@ fn bylines<'a>(
                     .map(|p| Byline {
                         name: &p.raw_name,
                         normalized: p.normalized_name.clone(),
-                        key: p.source_author_key.as_deref().map(|k| {
-                            external_key("author", &record.registration.source_code, raw, k)
-                        }),
+                        key: p
+                            .source_author_key
+                            .as_deref()
+                            .map(|k| external_key("author", &record.registered, raw, k)),
                         stable: raw.source != "openalex"
                             || p.source_author_key.as_deref().is_some_and(|key| {
                                 key.strip_prefix("https://openalex.org/A")
@@ -207,39 +233,11 @@ pub(crate) fn ambiguous(name: &str) -> bool {
         .any(|word| name.contains(word))
 }
 
-#[derive(sqlx::FromRow)]
-struct Mapping {
-    id: i64,
-    version: i64,
-    orcid: Option<String>,
-    usable: bool,
-    published: bool,
-}
-
-enum Identity {
-    Linked {
-        id: i64,
-        version: i64,
-        created: bool,
-        published: bool,
-    },
-    Unknown,
-    Blocked,
-}
-
 fn compatible_owner(status: &str, name: &str, normalized: &str) -> bool {
     if !matches!(status, "candidate" | "published") {
         return false;
     }
     crate::ai::name_key::names_orcid_compatible(name, normalized)
-}
-
-#[derive(sqlx::FromRow)]
-struct OrcidOwner {
-    id: i64,
-    version: i64,
-    name: String,
-    publication_status: String,
 }
 
 async fn excluded(
@@ -268,111 +266,6 @@ async fn excluded(
     .await
 }
 
-// Mapping rows are retained after rejection or reassignment. Never treat
-// these tombstones (or a hidden or out-of-scope person) as a missing key.
-async fn identity(
-    tx: &mut PgTx<'_>,
-    record: &Source,
-    p: &Byline<'_>,
-    create_orgs: Option<&Ids>,
-) -> Result<Identity, sqlx::Error> {
-    let Some(key) = &p.key else {
-        return Ok(Identity::Unknown);
-    };
-    if ambiguous(&p.normalized) {
-        return Ok(Identity::Unknown);
-    }
-    let mapped:Option<Mapping>=sqlx::query_as(
-        "SELECT s.id,s.version,s.orcid,s.publication_status='published' AS published,m.status='active' AND s.data_scope=$3
-                AND s.publication_status IN ('candidate','published') AS usable
-         FROM scholar_source_mappings m JOIN scholars s ON s.id=m.scholar_id
-         WHERE m.source_id=$1 AND m.external_author_key=$2 FOR NO KEY UPDATE OF m,s")
-        .bind(record.source_id).bind(key).bind(&record.data_scope).fetch_optional(&mut **tx).await?;
-    let mut orcid = p.orcid.as_deref();
-    if let Some(mut m) = mapped {
-        if !m.usable || m.orcid.as_deref().zip(orcid).is_some_and(|(a, b)| a != b) {
-            return Ok(Identity::Blocked);
-        }
-        if m.orcid.is_none()
-            && let Some(value) = orcid
-        {
-            let owner: Option<i64> = sqlx::query_scalar(
-                "SELECT id FROM scholars WHERE data_scope=$1 AND orcid=$2 LIMIT 1",
-            )
-            .bind(&record.data_scope)
-            .bind(value)
-            .fetch_optional(&mut **tx)
-            .await?;
-            if owner.is_none() {
-                m.version = sqlx::query_scalar(
-                    "UPDATE scholars SET orcid=$2,version=version+1,updated_at=now()
-                     WHERE id=$1 AND orcid IS NULL RETURNING version",
-                )
-                .bind(m.id)
-                .bind(value)
-                .fetch_one(&mut **tx)
-                .await?;
-            }
-        }
-        return Ok(Identity::Linked {
-            id: m.id,
-            version: m.version,
-            created: false,
-            published: m.published,
-        });
-    }
-    let Some(orgs) = create_orgs.filter(|_| record.trusted && p.stable) else {
-        return Ok(Identity::Unknown);
-    };
-    let mut reuse = None;
-    if let Some(value) = orcid {
-        let owner: Option<OrcidOwner> = sqlx::query_as(
-            "SELECT id,version,name,publication_status FROM scholars
-             WHERE data_scope=$1 AND orcid=$2 FOR NO KEY UPDATE",
-        )
-        .bind(&record.data_scope)
-        .bind(value)
-        .fetch_optional(&mut **tx)
-        .await?;
-        if let Some(s) = owner {
-            orcid = None;
-            if compatible_owner(&s.publication_status, &s.name, p.name)
-                && !excluded(tx, s.id, record, p, orgs).await?
-            {
-                reuse = Some(s);
-            }
-        }
-    }
-    let (id, version, created, published) = if let Some(s) = reuse {
-        (s.id, s.version, false, s.publication_status == "published")
-    } else {
-        let id: i64 = sqlx::query_scalar(
-            "INSERT INTO scholars(name,normalized_name,orcid,data_scope) VALUES($1,$2,$3,$4) RETURNING id",
-        )
-        .bind(p.name).bind(&p.normalized).bind(orcid).bind(&record.data_scope)
-        .fetch_one(&mut **tx).await?;
-        (id, 1, true, false)
-    };
-    // The source transaction is serialized by source_store. A conflicting
-    // insert by a governance transaction must roll back this new candidate.
-    sqlx::query(
-        "INSERT INTO scholar_source_mappings(source_id,external_author_key,scholar_id,origin_scholar_id,evidence)
-                VALUES($1,$2,$3,$3,$4)",
-    )
-    .bind(record.source_id)
-    .bind(key)
-    .bind(id)
-    .bind(record.evidence("source_worker / SP02 来源内作者标识"))
-    .execute(&mut **tx)
-    .await?;
-    Ok(Identity::Linked {
-        id,
-        version,
-        created,
-        published,
-    })
-}
-
 /// Only existing, eligible mappings count as reliable author overlap in SP02 §3.1.
 pub(crate) async fn mapped_authors(
     tx: &mut PgTx<'_>,
@@ -384,13 +277,42 @@ pub(crate) async fn mapped_authors(
         return Ok(Vec::new());
     }
     let record = context(tx, source, cleaned, raw).await?;
+    Ok(weak_identities(tx, &record, cleaned, raw).await?.0)
+}
+
+pub(crate) async fn mapped_in_batch(
+    tx: &mut PgTx<'_>,
+    saved: &crate::source::Saved,
+    cleaned: &Cleaned,
+    raw: &SourceRecord,
+    batch: &BatchContext,
+) -> sqlx::Result<(Vec<i64>, identities::Identities)> {
+    let record = Source::new(
+        saved.public_id,
+        saved.content_version,
+        None,
+        &batch.meta,
+        raw,
+    );
+    weak_identities(tx, &record, cleaned, raw).await
+}
+
+async fn weak_identities(
+    tx: &mut PgTx<'_>,
+    record: &Source,
+    cleaned: &Cleaned,
+    raw: &SourceRecord,
+) -> sqlx::Result<(Vec<i64>, Identities)> {
+    let people = bylines(record, cleaned, raw).2;
+    let mut identities = Identities::load(tx, record, &people).await?;
     let mut ids = BTreeSet::new();
-    for p in bylines(&record, cleaned, raw).2 {
-        if let Identity::Linked { id, .. } = identity(tx, &record, &p, None).await? {
-            ids.insert(id);
+    for p in &people {
+        if let Identity::Linked(index) = identities.resolve(tx, record, p, None).await? {
+            ids.extend(identities.id(index));
         }
     }
-    Ok(ids.into_iter().collect())
+    identities.flush_backfills(tx).await?;
+    Ok((ids.into_iter().collect(), identities))
 }
 
 type Ids = BTreeSet<i64>;
@@ -570,6 +492,7 @@ async fn organizations<'a>(
     record: &Source,
     raw: &SourceRecord,
     items: &'a [Institution],
+    ctx: Option<&BatchContext>,
 ) -> Result<(Option<&'a str>, Option<i64>, Ids), sqlx::Error> {
     let mut orgs = Ids::new();
     let mut first = None;
@@ -582,8 +505,12 @@ async fn organizations<'a>(
         }
         first.get_or_insert(item.name.as_str());
         for key in item.source_id.iter().chain(&item.ror) {
-            let key = external_key("org", &record.registration.source_code, raw, key);
-            if let Some(id) = confirmed_org(tx, record.source_id, &key).await? {
+            let key = external_key("org", &record.registered, raw, key);
+            let org = match ctx {
+                Some(batch) => batch.org_cache.get(&key).map(|v| v.0),
+                None => confirmed_org(tx, record.source_id, &key).await?,
+            };
+            if let Some(id) = org {
                 orgs.insert(id);
                 linked.get_or_insert((item.name.as_str(), id));
             }
@@ -599,6 +526,9 @@ async fn organizations<'a>(
 
 #[derive(sqlx::FromRow)]
 struct Prior {
+    id: i64,
+    name_orders: Vec<i32>,
+    same_source: bool,
     public_id: Uuid,
     status: String,
     scholar_id: Option<i64>,
@@ -613,25 +543,22 @@ async fn corroborate(
     tx: &mut PgTx<'_>,
     record: &Source,
     p: &Byline<'_>,
-    old: Prior,
-    published: bool,
+    old: &mut Prior,
+    linked: Option<i64>,
+    blocked: bool,
     result: &mut Contributions,
-) -> Result<(), sqlx::Error> {
-    if old.status == "rejected" {
-        return Ok(());
-    }
-    let mapped = identity(tx, record, p, None).await?;
+) -> sqlx::Result<bool> {
     let observed = old.evidence.as_array().is_some_and(|items| {
         items
             .iter()
             .any(|v| v["source_record_id"] == json!(record.public_id))
     });
     if !observed {
-        let agrees = match mapped {
-            Identity::Linked { id, .. } => old.scholar_id == Some(id),
-            Identity::Unknown => old.status == "unresolved" && old.source_author_key == p.key,
-            Identity::Blocked => false,
-        };
+        let agrees = !blocked
+            && match linked {
+                Some(id) => old.scholar_id == Some(id),
+                None => old.status == "unresolved" && old.source_author_key == p.key,
+            };
         if !agrees {
             let case = review(
                 tx,
@@ -644,7 +571,7 @@ async fn corroborate(
             )
             .await?;
             result.reviews.extend(case);
-            return Ok(());
+            return Ok(false);
         }
         if let Some(items) = old.evidence.as_array()
             && !items.is_empty()
@@ -656,63 +583,46 @@ async fn corroborate(
                         .is_some_and(|s| s.starts_with("source_worker / "))
             })
         {
-            sqlx::query("UPDATE contributions SET evidence=evidence||$1::jsonb,version=version+1,updated_at=now()
-                        WHERE public_id=$2 AND version=$3 RETURNING id")
+            (old.version, old.evidence) = sqlx::query_as(
+                "UPDATE contributions SET evidence=evidence||$1::jsonb,version=version+1,updated_at=now()
+                 WHERE public_id=$2 AND version=$3 RETURNING version,evidence")
                 .bind(record.evidence("source_worker / SP02 补充署名来源"))
                 .bind(old.public_id).bind(old.version).fetch_one(&mut **tx).await?;
         }
     }
-    if published
-        && old.status == "confirmed"
-        && let Identity::Linked {
-            id,
-            version,
-            published: false,
-            ..
-        } = mapped
-        && old.scholar_id == Some(id)
-    {
-        publish(tx, id, version, &record.data_scope, result).await?;
-    }
-    Ok(())
+    Ok(old.status == "confirmed" && linked.is_some() && old.scholar_id == linked)
 }
 
-// Parent row lock protects absent bylines as well as existing rows. A
-// corrected or rejected contribution must never be replaced on reingest.
+// 姓名比较仍由 PostgreSQL 执行。前一署名补充证据后，后续匹配使用更新后的版本。
 async fn prior(
     tx: &mut PgTx<'_>,
     work: i64,
     role: &str,
-    p: &Byline<'_>,
+    people: &[Byline<'_>],
     record: &Source,
-) -> Result<Option<Prior>, sqlx::Error> {
+) -> sqlx::Result<Vec<Prior>> {
+    let (names, orders): (Vec<_>, Vec<_>) = people.iter().map(|p| (p.name, p.order)).unzip();
     sqlx::query_as(
-        "SELECT public_id,status,scholar_id,source_author_key,version,evidence FROM contributions c
-         WHERE achievement_id=$1 AND role_code=$2 AND (
-           (lower(btrim(raw_name))=lower(btrim($3)) AND
-               (author_order=$4 OR author_order IS NULL OR status='rejected'))
-           OR (source_author_key=$5 AND (status='rejected' OR version>1
-               OR EXISTS(SELECT 1 FROM source_records r WHERE r.achievement_id=$1 AND r.source_id=$6
-                  AND c.evidence @> jsonb_build_array(jsonb_build_object('source_record_id',r.public_id))))))
-         ORDER BY (status='rejected') DESC,version DESC,id LIMIT 1 FOR UPDATE")
-        .bind(work).bind(role).bind(p.name).bind(p.order).bind(&p.key).bind(record.source_id)
-        .fetch_optional(&mut **tx).await
+        "SELECT c.id,c.public_id,c.status,c.scholar_id,c.source_author_key,c.version,c.evidence,
+            ARRAY(SELECT ord FROM unnest($3::text[],$4::integer[]) u(name,ord)
+                WHERE lower(btrim(c.raw_name))=lower(btrim(name))
+                  AND (c.author_order=ord OR c.author_order IS NULL OR c.status='rejected')) AS name_orders,
+            EXISTS(SELECT 1 FROM source_records r WHERE r.achievement_id=$1 AND r.source_id=$5
+                   AND c.evidence @> jsonb_build_array(jsonb_build_object('source_record_id',r.public_id))) AS same_source
+         FROM contributions c WHERE c.achievement_id=$1 AND c.role_code=$2 FOR UPDATE OF c")
+        .bind(work).bind(role).bind(names).bind(orders).bind(record.source_id)
+        .fetch_all(&mut **tx).await
 }
 
-async fn publish(
-    tx: &mut PgTx<'_>,
-    id: i64,
-    version: i64,
-    scope: &str,
-    result: &mut Contributions,
-) -> Result<(), sqlx::Error> {
-    let (public_id,version):(Uuid,i64)=sqlx::query_as(
-        "UPDATE scholars SET publication_status='published',version=version+1,updated_at=now()
-         WHERE id=$1 AND version=$2 AND data_scope=$3 AND publication_status IN ('candidate','published')
-         RETURNING public_id,version")
-        .bind(id).bind(version).bind(scope).fetch_one(&mut **tx).await?;
-    result.published.push((ScholarId(public_id), version));
-    Ok(())
+fn best_prior<'a>(rows: &'a mut [Prior], p: &Byline<'_>) -> Option<&'a mut Prior> {
+    rows.iter_mut()
+        .filter(|c| {
+            c.name_orders.contains(&p.order)
+                || (p.key.is_some()
+                    && c.source_author_key == p.key
+                    && (c.status == "rejected" || c.version > 1 || c.same_source))
+        })
+        .max_by_key(|c| (c.status == "rejected", c.version, std::cmp::Reverse(c.id)))
 }
 
 pub fn merge_author_signals(evidence: &mut Value, orcid: Option<&str>, source: &str, orgs: &Ids) {
@@ -740,63 +650,185 @@ pub async fn save(
     cleaned: &Cleaned,
     raw: &SourceRecord,
 ) -> Result<Contributions, sqlx::Error> {
-    let record = context(tx, source, cleaned, raw).await?;
+    save_with_ctx(tx, source, cleaned, raw, None, false, None).await
+}
+
+struct Credit<'a> {
+    person: Byline<'a>,
+    identity: Identity,
+    affiliation: Option<&'a str>,
+    org: Option<i64>,
+    orgs: Ids,
+}
+
+async fn insert_credits(
+    tx: &mut PgTx<'_>,
+    work: i64,
+    role: &str,
+    record: &Source,
+    raw: &SourceRecord,
+    identities: &Identities,
+    credits: &[Credit<'_>],
+) -> sqlx::Result<Vec<Uuid>> {
+    if credits.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut scholars = vec![];
+    let mut names = vec![];
+    let mut keys = vec![];
+    let mut orders = vec![];
+    let mut orgs = vec![];
+    let mut affiliations = vec![];
+    let mut evidence = vec![];
+    for c in credits {
+        let (scholar, reason) = match c.identity {
+            Identity::Linked(i) => (
+                Some(identities.id(i).ok_or(sqlx::Error::RowNotFound)?),
+                "source_worker / SP02 来源内稳定作者标识已确认",
+            ),
+            _ => (None, "source_worker / DI10 待复核署名"),
+        };
+        let mut signals = record.evidence(reason);
+        merge_author_signals(
+            &mut signals,
+            c.person.orcid.as_deref(),
+            &raw.source,
+            &c.orgs,
+        );
+        scholars.push(scholar);
+        names.push(c.person.name);
+        keys.push(c.person.key.as_deref());
+        orders.push(c.person.order);
+        orgs.push(c.org);
+        affiliations.push(c.affiliation);
+        evidence.push(signals);
+    }
+    let ids = sqlx::query_scalar(
+        "WITH saved AS (
+             INSERT INTO contributions(achievement_id,scholar_id,raw_name,source_author_key,role_code,author_order,
+                affiliation_org_id,raw_affiliation,status,evidence)
+             SELECT $1,scholar,name,key,$2,ord,org,affiliation,
+                CASE WHEN scholar IS NULL THEN 'unresolved' ELSE 'confirmed' END,signals
+             FROM unnest($3::bigint[],$4::text[],$5::text[],$6::integer[],$7::bigint[],$8::text[],$9::jsonb[])
+                  u(scholar,name,key,ord,org,affiliation,signals)
+             ORDER BY ord RETURNING public_id,author_order
+         ) SELECT public_id FROM saved ORDER BY author_order")
+        .bind(work).bind(role).bind(scholars).bind(names).bind(keys).bind(orders)
+        .bind(orgs).bind(affiliations).bind(evidence).fetch_all(&mut **tx).await?;
+    if ids.len() != credits.len() {
+        return Err(sqlx::Error::RowNotFound);
+    }
+    Ok(ids)
+}
+
+pub(crate) async fn save_with_ctx(
+    tx: &mut PgTx<'_>,
+    source: Uuid,
+    cleaned: &Cleaned,
+    raw: &SourceRecord,
+    ctx: Option<VerifiedLink<'_>>,
+    is_new_achievement: bool,
+    loaded: Option<Identities>,
+) -> sqlx::Result<Contributions> {
+    let record = match ctx {
+        Some(v) => Source::new(source, v.content_version, Some(v.work), &v.batch.meta, raw),
+        None => context(tx, source, cleaned, raw).await?,
+    };
     let work = record.achievement_id.ok_or(sqlx::Error::RowNotFound)?;
     let (kind, role, people) = bylines(&record, cleaned, raw);
-    let published: bool = sqlx::query_scalar(
-        "SELECT publication_status='published' FROM achievements
-         WHERE id=$1 AND type=$2 AND data_scope=$3
-           AND publication_status IN ('pending_review','published') FOR UPDATE",
-    )
-    .bind(work)
-    .bind(kind)
-    .bind(&record.data_scope)
-    .fetch_one(&mut **tx)
-    .await?;
+    let published: bool = match ctx {
+        Some(v) => v.published,
+        None => {
+            sqlx::query_scalar(
+                "SELECT publication_status='published' FROM achievements
+             WHERE id=$1 AND type=$2 AND data_scope=$3
+               AND publication_status IN ('pending_review','published') FOR UPDATE",
+            )
+            .bind(work)
+            .bind(kind)
+            .bind(&record.data_scope)
+            .fetch_one(&mut **tx)
+            .await?
+        }
+    };
     let mut result = Contributions::default();
-    let mut unresolved = vec![];
+    if people.is_empty() {
+        return Ok(result);
+    }
+    let mut existing = if is_new_achievement {
+        vec![]
+    } else {
+        prior(tx, work, role, &people, &record).await?
+    };
+    let mut identities = match loaded {
+        Some(loaded) => loaded,
+        None => Identities::load(tx, &record, &people).await?,
+    };
+    let mut pending = HashSet::new();
+    let mut credits = Vec::new();
     for person in people {
-        if let Some(old) = prior(tx, work, role, &person, &record).await? {
-            corroborate(tx, &record, &person, old, published, &mut result).await?;
+        if let Some(old) = best_prior(&mut existing, &person) {
+            if old.status == "rejected" {
+                continue;
+            }
+            let mapped = identities.resolve(tx, &record, &person, None).await?;
+            let linked = match mapped {
+                Identity::Linked(i) => identities.id(i),
+                _ => None,
+            };
+            let blocked = mapped != Identity::Unknown && linked.is_none();
+            if corroborate(tx, &record, &person, old, linked, blocked, &mut result).await?
+                && published
+                && let Identity::Linked(i) = mapped
+            {
+                identities.publish(i, true);
+            }
             continue;
         }
-        let (affiliation, org, orgs) = organizations(tx, &record, raw, person.affiliations).await?;
-        let mapped = identity(tx, &record, &person, Some(&orgs)).await?;
-        let (scholar, status, reason) = match mapped {
-            Identity::Linked { id, created, .. } => {
-                result.scholars += u64::from(created);
-                (
-                    Some(id),
-                    "confirmed",
-                    "source_worker / SP02 来源内稳定作者标识已确认",
+        // 同一来源键的首次署名已包含本次证据。后续出现仍可补录 ORCID。
+        if let Some(key) = &person.key
+            && !pending.insert(key.clone())
+        {
+            identities.resolve(tx, &record, &person, None).await?;
+            continue;
+        }
+        let (affiliation, org, orgs) =
+            organizations(tx, &record, raw, person.affiliations, ctx.map(|v| v.batch)).await?;
+        let identity = identities
+            .resolve(tx, &record, &person, Some(&orgs))
+            .await?;
+        if published && let Identity::Linked(i) = identity {
+            identities.publish(i, false);
+        }
+        credits.push(Credit {
+            person,
+            identity,
+            affiliation,
+            org,
+            orgs,
+        });
+    }
+    result.scholars = identities.insert(tx, &record).await?;
+    let ids = insert_credits(tx, work, role, &record, raw, &identities, &credits).await?;
+    result.contributions = ids.len() as u64;
+    result.published = identities.publish_all(tx, &record.data_scope).await?;
+    for (c, id) in credits.into_iter().zip(ids) {
+        if !matches!(c.identity, Identity::Linked(_)) {
+            result.reviews.extend(
+                review(
+                    tx,
+                    &record,
+                    work,
+                    &c.person,
+                    c.orgs,
+                    id,
+                    c.identity == Identity::Blocked,
                 )
-            }
-            _ => (None, "unresolved", "source_worker / DI10 待复核署名"),
-        };
-        let mut evidence = record.evidence(reason);
-        merge_author_signals(&mut evidence, person.orcid.as_deref(), &raw.source, &orgs);
-        let public_id:Uuid=sqlx::query_scalar(
-            "INSERT INTO contributions(achievement_id,scholar_id,raw_name,source_author_key,role_code,author_order,
-                affiliation_org_id,raw_affiliation,status,evidence)
-             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING public_id")
-            .bind(work).bind(scholar).bind(person.name).bind(&person.key).bind(role).bind(person.order)
-            .bind(org).bind(affiliation).bind(status).bind(evidence)
-            .fetch_one(&mut **tx).await?;
-        result.contributions += 1;
-        if let Identity::Linked { id, version, .. } = mapped {
-            if published {
-                publish(tx, id, version, &record.data_scope, &mut result).await?;
-            }
-        } else {
-            unresolved.push((person, orgs, public_id, matches!(mapped, Identity::Blocked)));
+                .await?,
+            );
         }
     }
-    for (person, orgs, id, blocked) in unresolved {
-        result
-            .reviews
-            .extend(review(tx, &record, work, &person, orgs, id, blocked).await?);
-    }
-    if result.contributions > 0 || !result.published.is_empty() {
+    if ctx.is_none() && (result.contributions > 0 || !result.published.is_empty()) {
         crate::ai::indexer::wake_works(tx, &[work]).await?;
     }
     Ok(result)

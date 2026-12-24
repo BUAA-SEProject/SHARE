@@ -19,3 +19,7 @@
   - [x] 将统计投影接入已装配的 `run_projector_tick`。
 - [x] 5. 编写单元测试与 `specs/delta.md` 对应集成测试（单模块测试按 `00-foundation.md` 范例注入 mock `TxServices`），运行 `cd backend && cargo test -p share-mod-stats` 与 `make check-all` 全部通过。
 - [x] 6. 在本模块专属证据文件 `docs/dev/agentic/modules/07-stats-coauthor.md` 登记规范-代码映射、五类 AI 应用、提示词正文与 AI→人工修正案例（主控统一汇编总表）。
+
+## 2026-12-25 统计刷新（DI21、AC33）
+
+- [x] 单轮按优先级领取至多 5000 条投递，提供待处理下架查询。

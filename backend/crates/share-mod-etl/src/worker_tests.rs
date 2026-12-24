@@ -57,6 +57,49 @@ impl RawStore for Memory {
     }
 }
 
+#[tokio::test]
+async fn archive_limits_parallel_writes_and_keeps_input_order() {
+    use crate::source::tests::{paper, prepare};
+    #[derive(Default)]
+    struct Store {
+        active: AtomicUsize,
+        peak: AtomicUsize,
+    }
+    impl RawStore for Store {
+        async fn get(&self, _: &str, _: usize) -> Result<Vec<u8>, Failure> {
+            unreachable!()
+        }
+
+        async fn put(&self, _: &str, _: Vec<u8>) -> Result<(), Failure> {
+            let n = self.active.fetch_add(1, Ordering::Relaxed) + 1;
+            self.peak.fetch_max(n, Ordering::Relaxed);
+            for _ in 0..=16 - n {
+                tokio::task::yield_now().await;
+            }
+            self.active.fetch_sub(1, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+    let store = Store::default();
+    let rows: Vec<_> = (0..19)
+        .map(|i| prepare(&paper(&format!("r{i}"), "论文")))
+        .collect();
+    let keys = archive_keys(&store, &rows).await.unwrap();
+    assert_eq!(store.peak.load(Ordering::Relaxed), 16);
+    assert_eq!(keys.len(), rows.len());
+    for (key, row) in keys.iter().zip(&rows) {
+        assert_eq!(
+            key,
+            &format!("etl/envelopes/{}.json", sha256_hex(&row.private_bytes()))
+        );
+    }
+    let failing = Memory {
+        fail_at: Some(17),
+        ..Memory::default()
+    };
+    assert_eq!(archive_keys(&failing, &rows).await, Err(Failure::Storage));
+}
+
 async fn run_sql(state: &AppState, sql: &str) {
     sqlx::raw_sql(sql)
         .execute(&state.pool)

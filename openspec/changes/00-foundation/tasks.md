@@ -6,3 +6,8 @@
 - [x] 4. 在 8 个业务模块 crate 导出 `router()` 并预挂载至 `share-api`，装配 `share-collector`/`share-projector` 入口，完成 Vue 3 `openapi-fetch` 客户端与双子路由挂载点。
 - [x] 5. 在真实 PostgreSQL 17 与 OpenSearch 2.18 上跑通 `foundation_freeze` 集成测试、`verify_schema_v2.sql`、`verify-search-v2.py`、`cargo clippy` 与前端 `type-check + build`。
 - [x] 6. 归档冻结至 `openspec/specs/00-foundation.md`，配置 `.github/workflows/ci.yml` 与全员派发清单 `openspec/DISPATCH.md`。
+
+## 2026-12-25 批量投递与常驻进程
+
+- [x] 合并同一观察的 Outbox 事件与消费队列写入，保留冲突优先级和首次载荷。
+- [x] 仅在常驻统计进程合并普通更新，测试下架、查询失败和禁用条件。

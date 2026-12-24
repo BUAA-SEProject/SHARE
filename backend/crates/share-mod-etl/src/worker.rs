@@ -244,6 +244,41 @@ async fn archive_row(
     Ok((key, size))
 }
 
+async fn archive_keys(
+    raw: &impl RawStore,
+    rows: &[PreparedSource],
+) -> Result<Vec<String>, Failure> {
+    async fn eight(
+        raw: &impl RawStore,
+        rows: &[PreparedSource],
+    ) -> Result<[Option<String>; 8], Failure> {
+        let put = |i: usize| async move {
+            match rows.get(i) {
+                Some(row) => Ok::<_, Failure>(Some(archive_row(raw, row).await?.0)),
+                None => Ok(None),
+            }
+        };
+        let (a, b, c, d, e, f, g, h) = tokio::try_join!(
+            put(0),
+            put(1),
+            put(2),
+            put(3),
+            put(4),
+            put(5),
+            put(6),
+            put(7)
+        )?;
+        Ok([a, b, c, d, e, f, g, h])
+    }
+    let mut keys = Vec::with_capacity(rows.len());
+    for chunk in rows.chunks(16) {
+        let (first, second) = chunk.split_at(chunk.len().min(8));
+        let (first, second) = tokio::try_join!(eight(raw, first), eight(raw, second))?;
+        keys.extend(first.into_iter().chain(second).flatten());
+    }
+    Ok(keys)
+}
+
 impl Task {
     fn cursor(&self) -> Result<Option<&str>, Failure> {
         if self.stamp.mapping_version != self.stamp.source_mapping {
@@ -358,46 +393,8 @@ impl Task {
             }
         }
         // 并行归档原始信封以降低对象存储往返延迟，同时保持批次内原始行序。
-        let mut iter = unarchived.into_iter();
-        loop {
-            let chunk: Vec<PreparedSource> = iter.by_ref().take(8).collect();
-            if chunk.is_empty() {
-                break;
-            }
-            let mut it = chunk.into_iter();
-            let (x0, x1, x2, x3, x4, x5, x6, x7) = (
-                it.next(),
-                it.next(),
-                it.next(),
-                it.next(),
-                it.next(),
-                it.next(),
-                it.next(),
-                it.next(),
-            );
-            let put = |opt: Option<PreparedSource>| async move {
-                match opt {
-                    Some(r) => {
-                        let (k, _) = archive_row(raw, &r).await?;
-                        Ok::<_, Failure>(Some((r, k)))
-                    }
-                    None => Ok(None),
-                }
-            };
-            let (r0, r1, r2, r3, r4, r5, r6, r7) = tokio::try_join!(
-                put(x0),
-                put(x1),
-                put(x2),
-                put(x3),
-                put(x4),
-                put(x5),
-                put(x6),
-                put(x7),
-            )?;
-            for item in [r0, r1, r2, r3, r4, r5, r6, r7].into_iter().flatten() {
-                source_envelopes.push(item);
-            }
-        }
+        let keys = archive_keys(raw, &unarchived).await?;
+        source_envelopes.extend(unarchived.into_iter().zip(keys));
         Ok(Batch {
             batch_seq: seq,
             source_envelopes,

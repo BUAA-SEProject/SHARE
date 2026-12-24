@@ -1,6 +1,6 @@
 //! ADR02. Internal collector operations only. A verified source is paired
 //! with the opaque reference already written to the private object store.
-use crate::source::PreparedSource;
+use crate::{affiliations::BatchContext, source::PreparedSource};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
@@ -245,13 +245,16 @@ async fn apply(
         return Ok(saved);
     }
     let n = batch.source_envelopes.len();
-    active(tx, exec, seq, false, expected)
-        .await?
-        .check_size(n)?;
+    let input = active(tx, exec, seq, false, expected).await?;
+    input.check_size(n)?;
+    let ctx = BatchContext::preload(tx, input.id, &batch.source_envelopes)
+        .await
+        .map_err(|_| storage_error())?;
+    let mut wake_works = Vec::new();
     let mut counts = receipt::Counts::default();
     for (source, key) in batch.source_envelopes {
         let kind = source.kind_name();
-        let out = ingest::ingest(tx, exec.task_id, source, &key)
+        let out = ingest::ingest_in_batch(tx, exec.task_id, source, &key, Some(&ctx))
             .await
             .map_err(ingest_error)?;
         // The next observation may change the same object again.
@@ -259,6 +262,7 @@ async fn apply(
             .await
             .map_err(|_| storage_error())?;
         counts.add(kind, &out, published)?;
+        wake_works.extend(out.wake_work);
         for input in out.reviews {
             state
                 .tx_services
@@ -267,8 +271,16 @@ async fn apply(
                 .await?;
         }
     }
+    if !wake_works.is_empty() {
+        wake_works.sort_unstable();
+        wake_works.dedup();
+        crate::ai::indexer::wake_works(tx, &wake_works)
+            .await
+            .map_err(|_| storage_error())?;
+    }
     let progress = counts.progress(exec, batch.cursor);
-    let task = active(tx, exec, seq, true, expected).await?;
+    // 直接调用 process_batch 时也要核对预取所依据的来源和任务参数。
+    let task = active(tx, exec, seq, true, Some(&input.stamp)).await?;
     task.check_size(n)?;
     let saved = receipt::save(tx, exec, seq, task.id, &progress).await?;
     let owner = &state.tx_services.collection_task;

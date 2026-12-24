@@ -1,5 +1,6 @@
 //! DI06/15/22/30. Only attach evidence to a live, current source link.
 //! Directory maintenance and reclassification remain separate operations.
+use crate::ingest::VerifiedLink;
 use crate::{
     contributor::external_key, envelope::SourceRecord, evidence::scope_name, normalize::SourceDate,
     source::Cleaned,
@@ -11,6 +12,10 @@ use share_domain::AchievementType;
 use share_storage::PgTx;
 use sqlx::FromRow;
 use uuid::Uuid;
+#[path = "batch_context.rs"]
+mod batch_context;
+pub(crate) use batch_context::{BatchContext, Metadata, SOURCE_COLUMNS};
+use batch_context::{TopicCache, load_topics, topic_key};
 
 #[derive(Default)]
 pub struct Relations {
@@ -67,12 +72,16 @@ pub(crate) async fn confirmed_org(
         .map(|(id, _)| id))
 }
 
+fn valid_org_key(key: &str) -> bool {
+    !key.trim().is_empty() && !key.contains('\0') && key.chars().count() <= 240
+}
+
 async fn confirmed_identity(
     tx: &mut PgTx<'_>,
     source_id: i64,
     key: &str,
 ) -> Result<Option<(i64, Uuid)>, sqlx::Error> {
-    if key.trim().is_empty() || key.contains('\0') || key.chars().count() > 240 {
+    if !valid_org_key(key) {
         return Ok(None);
     }
     sqlx::query_as(
@@ -180,6 +189,11 @@ struct ExistingOrganization {
     evidence: Value,
 }
 
+struct RelationContext<'a> {
+    batch: Option<&'a BatchContext>,
+    new: bool,
+}
+
 async fn save_organizations(
     tx: &mut PgTx<'_>,
     link: &Link,
@@ -187,17 +201,23 @@ async fn save_organizations(
     rows: Vec<Organization<'_>>,
     decisions: &[Value],
     result: &mut Relations,
+    ctx: &RelationContext<'_>,
 ) -> Result<(), sqlx::Error> {
     if rows.is_empty() {
         return Ok(());
     }
-    let existing:Vec<ExistingOrganization>=sqlx::query_as(
+    let existing: Vec<ExistingOrganization> = if ctx.new {
+        vec![]
+    } else {
+        sqlx::query_as(
         "SELECT id,organization_id,raw_organization_name AS name,role_code AS role,confirmed,evidence
          FROM achievement_organizations WHERE achievement_id=$1 FOR UPDATE")
-         .bind(link.achievement_id).fetch_all(&mut **tx).await?;
+         .bind(link.achievement_id).fetch_all(&mut **tx).await?
+    };
     let evidence = json!([{"kind":"source_record","source_record_id":link.source,
         "source_version":link.content_version,"explanation":"来源记录明确列出的成果机构与角色"}]);
     let mut seen = std::collections::HashSet::new();
+    let (mut ids, mut names, mut roles, mut dates) = (vec![], vec![], vec![], vec![]);
     for row in rows {
         let mut review =
             |reason| result.review(link.source, Some(link.target), "identity_unknown", reason);
@@ -211,12 +231,11 @@ async fn save_organizations(
         }
         let identity = match row.key {
             Some(key) if !key.trim().is_empty() && !key.contains('\0') => {
-                confirmed_identity(
-                    tx,
-                    link.source_id,
-                    &external_key("org", &link.registered, raw, key),
-                )
-                .await?
+                let key = external_key("org", &link.registered, raw, key);
+                match ctx.batch {
+                    Some(batch) => batch.org_cache.get(&key).copied(),
+                    None => confirmed_identity(tx, link.source_id, &key).await?,
+                }
             }
             _ => None,
         };
@@ -275,11 +294,18 @@ async fn save_organizations(
             review("organization_relation_conflict");
             continue;
         }
-        result.organizations+=sqlx::query(
+        ids.push(org);
+        names.push(row.name);
+        roles.push(row.role);
+        dates.push(row.date);
+    }
+    if !ids.is_empty() {
+        result.organizations += sqlx::query(
             "INSERT INTO achievement_organizations(achievement_id,organization_id,raw_organization_name,
-                role_code,occurred_on,confirmed,evidence) VALUES($1,$2,$3,$4,$5,$6,$7)")
-            .bind(link.achievement_id).bind(org).bind(row.name).bind(row.role)
-            .bind(row.date).bind(org.is_some()).bind(&evidence)
+                role_code,occurred_on,confirmed,evidence)
+             SELECT $1,org,name,role,day,org IS NOT NULL,$6
+             FROM unnest($2::bigint[],$3::text[],$4::text[],$5::date[]) AS u(org,name,role,day)")
+            .bind(link.achievement_id).bind(ids).bind(names).bind(roles).bind(dates).bind(&evidence)
             .execute(&mut **tx).await?.rows_affected();
     }
     Ok(())
@@ -304,14 +330,12 @@ fn attribute<'a>(value: &'a Value, keys: &[&str], limit: usize) -> Option<&'a st
 }
 
 #[derive(FromRow)]
-struct Mapping {
+struct PreloadedTopic {
     mapping_id: i64,
     topic_id: i64,
     public_id: Uuid,
     system: String,
     system_version: String,
-    same_topic: bool,
-    previous: bool,
 }
 
 fn classification_attributes(value: &Value) -> Option<(&str, &str, &str, &str)> {
@@ -327,72 +351,122 @@ fn classification_attributes(value: &Value) -> Option<(&str, &str, &str, &str)> 
     Some((system, version, code, label))
 }
 
+fn topic_values<'a>(cleaned: &'a Cleaned, raw: &'a SourceRecord) -> Option<&'a [Value]> {
+    match cleaned {
+        Cleaned::Paper(p) => Some(&p.topics),
+        _ => match raw.source_fields.get("topics") {
+            None | Some(Value::Null) => Some(&[]),
+            Some(Value::Array(list)) => Some(list),
+            _ => None,
+        },
+    }
+}
+
+#[derive(FromRow)]
+struct PreviousTopic {
+    topic_id: i64,
+    system: String,
+    source_system: Option<String>,
+    source_version: Option<String>,
+    source_code: Option<String>,
+    human_label: Option<String>,
+}
+
 async fn classify(
     tx: &mut PgTx<'_>,
     link: &Link,
-    value: &Value,
+    topics: &[Value],
     decisions: &[Value],
     result: &mut Relations,
-) -> Result<bool, sqlx::Error> {
-    let (Some((system, version, code, label)), Some(started)) =
-        (classification_attributes(value), link.started_at)
-    else {
-        return Ok(false);
-    };
-    // The approved interval is [approved_at, retired_at). An old task
-    // keeps its snapshot even if a replacement was approved in the meantime.
-    let matches: Vec<Mapping> = sqlx::query_as(
-        "SELECT m.id AS mapping_id,t.id AS topic_id,t.public_id,t.system,t.system_version,
-            EXISTS(SELECT 1 FROM achievement_classifications c
-                   WHERE c.achievement_id=$5 AND c.topic_id=t.id) AS same_topic,
-            EXISTS(SELECT 1 FROM achievement_classifications c
-                   JOIN topics old ON old.id=c.topic_id
-                   LEFT JOIN classification_mappings prev ON prev.id=c.mapping_id
-                   WHERE c.achievement_id=$5 AND old.system=t.system AND old.id<>t.id
-                     AND ((prev.source_system=$1 AND prev.source_version=$2 AND prev.source_code=$3)
-                          OR (c.confirmed_by_human AND c.source_label=$6))) AS previous
-         FROM classification_mappings m JOIN topics t ON t.id=m.target_topic_id
-         WHERE m.source_system=$1 AND m.source_version=$2 AND m.source_code=$3
-           AND t.active AND t.system_version=m.target_system_version
-           AND m.approved_at <= $4 AND ((m.status='approved' AND m.retired_at IS NULL)
-             OR (m.status='retired' AND m.retired_at > $4))
-         FOR SHARE OF m,t",
-    )
-    .bind(system)
-    .bind(version)
-    .bind(code)
-    .bind(started)
-    .bind(link.achievement_id)
-    .bind(label)
-    .fetch_all(&mut **tx)
-    .await?;
-    let mut complete = !matches.is_empty();
-    for m in &matches {
-        if m.same_topic {
-            continue;
+    ctx: &RelationContext<'_>,
+) -> sqlx::Result<()> {
+    let local;
+    let cache: &TopicCache = match ctx.batch {
+        Some(batch) => &batch.topic_cache,
+        None => {
+            local = load_topics(
+                tx,
+                link.started_at,
+                topics.iter().filter_map(topic_key).collect(),
+            )
+            .await?;
+            &local
         }
-        if m.previous
-            || matches.iter().any(|other| {
-                other.mapping_id != m.mapping_id
-                    && other.system == m.system
-                    && other.system_version == m.system_version
-            })
-            || decisions.iter().any(|d| {
-                d["kind"] == "classification"
-                    && d["action"] == "remove"
-                    && d["topic_id"] == m.public_id.to_string()
-            })
-        {
+    };
+    let previous: Vec<PreviousTopic> = if ctx.new || cache.is_empty() {
+        vec![]
+    } else {
+        sqlx::query_as(
+            "SELECT c.topic_id,t.system,m.source_system,m.source_version,m.source_code,
+            CASE WHEN c.confirmed_by_human THEN c.source_label END AS human_label
+            FROM achievement_classifications c JOIN topics t ON t.id=c.topic_id
+            LEFT JOIN classification_mappings m ON m.id=c.mapping_id WHERE c.achievement_id=$1",
+        )
+        .bind(link.achievement_id)
+        .fetch_all(&mut **tx)
+        .await?
+    };
+    let mut seen: std::collections::HashSet<_> = previous.iter().map(|p| p.topic_id).collect();
+    let (mut ids, mut mappings, mut labels) = (vec![], vec![], vec![]);
+    let mut complete = true;
+    for value in topics {
+        let Some((system, version, code, label)) = classification_attributes(value) else {
             complete = false;
             continue;
+        };
+        let Some(matches) = cache.get(&(system.into(), version.into(), code.into())) else {
+            complete = false;
+            continue;
+        };
+        for m in matches {
+            if seen.contains(&m.topic_id) {
+                continue;
+            }
+            let conflict = previous.iter().any(|p| {
+                p.system == m.system
+                    && ((p.source_system.as_deref() == Some(system)
+                        && p.source_version.as_deref() == Some(version)
+                        && p.source_code.as_deref() == Some(code))
+                        || p.human_label.as_deref() == Some(label))
+            });
+            if conflict
+                || matches.iter().any(|other| {
+                    other.mapping_id != m.mapping_id
+                        && other.system == m.system
+                        && other.system_version == m.system_version
+                })
+                || decisions.iter().any(|d| {
+                    d["kind"] == "classification"
+                        && d["action"] == "remove"
+                        && d["topic_id"] == m.public_id.to_string()
+                })
+            {
+                complete = false;
+                continue;
+            }
+            seen.insert(m.topic_id);
+            ids.push(m.topic_id);
+            mappings.push(m.mapping_id);
+            labels.push(label);
         }
-        result.classifications+=sqlx::query(
-            "INSERT INTO achievement_classifications(achievement_id,topic_id,mapping_id,mapping_version,source_label)
-             VALUES ($1,$2,$3,$4,$5) ON CONFLICT (achievement_id,topic_id) DO NOTHING")
-             .bind(link.achievement_id).bind(m.topic_id).bind(m.mapping_id)
-             .bind(&link.mapping_version).bind(label).execute(&mut **tx).await?.rows_affected();
     }
-    Ok(complete)
+    if !ids.is_empty() {
+        result.classifications += sqlx::query(
+            "INSERT INTO achievement_classifications(achievement_id,topic_id,mapping_id,mapping_version,source_label)
+             SELECT $1,topic,mapping,$2,label FROM unnest($3::bigint[],$4::bigint[],$5::text[]) u(topic,mapping,label)
+             ON CONFLICT (achievement_id,topic_id) DO NOTHING")
+            .bind(link.achievement_id).bind(&link.mapping_version).bind(ids).bind(mappings).bind(labels)
+            .execute(&mut **tx).await?.rows_affected();
+    }
+    if !complete {
+        result.review(
+            link.source,
+            Some(link.target),
+            "classification_unmapped",
+            "classification_unmapped",
+        );
+    }
+    Ok(())
 }
 
 pub async fn save(
@@ -401,6 +475,21 @@ pub async fn save(
     cleaned: &Cleaned,
     raw: &SourceRecord,
 ) -> Result<Relations, sqlx::Error> {
+    save_with_ctx(tx, source, cleaned, raw, None, false).await
+}
+
+pub(crate) async fn save_with_ctx(
+    tx: &mut PgTx<'_>,
+    source: Uuid,
+    cleaned: &Cleaned,
+    raw: &SourceRecord,
+    verified: Option<VerifiedLink<'_>>,
+    is_new_achievement: bool,
+) -> sqlx::Result<Relations> {
+    let ctx = RelationContext {
+        batch: verified.map(|v| v.batch),
+        new: verified.is_some() && is_new_achievement,
+    };
     let mut result = Relations::default();
     let (kind, key) = match (raw.kind, cleaned) {
         (AchievementType::Paper, Cleaned::Paper(p)) => ("paper", &p.source_record_key),
@@ -414,7 +503,20 @@ pub async fn save(
     };
     // Lock the parent before inspecting the non-unique organization rows.
     // The caller has already serialized version creation for this source.
-    let link:Option<Link>=sqlx::query_as(
+    let link: Option<Link> = if let Some(v) = verified {
+        let meta = &v.batch.meta;
+        Some(Link {
+            source,
+            source_id: meta.source_id,
+            registered: meta.registration.source_code.clone(),
+            content_version: v.content_version,
+            achievement_id: v.work,
+            target: v.target,
+            mapping_version: meta.mapping_version.clone(),
+            started_at: meta.started_at,
+        })
+    } else {
+        sqlx::query_as(
         "SELECT r.public_id AS source,r.source_id,d.source_code AS registered,
             r.content_version,r.achievement_id,a.public_id AS target,t.mapping_version,t.started_at
          FROM source_records r JOIN achievements a ON a.id=r.achievement_id
@@ -427,52 +529,43 @@ pub async fn save(
                AND n.source_record_key=r.source_record_key AND n.content_version>r.content_version)
          FOR UPDATE OF a,r")
         .bind(source).bind(key).bind(scope_name(raw.data_scope)).bind(kind)
-        .fetch_optional(&mut **tx).await?;
+        .fetch_optional(&mut **tx).await?
+    };
     let Some(link) = link else {
         result.review(source, None, "identifier_conflict", "source_not_current");
         return Ok(result);
     };
     let rows = organizations(cleaned, raw);
-    let topics = match cleaned {
-        Cleaned::Paper(p) => p.topics.as_slice(),
-        _ => match raw.source_fields.get("topics") {
-            None | Some(Value::Null) => &[],
-            Some(Value::Array(list)) => list.as_slice(),
-            _ => {
-                result.review(
-                    source,
-                    Some(link.target),
-                    "classification_unmapped",
-                    "classification_unmapped",
-                );
-                &[]
-            }
-        },
-    };
+    let topics = topic_values(cleaned, raw).unwrap_or_else(|| {
+        result.review(
+            source,
+            Some(link.target),
+            "classification_unmapped",
+            "classification_unmapped",
+        );
+        &[]
+    });
     if rows.is_empty() && topics.is_empty() {
         return Ok(result);
     }
     // A removed relation leaves no row to lock. Consult only completed
     // decisions for this achievement, matching the affected role or topic.
-    let decisions: Vec<Value> = sqlx::query_scalar(
-        "SELECT COALESCE(decision_payload->'governance_proposal',proposal)
+    let decisions: Vec<Value> = if ctx.new {
+        vec![]
+    } else {
+        sqlx::query_scalar(
+            "SELECT COALESCE(decision_payload->'governance_proposal',proposal)
          FROM review_cases WHERE target_type='achievement' AND target_public_id=$1
            AND status='resolved' AND decision='correct'
            AND COALESCE(decision_payload->'governance_proposal',proposal) IS NOT NULL",
-    )
-    .bind(link.target)
-    .fetch_all(&mut **tx)
-    .await?;
-    save_organizations(tx, &link, raw, rows, &decisions, &mut result).await?;
-    for value in topics {
-        if !classify(tx, &link, value, &decisions, &mut result).await? {
-            result.review(
-                source,
-                Some(link.target),
-                "classification_unmapped",
-                "classification_unmapped",
-            );
-        }
+        )
+        .bind(link.target)
+        .fetch_all(&mut **tx)
+        .await?
+    };
+    save_organizations(tx, &link, raw, rows, &decisions, &mut result, &ctx).await?;
+    if !topics.is_empty() {
+        classify(tx, &link, topics, &decisions, &mut result, &ctx).await?;
     }
     Ok(result)
 }

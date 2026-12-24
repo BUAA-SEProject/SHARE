@@ -261,3 +261,152 @@ async fn authorless_paper_missing_patent_and_merged_award_keep_separate_evidence
         "AC08 requires linked paper/award, an isolated patent and no inferred people or affiliations"
     );
 }
+
+#[tokio::test]
+#[ignore = "Realistic 5x200 multi-author OpenAlex throughput benchmark requiring local PG17"]
+async fn realistic_multi_author_batch_benchmark() {
+    let (state, owner) = setup().await;
+    sqlx::raw_sql(
+        "CREATE TEMP TABLE disambiguation_exclusions (LIKE public.disambiguation_exclusions INCLUDING ALL);
+         UPDATE pg_temp.data_sources SET source_code='openalex', acquisition_method='api', allowed_hosts=ARRAY['api.openalex.org'], entrypoints=ARRAY['https://api.openalex.org/works'] WHERE id=(SELECT source_id FROM pg_temp.collection_tasks WHERE public_id=(SELECT public_id FROM pg_temp.collection_tasks LIMIT 1));
+         UPDATE pg_temp.collection_tasks SET batch_size=200, data_scope='real', started_at=now()-interval '1 minute';",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap();
+    let source_id: i64 = sqlx::query_scalar("SELECT source_id FROM pg_temp.collection_tasks LIMIT 1")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    // Seed 5 confirmed universities + 12 approved OpenAlex topics
+    for i in 1..=5_i64 {
+        let org_id: i64 = sqlx::query_scalar(
+            "INSERT INTO pg_temp.organizations(canonical_name, normalized_name)
+             VALUES($1, $2) RETURNING id",
+        )
+        .bind(format!("University {i}"))
+        .bind(format!("university {i}"))
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO pg_temp.organization_source_mappings(source_id, external_org_key, organization_id, confirmed)
+             VALUES($1, $2, $3, true)",
+        )
+        .bind(source_id)
+        .bind(format!("I10000{i}"))
+        .bind(org_id)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    }
+    for t in 1..=12_i64 {
+        let topic_id: i64 = sqlx::query_scalar(
+            "INSERT INTO pg_temp.topics(system, system_version, code, name)
+             VALUES('openalex_topics', 'v1', $1, $2) RETURNING id",
+        )
+        .bind(format!("T{t:04}"))
+        .bind(format!("Topic {t}"))
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO pg_temp.classification_mappings(source_system, source_version, source_code, target_topic_id, target_system_version, status, approved_at)
+             VALUES('openalex', 'v1', $1, $2, 'v1', 'approved', now() - interval '1 day')",
+        )
+        .bind(format!("https://openalex.org/T{t:04}"))
+        .bind(topic_id)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    }
+
+    let make_batch = |seq: i32| -> Batch {
+        let mut envelopes = Vec::with_capacity(200);
+        for idx in 0..200_i32 {
+            let pid = (seq - 1) * 200 + idx;
+            let mut authors = Vec::with_capacity(7);
+            for a in 0..7_i32 {
+                // ~30% returning authors across batches, ~70% new authors; 80% carry ORCID
+                let author_num = if a < 2 {
+                    (pid + a * 37) % 180
+                } else {
+                    1000 + pid * 5 + (a - 2)
+                };
+                let org_a = ((pid + a) % 5) + 1;
+                let org_b = ((pid + a + 2) % 5) + 1;
+                let orcid = if (author_num % 5) != 0 {
+                    Some(format!("https://orcid.org/0000-0002-{:04}-{:04}", author_num / 10000, author_num % 10000))
+                } else {
+                    None
+                };
+                authors.push(json!({
+                    "id": format!("https://openalex.org/A{author_num:07}"),
+                    "name": format!("Author{author_num} Zhang"),
+                    "orcid": orcid,
+                    "institutions": [
+                        {"id": format!("I10000{org_a}"), "name": format!("University {org_a}")},
+                        {"id": format!("I10000{org_b}"), "name": format!("University {org_b}")}
+                    ]
+                }));
+            }
+            let topics: Vec<Value> = (0..3_i32)
+                .map(|k| {
+                    let tid = ((pid + k) % 12) + 1;
+                    json!({
+                        "source_system": "openalex",
+                        "source_version": "v1",
+                        "source_code": format!("https://openalex.org/T{tid:04}"),
+                        "display_name": format!("Topic {tid}")
+                    })
+                })
+                .collect();
+            let row = json!({
+                "source": "openalex",
+                "source_record_id": format!("W9000{pid:06}"),
+                "source_url": format!("https://openalex.org/W9000{pid:06}"),
+                "kind": "paper",
+                "title": format!("Scalable Scientific Computing Study {pid}"),
+                "source_fields": {
+                    "type": "article",
+                    "doi": format!("10.9999/bench.{pid:06}"),
+                    "publication_year": 2024,
+                    "venue": "Journal of Benchmark Engineering",
+                    "authors": authors,
+                    "topics": topics
+                }
+            });
+            envelopes.push((
+                prepare(&parse_line(row.to_string().as_bytes()).unwrap()),
+                format!("bench/p{pid:06}.json"),
+            ));
+        }
+        Batch {
+            batch_seq: seq,
+            source_envelopes: envelopes,
+            cursor: Some(format!("cursor-{seq}")),
+            last: seq == 5,
+        }
+    };
+
+    let t_total = std::time::Instant::now();
+    let mut per_batch_ms = Vec::new();
+    for seq in 1..=5 {
+        let t0 = std::time::Instant::now();
+        let saved = process_batch(&state, owner, make_batch(seq)).await.unwrap();
+        let ms = t0.elapsed().as_millis();
+        per_batch_ms.push(ms);
+        assert_eq!(saved.processed_count, 200);
+        assert_eq!(saved.new_count, 200);
+        println!(
+            "[BENCH] batch={seq} elapsed_ms={ms} aux={}",
+            saved.auxiliary_entity_counts
+        );
+    }
+    let total_ms = t_total.elapsed().as_millis();
+    let avg_ms = per_batch_ms.iter().sum::<u128>() / per_batch_ms.len() as u128;
+    let papers_per_hr = (1000.0 / (total_ms as f64 / 1000.0)) * 3600.0;
+    println!(
+        "[BENCH SUMMARY] 5x200=1000 papers total_ms={total_ms} avg_batch_ms={avg_ms} throughput={papers_per_hr:.0} papers/hr"
+    );
+}
