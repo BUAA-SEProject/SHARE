@@ -450,7 +450,7 @@ async fn run(online: Arc<Online>, b: Bucket, policy: Policy) -> Result<bool> {
     Ok(exhausted)
 }
 
-// 一次只取 32 组。按组内最小 ID 翻页，冲突组不会阻塞后续组。
+// 一次取 512 组并先筛重复 ORCID，避免每 32 组反复全表扫描 100 万行 contributions。
 async fn global(pool: &PgPool, policy: &Policy) -> Result<usize> {
     use std::sync::atomic::{AtomicI64, Ordering};
     static CURSOR: AtomicI64 = AtomicI64::new(0);
@@ -459,15 +459,22 @@ async fn global(pool: &PgPool, policy: &Policy) -> Result<usize> {
     if NEXT.load(Ordering::Relaxed) > now {
         return Ok(0);
     }
-    let groups:Vec<(i64,Vec<i64>)>=sqlx::query_as("WITH signals AS (
+    let groups:Vec<(i64,Vec<i64>)>=sqlx::query_as("WITH raw_signals AS (
  SELECT id,orcid::text v FROM scholars WHERE orcid IS NOT NULL
  UNION ALL SELECT scholar_id,evidence->0->>'orcid' FROM contributions WHERE status='confirmed' AND evidence->0->>'orcid' IS NOT NULL
- ), normalized AS (SELECT id,upper(btrim(regexp_replace(btrim(v),'^https?://orcid[.]org/','','i'))) v FROM signals),
- unique_ids AS (SELECT id,min(v) v FROM normalized WHERE v ~ '^[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X]$'
+ ), dup_orcids AS (
+ SELECT v,array_agg(DISTINCT id) ids FROM raw_signals GROUP BY v HAVING min(id)<>max(id)
+ ), cand_ids AS (SELECT DISTINCT unnest(ids) id FROM dup_orcids),
+ normalized AS (
+ SELECT id,upper(btrim(regexp_replace(btrim(orcid::text),'^https?://orcid[.]org/','','i'))) v
+ FROM scholars WHERE id IN (SELECT id FROM cand_ids) AND orcid IS NOT NULL
+ UNION ALL SELECT scholar_id,upper(btrim(regexp_replace(btrim(evidence->0->>'orcid'),'^https?://orcid[.]org/','','i'))) v
+ FROM contributions WHERE scholar_id IN (SELECT id FROM cand_ids) AND status='confirmed' AND evidence->0->>'orcid' IS NOT NULL
+ ), unique_ids AS (SELECT id,min(v) v FROM normalized WHERE v ~ '^[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X]$'
  GROUP BY id HAVING count(DISTINCT v)=1)
  SELECT min(s.id),array_agg(s.id ORDER BY s.id) FROM unique_ids u JOIN scholars s USING(id)
  WHERE s.publication_status IN ('candidate','published') GROUP BY s.data_scope,u.v HAVING count(*)>1 AND min(s.id)>$1
- ORDER BY min(s.id) LIMIT 32").bind(CURSOR.load(Ordering::Relaxed)).fetch_all(pool).await.map_err(db)?;
+ ORDER BY min(s.id) LIMIT 512").bind(CURSOR.load(Ordering::Relaxed)).fetch_all(pool).await.map_err(db)?;
     for (cursor, ids) in &groups {
         let people = scholars(pool, ids).await?;
         let pairs = plan_global_orcid_merges(&people);
@@ -478,7 +485,7 @@ async fn global(pool: &PgPool, policy: &Policy) -> Result<usize> {
         tx.commit().await.map_err(db)?;
         CURSOR.store(*cursor, Ordering::Relaxed);
     }
-    if groups.len() < 32 {
+    if groups.len() < 512 {
         CURSOR.store(0, Ordering::Relaxed);
         NEXT.store(now + 300, Ordering::Relaxed);
     }

@@ -70,7 +70,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .max(50);
 
     let config = AppConfig::from_env()?;
-    let pool = connect_pg_pool(&config.database_url, 8).await?;
+    let pool = connect_pg_pool(&config.database_url, 16).await?;
     ensure_initial_schema(&pool).await?;
     let state = build_worker_state(pool, config);
 
