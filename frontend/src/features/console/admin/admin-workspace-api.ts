@@ -431,6 +431,9 @@ export interface AiGovernanceCasesPage {
 export interface AiGovernanceDecisionItem {
   id: string
   case_id: string | null
+  display_label?: string
+  target_scholar_id?: string | null
+  target_scholar_name?: string | null
   decision_kind: 'link_contributions' | 'merge_scholar' | 'keep_separate' | 'exclude' | 'undo'
   decided_by_kind: 'rule' | 'ai' | 'human' | 'scholar_self'
   actor: string | null
@@ -475,7 +478,9 @@ export async function updateAiGovernancePolicy(
 }
 
 export async function triggerAiGovernanceSweep(): Promise<{
-  backfill: Record<string, unknown>
+  started?: boolean
+  running?: boolean
+  backfill?: Record<string, unknown>
   reset: number
 }> {
   return requestJson('/admin/ai/governance/sweep', {

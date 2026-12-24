@@ -5,7 +5,7 @@ use share_storage::PgTx;
 use sqlx::PgPool;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Default, serde::Serialize)]
+#[derive(Debug, Default, serde::Serialize)]
 pub struct BackfillSummary {
     pub scholars: usize,
     pub contributions: usize,
@@ -176,10 +176,24 @@ pub async fn backfill_governance_index(pool: &PgPool) -> Result<BackfillSummary>
         let Some(&last) = ids.last() else { break };
         cursor = last;
         refresh(&mut tx, &ids).await.map_err(db)?;
-        summary.buckets += seed_people(&mut tx, &ids, false).await.map_err(db)?;
         tx.commit().await.map_err(db)?;
         summary.scholars += ids.len();
     }
+    // 仅将存在同名冲突（>=2 位学者）的桶入队，避免 30 万单人唯一桶空转。
+    let pair_buckets = sqlx::query(
+        "INSERT INTO governance_dirty_buckets(organization_id,name_key,reason)
+         SELECT m.organization_id,k.name_key,'backfill_pair'
+         FROM scholar_name_keys k
+         JOIN scholar_org_memberships m ON m.scholar_id=k.scholar_id
+         GROUP BY m.organization_id,k.name_key
+         HAVING count(DISTINCT k.scholar_id)>=2
+         ON CONFLICT ((coalesce(organization_id,0)),name_key) DO NOTHING",
+    )
+    .execute(pool)
+    .await
+    .map_err(db)?
+    .rows_affected();
+    summary.buckets += pair_buckets;
     cursor = 0;
     loop {
         let (last,n,added):(Option<i64>,i64,i64)=sqlx::query_as("WITH batch AS MATERIALIZED (
@@ -187,10 +201,11 @@ pub async fn backfill_governance_index(pool: &PgPool) -> Result<BackfillSummary>
                 source_author_key IS NOT NULL OR jsonb_path_exists(evidence,'$[*].orcid') stable
             FROM contributions WHERE id>$1 AND status='unresolved' ORDER BY id LIMIT 4096
         ), added AS (INSERT INTO governance_dirty_buckets(organization_id,name_key,reason)
-            SELECT coalesce(b.affiliation_org_id,o.organization_id),b.k,'backfill' FROM batch b
+            SELECT coalesce(b.affiliation_org_id,o.organization_id),b.k,'backfill_unresolved' FROM batch b
             LEFT JOIN achievement_organizations o ON b.affiliation_org_id IS NULL AND o.achievement_id=b.achievement_id
-            UNION SELECT NULL,k,'backfill' FROM batch WHERE stable ORDER BY 1,2
-            ON CONFLICT DO NOTHING RETURNING id)
+            UNION SELECT NULL,k,'backfill_unresolved' FROM batch WHERE stable ORDER BY 1,2
+            ON CONFLICT ((coalesce(organization_id,0)),name_key) DO UPDATE SET reason='backfill_unresolved',updated_at=now()
+            WHERE governance_dirty_buckets.reason='backfill_pair' RETURNING id)
         SELECT max(id),count(*),(SELECT count(*) FROM added) FROM batch")
             .bind(cursor).fetch_one(pool).await.map_err(db)?;
         let Some(last) = last else { break };

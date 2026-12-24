@@ -394,7 +394,8 @@ pub(super) async fn drain(pool: &PgPool, limit: i64) -> Result<usize> {
     let buckets:Vec<Bucket>=sqlx::query_as("UPDATE governance_dirty_buckets SET claimed_version=evidence_version,
       lease_owner=$1,lease_until=now()+interval '5 minutes' WHERE id IN
       (SELECT id FROM governance_dirty_buckets WHERE lease_until IS NULL OR lease_until<now()
-       ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED) RETURNING id,organization_id,name_key,claimed_version,reason")
+       ORDER BY (reason IN ('backfill_unresolved','ingest','undo','retry')) DESC, id LIMIT $2 FOR UPDATE SKIP LOCKED)
+      RETURNING id,organization_id,name_key,claimed_version,reason")
         .bind(&owner).bind(limit).fetch_all(pool).await.map_err(db)?;
     if buckets.is_empty() {
         return Ok(0);

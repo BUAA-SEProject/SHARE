@@ -126,8 +126,9 @@ async function handleSweep() {
   bannerNotice.value = ''
   try {
     const res = await triggerAiGovernanceSweep()
-    const b = res.backfill as { dirty_buckets?: number; scholars?: number }
-    bannerNotice.value = `增量巡检已触发（已入队 ${formatNumber(b?.dirty_buckets ?? 0)} 个脏桶，重置 ${res.reset} 项）`
+    bannerNotice.value = res.started
+      ? `后台增量巡检已启动（重置 ${res.reset} 项），进度将自动刷新`
+      : `后台巡检已在运行中（重置 ${res.reset} 项）`
     await Promise.all([loadOverview(), loadCases(), loadDecisions()])
   } catch (err) {
     bannerError.value = err instanceof Error ? err.message : '触发增量巡检失败'
@@ -237,6 +238,25 @@ const decisionsPage = computed(() => Math.floor(decisionsOffset.value / decision
 const decisionsPageCount = computed(() =>
   Math.max(1, Math.ceil(decisionsTotal.value / decisionsLimit)),
 )
+
+const waitingReasonLabels: Record<string, string> = {
+  identity_guardrail: '身份护栏拦截',
+  high_output_without_overlap: '高产学者无合作重叠',
+  low_semantic_similarity: '语义不相关',
+  below_threshold: '置信度低于自动阈值',
+  close_candidates: '候选题材接近',
+  no_candidates: '暂无同机构候选',
+  none: '判定非同一学者',
+  truncated: '超大重名桶待补充证据',
+  uncertain: '证据不足',
+  superseded: '已随关联合并更新',
+  undo: '撤销后待复核',
+}
+
+function formatReasonLabel(reason: string | null | undefined): string {
+  if (!reason) return ''
+  return waitingReasonLabels[reason] ?? reason
+}
 
 const decisionKindLabels: Record<string, string> = {
   link_contributions: '成果归属',
@@ -657,14 +677,14 @@ onUnmounted(() => {
     <!-- ===== TAB 2: EXCEPTION CASES QUEUE ===== -->
     <section v-else-if="activeTab === 'cases'" class="space-y-4">
       <div class="flex flex-wrap items-center gap-2.5">
-        <select v-model="caseState" class="input h-9 text-[13px]">
+        <select v-model="caseState" class="input !w-auto min-w-[140px] h-9 text-[13px]">
           <option value="needs_human_review">待人工例外</option>
           <option value="awaiting_evidence">静默待证据</option>
           <option value="unassessed">待自动评估</option>
           <option value="resolved">已解决</option>
         </select>
 
-        <select v-model="caseKind" class="input h-9 text-[13px]">
+        <select v-model="caseKind" class="input !w-auto min-w-[120px] h-9 text-[13px]">
           <option value="">全部类型</option>
           <option value="contribution_micro_cluster">成果归属</option>
           <option value="scholar_pair">学者分身</option>
@@ -741,14 +761,89 @@ onUnmounted(() => {
               </span>
             </div>
             <div class="flex items-center gap-2 text-[12px] text-ink-muted">
-              <span v-if="item.defer_reason" class="text-sem-warn">{{ item.defer_reason }}</span>
-              <span v-else-if="item.waiting_reason">{{ item.waiting_reason }}</span>
+              <span
+                v-if="item.defer_reason || item.waiting_reason"
+                class="rounded bg-sem-warn-bg px-2 py-0.5 text-[11.5px] text-sem-warn"
+              >
+                {{ formatReasonLabel(item.defer_reason || item.waiting_reason) }}
+              </span>
               <span>{{ showDate(item.updated_at) }}</span>
             </div>
           </div>
 
-          <!-- Two-column comparison -->
-          <div class="mt-3.5 grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <!-- Two-column comparison: Side-by-side scholars for scholar_pair, Works vs Candidates for contribution_micro_cluster -->
+          <div
+            v-if="item.case_kind === 'scholar_pair' && item.candidates.length >= 2"
+            class="mt-3.5 grid grid-cols-1 gap-4 lg:grid-cols-2"
+          >
+            <label
+              v-for="(cand, idx) in item.candidates.slice(0, 2)"
+              :key="cand.id"
+              :class="[
+                'block cursor-pointer rounded-[var(--radius-sm)] border px-3.5 py-3 transition-colors',
+                selectedTargets[item.id] === cand.id
+                  ? 'border-brand bg-brand/5'
+                  : 'border-hairline/70 bg-surface hover:border-brand/40',
+              ]"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <input
+                    v-model="selectedTargets[item.id]"
+                    type="radio"
+                    :name="`case-${item.id}`"
+                    :value="cand.id"
+                    class="accent-brand"
+                  />
+                  <span class="rounded bg-surface-2 px-1.5 py-0.5 text-[11px] text-ink-muted">
+                    {{ idx === 0 ? '保留候选 A' : '保留候选 B' }}
+                  </span>
+                  <span class="text-[14px] font-semibold text-ink">{{ cand.name }}</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <span
+                    v-if="cand.embedding_similarity !== null && cand.embedding_similarity !== undefined"
+                    class="rounded bg-brand/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-brand tabular-nums"
+                  >
+                    语义 {{ Number(cand.embedding_similarity).toFixed(2) }}
+                  </span>
+                  <RouterLink
+                    :to="`/scholars/${cand.id}`"
+                    target="_blank"
+                    class="inline-flex items-center gap-0.5 text-[11.5px] text-brand no-underline hover:underline"
+                    @click.stop
+                  >
+                    <span>主页</span>
+                    <ExternalLink class="h-3 w-3" />
+                  </RouterLink>
+                </div>
+              </div>
+              <div v-if="cand.organization_name" class="mt-1 text-[12px] text-ink-muted">
+                {{ cand.organization_name }}
+                <template v-if="cand.orcid"> · ORCID {{ cand.orcid }}</template>
+              </div>
+              <div v-if="cand.coauthor_overlap.length" class="mt-2 flex flex-wrap gap-1">
+                <span class="text-[11px] text-sem-success">共同合作者：</span>
+                <span
+                  v-for="co in cand.coauthor_overlap.slice(0, 6)"
+                  :key="co"
+                  class="rounded bg-sem-success-bg px-1.5 py-0.5 text-[11px] text-sem-success"
+                >
+                  {{ co }}
+                </span>
+              </div>
+              <ul
+                v-if="cand.sample_titles.length"
+                class="mt-2 mb-0 list-disc space-y-0.5 pl-4 text-[12px] text-ink-secondary"
+              >
+                <li v-for="(t, i) in cand.sample_titles.slice(0, 4)" :key="i" class="truncate">
+                  {{ t }}
+                </li>
+              </ul>
+            </label>
+          </div>
+
+          <div v-else class="mt-3.5 grid grid-cols-1 gap-4 lg:grid-cols-2">
             <!-- Left: Works / Micro-cluster -->
             <div class="space-y-2">
               <div class="text-[12px] font-medium text-ink-muted">
@@ -931,12 +1026,12 @@ onUnmounted(() => {
     <!-- ===== TAB 3: DECISIONS SPOT-CHECK & UNDO ===== -->
     <section v-else class="space-y-4">
       <div class="flex flex-wrap items-center gap-2.5">
-        <select v-model="decisionSort" class="input h-9 text-[13px]">
+        <select v-model="decisionSort" class="input !w-auto min-w-[200px] h-9 text-[13px]">
           <option value="confidence_asc">置信度从低到高（优先抽检）</option>
           <option value="newest">最新优先</option>
         </select>
 
-        <select v-model="decisionSource" class="input h-9 text-[13px]">
+        <select v-model="decisionSource" class="input !w-auto min-w-[120px] h-9 text-[13px]">
           <option value="">全部来源</option>
           <option value="ai">AI 裁决</option>
           <option value="rule">确定性规则</option>
@@ -944,7 +1039,7 @@ onUnmounted(() => {
           <option value="scholar_self">学者自认领</option>
         </select>
 
-        <select v-model="decisionKind" class="input h-9 text-[13px]">
+        <select v-model="decisionKind" class="input !w-auto min-w-[120px] h-9 text-[13px]">
           <option value="">全部动作</option>
           <option value="link_contributions">成果归属</option>
           <option value="merge_scholar">学者合并</option>
@@ -991,6 +1086,21 @@ onUnmounted(() => {
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="min-w-0 flex-1 space-y-1.5">
               <div class="flex flex-wrap items-center gap-2">
+                <span
+                  v-if="d.display_label"
+                  class="text-[14px] font-semibold text-ink"
+                >
+                  {{ d.display_label }}
+                </span>
+                <RouterLink
+                  v-if="d.target_scholar_id && d.target_scholar_name"
+                  :to="`/scholars/${d.target_scholar_id}`"
+                  target="_blank"
+                  class="inline-flex items-center gap-0.5 text-[12.5px] font-medium text-brand no-underline hover:underline"
+                >
+                  <span>→ {{ d.target_scholar_name }}</span>
+                  <ExternalLink class="h-3 w-3" />
+                </RouterLink>
                 <span class="rounded bg-surface-2 px-2 py-0.5 text-[11.5px] font-medium text-ink">
                   {{ decisionKindLabels[d.decision_kind] ?? d.decision_kind }}
                 </span>

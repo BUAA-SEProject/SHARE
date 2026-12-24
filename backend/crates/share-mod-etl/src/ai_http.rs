@@ -219,6 +219,7 @@ pub(crate) async fn policy(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Sweep {}
+static SWEEP_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub(crate) async fn sweep(
     State(s): State<AppState>,
     Extension(r): Extension<RequestId>,
@@ -230,12 +231,32 @@ pub(crate) async fn sweep(
     if !body.is_empty() {
         serde_json::from_slice::<Sweep>(&body).map_err(|_| invalid_input("巡检不接受参数"))?;
     }
-    let summary = indexer::backfill_governance_index(&s.pool).await?;
     let reset=sqlx::query("UPDATE governance_cases SET state='unassessed',attempts=0,lease_owner=NULL,lease_until=NULL,
         last_error=NULL,waiting_reason=NULL,updated_at=now() WHERE state='unassessed' AND (lease_until<now()
         OR (lease_until IS NULL AND (attempts>0 OR last_error IS NOT NULL)))")
         .execute(&s.pool).await.map_err(db)?.rows_affected();
-    ok(json!({"backfill":summary,"reset":reset}))
+    let started = SWEEP_RUNNING
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        )
+        .is_ok();
+    if started {
+        let pool = s.pool.clone();
+        tokio::spawn(async move {
+            match indexer::backfill_governance_index(&pool).await {
+                Ok(summary) => tracing::info!(?summary, "v4 治理后台增量回填完成"),
+                Err(err) => tracing::error!(error = %err, "v4 治理后台增量回填失败"),
+            }
+            SWEEP_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+        });
+    }
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({"started":started,"running":true,"reset":reset})),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -382,7 +403,9 @@ pub(crate) async fn stream(
     let items:Vec<Value>=sqlx::query_scalar(&format!("WITH page AS MATERIALIZED (SELECT * FROM governance_decisions d
         WHERE ($1::text IS NULL OR decided_by_kind=$1) AND ($2::text IS NULL OR decision_kind=$2)
         AND ($3::bool IS NULL OR (undone_by_decision_id IS NOT NULL)=$3) ORDER BY {order} LIMIT $4 OFFSET $5)
-      SELECT jsonb_build_object('id',d.public_id,'case_id',g.public_id,'decision_kind',d.decision_kind,'decided_by_kind',d.decided_by_kind,
+      SELECT jsonb_build_object('id',d.public_id,'case_id',g.public_id,'display_label',coalesce(g.display_label,''),
+        'target_scholar_id',ts.public_id,'target_scholar_name',ts.name,
+        'decision_kind',d.decision_kind,'decided_by_kind',d.decided_by_kind,
         'actor',a.display_name,'actor_id',a.public_id,'model',d.model_name,'prompt_tokens',d.prompt_tokens,'completion_tokens',d.completion_tokens,
         'confidence',d.confidence,'rationale',d.rationale,'created_at',d.created_at,'undone',d.undone_by_decision_id IS NOT NULL,
         'target_summary',d.summary_payload-'last_contribution_id','projection_status',CASE WHEN EXISTS(
@@ -393,7 +416,11 @@ pub(crate) async fn stream(
           JOIN outbox_consumer_deliveries cd ON cd.outbox_event_id=o.id
           WHERE e.decision_id=d.id AND cd.consumer_name IN ('search_projector','stats_projector') AND cd.status<>'succeeded')
           THEN 'syncing' ELSE 'synced' END)
-        FROM page d LEFT JOIN accounts a ON a.id=d.actor_account_id LEFT JOIN governance_cases g ON g.id=d.case_id ORDER BY {order}"))
+        FROM page d LEFT JOIN accounts a ON a.id=d.actor_account_id LEFT JOIN governance_cases g ON g.id=d.case_id
+        LEFT JOIN scholars ts ON ts.public_id = COALESCE(
+          NULLIF(d.summary_payload->>'survivor_id','')::uuid,
+          NULLIF(d.summary_payload->>'scholar_id','')::uuid
+        ) ORDER BY {order}"))
         .bind(q.decided_by_kind).bind(q.decision_kind).bind(q.undone).bind(limit).bind(offset).fetch_all(&s.pool).await.map_err(db)?;
     ok(json!({"items":items,"total":total,"limit":limit,"offset":offset}))
 }
