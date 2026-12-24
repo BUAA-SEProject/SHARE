@@ -26,15 +26,24 @@ pub(crate) fn external_key(
     raw: &SourceRecord,
     key: &str,
 ) -> String {
-    if registered == raw.source
-        && raw.data_scope == DataScope::Real
+    scoped_external_key(namespace, registered, &raw.source, raw.data_scope, key)
+}
+
+pub fn scoped_external_key(
+    namespace: &str,
+    registered: &str,
+    source: &str,
+    scope: DataScope,
+    key: &str,
+) -> String {
+    if registered == source
+        && scope == DataScope::Real
         && key.chars().count() <= 240
         && !key.starts_with("~etl:")
     {
         return key.into();
     }
-    let identity =
-        serde_json::to_vec(&(&raw.source, raw.data_scope, key)).expect("source identity");
+    let identity = serde_json::to_vec(&(source, scope, key)).expect("source identity");
     format!("~etl:{namespace}:{}", sha256_hex(&identity))
 }
 
@@ -103,7 +112,7 @@ struct Byline<'a> {
     normalized: String,
     key: Option<String>,
     stable: bool,
-    orcid: Option<&'a str>,
+    orcid: Option<String>,
     order: i32,
     affiliations: &'a [Institution],
 }
@@ -133,7 +142,7 @@ fn bylines<'a>(
                                         !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
                                     })
                             }),
-                        orcid: p.orcid.as_deref(),
+                        orcid: p.orcid.as_deref().and_then(crate::paper::normalize_orcid),
                         order: p.order as i32,
                         affiliations: &p.institutions,
                     })
@@ -218,13 +227,60 @@ enum Identity {
     Blocked,
 }
 
+fn compatible_owner(status: &str, name: &str, normalized: &str) -> bool {
+    if !matches!(status, "candidate" | "published") {
+        return false;
+    }
+    let folded = caseless::default_case_fold_str(&normalize(name));
+    let separator = |c: char| !c.is_alphanumeric();
+    crate::ai::name_match(&folded, normalized).is_some()
+        || folded
+            .split(separator)
+            .any(|part| !part.is_empty() && normalized.split(separator).any(|other| other == part))
+}
+
+#[derive(sqlx::FromRow)]
+struct OrcidOwner {
+    id: i64,
+    version: i64,
+    name: String,
+    normalized_name: String,
+    publication_status: String,
+}
+
+async fn excluded(
+    tx: &mut PgTx<'_>,
+    id: i64,
+    record: &Source,
+    p: &Byline<'_>,
+    orgs: &Ids,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM disambiguation_exclusions e
+         WHERE e.primary_scholar_id=$1 AND (
+           (e.pair_kind='contribution_link' AND lower(btrim(e.raw_name))=lower(btrim($2))
+             AND (e.organization_id IS NULL OR e.organization_id=ANY($3)))
+           OR EXISTS(SELECT FROM contributions c WHERE c.id=e.contribution_id
+             AND (c.source_author_key=$4 OR (c.achievement_id=$5 AND c.author_order=$6
+               AND lower(btrim(c.raw_name))=lower(btrim($2)))))))",
+    )
+    .bind(id)
+    .bind(p.name)
+    .bind(orgs.iter().copied().collect::<Vec<_>>())
+    .bind(&p.key)
+    .bind(record.achievement_id)
+    .bind(p.order)
+    .fetch_one(&mut **tx)
+    .await
+}
+
 // Mapping rows are retained after rejection or reassignment. Never treat
 // these tombstones (or a hidden or out-of-scope person) as a missing key.
 async fn identity(
     tx: &mut PgTx<'_>,
     record: &Source,
     p: &Byline<'_>,
-    create: bool,
+    create_orgs: Option<&Ids>,
 ) -> Result<Identity, sqlx::Error> {
     let Some(key) = &p.key else {
         return Ok(Identity::Unknown);
@@ -238,31 +294,72 @@ async fn identity(
          FROM scholar_source_mappings m JOIN scholars s ON s.id=m.scholar_id
          WHERE m.source_id=$1 AND m.external_author_key=$2 FOR NO KEY UPDATE OF m,s")
         .bind(record.source_id).bind(key).bind(&record.data_scope).fetch_optional(&mut **tx).await?;
-    if let Some(m) = mapped {
-        return Ok(
-            if m.usable && !m.orcid.as_deref().zip(p.orcid).is_some_and(|(a, b)| a != b) {
-                Identity::Linked {
-                    id: m.id,
-                    version: m.version,
-                    created: false,
-                    published: m.published,
-                }
-            } else {
-                Identity::Blocked
-            },
-        );
+    let mut orcid = p.orcid.as_deref();
+    if let Some(mut m) = mapped {
+        if !m.usable || m.orcid.as_deref().zip(orcid).is_some_and(|(a, b)| a != b) {
+            return Ok(Identity::Blocked);
+        }
+        if m.orcid.is_none()
+            && let Some(value) = orcid
+        {
+            let owner: Option<i64> = sqlx::query_scalar(
+                "SELECT id FROM scholars WHERE data_scope=$1 AND orcid=$2 LIMIT 1",
+            )
+            .bind(&record.data_scope)
+            .bind(value)
+            .fetch_optional(&mut **tx)
+            .await?;
+            if owner.is_none() {
+                m.version = sqlx::query_scalar(
+                    "UPDATE scholars SET orcid=$2,version=version+1,updated_at=now()
+                     WHERE id=$1 AND orcid IS NULL RETURNING version",
+                )
+                .bind(m.id)
+                .bind(value)
+                .fetch_one(&mut **tx)
+                .await?;
+            }
+        }
+        return Ok(Identity::Linked {
+            id: m.id,
+            version: m.version,
+            created: false,
+            published: m.published,
+        });
     }
-    if !create || !record.trusted || !p.stable {
+    let Some(orgs) = create_orgs.filter(|_| record.trusted && p.stable) else {
         return Ok(Identity::Unknown);
+    };
+    let mut reuse = None;
+    if let Some(value) = orcid {
+        let owner: Option<OrcidOwner> = sqlx::query_as(
+            "SELECT id,version,name,normalized_name,publication_status FROM scholars
+             WHERE data_scope=$1 AND orcid=$2 FOR NO KEY UPDATE",
+        )
+        .bind(&record.data_scope)
+        .bind(value)
+        .fetch_optional(&mut **tx)
+        .await?;
+        if let Some(s) = owner {
+            orcid = None;
+            if (compatible_owner(&s.publication_status, &s.name, &p.normalized)
+                || compatible_owner(&s.publication_status, &s.normalized_name, &p.normalized))
+                && !excluded(tx, s.id, record, p, orgs).await?
+            {
+                reuse = Some(s);
+            }
+        }
     }
-    let id: i64 = sqlx::query_scalar(
-        "INSERT INTO scholars(name,normalized_name,data_scope) VALUES($1,$2,$3) RETURNING id",
-    )
-    .bind(p.name)
-    .bind(&p.normalized)
-    .bind(&record.data_scope)
-    .fetch_one(&mut **tx)
-    .await?;
+    let (id, version, created, published) = if let Some(s) = reuse {
+        (s.id, s.version, false, s.publication_status == "published")
+    } else {
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO scholars(name,normalized_name,orcid,data_scope) VALUES($1,$2,$3,$4) RETURNING id",
+        )
+        .bind(p.name).bind(&p.normalized).bind(orcid).bind(&record.data_scope)
+        .fetch_one(&mut **tx).await?;
+        (id, 1, true, false)
+    };
     // The source transaction is serialized by source_store. A conflicting
     // insert by a governance transaction must roll back this new candidate.
     sqlx::query(
@@ -277,9 +374,9 @@ async fn identity(
     .await?;
     Ok(Identity::Linked {
         id,
-        version: 1,
-        created: true,
-        published: false,
+        version,
+        created,
+        published,
     })
 }
 
@@ -296,7 +393,7 @@ pub(crate) async fn mapped_authors(
     let record = context(tx, source, cleaned, raw).await?;
     let mut ids = BTreeSet::new();
     for p in bylines(&record, cleaned, raw).2 {
-        if let Identity::Linked { id, .. } = identity(tx, &record, &p, false).await? {
+        if let Identity::Linked { id, .. } = identity(tx, &record, &p, None).await? {
             ids.insert(id);
         }
     }
@@ -491,7 +588,7 @@ async fn organizations<'a>(
             continue;
         }
         first.get_or_insert(item.name.as_str());
-        if let Some(key) = item.source_id.as_deref().or(item.ror.as_deref()) {
+        for key in item.source_id.iter().chain(&item.ror) {
             let key = external_key("org", &record.registration.source_code, raw, key);
             if let Some(id) = confirmed_org(tx, record.source_id, &key).await? {
                 orgs.insert(id);
@@ -530,7 +627,7 @@ async fn corroborate(
     if old.status == "rejected" {
         return Ok(());
     }
-    let mapped = identity(tx, record, p, false).await?;
+    let mapped = identity(tx, record, p, None).await?;
     let observed = old.evidence.as_array().is_some_and(|items| {
         items
             .iter()
@@ -625,6 +722,23 @@ async fn publish(
     Ok(())
 }
 
+pub fn merge_author_signals(evidence: &mut Value, orcid: Option<&str>, source: &str, orgs: &Ids) {
+    if orcid.is_none() && orgs.is_empty() {
+        return;
+    }
+    if evidence.as_array().is_some_and(Vec::is_empty) {
+        *evidence = json!([{}]);
+    }
+    if let Some(value) = orcid {
+        evidence[0]["orcid"] = json!(value);
+        evidence[0]["orcid_source"] = json!(source);
+        evidence[0]["orcid_verified"] = json!(false);
+    }
+    if !orgs.is_empty() {
+        evidence[0]["org_ids"] = json!(orgs.iter().copied().collect::<Vec<i64>>());
+    }
+}
+
 /// Caller owns the batch transaction, review writer and projection events.
 /// Resolve all strong IDs first so a weak byline sees later collaborators too.
 pub async fn save(
@@ -653,7 +767,8 @@ pub async fn save(
             corroborate(tx, &record, &person, old, published, &mut result).await?;
             continue;
         }
-        let mapped = identity(tx, &record, &person, true).await?;
+        let (affiliation, org, orgs) = organizations(tx, &record, raw, person.affiliations).await?;
+        let mapped = identity(tx, &record, &person, Some(&orgs)).await?;
         let (scholar, status, reason) = match mapped {
             Identity::Linked { id, created, .. } => {
                 result.scholars += u64::from(created);
@@ -665,12 +780,8 @@ pub async fn save(
             }
             _ => (None, "unresolved", "source_worker / DI10 待复核署名"),
         };
-        let (affiliation, org, orgs) = organizations(tx, &record, raw, person.affiliations).await?;
         let mut evidence = record.evidence(reason);
-        if let Some(orcid) = person.orcid {
-            evidence[0]["orcid"] = json!(orcid);
-            evidence[0]["orcid_verified"] = json!(record.trusted);
-        }
+        merge_author_signals(&mut evidence, person.orcid.as_deref(), &raw.source, &orgs);
         let public_id:Uuid=sqlx::query_scalar(
             "INSERT INTO contributions(achievement_id,scholar_id,raw_name,source_author_key,role_code,author_order,
                 affiliation_org_id,raw_affiliation,status,evidence)

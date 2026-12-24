@@ -268,3 +268,60 @@ fn archived_openalex_uses_flattened_byline_and_does_not_infer_identity_from_name
     assert_eq!(paper.authors[0].institutions[0].name, "School A");
     assert_eq!(paper.date, PublicationDate::Year(2022));
 }
+
+#[test]
+fn orcid_strict_format_and_invalid_byline() {
+    for raw in [
+        "0000-0002-1825-009X",
+        "  HtTp://Orcid.Org/ 0000-0002-1825-009x ",
+        "HTTPS://ORCID.ORG/0000-0002-1825-009X",
+    ] {
+        assert_eq!(normalize_orcid(raw).as_deref(), Some("0000-0002-1825-009X"));
+    }
+    for raw in [
+        "",
+        "0000000218250097",
+        "0000-0002-1825-009",
+        "0000-0002-1825-00977",
+        "0000_0002-1825-0097",
+        "000X-0002-1825-0097",
+        "0000-0002-1825-009Y",
+        "https://other.org/0000-0002-1825-0097",
+        "0000-0002-1825-009７",
+    ] {
+        assert_eq!(normalize_orcid(raw), None);
+    }
+    let row = record(
+        "openalex",
+        json!({"type":"article","authorships":[
+            {"author":{"display_name":"Li","orcid":"invalid"}}
+        ]}),
+    );
+    assert_eq!(clean_paper(&row, 2026).unwrap().authors[0].orcid, None);
+}
+
+#[test]
+fn archive_reads_collector_payload_and_flat_record() {
+    let fields = json!({"type":"article","authorships":[{"author":{
+        "display_name":"Li","orcid":"https://orcid.org/0000-0002-1825-009x"
+    }}]});
+    let mut row = record("openalex", fields.clone());
+    row.data_scope = share_domain::DataScope::Simulated;
+    let source =
+        crate::source::PreparedSource::from_record(&row, "v1", "test", chrono::Utc::now()).unwrap();
+    let bytes = source.private_bytes();
+    let stored = crate::source::parse_archive_record(&bytes).unwrap();
+    assert_eq!(stored.data_scope, row.data_scope);
+    let flat = serde_json::to_vec(&json!({
+        "kind":"paper","source":"openalex","source_record_id":"W1","title":"Paper",
+        "source_url":"https://example.org/W1","source_fields":fields
+    }))
+    .unwrap();
+    for rec in [stored, crate::source::parse_archive_record(&flat).unwrap()] {
+        let paper = clean_paper(&rec, 2026).unwrap();
+        assert_eq!(
+            paper.authors[0].orcid.as_deref(),
+            Some("0000-0002-1825-009X")
+        );
+    }
+}

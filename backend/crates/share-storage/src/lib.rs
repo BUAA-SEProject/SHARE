@@ -308,6 +308,7 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
                 include_str!("../../../../infra/postgres/migrations/0006_ai_governance.sql"),
                 include_str!("../../../../infra/postgres/migrations/0007_ai_governance_v4.sql"),
                 include_str!("../../../../infra/postgres/migrations/0008_ai_cost_precision.sql"),
+                include_str!("../../../../infra/postgres/migrations/0009_ai_governance_v5.sql"),
             ] {
                 sqlx::raw_sql(migration_sql).execute(&mut *conn).await?;
             }
@@ -325,6 +326,28 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
             if !cost_precision_ready {
                 sqlx::raw_sql(include_str!(
                     "../../../../infra/postgres/migrations/0008_ai_cost_precision.sql"
+                ))
+                .execute(&mut *conn)
+                .await?;
+            }
+            let v5_ready: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = current_schema()
+                      AND table_name = 'contributions'
+                      AND column_name = 'canonical_name_key'
+                ) AND EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = current_schema()
+                      AND table_name = 'governance_dirty_buckets'
+                      AND column_name = 'priority_tier'
+                )",
+            )
+            .fetch_one(&mut *conn)
+            .await?;
+            if !v5_ready {
+                sqlx::raw_sql(include_str!(
+                    "../../../../infra/postgres/migrations/0009_ai_governance_v5.sql"
                 ))
                 .execute(&mut *conn)
                 .await?;

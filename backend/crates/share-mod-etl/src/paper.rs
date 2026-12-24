@@ -8,7 +8,7 @@ use unicode_normalization::UnicodeNormalization;
 pub use crate::normalize::SourceDate as PublicationDate;
 use crate::normalize::normalize;
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Institution {
     pub name: String,
     pub source_id: Option<String>,
@@ -193,6 +193,25 @@ fn institutions(byline: &Value) -> Result<Vec<Institution>, PaperError> {
     Ok(result)
 }
 
+pub fn normalize_orcid(raw: &str) -> Option<String> {
+    let mut id = raw.trim();
+    for prefix in ["https://orcid.org/", "http://orcid.org/"] {
+        if let Some((host, rest)) = id.split_at_checked(prefix.len())
+            && host.eq_ignore_ascii_case(prefix)
+        {
+            id = rest.trim();
+            break;
+        }
+    }
+    (id.len() == 19
+        && id.bytes().enumerate().all(|(pos, byte)| match pos {
+            4 | 9 | 14 => byte == b'-',
+            18 => byte.is_ascii_digit() || matches!(byte, b'x' | b'X'),
+            _ => byte.is_ascii_digit(),
+        }))
+    .then(|| id.to_ascii_uppercase())
+}
+
 fn author(byline: &Value, order: usize) -> Result<Author, PaperError> {
     let person = byline.get("author").unwrap_or(byline);
     let raw_name = nonempty(&byline["raw_author_name"])
@@ -228,11 +247,7 @@ fn author(byline: &Value, order: usize) -> Result<Author, PaperError> {
                 None
             }
         })
-        .map(|id| {
-            id.strip_prefix("https://orcid.org/")
-                .unwrap_or(id)
-                .to_owned()
-        });
+        .and_then(normalize_orcid);
     Ok(Author {
         order,
         normalized_name: folded(&raw_name),

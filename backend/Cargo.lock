@@ -2274,6 +2274,7 @@ dependencies = [
  "axum",
  "caseless",
  "chrono",
+ "flate2",
  "hex",
  "hmac",
  "httpdate",

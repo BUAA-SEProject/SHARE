@@ -12,6 +12,7 @@ async-trait.workspace = true
 axum.workspace = true
 caseless = "0.2"
 chrono.workspace = true
+flate2 = "1"
 hex.workspace = true
 hmac = "0.12"
 httpdate = "1"
@@ -38,3 +39,7 @@ tower.workspace = true
 [[bin]]
 name = "batch-disambiguate"
 path = "src/bin/batch_disambiguate.rs"
+
+[[bin]]
+name = "backfill-s3-signals"
+path = "src/bin/backfill_s3_signals.rs"

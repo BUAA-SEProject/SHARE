@@ -26,6 +26,7 @@ async fn pool() -> PgPool {
          CREATE TEMP TABLE achievements (LIKE public.achievements INCLUDING ALL);
          CREATE TEMP TABLE scholars (LIKE public.scholars INCLUDING ALL);
          CREATE TEMP TABLE scholar_source_mappings (LIKE public.scholar_source_mappings INCLUDING ALL);
+         CREATE TEMP TABLE disambiguation_exclusions (LIKE public.disambiguation_exclusions INCLUDING ALL);
          CREATE TEMP TABLE organization_relations (LIKE public.organization_relations INCLUDING ALL);
          CREATE TEMP TABLE scholar_org_memberships (LIKE public.scholar_org_memberships INCLUDING ALL);
          CREATE TEMP TABLE scholar_name_keys (LIKE public.scholar_name_keys INCLUDING ALL);
@@ -518,4 +519,107 @@ async fn local_nsfc_person_is_a_principal_investigator_without_a_public_identity
     .unwrap();
     assert_eq!(role, "principal_investigator");
     tx.rollback().await.unwrap();
+}
+
+#[test]
+fn orcid_reuse_requires_visible_status_and_compatible_name() {
+    assert!(compatible_owner(
+        "candidate",
+        "Person, E.",
+        "example person"
+    ));
+    assert!(compatible_owner("published", "李明", "李明"));
+    assert!(compatible_owner("published", "李明", "ming li"));
+    assert!(!compatible_owner(
+        "published",
+        "Other Name",
+        "example person"
+    ));
+    for status in ["hidden", "merged", "rejected"] {
+        assert!(!compatible_owner(
+            status,
+            "Example Person",
+            "example person"
+        ));
+    }
+}
+
+#[test]
+fn observed_orcid_and_multiple_organizations_are_source_evidence() {
+    let mut empty = json!([]);
+    merge_author_signals(&mut empty, None, "openalex", &Ids::new());
+    assert_eq!(empty, json!([]));
+    merge_author_signals(&mut empty, None, "openalex", &Ids::from([3, 1]));
+    assert_eq!(empty, json!([{"org_ids":[1,3]}]));
+    let mut evidence = json!([{"kind":"source_record"}]);
+    merge_author_signals(
+        &mut evidence,
+        Some("0000-0002-1825-009X"),
+        "openalex",
+        &Ids::from([2, 1]),
+    );
+    assert_eq!(
+        evidence,
+        json!([{"kind":"source_record","orcid":"0000-0002-1825-009X",
+        "orcid_source":"openalex","orcid_verified":false,"org_ids":[1,2]}])
+    );
+}
+
+#[tokio::test]
+#[ignore = "需要已应用 0009 迁移的本地 PostgreSQL"]
+async fn orcid_persistence_reuse_hidden_and_occupied_mapping() {
+    let db = pool().await;
+    let mut tx = db.begin().await.unwrap();
+    sqlx::raw_sql("INSERT INTO organizations(canonical_name,normalized_name) VALUES ('One','one'),('Two','two');
+        INSERT INTO organization_source_mappings(source_id,external_org_key,organization_id)
+        VALUES (1,'I1',1),(1,'R2',2);")
+        .execute(&mut *tx).await.unwrap();
+    let with_id = |n| {
+        let mut p = author(n);
+        p["author"]["orcid"] = json!("HTTP://ORCID.ORG/0000-0002-1825-009x");
+        p["institutions"] = json!([{"name":"One","id":"I1"},{"name":"Two","id":"I2","ror":"R2"}]);
+        p
+    };
+    for (key, person, created) in [
+        ("W1", with_id(1), 1),
+        ("W2", with_id(2), 0),
+        ("W3", author(3), 1),
+        ("W4", with_id(3), 0),
+    ] {
+        let (s, c, r) = fixture(&mut tx, key, "published", json!([person])).await;
+        assert_eq!(save(&mut tx, s, &c, &r).await.unwrap().scholars, created);
+    }
+    sqlx::query("UPDATE scholars SET publication_status='hidden' WHERE id=1")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let (s, c, r) = fixture(&mut tx, "W5", "published", json!([with_id(4)])).await;
+    assert_eq!(save(&mut tx, s, &c, &r).await.unwrap().scholars, 1);
+    let mut free = author(3);
+    free["author"]["orcid"] = json!("0000-0002-1825-0097");
+    let (s, c, r) = fixture(&mut tx, "W6", "published", json!([free])).await;
+    save(&mut tx, s, &c, &r).await.unwrap();
+    let people: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT publication_status,orcid FROM scholars ORDER BY id")
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(
+        people,
+        vec![
+            ("hidden".into(), Some("0000-0002-1825-009X".into())),
+            ("published".into(), Some("0000-0002-1825-0097".into())),
+            ("published".into(), None),
+        ]
+    );
+    let rows: Vec<(i64, Option<i64>, Value)> = sqlx::query_as(
+        "SELECT scholar_id,affiliation_org_id,evidence FROM contributions WHERE achievement_id IN (1,2,4,5) ORDER BY id")
+        .fetch_all(&mut *tx).await.unwrap();
+    assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), [1, 1, 2, 3]);
+    for (_, org, evidence) in rows {
+        assert_eq!(org, None);
+        assert_eq!(evidence[0]["org_ids"], json!([1, 2]));
+        assert_eq!(evidence[0]["orcid_verified"], false);
+        assert_eq!(evidence[0]["orcid"], "0000-0002-1825-009X");
+    }
 }

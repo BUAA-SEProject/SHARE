@@ -53,6 +53,10 @@ pub mod source;
 mod transport;
 mod worker;
 
+pub use contributor::{merge_author_signals, scoped_external_key};
+pub use scholar_tx::undo::{UndoResult, undo_decision_tx};
+pub use worker::S3Archive;
+
 pub const MODULE_ID: &str = "03-etl-pipeline";
 
 /// 挂载至 `/api/v1` 下的模块子路由（由 `00-foundation` 预装配，开发者只需在此添加本模块路由）。

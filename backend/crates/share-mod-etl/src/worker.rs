@@ -22,6 +22,7 @@ mod files;
 mod pdf;
 #[path = "worker_store.rs"]
 mod store;
+pub use store::S3Archive;
 
 #[cfg(test)]
 #[path = "worker_tests.rs"]

@@ -9,8 +9,8 @@ use sha2::Sha256;
 use share_storage::{AppConfig, sha256_hex};
 use std::time::Duration;
 
-pub(super) struct Archive<'a> {
-    config: &'a AppConfig,
+pub(super) struct Archive {
+    config: AppConfig,
     client: Client,
 }
 
@@ -39,8 +39,8 @@ fn location(endpoint: &str, bucket: &str, key: &str) -> Result<Url, Failure> {
     Ok(url)
 }
 
-impl<'a> Archive<'a> {
-    pub(super) fn new(config: &'a AppConfig) -> Result<Self, Failure> {
+impl Archive {
+    pub(super) fn new(config: &AppConfig) -> Result<Self, Failure> {
         let client = Client::builder()
             .no_proxy()
             .redirect(redirect::Policy::none())
@@ -48,20 +48,23 @@ impl<'a> Archive<'a> {
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(|_| Failure::Configuration)?;
-        Ok(Self { client, config })
+        Ok(Self {
+            client,
+            config: config.clone(),
+        })
     }
 
-    async fn request(
+    async fn signed_request(
         &self,
         method: Method,
         key: &str,
         body: Vec<u8>,
     ) -> Result<reqwest::Response, Failure> {
-        let config = self.config;
-        let value = |v: Option<&'a str>| {
+        let config = &self.config;
+        fn value(v: Option<&str>) -> Result<&str, Failure> {
             v.filter(|v| !v.trim().is_empty())
                 .ok_or(Failure::Configuration)
-        };
+        }
         let url = location(
             value(config.s3_endpoint.as_deref())?,
             &config.s3_bucket_raw_sources,
@@ -94,8 +97,6 @@ impl<'a> Archive<'a> {
         let mut auth =
             header::HeaderValue::from_str(&authorization).map_err(|_| Failure::Configuration)?;
         auth.set_sensitive(true);
-        #[cfg(test)]
-        let deleting = method == Method::DELETE;
         let response = self
             .client
             .request(method, url)
@@ -106,6 +107,18 @@ impl<'a> Archive<'a> {
             .send()
             .await
             .map_err(|_| Failure::Storage)?;
+        Ok(response)
+    }
+
+    async fn request(
+        &self,
+        method: Method,
+        key: &str,
+        body: Vec<u8>,
+    ) -> Result<reqwest::Response, Failure> {
+        #[cfg(test)]
+        let deleting = method == Method::DELETE;
+        let response = self.signed_request(method, key, body).await?;
         match response.status().as_u16() {
             200 => Ok(response),
             #[cfg(test)]
@@ -116,7 +129,40 @@ impl<'a> Archive<'a> {
     }
 }
 
-impl RawStore for Archive<'_> {
+/// 离线回填按对象键读取，无需预先知道对象大小。
+pub struct S3Archive(Archive);
+
+impl S3Archive {
+    pub fn new(config: &AppConfig) -> Result<Self, String> {
+        Archive::new(config)
+            .map(Self)
+            .map_err(|_| "无法初始化 S3 客户端".into())
+    }
+
+    pub async fn get_optional(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
+        const LIMIT: usize = 20 * 1024 * 1024;
+        let mut response = self
+            .0
+            .signed_request(Method::GET, key, vec![])
+            .await
+            .map_err(|e| format!("S3 读取失败 {e:?}"))?;
+        match response.status().as_u16() {
+            404 => return Ok(None),
+            200 => {}
+            status => return Err(format!("S3 返回 HTTP {status}")),
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| "S3 对象读取中断")? {
+            if chunk.len() > LIMIT - body.len() {
+                return Err("S3 对象超过 20 MiB".into());
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(Some(body))
+    }
+}
+
+impl RawStore for Archive {
     async fn get(&self, key: &str, size: usize) -> Result<Vec<u8>, Failure> {
         if !(1..=20 * 1024 * 1024).contains(&size) {
             return Err(Failure::Limit);

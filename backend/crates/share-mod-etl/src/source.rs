@@ -26,6 +26,17 @@ struct SourceEnvelope {
     content_hash: String,
 }
 
+/// 采集器在外层保存数据范围，普通 JSONL 则在记录内声明。
+pub fn parse_archive_record(bytes: &[u8]) -> Result<SourceRecord, RowError> {
+    let Ok(envelope) = serde_json::from_slice::<SourceEnvelope>(bytes) else {
+        return crate::envelope::parse_line(bytes);
+    };
+    let Value::Object(payload) = envelope.payload else {
+        return Err(RowError::InvalidEnvelope);
+    };
+    internal_payload(payload, envelope.data_scope)
+}
+
 fn decode_payload<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Value, D::Error> {
     unique_fields(decoder).map(Value::Object)
 }

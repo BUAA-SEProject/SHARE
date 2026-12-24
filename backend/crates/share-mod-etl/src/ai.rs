@@ -302,7 +302,7 @@ fn match_cross_lingual_name(han_name: &str, latin_name: &str) -> Option<NameMatc
     PinyinName::from_han(han_name)?.matches(latin_name)
 }
 
-fn name_match(a: &str, b: &str) -> Option<NameMatch> {
+pub(crate) fn name_match(a: &str, b: &str) -> Option<NameMatch> {
     let key = normalized_name(a);
     if !key.is_empty() && key == normalized_name(b) {
         return Some(("exact_name", 0.85));
