@@ -53,6 +53,9 @@ const error = ref<PublicApiError | null>(null)
 const response = ref<ScholarDetailResponse | null>(null)
 const topics = ref<TopicOption[]>([])
 const topCollaborators = ref<ScholarCollaborationGraph['collaborators']>([])
+const collaboratorCount = ref(0)
+const collaboratorHasMore = ref(false)
+const workFilter = ref('')
 
 const achievements = ref<AchievementSummary[]>([])
 const achievementsLoading = ref(false)
@@ -94,16 +97,27 @@ const personalAffiliations = computed(() => {
     const span =
       item.year_from && item.year_to
         ? item.year_from === item.year_to
-          ? `${item.year_from}`
-          : `${item.year_from}–${item.year_to}`
+          ? `${item.year_from} 年`
+          : `${item.year_from}–${item.year_to} 年`
         : item.year_from
-          ? `${item.year_from} 起`
+          ? `${item.year_from} 年起`
           : ''
     return {
       id: item.organization_id,
       name: item.name,
-      label: span ? `${item.name}（${span}）` : item.name,
+      tooltip: span ? `收录成果年份：${span}` : undefined,
     }
+  })
+})
+
+const filteredAchievements = computed(() => {
+  const needle = workFilter.value.trim().toLowerCase()
+  if (!needle) return achievements.value
+  return achievements.value.filter((item) => {
+    const yearMatch = item.statistical_year ? String(item.statistical_year).includes(needle) : false
+    const titleMatch = item.title.toLowerCase().includes(needle)
+    const authorMatch = item.authors_display.some((a) => a.toLowerCase().includes(needle))
+    return yearMatch || titleMatch || authorMatch
   })
 })
 
@@ -115,8 +129,16 @@ function goBack() {
   }
 }
 
-function claimLink(id: string) {
-  return { path: '/console/claims/new', query: { scholar_id: id } }
+function claimLink(id: string, dispute = false) {
+  const name = scholar.value ? formatBilingualScholarName(scholar.value.name, scholar.value.aliases).primary : ''
+  return {
+    path: '/console/claims/new',
+    query: {
+      scholar_id: id,
+      ...(name ? { scholar_name: name } : {}),
+      ...(dispute ? { mode: 'dispute' } : {}),
+    },
+  }
 }
 
 function typeLabel(type: string): string {
@@ -124,7 +146,7 @@ function typeLabel(type: string): string {
 }
 
 function organizationSummary(roles: Record<string, unknown>[]): string {
-  return formatGroupedOrganizations(roles)
+  return formatGroupedOrganizations(roles, 5, true)
 }
 
 function formatWorkAuthors(authors: string[]): Array<{ name: string; isSelf: boolean }> {
@@ -148,11 +170,17 @@ async function loadTopics() {
 
 async function loadCollaboratorsPreview(id: string, sequence: number) {
   try {
-    const res = await getScholarCollaboration(id, { limit: 6 })
+    const res = await getScholarCollaboration(id, { limit: 21 })
     if (sequence !== scholarRequest) return
+    collaboratorHasMore.value = res.collaborators.length > 20
+    collaboratorCount.value = Math.min(res.collaborators.length, 20)
     topCollaborators.value = res.collaborators.slice(0, 6)
   } catch {
-    if (sequence === scholarRequest) topCollaborators.value = []
+    if (sequence === scholarRequest) {
+      topCollaborators.value = []
+      collaboratorCount.value = 0
+      collaboratorHasMore.value = false
+    }
   }
 }
 
@@ -206,12 +234,15 @@ async function load() {
   error.value = null
   response.value = null
   activeType.value = ''
+  workFilter.value = ''
   achievementsError.value = null
   achievements.value = []
   overallAchievementsTotal.value = null
   achievementsTotal.value = 0
   achievementsNextCursor.value = null
   topCollaborators.value = []
+  collaboratorCount.value = 0
+  collaboratorHasMore.value = false
   try {
     const next = await getScholar(scholarId.value, dataScope.value)
     if (sequence !== scholarRequest) return
@@ -380,7 +411,8 @@ watch([scholarId, dataScope], () => void load(), { immediate: true })
                   <component
                     :is="org.id ? RouterLink : 'span'"
                     v-for="org in personalAffiliations.slice(0, 6)"
-                    :key="org.label"
+                    :key="org.id ?? org.name"
+                    :title="org.tooltip"
                     v-bind="
                       org.id
                         ? { to: { name: 'public-home', query: { organization_id: org.id, organization_name: org.name } } }
@@ -388,7 +420,7 @@ watch([scholarId, dataScope], () => void load(), { immediate: true })
                     "
                     class="rounded-[var(--radius-xs)] border border-hairline bg-canvas px-2 py-0.5 text-[12px] text-ink-secondary no-underline hover:border-brand/40 hover:text-brand"
                   >
-                    {{ org.label }}
+                    {{ org.name }}
                   </component>
                 </div>
 
@@ -400,9 +432,9 @@ watch([scholarId, dataScope], () => void load(), { immediate: true })
                     </span>
                     <span class="text-[12.5px] text-ink-muted">项成果</span>
                   </div>
-                  <div v-if="topCollaborators.length" class="flex items-baseline gap-1.5">
+                  <div v-if="collaboratorCount > 0" class="flex items-baseline gap-1.5">
                     <span class="text-[18px] font-semibold text-ink tabular-nums">
-                      {{ topCollaborators.length }}+
+                      {{ collaboratorCount }}{{ collaboratorHasMore ? '+' : '' }}
                     </span>
                     <span class="text-[12.5px] text-ink-muted">位合作者</span>
                   </div>
@@ -446,27 +478,37 @@ watch([scholarId, dataScope], () => void load(), { immediate: true })
                   </span>
                 </div>
 
-                <div
-                  class="inline-flex rounded-[var(--radius-sm)] border border-hairline bg-subtle p-0.5"
-                  role="group"
-                  aria-label="按成果类型筛选"
-                >
-                  <button
-                    v-for="choice in typeChoices"
-                    :key="choice.value || 'all'"
-                    type="button"
-                    :aria-pressed="activeType === choice.value"
-                    :disabled="achievementsLoading"
-                    :class="[
-                      'cursor-pointer rounded-[4px] px-2.5 py-1 text-[12px] font-medium transition-colors',
-                      activeType === choice.value
-                        ? 'bg-surface text-brand shadow-xs'
-                        : 'text-ink-secondary hover:text-ink',
-                    ]"
-                    @click="changeType(choice.value)"
+                <div class="flex flex-wrap items-center gap-2">
+                  <input
+                    v-if="achievements.length > 3"
+                    v-model="workFilter"
+                    type="search"
+                    placeholder="页内筛选题名/年份…"
+                    aria-label="页内筛选该学者成果"
+                    class="field-input h-[30px] w-[170px] text-[12px]"
+                  />
+                  <div
+                    class="inline-flex rounded-[var(--radius-sm)] border border-hairline bg-subtle p-0.5"
+                    role="group"
+                    aria-label="按成果类型筛选"
                   >
-                    {{ choice.label }}
-                  </button>
+                    <button
+                      v-for="choice in typeChoices"
+                      :key="choice.value || 'all'"
+                      type="button"
+                      :aria-pressed="activeType === choice.value"
+                      :disabled="achievementsLoading"
+                      :class="[
+                        'cursor-pointer rounded-[4px] px-2.5 py-1 text-[12px] font-medium transition-colors',
+                        activeType === choice.value
+                          ? 'bg-surface text-brand shadow-xs'
+                          : 'text-ink-secondary hover:text-ink',
+                      ]"
+                      @click="changeType(choice.value)"
+                    >
+                      {{ choice.label }}
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -486,9 +528,9 @@ watch([scholarId, dataScope], () => void load(), { immediate: true })
               </div>
 
               <template v-else>
-                <div v-if="achievements.length" class="divide-y divide-hairline">
+                <div v-if="filteredAchievements.length" class="divide-y divide-hairline">
                   <article
-                    v-for="item in achievements"
+                    v-for="item in filteredAchievements"
                     :key="item.id"
                     class="public-result-card py-3.5 first:pt-0"
                   >
@@ -601,7 +643,7 @@ watch([scholarId, dataScope], () => void load(), { immediate: true })
                 <RouterLink
                   v-if="scholar.claim_state === 'claimed'"
                   class="btn-secondary w-full justify-start"
-                  :to="claimLink(scholar.id)"
+                  :to="claimLink(scholar.id, true)"
                 >
                   <UserCheck class="h-3.5 w-3.5 text-ink-muted" />
                   <span>归属申诉</span>

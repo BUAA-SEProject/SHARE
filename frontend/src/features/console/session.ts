@@ -12,6 +12,7 @@ export const useConsoleSession = defineStore('console-session', () => {
   const capabilities = shallowRef<Capabilities | null>(null)
   const sessionError = shallowRef('')
   const capabilitiesError = shallowRef('')
+  const unreadCount = shallowRef(0)
   const isAdmin = computed(() => session.value?.account.role === 'admin')
   let initialization: Promise<void> | undefined
   let recheck: { sessionId: string; promise: Promise<void> } | undefined
@@ -75,14 +76,32 @@ export const useConsoleSession = defineStore('console-session', () => {
     return result
   }
 
+  async function refreshUnreadCount() {
+    if (!session.value) {
+      unreadCount.value = 0
+      return
+    }
+    try {
+      const page = expectData(
+        await apiClient.GET('/notifications', {
+          params: { query: { unread_only: true, page_size: 1 } },
+        }),
+      )
+      unreadCount.value = page.total ?? 0
+    } catch {
+      // Non-blocking badge refresh
+    }
+  }
+
   async function signOut() {
     const result = await apiClient.POST('/auth/logout')
     if (result.response.status !== 401) expectData(result)
     setSession(null)
+    unreadCount.value = 0
   }
 
   return {
-    session, capabilities, isAdmin, sessionError, capabilitiesError,
-    initialize, refreshSession, recheckSession, refreshCapabilities, setSession, signIn, signOut,
+    session, capabilities, isAdmin, sessionError, capabilitiesError, unreadCount,
+    initialize, refreshSession, recheckSession, refreshCapabilities, refreshUnreadCount, setSession, signIn, signOut,
   }
 })

@@ -56,6 +56,9 @@ const egoGraph = ref<ScholarCollaborationGraph | null>(null)
 const egoLoading = ref(false)
 const egoError = ref<PublicApiError | null>(null)
 const featuredScholars = ref<ScholarSelection[]>([])
+const historyTrail = ref<ScholarSelection[]>([])
+const previewNode = ref<{ id: string; name: string; affiliation?: string | null; count?: number } | null>(null)
+const showAllCollaborators = ref(false)
 
 // Slide-over Evidence Drawer (preserves ego-network without switching modes!)
 const evidenceOpen = ref(false)
@@ -75,9 +78,11 @@ const pathLoading = ref(false)
 const pathError = ref<PublicApiError | null>(null)
 
 // Mode 3: Scoped Overview Graph (always scoped to an org/year to prevent 422 overflow)
+const currentYear = new Date().getFullYear()
+const overviewYearChoices = Array.from({ length: 6 }, (_, i) => currentYear - i)
 const overviewOrgs = ref<Array<{ id: string; name: string }>>([])
 const overviewSelectedOrgId = ref<string>('')
-const overviewYear = ref<number>(2025)
+const overviewYear = ref<number>(overviewYearChoices.includes(2025) ? 2025 : currentYear)
 const overviewGraph = ref<GraphResult | null>(null)
 const overviewLoading = ref(false)
 const overviewError = ref<string>('')
@@ -111,9 +116,15 @@ async function loadScholarNetwork(scholarId?: string) {
       limit: 30,
     })
     egoGraph.value = res
-    centerSelection.value = { id: res.center_scholar.scholar_id, name: res.center_scholar.name }
+    previewNode.value = null
+    showAllCollaborators.value = false
+    const resolvedCenter = { id: res.center_scholar.scholar_id, name: res.center_scholar.name }
+    centerSelection.value = resolvedCenter
+    if (!historyTrail.value.length || historyTrail.value[historyTrail.value.length - 1]?.id !== resolvedCenter.id) {
+      historyTrail.value = [...historyTrail.value.slice(-5), resolvedCenter]
+    }
     if (!fromSelection.value) {
-      fromSelection.value = { ...centerSelection.value }
+      fromSelection.value = { ...resolvedCenter }
     }
     syncUrl()
   } catch (err) {
@@ -202,8 +213,7 @@ async function ensureOverviewOrgs() {
     if (topOrgs.length) {
       overviewOrgs.value = topOrgs
       if (!overviewSelectedOrgId.value) {
-        const buaa = topOrgs.find((o) => o.name.includes('北京航空航天大学'))
-        overviewSelectedOrgId.value = (buaa ?? topOrgs[0]).id
+        overviewSelectedOrgId.value = topOrgs[0].id
       }
       return
     }
@@ -454,11 +464,36 @@ const overviewChartOption = computed<EChartsOption | null>(() => {
 })
 
 function onEgoNodeClick(payload: unknown) {
-  const ev = payload as { dataType?: string; data?: { id?: string; name?: string } } | null
-  if (ev?.dataType === 'node' && ev.data?.id && ev.data.id !== centerSelection.value?.id) {
-    focusCollaborator(ev.data.id, ev.data.name ?? '学者')
+  const ev = payload as {
+    dataType?: string
+    data?: { id?: string; name?: string; source?: string; target?: string; value?: number }
+  } | null
+  if (!ev) return
+  if (ev.dataType === 'edge' && ev.data && egoGraph.value) {
+    const centerId = egoGraph.value.center_scholar.scholar_id
+    const otherId = ev.data.source === centerId ? ev.data.target : ev.data.source
+    if (!otherId) return
+    const col = egoGraph.value.collaborators.find((c) => c.scholar_id === otherId)
+    const nodeName =
+      col?.name ?? egoGraph.value.nodes.find((n) => n.id === otherId)?.name ?? '合作学者'
+    void openEvidenceDrawer(otherId, nodeName, col?.collaboration_count ?? ev.data.value ?? 1)
+    return
+  }
+  if (ev.dataType === 'node' && ev.data?.id && ev.data.id !== centerSelection.value?.id) {
+    const col = egoGraph.value?.collaborators.find((c) => c.scholar_id === ev.data?.id)
+    previewNode.value = {
+      id: ev.data.id,
+      name: col?.name ?? ev.data.name ?? '学者',
+      affiliation: col?.affiliation ?? null,
+      count: col?.collaboration_count,
+    }
   }
 }
+
+const visibleCollaborators = computed(() => {
+  const all = egoGraph.value?.collaborators ?? []
+  return showAllCollaborators.value ? all : all.slice(0, 10)
+})
 
 async function bootstrapDefaultScholar() {
   try {
@@ -678,9 +713,9 @@ onMounted(() => {
               </span>
             </div>
 
-            <div v-if="egoGraph.collaborators.length" class="max-h-[460px] divide-y divide-hairline overflow-y-auto">
+            <div v-if="egoGraph.collaborators.length" class="divide-y divide-hairline">
               <div
-                v-for="col in egoGraph.collaborators"
+                v-for="col in visibleCollaborators"
                 :key="col.scholar_id"
                 class="flex items-center justify-between gap-2 py-2.5"
               >
@@ -709,6 +744,19 @@ onMounted(() => {
                   </button>
                 </div>
               </div>
+              <div v-if="egoGraph.collaborators.length > 10" class="pt-2.5 text-center">
+                <button
+                  type="button"
+                  class="btn-secondary btn-sm w-full justify-center"
+                  @click="showAllCollaborators = !showAllCollaborators"
+                >
+                  {{
+                    showAllCollaborators
+                      ? '收起列表'
+                      : `展开全部 ${egoGraph.collaborators.length} 位合作者`
+                  }}
+                </button>
+              </div>
             </div>
             <p v-else class="m-0 py-4 text-center text-[13px] text-ink-muted">
               当前条件下暂无合作记录。
@@ -717,8 +765,62 @@ onMounted(() => {
         </aside>
 
         <!-- Right Interactive Graph -->
-        <div class="rounded-[var(--radius-md)] border border-hairline bg-surface p-2 lg:col-span-8">
-          <div class="h-[calc(100dvh-170px)] min-h-[560px] w-full">
+        <div class="space-y-2.5 rounded-[var(--radius-md)] border border-hairline bg-surface p-3 lg:col-span-8">
+          <div
+            v-if="historyTrail.length > 1 || previewNode"
+            class="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2 text-[12px]"
+          >
+            <div v-if="historyTrail.length > 1" class="flex flex-wrap items-center gap-1 text-ink-muted">
+              <span>浏览路径：</span>
+              <template v-for="(item, idx) in historyTrail" :key="`${item.id}-${idx}`">
+                <button
+                  type="button"
+                  :class="[
+                    'cursor-pointer border-0 bg-transparent p-0 text-[12px]',
+                    idx === historyTrail.length - 1
+                      ? 'font-semibold text-ink'
+                      : 'text-brand hover:underline',
+                  ]"
+                  @click="focusCollaborator(item.id, item.name)"
+                >
+                  {{ item.name }}
+                </button>
+                <span v-if="idx < historyTrail.length - 1">›</span>
+              </template>
+            </div>
+            <div
+              v-if="previewNode"
+              class="ml-auto flex flex-wrap items-center gap-2 rounded-[var(--radius-sm)] border border-brand/25 bg-brand-soft/60 px-2.5 py-1"
+            >
+              <span class="font-semibold text-brand-ink">{{ previewNode.name }}</span>
+              <span v-if="previewNode.affiliation" class="text-ink-secondary">
+                {{ previewNode.affiliation }}
+              </span>
+              <button
+                type="button"
+                class="btn-primary btn-sm h-6 px-2 text-[11.5px]"
+                @click="focusCollaborator(previewNode.id, previewNode.name)"
+              >
+                设为中心
+              </button>
+              <button
+                v-if="previewNode.count"
+                type="button"
+                class="btn-secondary btn-sm h-6 px-2 text-[11.5px]"
+                @click="openEvidenceDrawer(previewNode.id, previewNode.name, previewNode.count)"
+              >
+                共同成果 ({{ previewNode.count }})
+              </button>
+              <RouterLink
+                class="btn-secondary btn-sm h-6 px-2 text-[11.5px] no-underline"
+                :to="`/scholars/${previewNode.id}`"
+              >
+                查看主页
+              </RouterLink>
+            </div>
+          </div>
+
+          <div class="h-[calc(100dvh-190px)] min-h-[540px] w-full">
             <EChartPanel
               :option="egoChartOption"
               :loading="egoLoading"
@@ -736,11 +838,11 @@ onMounted(() => {
 
     <!-- MODE 2: Two-Scholar Shortest Path -->
     <template v-else-if="activeMode === 'path'">
-      <div class="relative overflow-hidden rounded-[var(--radius-md)] border border-hairline bg-surface p-5 space-y-4">
+      <div class="relative rounded-[var(--radius-md)] border border-hairline bg-surface p-5 space-y-4">
         <LoadingBar
           :active="pathLoading"
           label="正在计算合作路径"
-          class="absolute inset-x-0 top-0"
+          class="absolute inset-x-0 top-0 rounded-t-[var(--radius-md)]"
         />
         <div class="grid grid-cols-1 items-end gap-3 md:grid-cols-[1fr_auto_1fr_auto]">
           <ScholarPicker v-model="fromSelection" scope="real" label="起点学者" placeholder="搜索学者姓名…" />
@@ -866,10 +968,7 @@ onMounted(() => {
               class="field-select h-[30px] w-auto py-0 text-[12.5px] tabular-nums"
               @change="loadOverviewGraph()"
             >
-              <option :value="2025">2025</option>
-              <option :value="2024">2024</option>
-              <option :value="2023">2023</option>
-              <option :value="2022">2022</option>
+              <option v-for="y in overviewYearChoices" :key="y" :value="y">{{ y }}</option>
             </select>
           </div>
         </div>

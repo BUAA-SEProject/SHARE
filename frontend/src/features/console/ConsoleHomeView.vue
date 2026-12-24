@@ -22,7 +22,7 @@ type BoundScholar = { id: string; name: string; affiliation: string }
 const route = useRoute()
 const state = useConsoleSession()
 const notifications = ref<Notification[]>([])
-const unreadCount = ref(0)
+const unreadCount = computed(() => state.unreadCount)
 const boundScholars = ref<BoundScholar[]>([])
 const pendingClaimsCount = ref(0)
 
@@ -33,20 +33,19 @@ watch(
   async (id) => {
     if (!id || !state.session) {
       notifications.value = []
-      unreadCount.value = 0
       boundScholars.value = []
       pendingClaimsCount.value = 0
       return
     }
     const bindings = state.session.active_bindings
     void Promise.all([
+      state.refreshUnreadCount(),
       (async () => {
         try {
           const page = expectData(
             await apiClient.GET('/notifications', { params: { query: { page_size: 5 } } }),
           )
           notifications.value = page.items
-          unreadCount.value = page.items.filter((n) => !n.read_at).length
         } catch {
           notifications.value = []
         }

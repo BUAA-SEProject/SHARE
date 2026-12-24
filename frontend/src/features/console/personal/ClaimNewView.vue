@@ -1,68 +1,128 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { BadgeCheck, ExternalLink } from '@lucide/vue'
 import { apiClient } from '../../../api/client'
-import type { components } from '../../../api/generated/schema'
-import { expectData, useMutation, useRequest } from '../console-api'
+import ScholarPicker from '../../public/components/ScholarPicker.vue'
+import { formatBilingualScholarName } from '../../public/public-format'
+import type { ScholarSelection } from '../../public/public-types'
+import { expectData, useMutation } from '../console-api'
 import { useConsoleSession } from '../session'
 import ClaimMaterials from './ClaimMaterials.vue'
 import OwnershipDisputeForm from './OwnershipDisputeForm.vue'
 import InfoTip from '../../../shared/ui/InfoTip.vue'
-import { availableChannels, cleanedMaterials, emptyMaterial, validMaterials, validUuid, type Channel, type Material } from './claims'
+import {
+  availableChannels,
+  cleanedMaterials,
+  emptyMaterial,
+  validMaterials,
+  validUuid,
+  type Channel,
+  type Material,
+} from './claims'
 
 const route = useRoute()
 const router = useRouter()
 const account = useConsoleSession()
 const { pending, error, runWrite } = useMutation()
-const { pending: searching, error: searchError, run: runSearch } = useRequest()
 const channels = computed(() => availableChannels(account.capabilities))
 const hasBinding = computed(() => !!account.session?.active_bindings.length)
-const initialScholar = typeof route.query.scholar_id === 'string' ? route.query.scholar_id : ''
-const scholarId = ref(initialScholar)
-const name = ref('')
-const matches = ref<components['schemas']['Resp_ScholarSummary'][] | null>(null)
+
+const initialScholarId = typeof route.query.scholar_id === 'string' ? route.query.scholar_id : ''
+const initialScholarName = typeof route.query.scholar_name === 'string' ? route.query.scholar_name : ''
+const initialMode = route.query.mode === 'dispute' ? 'dispute' : 'claim'
+
+const selectedScholar = ref<ScholarSelection | null>(
+  initialScholarId ? { id: initialScholarId, name: initialScholarName || '加载中学者…' } : null,
+)
+const selectedScholarDetail = ref('')
+const selectedClaimState = ref<'claimed' | 'unclaimed' | ''>('')
 const controlChannel = ref<Channel | ''>('')
-const email = ref('')
+const email = ref(account.session?.account.email ?? '')
 const reason = ref('')
 const materials = ref([emptyMaterial()])
 const formError = ref('')
 type ClaimConflict =
-  | { kind: 'bound'; scholarId: string; materials: Material[] }
+  | { kind: 'bound'; scholarId: string; scholarName: string; materials: Material[] }
   | { kind: 'pending'; claimId?: string }
 const conflict = ref<ClaimConflict | null>(null)
-const disputeOpen = ref(false)
+const disputeOpen = ref(initialMode === 'dispute' && Boolean(initialScholarId))
 
-watch(channels, (options) => {
-  if (!options.some(({ value }) => value === controlChannel.value)) {
-    controlChannel.value = options[0]?.value ?? ''
+const scholarId = computed(() => selectedScholar.value?.id ?? '')
+
+watch(
+  channels,
+  (options) => {
+    if (!options.some(({ value }) => value === controlChannel.value)) {
+      controlChannel.value = options[0]?.value ?? ''
+    }
+  },
+  { immediate: true },
+)
+
+async function hydrateScholarMeta(id: string) {
+  if (!validUuid(id)) return
+  try {
+    const detail = expectData(
+      await apiClient.GET('/scholars/{scholar_id}', {
+        params: { path: { scholar_id: id }, query: { data_scope: 'real' } },
+      }),
+    )
+    if (detail.scholar && selectedScholar.value?.id === id) {
+      const bi = formatBilingualScholarName(detail.scholar.name, detail.scholar.aliases)
+      selectedScholar.value = {
+        id,
+        name: bi.secondary ? `${bi.primary} (${bi.secondary})` : bi.primary,
+      }
+      selectedScholarDetail.value = detail.scholar.affiliations?.map((a) => a.name).slice(0, 2).join(' · ') ?? ''
+      selectedClaimState.value = detail.scholar.claim_state === 'claimed' ? 'claimed' : 'unclaimed'
+      if (selectedClaimState.value === 'claimed' && initialMode === 'dispute') {
+        disputeOpen.value = true
+      }
+    }
+  } catch {
+    // non-blocking
   }
-}, { immediate: true })
+}
 
-watch(scholarId, () => {
-  conflict.value = null
-  disputeOpen.value = false
-  error.value = ''
+watch(
+  () => selectedScholar.value?.id,
+  (id) => {
+    conflict.value = null
+    error.value = ''
+    formError.value = ''
+    if (!id) {
+      selectedScholarDetail.value = ''
+      selectedClaimState.value = ''
+      disputeOpen.value = false
+      return
+    }
+    if (id !== initialScholarId || initialMode !== 'dispute') {
+      disputeOpen.value = false
+    }
+    void hydrateScholarMeta(id)
+  },
+)
+
+onMounted(() => {
+  if (initialScholarId) {
+    void hydrateScholarMeta(initialScholarId)
+  }
 })
 
-async function search() {
-  const query = name.value.trim()
-  if (!query) return
-  matches.value = null
-  const page = await runSearch(async () => expectData(await apiClient.POST('/search/scholars', {
-    body: { search_query: { mode: 'scholar', q: query, data_scope: 'real', page_size: 20 } },
-  })))
-  if (page) matches.value = page.results
+function onScholarPicked(opt: { id: string; name: string; secondaryName: string | null; detail: string; claimState: string }) {
+  selectedScholarDetail.value = opt.detail
+  selectedClaimState.value = opt.claimState === 'claimed' ? 'claimed' : 'unclaimed'
 }
 
 async function submit() {
   formError.value = ''
   conflict.value = null
-  disputeOpen.value = false
   const channel = controlChannel.value
   const links = cleanedMaterials(materials.value)
   const scholar = scholarId.value.trim().toLowerCase()
   if (!validUuid(scholar) || !channel || !channels.value.some(({ value }) => value === channel)) {
-    formError.value = '请选择公开学者门户和可用的验证方式。'
+    formError.value = '请先搜索并选择目标学者门户，以及可用的验证方式。'
     return
   }
   if (!validMaterials(links)) {
@@ -90,112 +150,166 @@ async function submit() {
     })
     if (result.response.status === 409 && scholarId.value.trim().toLowerCase() === scholar) {
       if (result.error?.code === 'PORTAL_ALREADY_CLAIMED') {
-        conflict.value = { kind: 'bound', scholarId: scholar, materials: links }
+        conflict.value = {
+          kind: 'bound',
+          scholarId: scholar,
+          scholarName: selectedScholar.value?.name ?? '该学者门户',
+          materials: links,
+        }
       } else if (result.error?.code === 'EXISTING_PENDING_CLAIM') {
         const id: unknown = result.error.details?.claim_id
-        conflict.value = { kind: 'pending', claimId: typeof id === 'string' && validUuid(id) ? id.toLowerCase() : undefined }
+        conflict.value = {
+          kind: 'pending',
+          claimId: typeof id === 'string' && validUuid(id) ? id.toLowerCase() : undefined,
+        }
       }
     }
     return expectData(result)
   })
-  if (claim) await router.push(`/console/claims/${claim.id}`)
+  if (claim) {
+    await router.push({
+      path: `/console/claims/${claim.id}`,
+      query: channel === 'email' && email.value.trim() ? { email: email.value.trim() } : undefined,
+    })
+  }
 }
 </script>
 
 <template>
-  <section class="console-stack max-w-4xl">
+  <section class="console-stack max-w-3xl">
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
       <div class="flex items-center gap-1.5">
         <h1 class="m-0 text-[18px] font-semibold tracking-tight text-ink">发起门户认领</h1>
-        <InfoTip text="先按姓名查找目标公开学者门户，再选择身份验证方式并补充公开佐证材料。" />
+        <InfoTip text="搜索并选中您的公开学者门户，完成身份验证后即可维护个人学术主页。" />
       </div>
-      <RouterLink class="btn-secondary" to="/console/claims">我的认领</RouterLink>
+      <RouterLink class="btn-secondary btn-sm" to="/console/claims">我的认领</RouterLink>
     </div>
-    <form class="console-card console-stack" @submit.prevent="search">
-      <div class="console-filter-bar">
-        <label class="console-filter-grow">
-          按姓名查找公开学者门户
-          <input v-model="name" class="field-input" maxlength="200" required placeholder="输入学者姓名、英文名或别名（例如：Robillard）" />
-        </label>
-        <div class="console-actions">
-          <button type="submit" class="btn-secondary" :disabled="searching">{{ searching ? '查找中…' : '查找门户' }}</button>
-        </div>
-      </div>
-      <p v-if="searchError" class="console-error" role="alert">{{ searchError }}</p>
-      <p v-if="matches && !matches.length" class="console-muted">未找到匹配的真实公开学者门户，可尝试英文姓名或部分关键词。</p>
-      <ul v-if="matches?.length" class="scholar-matches">
-        <li v-for="scholar in matches" :key="scholar.id">
-          <div class="scholar-match-info">
-            <RouterLink :to="`/scholars/${scholar.id}`" target="_blank">{{ scholar.name }}</RouterLink>
-            <span v-if="scholar.source_affiliation_and_years.length" class="console-muted">
-              {{ [...new Set(scholar.source_affiliation_and_years)].slice(0, 3).join('、') }}
+
+    <!-- Step 1: Clean Scholar Picker (Zero raw UUID input!) -->
+    <div class="console-card space-y-3">
+      <ScholarPicker
+        v-model="selectedScholar"
+        scope="real"
+        label="第一步：选择要认领的学者门户"
+        placeholder="输入中文或英文姓名搜索公开学者…"
+        show-claim-status
+        @select="onScholarPicked"
+      />
+
+      <div
+        v-if="selectedScholar"
+        class="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-sm)] border border-hairline bg-canvas px-3.5 py-2.5 text-[13px]"
+      >
+        <div class="min-w-0 space-y-0.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <strong class="text-ink">{{ selectedScholar.name }}</strong>
+            <span
+              v-if="selectedClaimState === 'claimed'"
+              class="tag tag-warn"
+            >
+              <BadgeCheck class="h-3 w-3" />
+              <span>已被认证</span>
+            </span>
+            <span
+              v-else-if="selectedClaimState === 'unclaimed'"
+              class="tag tag-success"
+            >
+              可认领
             </span>
           </div>
-          <button type="button" class="console-secondary" :disabled="scholarId === scholar.id" @click="scholarId = scholar.id">
-            {{ scholarId === scholar.id ? '已选择' : '选择此门户' }}
-          </button>
-        </li>
-      </ul>
-    </form>
-    <p v-if="!channels.length" class="console-notice">当前没有可用的认领验证方式。请稍后重试。</p>
-    <form v-else class="console-card console-form" @submit.prevent="submit">
+          <div v-if="selectedScholarDetail" class="truncate text-[12px] text-ink-muted">
+            {{ selectedScholarDetail }}
+          </div>
+        </div>
+        <RouterLink
+          :to="`/scholars/${selectedScholar.id}`"
+          target="_blank"
+          class="btn-ghost btn-sm shrink-0 no-underline"
+        >
+          <span>查看公开主页</span>
+          <ExternalLink class="h-3 w-3" />
+        </RouterLink>
+      </div>
+
+      <div
+        v-if="selectedScholar && selectedClaimState === 'claimed' && !disputeOpen"
+        class="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-sm)] border border-sem-warn/30 bg-sem-warn-bg px-3.5 py-2.5 text-[13px]"
+      >
+        <span class="text-ink">该学者门户当前已被其他账号认领。如该主页实际属于您本人，请直接发起归属争议。</span>
+        <button type="button" class="btn-danger-outline btn-sm shrink-0" @click="disputeOpen = true">
+          发起归属争议
+        </button>
+      </div>
+    </div>
+
+    <OwnershipDisputeForm
+      v-if="selectedScholar && (disputeOpen || conflict?.kind === 'bound')"
+      :scholar-id="conflict?.kind === 'bound' ? conflict.scholarId : selectedScholar.id"
+      :scholar-name="conflict?.kind === 'bound' ? conflict.scholarName : selectedScholar.name"
+      :initial-materials="conflict?.kind === 'bound' ? conflict.materials : materials"
+      @close="disputeOpen = false; conflict = null"
+    />
+
+    <p v-else-if="!channels.length" class="console-notice">当前没有可用的认领验证方式，请稍后重试。</p>
+
+    <form
+      v-else-if="selectedScholar && selectedClaimState !== 'claimed'"
+      class="console-card console-form"
+      @submit.prevent="submit"
+    >
       <div class="console-grid">
-        <label>
-          学者门户 ID
-          <input v-model.trim="scholarId" class="field-input font-mono text-[12.5px]" required maxlength="36" autocomplete="off" placeholder="可从上方搜索选择或粘贴 UUID" />
-        </label>
         <label>
           身份验证方式
           <select v-model="controlChannel" class="field-select" aria-label="身份验证方式" required>
-            <option v-for="channel in channels" :key="channel.value" :value="channel.value">{{ channel.label }}</option>
+            <option v-for="channel in channels" :key="channel.value" :value="channel.value">
+              {{ channel.label }}
+            </option>
           </select>
         </label>
+        <label v-if="controlChannel === 'email'">
+          机构邮箱
+          <input
+            v-model.trim="email"
+            type="email"
+            class="field-input"
+            maxlength="254"
+            autocomplete="email"
+            required
+            placeholder="例如：name@institution.edu.cn"
+          />
+        </label>
       </div>
-      <label v-if="controlChannel === 'email'">
-        机构邮箱
-        <input v-model.trim="email" type="email" maxlength="254" autocomplete="email" required placeholder="用于接收一次性控制验证码" />
-      </label>
+
       <ClaimMaterials v-model="materials" />
+
       <label v-if="hasBinding">
         多门户认领原因
-        <textarea v-model.trim="reason" rows="3" maxlength="1000" required placeholder="说明为什么你的公开科研记录对应不同的学者门户" />
+        <textarea
+          v-model.trim="reason"
+          class="field-textarea"
+          rows="3"
+          maxlength="1000"
+          required
+          placeholder="说明为什么您的公开科研记录对应不同的学者门户"
+        />
       </label>
+
       <p v-if="error || formError" class="console-error" role="alert">{{ formError || error }}</p>
-      <div v-if="conflict" class="console-actions">
-        <button
-          v-if="conflict.kind === 'bound'"
-          type="button"
-          class="console-danger-outline"
-          :disabled="disputeOpen"
-          @click="disputeOpen = true"
-        >发起绑定争议</button>
-        <RouterLink v-else class="console-secondary" :to="conflict.claimId ? { name: 'console-claim', params: { claim_id: conflict.claimId } } : { name: 'console-claims' }">
-          查看已有申请
+
+      <div v-if="conflict?.kind === 'pending'" class="console-actions">
+        <RouterLink
+          class="btn-secondary btn-sm"
+          :to="conflict.claimId ? { name: 'console-claim', params: { claim_id: conflict.claimId } } : { name: 'console-claims' }"
+        >
+          查看已有认领申请
         </RouterLink>
       </div>
-      <div class="console-actions"><button type="submit" :disabled="pending">{{ pending ? '正在提交…' : '提交认领申请' }}</button></div>
+
+      <div class="console-actions border-t border-hairline pt-3">
+        <button type="submit" class="btn-primary" :disabled="pending">
+          {{ pending ? '正在提交…' : '提交认领申请' }}
+        </button>
+      </div>
     </form>
-    <OwnershipDisputeForm
-      v-if="conflict?.kind === 'bound' && disputeOpen"
-      :scholar-id="conflict.scholarId"
-      :initial-materials="conflict.materials"
-      @close="disputeOpen = false"
-    />
   </section>
 </template>
-
-<style scoped>
-.scholar-matches { display: grid; gap: 0.55rem; padding: 0; margin: 0; list-style: none; }
-.scholar-matches li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.65rem;
-  padding: 0.65rem 0.85rem;
-  border: 1px solid #dbe7e1;
-  border-radius: 0.55rem;
-  background: #f9fcfb;
-}
-.scholar-match-info { display: grid; gap: 0.15rem; }
-</style>

@@ -11,6 +11,8 @@ type OrgDetail = Schemas['Resp_AdminOrganizationDetail']
 
 const query = ref('')
 const items = ref<OrgItem[]>([])
+const nextCursor = ref<string | null>(null)
+const totalCount = ref<number | null>(null)
 const { pending, error, run } = useRequest()
 const { pending: loadingDetail, error: detailError, run: runDetail } = useRequest()
 const { pending: saving, error: saveError, runWrite } = useMutation()
@@ -26,15 +28,25 @@ const form = reactive({
   reason: '',
 })
 
-async function search() {
+async function search(append = false) {
   const res = await run(async () =>
     expectData(
       await apiClient.GET('/organizations', {
-        params: { query: { q: query.value.trim() || undefined, page_size: 50 } },
+        params: {
+          query: {
+            q: query.value.trim() || undefined,
+            page_size: 30,
+            cursor: append ? (nextCursor.value ?? undefined) : undefined,
+          },
+        },
       }),
     ),
   )
-  if (res) items.value = res.items
+  if (res) {
+    items.value = append ? [...items.value, ...res.items] : res.items
+    nextCursor.value = res.next_cursor ?? null
+    totalCount.value = typeof (res as { total?: number }).total === 'number' ? (res as { total?: number }).total! : null
+  }
 }
 
 function openCreate() {
@@ -113,7 +125,7 @@ onMounted(search)
         <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">机构字典</h1>
       </div>
       <div class="console-actions">
-        <button type="button" class="btn-secondary" :disabled="pending" @click="search">
+        <button type="button" class="btn-secondary" :disabled="pending" @click="search(false)">
           <RefreshCw class="h-3.5 w-3.5" />
           <span>刷新</span>
         </button>
@@ -127,13 +139,13 @@ onMounted(search)
     <p v-if="notice" class="console-notice" role="status">{{ notice }}</p>
 
     <section class="console-card console-stack">
-      <form class="console-filter-bar" @submit.prevent="search">
+      <form class="console-filter-bar" @submit.prevent="search(false)">
         <label class="console-filter-grow">
           搜索标准机构名称或别名
           <input
             v-model.trim="query"
             class="field-input"
-            placeholder="例如：北京航空航天大学 / Tsinghua / MIT"
+            placeholder="输入高校或科研院所中英文名称…"
           />
         </label>
         <div class="console-actions">
@@ -151,27 +163,37 @@ onMounted(search)
         <p class="console-muted">可尝试更换关键词，或点击右上角“新增机构”录入新高校/科研单位。</p>
       </div>
 
-      <div v-if="items.length" class="console-table-wrap">
-        <table class="console-table">
-          <thead>
-            <tr>
-              <th>标准机构名称</th>
-              <th>来源映射数</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="org in items" :key="org.id">
-              <td><strong>{{ org.name }}</strong></td>
-              <td class="tabular-nums">{{ org.source_mappings.length }} 条映射</td>
-              <td>
-                <button type="button" class="btn-secondary btn-sm" @click="openEdit(org)">
-                  详情与编辑
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+      <div v-if="items.length" class="space-y-3">
+        <div class="text-[12px] text-ink-muted tabular-nums">
+          当前显示 {{ items.length }} 家机构<template v-if="totalCount !== null">（共 {{ totalCount.toLocaleString('zh-CN') }} 家）</template>
+        </div>
+        <div class="console-table-wrap">
+          <table class="console-table">
+            <thead>
+              <tr>
+                <th>标准机构名称</th>
+                <th>来源映射数</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="org in items" :key="org.id">
+                <td><strong>{{ org.name }}</strong></td>
+                <td class="tabular-nums">{{ org.source_mappings.length }} 条映射</td>
+                <td>
+                  <button type="button" class="btn-secondary btn-sm" @click="openEdit(org)">
+                    详情与编辑
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-if="nextCursor" class="pt-1">
+          <button type="button" class="btn-secondary btn-sm" :disabled="pending" @click="search(true)">
+            {{ pending ? '加载中…' : '加载更多机构' }}
+          </button>
+        </div>
       </div>
     </section>
 
@@ -236,7 +258,7 @@ onMounted(search)
             <h3 class="m-0 mb-1.5 text-[13px] font-semibold text-ink">
               已确认上游来源映射（{{ editingOrg.source_mappings.length }}）
             </h3>
-            <div v-if="editingOrg.source_mappings.length" class="space-y-1.5 max-h-48 overflow-y-auto">
+            <div v-if="editingOrg.source_mappings.length" class="space-y-1.5">
               <div
                 v-for="m in editingOrg.source_mappings"
                 :key="`${m.source_id}:${m.source_organization_key}`"

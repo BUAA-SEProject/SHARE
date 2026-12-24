@@ -2344,6 +2344,7 @@ dependencies = [
  "chrono",
  "hex",
  "http",
+ "pinyin",
  "reqwest",
  "serde",
  "serde_json",

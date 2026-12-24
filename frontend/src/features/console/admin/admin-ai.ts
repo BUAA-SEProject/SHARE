@@ -10,7 +10,7 @@ export type AiScholarBrief = Schemas['AiCandidateScholar']
 export type AiUnlinkedContribution = Schemas['AiUnlinkedContribution']
 export type AiScholarCandidate = Schemas['AiScholarCandidate']
 export type AiScholarCandidatesResponse = Schemas['Resp_AiScholarCandidatesResult']
-export type AiDisambiguateResponse = Schemas['Resp_AiDisambiguateResult']
+export type AiDisambiguateResponse = Extract<Schemas['Resp_AiDisambiguateResult'], { verdict: string }>
 export type AiDismissCandidateResponse = Schemas['Resp_AiDismissCandidateResult']
 export type CollectionLookupItem = Schemas['Resp_CollectionLookupResult']['items'][number]
 export type CollectionEstimateResult = Schemas['Resp_CollectionEstimateResult']
@@ -32,8 +32,13 @@ export type DismissCandidatePayload =
 
 export const matchReasonLabels: Record<string, string> = {
   exact_name: '姓名完全一致',
+  reversed_name: '英文姓名倒序匹配',
+  alias: '别名匹配',
+  source_mapping: '来源标识匹配',
   exact_full: '拼音全名精确匹配',
+  exact_pinyin: '拼音精确匹配',
   initial_match: '姓氏与首字母匹配',
+  review_candidate: '复核单候选',
   none: '无规则命中',
 }
 
@@ -109,16 +114,22 @@ export async function disambiguateScholarsWithAi(body: {
   contribution_ids?: string[]
   raw_name?: string
 }): Promise<AiDisambiguateResponse> {
-  return expectData(
-    await apiClient.POST('/admin/ai/disambiguate-scholars', {
-      body: {
+  const payload = body.secondary_scholar_id
+    ? {
         primary_scholar_id: body.primary_scholar_id,
-        secondary_scholar_id: body.secondary_scholar_id ?? null,
-        contribution_ids: body.contribution_ids,
+        secondary_scholar_id: body.secondary_scholar_id,
+      }
+    : {
+        primary_scholar_id: body.primary_scholar_id,
+        contribution_ids: body.contribution_ids ?? [],
         raw_name: body.raw_name ?? null,
-      },
+      }
+  const result = expectData(
+    await apiClient.POST('/admin/ai/disambiguate-scholars', {
+      body: payload as never,
     }),
   )
+  return result as AiDisambiguateResponse
 }
 
 export async function dismissAiCandidate(

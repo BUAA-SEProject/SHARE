@@ -263,27 +263,38 @@ pub async fn connect_pg_pool(database_url: &str, max_connections: u32) -> Result
     Ok(pool)
 }
 
-/// 空库先创建 Schema v2，所有库均补齐采集和治理索引（通过事务级咨询锁避免并发初始化冲突）。
+/// 空库先创建 Schema v2，所有库均按序幂等补齐 0002–0006 迁移（通过会话级咨询锁串行防冲突）。
 pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(7391002)")
-        .execute(&mut *tx)
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SELECT pg_advisory_lock(7391002)")
+        .execute(&mut *conn)
         .await?;
-    let exists: Option<String> = sqlx::query_scalar("SELECT to_regclass('public.accounts')::text")
-        .fetch_one(&mut *tx)
-        .await?;
-    if exists.is_none() {
-        sqlx::raw_sql(INITIAL_MIGRATION_SQL)
-            .execute(&mut *tx)
-            .await?;
+    let result: Result<(), StorageError> = async {
+        let exists: Option<String> =
+            sqlx::query_scalar("SELECT to_regclass('public.accounts')::text")
+                .fetch_one(&mut *conn)
+                .await?;
+        if exists.is_none() {
+            sqlx::raw_sql(INITIAL_MIGRATION_SQL)
+                .execute(&mut *conn)
+                .await?;
+        }
+        for migration_sql in [
+            include_str!("../../../../infra/postgres/migrations/0002_scale_and_governance_indexes.sql"),
+            include_str!("../../../../infra/postgres/migrations/0003_perf_scale_indexes.sql"),
+            include_str!("../../../../infra/postgres/migrations/0004_coauthor_edge_indexes.sql"),
+            include_str!("../../../../infra/postgres/migrations/0005_disambiguation_and_cleanup.sql"),
+            include_str!("../../../../infra/postgres/migrations/0006_ai_governance.sql"),
+        ] {
+            sqlx::raw_sql(migration_sql).execute(&mut *conn).await?;
+        }
+        Ok(())
     }
-    sqlx::raw_sql(include_str!(
-        "../../../../infra/postgres/migrations/0002_scale_and_governance_indexes.sql"
-    ))
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    Ok(())
+    .await;
+    let _ = sqlx::query("SELECT pg_advisory_unlock(7391002)")
+        .execute(&mut *conn)
+        .await;
+    result
 }
 
 /// 统一 SHA-256 十六进制摘要（用于请求体哈希、会话/令牌哈希等）。

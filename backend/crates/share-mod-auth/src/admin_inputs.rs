@@ -110,13 +110,38 @@ impl AccountCursor {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ListFields {
+    role: Option<Role>,
     q: Option<String>,
     status: Option<AccountFilter>,
     page_size: Option<u8>,
     cursor: Option<String>,
 }
 
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Admin,
+    User,
+}
+
+#[derive(Deserialize)]
+#[serde(transparent, deny_unknown_fields)]
+pub struct SetAccountRoleRequest(
+    #[serde(deserialize_with = "object_fields")] pub(crate) RoleFields,
+);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RoleFields {
+    pub role: Role,
+    #[serde(deserialize_with = "positive_version")]
+    pub expected_version: i64,
+    #[serde(deserialize_with = "reason")]
+    pub reason: String,
+}
+
 pub struct AccountListParams {
+    pub role: Option<Role>,
     pub q: Option<String>,
     pub status: Option<AccountFilter>,
     pub page_size: u8,
@@ -130,6 +155,7 @@ impl AccountListParams {
         };
         let Query(ListFields {
             q,
+            role,
             status,
             page_size,
             cursor,
@@ -151,9 +177,28 @@ impl AccountListParams {
             .transpose()?;
         Ok(Self {
             q,
+            role,
             status,
             page_size,
             cursor,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn role_change_requires_named_fields_and_reason() {
+        let parse = serde_json::from_str::<SetAccountRoleRequest>;
+        assert!(parse(r#"{"role":"user","expected_version":1,"reason":"交接"}"#).is_ok());
+        for invalid in [
+            r#"{"role":"admin","expected_version":1,"reason":"   "}"#,
+            r#"{"role":"admin","expected_version":1,"reason":"交接","extra":1}"#,
+            r#"{"role":"owner","expected_version":1,"reason":"交接"}"#,
+            r#"["user",1,"交接"]"#,
+        ] {
+            assert!(parse(invalid).is_err());
+        }
     }
 }

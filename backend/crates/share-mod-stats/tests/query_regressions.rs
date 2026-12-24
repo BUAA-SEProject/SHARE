@@ -693,12 +693,11 @@ async fn check_failed_analyze(pool: PgPool, log: Log) {
     insert_shared_paper(&pool).await;
     let impatient = with_setting(&pool, "lock_timeout", "100ms").await;
     let state = AppState::new(impatient.clone(), AppConfig::from_env().unwrap());
-    share_mod_stats::run_projector_tick(&state).await.unwrap();
     hide_shared_paper(&pool).await;
     age_events(&pool).await;
     log.take();
 
-    // Maintenance such as VACUUM holds this lock, which ANALYZE needs and the rebuild does not.
+    // Maintenance such as VACUUM holds this lock, which ANALYZE needs on a full rebuild and the rebuild itself does not.
     let mut maintenance = pool.begin().await.unwrap();
     sqlx::query("LOCK TABLE topics IN SHARE UPDATE EXCLUSIVE MODE")
         .execute(&mut *maintenance)

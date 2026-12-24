@@ -434,7 +434,9 @@ async fn ac60_guest_delivery_once_and_withdrawal_is_terminal() {
             .await
     );
     assert!(created.get("withdraw_token").is_none());
-    assert_eq!(created.as_object().unwrap().len(), 9);
+    assert_eq!(created.as_object().unwrap().len(), 12);
+    assert_eq!(created["scholar_name"], "黄一");
+    assert!(created["applicant_username"].is_null() && created["applicant_display_name"].is_null());
     let (id, token) = mailbox.0.lock().unwrap().pop().unwrap();
     assert!(mailbox.0.lock().unwrap().is_empty());
     assert_eq!(created["id"], json!(id));

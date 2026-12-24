@@ -70,19 +70,33 @@ pub async fn emit(
     priority: i16,
     hidden: bool,
 ) -> Result<()> {
+    emit_change(tx, kind, id, priority, hidden, None).await
+}
+
+pub(crate) async fn emit_change(
+    tx: &mut PgTx<'_>,
+    kind: Target,
+    id: Uuid,
+    priority: i16,
+    hidden: bool,
+    change_kind: Option<&str>,
+) -> Result<()> {
     let (event,sql)=match (kind,hidden){
         (Target::Achievement,false)=>(event_type::ACHIEVEMENT_UPSERTED,"SELECT version,jsonb_build_object('data_scope',data_scope,'achievement_type',type,'statistical_year',statistical_year) FROM achievements WHERE public_id=$1"),
-        (Target::Achievement,true)=>(event_type::ACHIEVEMENT_HIDDEN,"SELECT version,jsonb_build_object('data_scope',data_scope,'affected_years',CASE WHEN statistical_year IS NULL THEN '{}'::smallint[] ELSE ARRAY[statistical_year] END,
+        (Target::Achievement,true)=>(event_type::ACHIEVEMENT_HIDDEN,"SELECT version,jsonb_build_object('data_scope',data_scope,'achievement_type',type,'affected_years',CASE WHEN statistical_year IS NULL THEN '{}'::smallint[] ELSE ARRAY[statistical_year] END,
             'affected_org_ids',ARRAY(SELECT DISTINCT o.public_id FROM organizations o WHERE o.id IN (SELECT organization_id FROM achievement_organizations WHERE achievement_id=a.id UNION SELECT affiliation_org_id FROM contributions WHERE achievement_id=a.id)),
             'affected_topic_ids',ARRAY(SELECT t.public_id FROM achievement_classifications ac JOIN topics t ON t.id=ac.topic_id WHERE ac.achievement_id=a.id)) FROM achievements a WHERE public_id=$1"),
         (Target::Scholar,false)=>(event_type::SCHOLAR_UPSERTED,"SELECT version,jsonb_build_object('data_scope',data_scope,'claim_state',CASE WHEN EXISTS(SELECT 1 FROM ownership_bindings WHERE scholar_id=s.id AND status='active') THEN 'claimed' ELSE 'unclaimed' END) FROM scholars s WHERE public_id=$1"),
         (Target::Scholar,true)=>(event_type::SCHOLAR_HIDDEN,"SELECT version,jsonb_build_object('data_scope',data_scope) FROM scholars WHERE public_id=$1"),
     };
-    let (version, payload) = sqlx::query_as(sql)
+    let (version, mut payload): (i64, Value) = sqlx::query_as(sql)
         .bind(id)
         .fetch_one(&mut **tx)
         .await
         .map_err(db)?;
+    if let Some(change) = change_kind {
+        payload["change_kind"] = json!(change);
+    }
     let priority = if hidden {
         PRIORITY_VISIBILITY_TIGHTEN
     } else {

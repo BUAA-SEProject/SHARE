@@ -366,9 +366,9 @@ async function updateStatus() {
               <td>
                 <div class="console-actions">
                   <RouterLink
-                    v-if="source.status === 'enabled' && (source.kind === 'api' || source.kind === 'html')"
+                    v-if="source.status === 'enabled' && source.kind === 'api'"
                     class="btn-primary btn-sm"
-                    :to="{ name: 'console-admin-tasks', query: { source_id: source.id, create: '1' } }"
+                    :to="{ path: '/console/admin/collection', query: { tab: 'tasks', source_id: source.id, create: '1' } }"
                   >
                     <Play class="h-3 w-3" />
                     <span>发起采集</span>
@@ -376,7 +376,7 @@ async function updateStatus() {
                   <RouterLink
                     v-else-if="source.status === 'enabled' && source.kind === 'file'"
                     class="btn-primary btn-sm"
-                    :to="{ name: 'console-admin-import', query: { source_id: source.id } }"
+                    :to="{ path: '/console/admin/collection', query: { tab: 'import', source_id: source.id } }"
                   >
                     <Upload class="h-3 w-3" />
                     <span>离线导入</span>

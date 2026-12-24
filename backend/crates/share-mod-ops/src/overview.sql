@@ -18,7 +18,7 @@ WITH catalog AS (
             )) AS total_organizations
     FROM achievements WHERE data_scope = 'real' AND publication_status = 'published'
 ), pending_queues AS (
-    SELECT (SELECT count(*) FROM claim_applications WHERE claim_status = 'pending_review') AS claims,
+    SELECT (SELECT count(*) FROM claim_applications WHERE claim_status IN ('submitted','verifying','needs_supplement','pending_review')) AS claims,
            (SELECT count(*) FROM submissions WHERE status = 'submitted') +
            (SELECT count(*) FROM corrections WHERE status = 'submitted') AS changes,
            (SELECT count(*) FROM privacy_requests WHERE status = 'submitted') AS privacy,

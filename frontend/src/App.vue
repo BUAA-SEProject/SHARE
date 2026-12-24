@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
-import { useMagicKeys, whenever } from '@vueuse/core'
 import { TooltipProvider } from 'reka-ui'
 import { Toaster } from 'vue-sonner'
 import {
@@ -45,22 +44,37 @@ function submitQuickSearch() {
   })
 }
 
-const keys = useMagicKeys()
-whenever(
-  () => Boolean(keys['/']?.value),
-  () => {
-    const tag = document.activeElement?.tagName
-    const isEditable =
-      tag === 'INPUT' ||
-      tag === 'TEXTAREA' ||
-      tag === 'SELECT' ||
-      (document.activeElement as HTMLElement | null)?.isContentEditable
-    if (!isEditable && quickSearchInput.value) {
-      quickSearchInput.value.focus()
-      quickSearchInput.value.select()
-    }
-  },
-)
+function handleGlobalKeydown(event: KeyboardEvent) {
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return
+  const tag = document.activeElement?.tagName
+  const isEditable =
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    (document.activeElement as HTMLElement | null)?.isContentEditable
+  if (isEditable) return
+
+  const targetInput =
+    quickSearchInput.value ??
+    (document.querySelector<HTMLInputElement>('#public-search-input, input[type="search"]'))
+  if (!targetInput) return
+  event.preventDefault()
+  targetInput.focus()
+  targetInput.select()
+}
+
+function goHomeReset() {
+  void router.push({ name: 'public-home', query: {} })
+}
+
+onMounted(() => {
+  void consoleSession.initialize()
+  window.addEventListener('keydown', handleGlobalKeydown)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleGlobalKeydown)
+})
 </script>
 
 <template>
@@ -78,6 +92,7 @@ whenever(
           <RouterLink
             :to="{ name: 'public-home' }"
             class="flex shrink-0 items-center gap-2 text-ink no-underline transition-opacity hover:opacity-85"
+            @click="goHomeReset"
           >
             <span
               class="inline-grid h-7 w-7 place-items-center rounded-[6px] bg-brand font-sans text-[13px] font-bold tracking-tight text-white"
@@ -97,6 +112,7 @@ whenever(
                   ? 'border-brand text-brand'
                   : 'border-transparent text-ink-secondary hover:text-ink',
               ]"
+              @click="goHomeReset"
             >
               <Compass class="hidden h-3.5 w-3.5 shrink-0 sm:inline-block" />
               <span>发现</span>

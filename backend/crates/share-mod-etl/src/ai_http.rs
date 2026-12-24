@@ -98,3 +98,82 @@ pub(crate) async fn dismiss_candidate(
         .map_err(share_storage::StorageError::from)?;
     Ok((StatusCode::OK, Json(serde_json::json!({"dismissed":true}))))
 }
+
+use crate::{ai::runs, scholar_tx::db};
+use axum::extract::Path;
+use uuid::Uuid;
+
+pub(crate) async fn create_run(
+    State(state): State<AppState>,
+    Extension(request): Extension<RequestId>,
+    headers: HeaderMap,
+    payload: Result<Json<runs::Create>, JsonRejection>,
+) -> Reply {
+    let ctx = authenticate_request(&state.pool, &headers, request.0).await?;
+    let session = ctx.require_admin()?;
+    verify_csrf_header(&headers, session)?;
+    let Json(input) = payload.map_err(map_json_rejection)?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(runs::create(&state.pool, input, Some(session.account_db_id)).await?),
+    ))
+}
+
+pub(crate) async fn recent(
+    State(state): State<AppState>,
+    Extension(request): Extension<RequestId>,
+    headers: HeaderMap,
+    Query(query): Query<runs::Page>,
+) -> Reply {
+    authenticate_request(&state.pool, &headers, request.0)
+        .await?
+        .require_admin()?;
+    Ok((
+        StatusCode::OK,
+        Json(runs::page(&state.pool, None, query).await?),
+    ))
+}
+
+pub(crate) async fn items(
+    State(state): State<AppState>,
+    Extension(request): Extension<RequestId>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Query(query): Query<runs::Page>,
+) -> Reply {
+    authenticate_request(&state.pool, &headers, request.0)
+        .await?
+        .require_admin()?;
+    Ok((
+        StatusCode::OK,
+        Json(runs::page(&state.pool, Some(id), query).await?),
+    ))
+}
+
+pub(crate) async fn detail(
+    State(state): State<AppState>,
+    Extension(request): Extension<RequestId>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Reply {
+    authenticate_request(&state.pool, &headers, request.0)
+        .await?
+        .require_admin()?;
+    let mut conn = state.pool.acquire().await.map_err(db)?;
+    Ok((StatusCode::OK, Json(runs::detail(&mut conn, id).await?)))
+}
+
+pub(crate) async fn change_run<const RETRY: bool>(
+    State(state): State<AppState>,
+    Extension(request): Extension<RequestId>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Reply {
+    let ctx = authenticate_request(&state.pool, &headers, request.0).await?;
+    let session = ctx.require_admin()?;
+    verify_csrf_header(&headers, session)?;
+    Ok((
+        StatusCode::OK,
+        Json(runs::change(&state.pool, id, RETRY).await?),
+    ))
+}

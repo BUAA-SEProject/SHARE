@@ -51,10 +51,12 @@ const actionLabels: Record<string, string> = {
   save_source: '更新数据源',
   source_status_change: '调整来源状态',
   collection_task_create: '创建采集任务',
+  resolve_review_case: '处理复核单',
   review_case_resolve: '处理复核单',
   entity_merge: '合并实体',
   entity_split: '拆分实体',
   set_admin_role: '变更管理员角色',
+  set_account_role: '变更管理员角色',
   set_publication: '调整公开状态',
 }
 
@@ -122,11 +124,35 @@ function resetFilters() {
   form.actor = ''
   form.target = ''
   form.action = ''
+  form.end = localDateInput(Date.now() + 60_000)
   void reload()
 }
 
 function reload() {
+  const nowEnd = localDateInput(Date.now() + 60_000)
+  if (form.end < nowEnd) form.end = nowEnd
   return page.reload({ ...form })
+}
+
+function displayActor(item: AuditEntry): string {
+  const enriched = item as AuditEntry & { actor_display_name?: string | null; actor_username?: string | null }
+  if (enriched.actor_display_name) {
+    return enriched.actor_username
+      ? `${enriched.actor_display_name} (@${enriched.actor_username})`
+      : enriched.actor_display_name
+  }
+  return isSystemActor(item.actor_id, item.role) ? '系统进程' : formatRole(item.role)
+}
+
+function displayTarget(item: AuditEntry): string {
+  const enriched = item as AuditEntry & { target_label?: string | null }
+  if (enriched.target_label) return enriched.target_label
+  return formatTargetType(item.target_type)
+}
+
+function displayAction(item: AuditEntry): string {
+  const enriched = item as AuditEntry & { operation_label?: string | null }
+  return enriched.operation_label || formatAction(item.action)
 }
 
 onMounted(() => {
@@ -217,8 +243,8 @@ onMounted(() => {
             <button
               type="button"
               data-unstyled
-              :class="['inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-[12px] font-medium transition-colors', form.action === 'review_case_resolve' ? 'border-brand bg-brand text-white' : 'border-hairline bg-canvas text-ink-secondary hover:border-border-strong hover:text-ink']"
-              @click="applyQuickAction('review_case_resolve')"
+              :class="['inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-[12px] font-medium transition-colors', form.action === 'resolve_review_case' ? 'border-brand bg-brand text-white' : 'border-hairline bg-canvas text-ink-secondary hover:border-border-strong hover:text-ink']"
+              @click="applyQuickAction('resolve_review_case')"
             >
               复核处理
             </button>
@@ -273,17 +299,16 @@ onMounted(() => {
               </span>
               <span
                 v-if="!isSystemActor(item.actor_id, item.role)"
-                class="font-mono text-[11.5px] text-ink-secondary"
-                :title="item.actor_id"
+                class="text-[12.5px] font-medium text-ink-secondary"
               >
-                {{ item.actor_id.slice(0, 8) }}…
+                {{ displayActor(item) }}
               </span>
               <strong class="font-semibold text-ink" :title="item.action">
-                {{ formatAction(item.action) }}
+                {{ displayAction(item) }}
               </strong>
               <span class="tag tag-neutral">{{ formatTargetType(item.target_type) }}</span>
-              <span class="font-mono text-[11.5px] text-ink-muted" :title="item.target_id">
-                {{ item.target_id.slice(0, 8) }}…
+              <span class="truncate text-[12.5px] text-ink-secondary">
+                {{ displayTarget(item) }}
               </span>
               <span
                 v-if="item.before_version !== null || item.after_version !== null"

@@ -24,7 +24,8 @@ const claim = ref<Claim | null>(null)
 const scholarName = ref('')
 const channels = computed(() => availableChannels(account.capabilities))
 const controlChannel = ref<Channel | ''>('')
-const email = ref('')
+const initialEmail = typeof route.query.email === 'string' ? route.query.email : ''
+const email = ref(initialEmail || account.session?.account.email || '')
 const code = ref('')
 const materials = ref<Material[]>([])
 const challenge = ref<Challenge | null>(null)
@@ -123,7 +124,8 @@ watch([claimId, orcidReturned], ([id], old) => {
     scholarName.value = ''
     challenge.value = null
     retryAt.value = 0
-    email.value = ''
+    const nextEmail = typeof route.query.email === 'string' ? route.query.email : ''
+    email.value = nextEmail || account.session?.account.email || ''
     code.value = ''
     notice.value = ''
     formError.value = ''

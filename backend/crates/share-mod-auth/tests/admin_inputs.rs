@@ -24,6 +24,11 @@ fn list_uses_real_uri_decoder_and_default_page_size() {
         assert_eq!(p.status, Some(expected));
         assert_eq!(p.page_size, 50);
     }
+    assert!(matches!(
+        query("role=admin").unwrap().role,
+        Some(Role::Admin)
+    ));
+    assert!(matches!(query("role=user").unwrap().role, Some(Role::User)));
     assert_eq!(query("page_size=1").unwrap().page_size, 1);
     assert!(query(&format!("q={}", "%E7%A0%94".repeat(200))).is_ok());
     for bad in [
@@ -33,7 +38,7 @@ fn list_uses_real_uri_decoder_and_default_page_size() {
         "page_size=1.5",
         "page_size=1&page_size=2",
         "status=deleted",
-        "role=admin",
+        "role=unknown",
         "q=%00",
         &format!("q={}", "%E7%A0%94".repeat(201)),
     ] {

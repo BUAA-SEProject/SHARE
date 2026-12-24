@@ -65,8 +65,13 @@ fn login_and_password_operations_are_strict_objects() {
 #[test]
 fn registration_uses_the_same_object_boundary() {
     shape::<RegisterRequest>(
-        json!({"username":"Author_01","email":"author@example.org","display_name":"作者","password":"样".repeat(12)}),
+        json!({"username":"Author_01","email":"author@example.org","password":"样".repeat(12)}),
     );
+    let with_name: RegisterRequest = serde_json::from_value(
+        json!({"username":"Author_01","email":"author@example.org","display_name":"作者","password":"样".repeat(12)}),
+    )
+    .unwrap();
+    assert_eq!(with_name.display_name(), "作者");
 }
 
 #[test]

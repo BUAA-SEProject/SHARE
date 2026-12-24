@@ -12,6 +12,7 @@ struct WireRegistration {
     username: String,
     password: String,
     email: String,
+    #[serde(default)]
     display_name: String,
 }
 
@@ -66,10 +67,12 @@ impl TryFrom<RegistrationObject> for RegisterRequest {
         if !valid_password_length(&password) || password == username {
             return Err("invalid password");
         }
-        if display_name.trim().is_empty()
-            || display_name.chars().count() > 80
-            || display_name.contains('\0')
-        {
+        let display_name = if display_name.trim().is_empty() {
+            username.trim().to_owned()
+        } else {
+            display_name
+        };
+        if display_name.chars().count() > 80 || display_name.contains('\0') {
             return Err("invalid display_name");
         }
         let (email, email_normalized) = canonical_email(&email).ok_or("invalid email")?;
@@ -80,5 +83,24 @@ impl TryFrom<RegistrationObject> for RegisterRequest {
             email_normalized,
             display_name,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn display_name_defaults_to_username() {
+        let mut input = serde_json::json!({"username":"TestUser","email":"test@example.org","password":"样".repeat(12)});
+        for name in [None, Some(""), Some("   "), Some("研究员")] {
+            if let Some(name) = name {
+                input["display_name"] = name.into();
+            }
+            let parsed: RegisterRequest = serde_json::from_value(input.clone()).unwrap();
+            assert_eq!(
+                parsed.display_name(),
+                name.filter(|v| !v.trim().is_empty()).unwrap_or("TestUser")
+            );
+        }
     }
 }

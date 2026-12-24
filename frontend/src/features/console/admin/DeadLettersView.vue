@@ -6,7 +6,12 @@ import { expectData, useMutation } from '../console-api'
 import { showDate, useAdminPage, type Schemas } from './admin-data'
 import SlideDrawer from '../../../shared/ui/SlideDrawer.vue'
 
-type Attempt = Schemas['Resp_DeliveryAttempt']
+type Attempt = Schemas['Resp_DeliveryAttempt'] & {
+  recipient_display_name?: string | null
+  recipient_email_masked?: string | null
+  template_label?: string | null
+  error_label?: string | null
+}
 const page = useAdminPage<Attempt>(async (cursor) =>
   expectData(
     await apiClient.GET('/admin/delivery-dead-letters', {
@@ -85,9 +90,9 @@ async function retry() {
         <table class="console-table">
           <thead>
             <tr>
-              <th>事件标识</th>
-              <th>收件人标识</th>
-              <th>失败代码</th>
+              <th>通知类型</th>
+              <th>收件人</th>
+              <th>失败原因</th>
               <th>已重试</th>
               <th>创建时间</th>
               <th>操作</th>
@@ -95,9 +100,18 @@ async function retry() {
           </thead>
           <tbody>
             <tr v-for="item in rows" :key="item.id">
-              <td class="console-mono" :title="item.event_id">{{ item.event_id.slice(0, 8) }}…</td>
-              <td class="console-mono" :title="item.recipient_id">{{ item.recipient_id.slice(0, 8) }}…</td>
-              <td><span class="console-badge console-badge--danger">{{ item.last_error_code ?? '—' }}</span></td>
+              <td class="font-medium text-ink">{{ item.template_label || '站外邮件通知' }}</td>
+              <td>
+                <div class="font-medium text-ink">{{ item.recipient_display_name || '注册用户' }}</div>
+                <div v-if="item.recipient_email_masked" class="text-[11.5px] text-ink-muted">
+                  {{ item.recipient_email_masked }}
+                </div>
+              </td>
+              <td>
+                <span class="console-badge console-badge--danger">
+                  {{ item.error_label || item.last_error_code || '投递失败' }}
+                </span>
+              </td>
               <td class="tabular-nums">{{ item.attempt_count }} 次</td>
               <td>{{ showDate(item.created_at) }}</td>
               <td>
@@ -124,14 +138,15 @@ async function retry() {
     <SlideDrawer
       :open="Boolean(selected)"
       title="重新投递失败邮件"
-      :subtitle="selected ? `投递记录 ${selected.id.slice(0, 8)}… · 错误 ${selected.last_error_code ?? '未知'}` : ''"
+      :subtitle="selected ? `${selected.template_label || '站外邮件'} · ${selected.error_label || selected.last_error_code || '投递失败'}` : ''"
       width="md"
       @close="selected = null"
     >
       <form v-if="selected" id="retry-dead-letter-form" class="console-form" @submit.prevent="retry">
         <div class="rounded-[var(--radius-sm)] border border-hairline bg-canvas p-3 text-[12.5px] text-ink-secondary space-y-1">
-          <div>事件 ID：<span class="console-mono text-ink">{{ selected.event_id }}</span></div>
-          <div>收件人 ID：<span class="console-mono text-ink">{{ selected.recipient_id }}</span></div>
+          <div>收件人：<strong class="text-ink">{{ selected.recipient_display_name || '注册用户' }}</strong> <span v-if="selected.recipient_email_masked">({{ selected.recipient_email_masked }})</span></div>
+          <div>通知类型：<strong class="text-ink">{{ selected.template_label || '站外邮件通知' }}</strong></div>
+          <div>失败原因：<strong class="text-sem-danger">{{ selected.error_label || selected.last_error_code || '投递失败' }}</strong></div>
           <div>已尝试次数：<strong class="text-ink">{{ selected.attempt_count }} 次</strong></div>
         </div>
         <label>

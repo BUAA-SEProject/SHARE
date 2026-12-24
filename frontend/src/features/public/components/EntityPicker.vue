@@ -60,6 +60,7 @@ const listboxId = `${inputId}-options`
 const root = ref<HTMLElement | null>(null)
 const query = ref('')
 const open = ref(false)
+const activeIndex = ref(-1)
 const loading = ref(false)
 const error = ref('')
 const organizationOptions = ref<PickerOption[]>([])
@@ -159,6 +160,7 @@ const scheduleOrganizations = useDebounceFn(() => {
 
 async function openPicker() {
   open.value = true
+  activeIndex.value = -1
   if (props.kind === 'topics') {
     await loadTopics()
   } else {
@@ -168,8 +170,29 @@ async function openPicker() {
 
 function handleInput() {
   error.value = ''
+  activeIndex.value = -1
   if (!open.value) open.value = true
   if (props.kind === 'organizations') scheduleOrganizations()
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (!open.value && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+    event.preventDefault()
+    void openPicker()
+    return
+  }
+  const list = visibleOptions.value
+  if (!list.length) return
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    activeIndex.value = (activeIndex.value + 1) % list.length
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    activeIndex.value = activeIndex.value <= 0 ? list.length - 1 : activeIndex.value - 1
+  } else if (event.key === 'Enter' && activeIndex.value >= 0 && list[activeIndex.value]) {
+    event.preventDefault()
+    toggle(list[activeIndex.value])
+  }
 }
 
 function toggle(option: PickerOption) {
@@ -280,6 +303,7 @@ watch(
           class="min-w-[84px] flex-1 border-0 bg-transparent px-1 py-0.5 text-[12.5px] leading-normal text-ink placeholder:text-ink-muted focus:outline-none"
           @focus="openPicker"
           @input="handleInput"
+          @keydown="onKeydown"
           @keydown.esc.stop="onEscape"
         />
       </div>
@@ -287,7 +311,7 @@ watch(
       <div
         v-if="open"
         :id="listboxId"
-        class="absolute top-[calc(100%+4px)] right-0 left-0 z-30 max-h-60 overflow-y-auto rounded-[var(--radius-md)] border border-border-strong bg-surface p-1 shadow-[var(--shadow-float)]"
+        class="absolute top-[calc(100%+4px)] right-0 left-0 z-50 max-h-60 overflow-y-auto rounded-[var(--radius-md)] border border-border-strong bg-surface p-1 shadow-[var(--shadow-float)]"
         role="listbox"
         multiple
       >
@@ -302,7 +326,7 @@ watch(
         </div>
         <template v-else>
           <button
-            v-for="option in visibleOptions"
+            v-for="(option, idx) in visibleOptions"
             :key="option.id"
             type="button"
             role="option"
@@ -312,9 +336,12 @@ watch(
               'flex w-full cursor-pointer items-center gap-2 rounded-[var(--radius-xs)] px-2 py-1.5 text-left transition-colors disabled:cursor-default disabled:opacity-45',
               selectedIds.has(option.id)
                 ? 'bg-brand-soft text-brand-ink'
-                : 'text-ink hover:bg-subtle',
+                : idx === activeIndex
+                  ? 'bg-subtle text-ink'
+                  : 'text-ink hover:bg-subtle',
             ]"
-            @mousedown.prevent="toggle(option)"
+            @mousedown.prevent
+            @click="toggle(option)"
           >
             <span
               :class="[

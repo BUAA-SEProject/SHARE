@@ -23,6 +23,11 @@ use crate::input::{self, CreateDispute, DecideDispute, DisputeDecision, ListDisp
 struct DisputeView {
     id: Uuid,
     claimant_id: Uuid,
+    scholar_name: String,
+    initiator_username: String,
+    initiator_display_name: String,
+    current_holder_username: String,
+    current_holder_display_name: String,
     scholar_id: Uuid,
     binding_id: Uuid,
     expected_binding_version: i64,
@@ -111,7 +116,7 @@ fn decode_cursor(
             .to_owned()
     });
     if cursor.account != actor.account_public_id.0
-        || cursor.admin != actor.is_admin
+        || cursor.admin != query.review(actor.is_admin)?
         || cursor.status != status
         || cursor.size != query.page_size
     {
@@ -132,10 +137,7 @@ pub(super) fn router() -> Router<AppState> {
             "/admin/ownership-disputes/{dispute_id}/decision",
             post(decide),
         )
-        .route(
-            "/scholars/{scholar_id}/binding-status",
-            get(binding_status),
-        )
+        .route("/scholars/{scholar_id}/binding-status", get(binding_status))
 }
 
 async fn binding_status(
@@ -180,8 +182,25 @@ async fn binding_status(
     Ok((StatusCode::OK, Json(body)))
 }
 
+const DISPUTE_VIEW: &str = "SELECT d.public_id AS id,initiator.public_id AS claimant_id,
+    s.public_id AS scholar_id,s.name AS scholar_name,b.public_id AS binding_id,
+    initiator.username AS initiator_username,initiator.display_name AS initiator_display_name,
+    holder.username AS current_holder_username,holder.display_name AS current_holder_display_name,
+    d.target_binding_version AS expected_binding_version,d.evidence AS materials,d.status,
+    CASE WHEN d.status='dismissed' THEN 'dismiss' WHEN d.status='revoked' THEN 'revoke' END AS decision,
+    COALESCE(d.review_comment,d.reason) AS reason,d.version,d.created_at,
+    d.initiator_account_id,b.account_id AS holder_id
+    FROM ownership_disputes d JOIN accounts initiator ON initiator.id=d.initiator_account_id
+    JOIN scholars s ON s.id=d.scholar_id JOIN ownership_bindings b ON b.id=d.target_binding_id
+    JOIN accounts holder ON holder.id=b.account_id";
+
 async fn row(tx: &mut PgTx<'_>, id: Uuid) -> Result<DisputeView, AppError> {
-    sqlx::query_as("SELECT d.public_id AS id,initiator.public_id AS claimant_id,s.public_id AS scholar_id,b.public_id AS binding_id,d.target_binding_version AS expected_binding_version,d.evidence AS materials,d.status,CASE WHEN d.status='dismissed' THEN 'dismiss' WHEN d.status='revoked' THEN 'revoke' END AS decision,COALESCE(d.review_comment,d.reason) AS reason,d.version,d.created_at FROM ownership_disputes d JOIN accounts initiator ON initiator.id=d.initiator_account_id JOIN scholars s ON s.id=d.scholar_id JOIN ownership_bindings b ON b.id=d.target_binding_id WHERE d.public_id=$1").bind(id).fetch_optional(&mut **tx).await.map_err(StorageError::from)?.ok_or_else(||AppError::NotFound("争议不可见".into()))
+    sqlx::query_as(&format!("{DISPUTE_VIEW} WHERE d.public_id=$1"))
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(StorageError::from)?
+        .ok_or_else(|| AppError::NotFound("争议不可见".into()))
 }
 
 async fn visible(
@@ -314,6 +333,7 @@ async fn list(
 ) -> Result<Json<Value>, AppError> {
     let query = input::query(query)?;
     let actor = context.0.require_session()?;
+    let review = query.review(actor.is_admin)?;
     let status = query.status.as_ref().map(|s| {
         serde_json::to_string(&s)
             .unwrap()
@@ -326,7 +346,11 @@ async fn list(
         .map(|raw| decode_cursor(&state, raw, actor, &query))
         .transpose()?
         .flatten();
-    let rows:Vec<DisputePageRow>=sqlx::query_as("SELECT d.public_id AS id,initiator.public_id AS claimant_id,s.public_id AS scholar_id,b.public_id AS binding_id,d.target_binding_version AS expected_binding_version,d.evidence AS materials,d.status,CASE WHEN d.status='dismissed' THEN 'dismiss' WHEN d.status='revoked' THEN 'revoke' END AS decision,COALESCE(d.review_comment,d.reason) AS reason,d.version,d.created_at,count(*) over() AS total FROM ownership_disputes d JOIN accounts initiator ON initiator.id=d.initiator_account_id JOIN scholars s ON s.id=d.scholar_id JOIN ownership_bindings b ON b.id=d.target_binding_id WHERE ((NOT $1 AND d.initiator_account_id=$2) OR ($1 AND d.initiator_account_id<>$2 AND b.account_id<>$2)) AND ($3::text IS NULL OR d.status=$3) AND ($4::timestamptz IS NULL OR d.created_at<$4 OR (d.created_at=$4 AND d.public_id>$5)) ORDER BY d.created_at DESC,d.public_id ASC LIMIT $6").bind(actor.is_admin).bind(actor.account_db_id).bind(status.clone()).bind(after.as_ref().map(|v|v.0)).bind(after.map(|v|v.1)).bind(i64::from(query.page_size)+1).fetch_all(&state.pool).await.map_err(StorageError::from)?;
+    let rows:Vec<DisputePageRow>=sqlx::query_as(&format!("SELECT d.*,count(*) over() AS total FROM ({DISPUTE_VIEW}) d
+        WHERE ((NOT $1 AND d.initiator_account_id=$2) OR ($1 AND d.initiator_account_id<>$2 AND d.holder_id<>$2))
+          AND ($3::text IS NULL OR d.status=$3)
+          AND ($4::timestamptz IS NULL OR d.created_at<$4 OR (d.created_at=$4 AND d.id>$5))
+        ORDER BY d.created_at DESC,d.id ASC LIMIT $6")).bind(review).bind(actor.account_db_id).bind(status.clone()).bind(after.as_ref().map(|v|v.0)).bind(after.map(|v|v.1)).bind(i64::from(query.page_size)+1).fetch_all(&state.pool).await.map_err(StorageError::from)?;
     let total = rows.first().map(|v| v.total).unwrap_or(0);
     let mut items: Vec<_> = rows.into_iter().map(|v| v.view).collect();
     let next = if items.len() > usize::from(query.page_size) {
@@ -336,7 +360,7 @@ async fn list(
             &state,
             &DisputeCursor {
                 account: actor.account_public_id.0,
-                admin: actor.is_admin,
+                admin: review,
                 status,
                 size: query.page_size,
                 expires_at: Utc::now() + chrono::Duration::minutes(10),

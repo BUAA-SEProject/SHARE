@@ -78,6 +78,42 @@ fn bulk_result(
     Ok((missing_fields, failed))
 }
 
+fn name_pinyin(q: &str) -> Option<[String; 4]> {
+    use pinyin::ToPinyin;
+    if !(2..=4).contains(&q.chars().count()) {
+        return None;
+    }
+    let syllables = q
+        .to_pinyin()
+        .map(|p| p.map(|v| v.plain()))
+        .collect::<Option<Vec<_>>>()?;
+    let compound = [
+        "欧阳", "司马", "上官", "诸葛", "皇甫", "慕容", "端木", "公孙", "夏侯", "宇文", "长孙",
+        "尉迟", "东方", "独孤", "南宫", "令狐",
+    ];
+    let n = if syllables.len() > 2 && compound.iter().any(|s| q.starts_with(s)) {
+        2
+    } else {
+        1
+    };
+    let surname = match q.chars().take(n).collect::<String>().as_str() {
+        "长孙" => "zhangsun".into(),
+        "尉迟" => "yuchi".into(),
+        "单" => "shan".into(),
+        "解" => "xie".into(),
+        "仇" => "qiu".into(),
+        "区" => "ou".into(),
+        _ => syllables[..n].concat(),
+    };
+    let given = syllables[n..].concat();
+    Some([
+        format!("{given} {surname}"),
+        format!("{surname} {given}"),
+        format!("{given}{surname}"),
+        format!("{surname}{given}"),
+    ])
+}
+
 impl OpenSearchIndex {
     pub fn from_config(config: &AppConfig) -> Self {
         Self::new(
@@ -361,17 +397,29 @@ impl OpenSearchIndex {
             json!({"term": {"orcid": {"value": orcid, "boost": 100000.0}}})
         } else {
             let q = query.q.trim();
-            json!({
-                "bool": {
-                    "should": [
-                        {"term": {"normalized_name": {"value": q.to_ascii_lowercase(), "boost": 10000.0}}},
-                        {"term": {"aliases_exact": {"value": parsed.normalized, "boost": 100.0}}},
-                        {"multi_match": {"query": q, "type": "cross_fields", "operator": "and",
-                            "fields": ["name^5", "aliases^3", "research_directions^2", "affiliation_names"]}}
-                    ],
-                    "minimum_should_match": 1
+            let original = json!({"multi_match":{"query":q,"type":"cross_fields","operator":"and",
+                "fields":["name^5","aliases^3","research_directions^2","affiliation_names"]}});
+            let should = if let Some(variants) = name_pinyin(q) {
+                // 精确姓名、别名的分值均高于其余子句的分值总和。
+                let mut clauses = vec![
+                    json!({"constant_score":{"filter":{"term":{"normalized_name":q}},"boost":10000.0}}),
+                    json!({"constant_score":{"filter":{"term":{"aliases_exact":parsed.normalized}},"boost":100.0}}),
+                    json!({"function_score":{"query":original,"functions":[{"weight":50.0}],"boost_mode":"min"}}),
+                ];
+                for variant in variants {
+                    for field in ["normalized_name", "aliases_exact"] {
+                        clauses.push(json!({"constant_score":{"filter":{"term":{(field):variant}},"boost":0.5}}));
+                    }
                 }
-            })
+                clauses
+            } else {
+                vec![
+                    json!({"term":{"normalized_name":{"value":q.to_ascii_lowercase(),"boost":10000.0}}}),
+                    json!({"term":{"aliases_exact":{"value":parsed.normalized,"boost":100.0}}}),
+                    original,
+                ]
+            };
+            json!({"bool":{"should":should,"minimum_should_match":1}})
         };
 
         let year =
@@ -836,7 +884,9 @@ impl OpenSearchIndex {
             return Ok(());
         }
         let t = resp.text().await.unwrap_or_default();
-        Err(search_backend_unavailable(format!("delete work failed: {t}")))
+        Err(search_backend_unavailable(format!(
+            "delete work failed: {t}"
+        )))
     }
 
     pub async fn delete_scholar_doc(&self, public_id: Uuid) -> Result<(), AppError> {
@@ -855,7 +905,9 @@ impl OpenSearchIndex {
             return Ok(());
         }
         let t = resp.text().await.unwrap_or_default();
-        Err(search_backend_unavailable(format!("delete scholar failed: {t}")))
+        Err(search_backend_unavailable(format!(
+            "delete scholar failed: {t}"
+        )))
     }
 }
 
@@ -1030,6 +1082,49 @@ mod tests {
         assert_eq!(page_boundary(&mut hits, 2), Some(&2));
         assert_eq!(hits, [1, 2]);
         assert_eq!(page_boundary(&mut hits, 2), None);
+    }
+
+    #[test]
+    fn chinese_names_recall_both_pinyin_orders() {
+        for (name, first, last) in [
+            ("谭火彬", "huobin tan", "tan huobin"),
+            ("欧阳明高", "minggao ouyang", "ouyang minggao"),
+            ("贾经冬", "jingdong jia", "jia jingdong"),
+        ] {
+            let q = sample_query("scholar", name);
+            let (body, _) = OpenSearchIndex::scholars_query_and_sort(&q, &parse_query_text(name));
+            let clauses = body["bool"]["must"][0]["bool"]["should"]
+                .as_array()
+                .unwrap();
+            let score = |c: &Value| c["constant_score"]["boost"].as_f64().unwrap();
+            assert!(score(&clauses[0]) > score(&clauses[1]));
+            assert!(
+                score(&clauses[1])
+                    > clauses[2]["function_score"]["functions"][0]["weight"]
+                        .as_f64()
+                        .unwrap()
+                        + clauses[3..].iter().map(score).sum::<f64>()
+            );
+            for variant in [first, last] {
+                for value in [variant.to_owned(), variant.replace(' ', "")] {
+                    assert!(
+                        clauses
+                            .iter()
+                            .any(|c| c["constant_score"]["filter"]["term"]["normalized_name"]
+                                == value)
+                    );
+                }
+            }
+        }
+        let q = sample_query("scholar", "Huobin Tan");
+        let (body, _) = OpenSearchIndex::scholars_query_and_sort(&q, &parse_query_text(&q.q));
+        assert_eq!(
+            body["bool"]["must"][0]["bool"]["should"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
     }
 
     #[test]
@@ -1227,7 +1322,8 @@ mod tests {
             data_version: 12,
             cutoff_at: now,
         };
-        let mut cursor = SearchCursorPayload::new_first_page(SearchMode::Achievement, "pit", "q", now);
+        let mut cursor =
+            SearchCursorPayload::new_first_page(SearchMode::Achievement, "pit", "q", now);
         cursor.search_after = vec![json!(7)];
         for (total, snapshot) in [(None, None), (Some(5), None), (None, Some(stats))] {
             cursor.total = total;
@@ -1366,7 +1462,10 @@ mod tests {
             .await;
         assert!(matches!(
             idx.search_achievements(&q, &parsed, Some(&cursor)).await,
-            Err(AppError::Conflict { code: "SEARCH_CURSOR_EXPIRED", .. })
+            Err(AppError::Conflict {
+                code: "SEARCH_CURSOR_EXPIRED",
+                ..
+            })
         ));
     }
 

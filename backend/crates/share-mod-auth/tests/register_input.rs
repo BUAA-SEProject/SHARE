@@ -12,11 +12,16 @@ fn accepts(field: &str, value: &str) -> bool {
 }
 
 #[test]
-fn schema_requires_exactly_the_four_typed_fields() {
+fn schema_checks_required_fields_and_types() {
     for field in ["username", "display_name", "email", "password"] {
         let mut doc = wire();
         doc.as_object_mut().unwrap().remove(field);
-        assert!(serde_json::from_value::<RegisterRequest>(doc).is_err());
+        let parsed = serde_json::from_value::<RegisterRequest>(doc);
+        if field == "display_name" {
+            assert_eq!(parsed.unwrap().display_name(), "Research_01");
+        } else {
+            assert!(parsed.is_err());
+        }
         for bad_type in [Value::Null, json!(true)] {
             let mut doc = wire();
             doc[field] = bad_type;
@@ -75,11 +80,21 @@ fn password_counts_scalars_without_trimming_or_truncation() {
 }
 
 #[test]
-fn display_name_counts_unicode_and_rejects_blank_or_unstorable_values() {
+fn display_name_counts_unicode_and_defaults_blank_values() {
     for good in ["中", &"研".repeat(80)] {
         assert!(accepts("display_name", good));
     }
-    for bad in ["", " \t ", "a\0b", &"研".repeat(81)] {
+    for blank in ["", " \t "] {
+        let mut doc = wire();
+        doc["display_name"] = json!(blank);
+        assert_eq!(
+            serde_json::from_value::<RegisterRequest>(doc)
+                .unwrap()
+                .display_name(),
+            "Research_01"
+        );
+    }
+    for bad in ["a\0b", &"研".repeat(81)] {
         assert!(!accepts("display_name", bad));
     }
 }

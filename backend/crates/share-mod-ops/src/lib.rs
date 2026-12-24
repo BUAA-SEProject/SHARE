@@ -9,6 +9,7 @@ use std::sync::Arc;
 mod audit;
 mod dead_letters;
 mod http_support;
+mod inbox;
 mod notification_writer;
 mod notifications;
 mod notifier;
@@ -21,6 +22,11 @@ pub const MODULE_ID: &str = "08-audit-ops";
 /// 挂载至 `/api/v1` 下的模块子路由（由 `00-foundation` 预装配，开发者只需在此添加本模块路由）。
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/admin/inbox", axum::routing::get(inbox::get))
+        .route(
+            "/admin/audit-logs/{audit_id}",
+            axum::routing::get(audit::detail),
+        )
         .route("/admin/overview", axum::routing::get(overview::get))
         .route("/notifications", axum::routing::get(notifications::list))
         .route(

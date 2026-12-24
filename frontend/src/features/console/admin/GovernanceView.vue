@@ -139,19 +139,20 @@ async function executeMerge() {
       return expectData(
         await apiClient.POST('/admin/organizations/merge', {
           params: { header },
-          body: { ...common, organization_ids: all.map((i) => i.id) },
+          body: { ...common, organization_ids: absorbed.map((i) => i.id) },
         }),
       )
     }
     const path = merge.target === 'achievement' ? '/admin/achievements/merge' : '/admin/scholars/merge'
     const fieldChoices: Schemas['FieldChoices'] = {}
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://share.ubaa.top'
     const manualChoice = (value: string, explanation: string) => ({
       kind: 'manual' as const,
       value,
       evidence: [
         {
           kind: 'public_url' as const,
-          url: `https://share.ubaa.top/${merge.target === 'scholar' ? 'scholars' : 'works'}/${survivor.id}`,
+          url: `${origin}/${merge.target === 'scholar' ? 'scholars' : 'works'}/${survivor.id}`,
           explanation,
         },
       ],
@@ -199,8 +200,7 @@ watch(
   },
 )
 
-// ===== Tab 3: Visual Entity Split (Checkbox Partitioning, Zero Hand-Typed Version) =====
-const splitTarget = ref<Target>('scholar')
+// ===== Tab 2: Scholar Split (Only scholar split — no destructive raw-JSON achievement split) =====
 const splitEntity = ref<EntityCtx | null>(null)
 const splitGroupBIds = ref<string[]>([])
 const splitNewName = ref('')
@@ -210,12 +210,11 @@ const splitResult = ref<Schemas['Resp_SplitResult'] | null>(null)
 const splitter = useMutation()
 const { pending: splitting, error: splitError } = splitter
 
-async function selectSplitEntity(kind: Target, id: string) {
-  splitTarget.value = kind
+async function selectSplitEntity(id: string) {
   splitResult.value = null
   splitGroupBIds.value = []
   splitError.value = ''
-  const ctx = await fetchAdminEntity(kind, id)
+  const ctx = await fetchAdminEntity('scholar', id)
   if (ctx) {
     splitEntity.value = ctx
     splitNewName.value = `${ctx.title}（拆分独立）`
@@ -224,9 +223,11 @@ async function selectSplitEntity(kind: Target, id: string) {
 
 const splitItems = computed(() => {
   if (!splitEntity.value) return []
-  return splitTarget.value === 'achievement'
-    ? splitEntity.value.source_records.map((r) => ({ id: r.id, title: `${r.source_name} · ${r.title}`, meta: r.quality_status }))
-    : splitEntity.value.contributions.map((c) => ({ id: c.id, title: `${c.raw_name}${c.affiliation_name ? ` (${c.affiliation_name})` : ''}`, meta: c.role }))
+  return splitEntity.value.contributions.map((c) => ({
+    id: c.id,
+    title: `${c.raw_name}${c.affiliation_name ? ` (${c.affiliation_name})` : ''}`,
+    meta: c.role,
+  }))
 })
 
 async function executeSplit() {
@@ -235,91 +236,57 @@ async function executeSplit() {
   splitResult.value = null
   const groupA = splitItems.value.map((i) => i.id).filter((id) => !splitGroupBIds.value.includes(id))
   const groupB = splitGroupBIds.value
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://share.ubaa.top'
+  const mappingIds = (ctx as EntityCtx & { source_person_mapping_ids?: string[] }).source_person_mapping_ids ?? []
   const res = await splitter.runWrite(async (key) => {
     if (!groupA.length || !groupB.length) {
-      throw new Error('原对象保留组与拆出新对象组均须至少保留 1 条记录。')
+      throw new Error('原学者保留组与拆出新学者组均须至少保留 1 条成果署名记录。')
     }
     const header = { 'Idempotency-Key': key }
-    if (splitTarget.value === 'scholar') {
-      return expectData(
-        await apiClient.POST('/admin/scholars/{scholar_id}/split', {
-          params: { path: { scholar_id: ctx.id }, header },
-          body: {
-            expected_version: ctx.version,
-            reason: splitReason.value.trim(),
-            retained_partition: 0,
-            contribution_partitions: [
-              {
-                source_person_mapping_ids: [],
-                contribution_ids: groupA,
-                scholar_spec: {
-                  name: ctx.title,
-                  aliases: ctx.aliases,
-                  biography: '',
-                  topic_ids: [],
-                  source_author_key: null,
-                  orcid: null,
-                  evidence: [{ kind: 'public_url', url: 'https://openalex.org/', explanation: splitReason.value.trim() || '保留学者主体' }],
-                },
-              },
-              {
-                source_person_mapping_ids: [],
-                contribution_ids: groupB,
-                scholar_spec: {
-                  name: splitNewName.value.trim() || ctx.title,
-                  aliases: [],
-                  biography: '',
-                  topic_ids: [],
-                  source_author_key: null,
-                  orcid: null,
-                  evidence: [{ kind: 'public_url', url: 'https://openalex.org/', explanation: splitReason.value.trim() || '拆出独立学者' }],
-                },
-              },
-            ],
-          },
-        }),
-      )
-    }
     return expectData(
-      await apiClient.POST('/admin/achievements/{achievement_id}/split', {
-        params: { path: { achievement_id: ctx.id }, header },
+      await apiClient.POST('/admin/scholars/{scholar_id}/split', {
+        params: { path: { scholar_id: ctx.id }, header },
         body: {
           expected_version: ctx.version,
           reason: splitReason.value.trim(),
-          field_choices: {},
-          source_partitions: [
+          retained_partition: 0,
+          contribution_partitions: [
             {
-              source_record_ids: groupA,
-              achievement_spec: {
-                type: 'paper',
-                title: ctx.title,
-                statistical_year: null,
-                date_precision: 'year',
-                data_scope: 'real',
-                type_details: { type: 'paper', paper_kind: 'article', doi: null, venue: null, published_on: null, abstract: null, open_access_url: null },
-                source_url: 'https://openalex.org/',
-                source_explanation: splitReason.value.trim(),
-                people: [],
-                organizations: [],
+              source_person_mapping_ids: mappingIds,
+              contribution_ids: groupA,
+              scholar_spec: {
+                name: ctx.title,
+                aliases: ctx.aliases,
+                biography: '',
                 topic_ids: [],
-                keywords: [],
+                source_author_key: null,
+                orcid: null,
+                evidence: [
+                  {
+                    kind: 'public_url',
+                    url: `${origin}/scholars/${ctx.id}`,
+                    explanation: splitReason.value.trim() || '保留学者主体',
+                  },
+                ],
               },
             },
             {
-              source_record_ids: groupB,
-              achievement_spec: {
-                type: 'paper',
-                title: splitNewName.value.trim() || `${ctx.title}（拆分）`,
-                statistical_year: null,
-                date_precision: 'year',
-                data_scope: 'real',
-                type_details: { type: 'paper', paper_kind: 'article', doi: null, venue: null, published_on: null, abstract: null, open_access_url: null },
-                source_url: 'https://openalex.org/',
-                source_explanation: splitReason.value.trim(),
-                people: [],
-                organizations: [],
+              source_person_mapping_ids: [],
+              contribution_ids: groupB,
+              scholar_spec: {
+                name: splitNewName.value.trim() || ctx.title,
+                aliases: [],
+                biography: '',
                 topic_ids: [],
-                keywords: [],
+                source_author_key: null,
+                orcid: null,
+                evidence: [
+                  {
+                    kind: 'public_url',
+                    url: `${origin}/scholars/${ctx.id}`,
+                    explanation: splitReason.value.trim() || '拆出独立学者',
+                  },
+                ],
               },
             },
           ],
@@ -330,7 +297,7 @@ async function executeSplit() {
   if (res) {
     splitResult.value = res
     splitConfirmed.value = false
-    await selectSplitEntity(splitTarget.value, ctx.id)
+    await selectSplitEntity(ctx.id)
   }
 }
 
@@ -445,9 +412,9 @@ onMounted(async () => {
       activeTab.value = 'merge'
       merge.target = qTarget
       await loadMergeEntity(qTarget, qId, 'survivor')
-    } else if (qAction === 'split' && qTarget !== 'organization') {
+    } else if (qAction === 'split' && qTarget === 'scholar') {
       activeTab.value = 'split'
-      await selectSplitEntity(qTarget, qId)
+      await selectSplitEntity(qId)
     } else if ((qAction === 'override' || qAction === 'clear') && qTarget !== 'organization') {
       activeTab.value = 'fields'
       fieldMode.value = qAction === 'clear' ? 'clear' : 'override'
@@ -621,20 +588,13 @@ onMounted(async () => {
       </form>
     </section>
 
-    <!-- TAB 3: Visual Entity Split -->
+    <!-- TAB 2: Visual Scholar Split (Zero nested scrollbar) -->
     <section v-else-if="activeTab === 'split'" class="console-stack">
       <div class="console-card console-stack">
-        <form class="console-filter-bar" @submit.prevent="searchEntities(splitTarget)">
-          <label>
-            拆分对象类型
-            <select v-model="splitTarget" class="field-select" @change="splitEntity = null; lookupResults = []">
-              <option value="scholar">学者（按成果贡献拆分为两人）</option>
-              <option value="achievement">成果（按来源记录拆分为两项）</option>
-            </select>
-          </label>
+        <form class="console-filter-bar" @submit.prevent="searchEntities('scholar')">
           <label class="console-filter-grow">
-            搜索待拆分的{{ label[splitTarget] }}
-            <input v-model.trim="lookupKeyword" class="field-input" placeholder="输入姓名或成果题名" />
+            搜索待拆分的学者（按成果署名拆分为两位学者）
+            <input v-model.trim="lookupKeyword" class="field-input" placeholder="输入学者姓名" />
           </label>
           <div class="console-actions">
             <button type="submit" class="btn-primary" :disabled="lookingUp">查找</button>
@@ -643,29 +603,29 @@ onMounted(async () => {
         <div v-if="lookupResults.length" class="divide-y divide-hairline rounded border border-hairline bg-canvas px-3">
           <div v-for="item in lookupResults" :key="item.id" class="flex items-center justify-between gap-2 py-2 text-[13px]">
             <span><strong>{{ item.title }}</strong> <span class="text-ink-muted ml-1.5">{{ item.meta }}</span></span>
-            <button type="button" class="btn-secondary btn-sm" @click="selectSplitEntity(splitTarget, item.id)">加载可拆分明细</button>
+            <button type="button" class="btn-secondary btn-sm" @click="selectSplitEntity(item.id)">加载署名明细</button>
           </div>
         </div>
       </div>
 
       <form v-if="splitEntity" class="console-card console-form" @submit.prevent="executeSplit">
-        <h2 class="m-0 text-[15px] font-semibold text-ink">拆分对象：{{ splitEntity.title }}</h2>
+        <h2 class="m-0 text-[15px] font-semibold text-ink">拆分学者：{{ splitEntity.title }}</h2>
         <p class="m-0 text-[12.5px] text-ink-secondary">
-          勾选需要<strong>拆出到新对象</strong>的{{ splitTarget === 'scholar' ? '成果署名记录' : '原始来源记录' }}（未勾选的保留在原对象中，两组均须至少包含 1 条）：
+          勾选需要<strong>拆出到新学者</strong>的成果署名记录（未勾选的保留在原学者下，两组均须至少包含 1 条）：
         </p>
 
-        <div v-if="splitItems.length" class="max-h-60 overflow-y-auto divide-y divide-hairline rounded border border-hairline bg-canvas">
+        <div v-if="splitItems.length" class="divide-y divide-hairline rounded border border-hairline bg-canvas">
           <label v-for="row in splitItems" :key="row.id" class="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-[12.5px]">
             <input v-model="splitGroupBIds" type="checkbox" :value="row.id" class="accent-brand" />
             <span class="flex-1 truncate font-medium text-ink">{{ row.title }}</span>
             <span class="tag tag-neutral text-[11px]">{{ row.meta }}</span>
           </label>
         </div>
-        <p v-else class="console-warning m-0">该对象当前没有可供拆分的独立关联记录。</p>
+        <p v-else class="console-warning m-0">该学者当前没有可供拆分的独立署名记录。</p>
 
         <div class="console-grid">
           <label>
-            拆出新对象的{{ splitTarget === 'scholar' ? '姓名' : '题名' }}
+            拆出新学者的姓名
             <input v-model.trim="splitNewName" class="field-input" required maxlength="300" />
           </label>
           <label>
@@ -676,12 +636,12 @@ onMounted(async () => {
 
         <label class="inline-flex cursor-pointer items-center gap-2 text-[13px]">
           <input v-model="splitConfirmed" type="checkbox" class="accent-brand" required />
-          <span>确认将已勾选的 {{ splitGroupBIds.length }} 条记录拆出为独立对象。</span>
+          <span>确认将已勾选的 {{ splitGroupBIds.length }} 条记录拆出为独立学者。</span>
         </label>
 
         <p v-if="splitError" class="console-error m-0">{{ splitError }}</p>
         <p v-if="splitResult" class="console-notice m-0" role="status">
-          拆分成功！已创建新对象并保留原对象标识。
+          拆分成功！已创建新学者并保留原学者标识。
         </p>
 
         <div class="console-actions">

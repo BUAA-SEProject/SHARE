@@ -94,24 +94,51 @@ impl SetAdminRoleCommand {
     }
 }
 
+enum RoleActor<'a> {
+    Operator(&'a str),
+    Admin(&'a share_storage::VerifiedSession, i64),
+}
+
 struct RoleChange<'a> {
-    command: &'a SetAdminRoleCommand,
+    actor: RoleActor<'a>,
+    target: AccountId,
+    grant: bool,
+    reason: &'a str,
     actor_key: String,
     request_id: &'a str,
 }
 
 impl RoleChange<'_> {
+    fn operation(&self) -> &'static str {
+        match self.actor {
+            RoleActor::Operator(_) => SET_ROLE,
+            RoleActor::Admin(..) => "set_account_role",
+        }
+    }
+
     fn audit(&self, failure: Option<&'static str>, details: Value) -> AuditLogInput<'_> {
-        let mut audit = account_audit(SET_ROLE, audit_text(self.request_id), failure, details);
-        audit.actor_kind = "operator";
-        let operator = self.command.operator_id();
-        // Retain attribution without copying an email address or pasted digest into the audit.
-        audit.operator_id = Some(if audit_text(operator) == operator {
-            operator
-        } else {
-            &self.actor_key
-        });
-        audit.target_public_id = Some(self.command.target_id().0);
+        let mut audit = account_audit(
+            self.operation(),
+            audit_text(self.request_id),
+            failure,
+            details,
+        );
+        match self.actor {
+            RoleActor::Operator(operator) => {
+                audit.actor_kind = "operator";
+                audit.operator_id = Some(if audit_text(operator) == operator {
+                    operator
+                } else {
+                    &self.actor_key
+                });
+            }
+            RoleActor::Admin(actor, _) => {
+                audit.actor_kind = "account";
+                audit.details["actor_role"] = json!("admin");
+                audit.actor_account_db_id = Some(actor.account_db_id);
+            }
+        }
+        audit.target_public_id = Some(self.target.0);
         audit
     }
 
@@ -134,10 +161,13 @@ impl RoleChange<'_> {
     async fn apply(&self, db: &PgPool, record_id: i64) -> Result<AccountView, AppError> {
         let mut tx = db.begin().await.map_err(storage_error)?;
         lock_admin_guard(&mut tx).await?;
+        if let RoleActor::Admin(actor, _) = self.actor {
+            crate::admin::require_admin(&mut tx, actor, true).await?;
+        }
         let target: Option<(i64, String, bool, i64)> = sqlx::query_as(
             "SELECT id, status, is_admin, version FROM accounts WHERE public_id = $1 FOR UPDATE",
         )
-        .bind(self.command.target_id().0)
+        .bind(self.target.0)
         .fetch_optional(&mut *tx)
         .await
         .map_err(storage_error)?;
@@ -151,7 +181,32 @@ impl RoleChange<'_> {
                 )
                 .await;
         };
-        let grant = self.command.is_admin();
+        let grant = self.grant;
+        if let RoleActor::Admin(actor, expected) = self.actor {
+            if id == actor.account_db_id && !grant {
+                return self
+                    .reject(
+                        tx,
+                        Some(version),
+                        "self_demotion",
+                        AppError::Forbidden("不能收回自己的管理员角色".into()),
+                    )
+                    .await;
+            }
+            if version != expected {
+                return self
+                    .reject(
+                        tx,
+                        Some(version),
+                        "version_conflict",
+                        AppError::Conflict {
+                            code: "VERSION_CONFLICT",
+                            message: "账号版本已变化".into(),
+                        },
+                    )
+                    .await;
+            }
+        }
         if grant && status != "active" {
             return self
                 .reject(
@@ -206,13 +261,14 @@ impl RoleChange<'_> {
         .fetch_one(&mut *tx)
         .await
         .map_err(storage_error)?;
-        // A deployment operator is never the account itself, even for a nil public UUID.
+        sqlx::query("UPDATE sessions SET revoked_at=now(),revoke_reason='role_changed' WHERE account_id=$1 AND revoked_at IS NULL")
+            .bind(id).execute(&mut *tx).await.map_err(storage_error)?;
         let view = AccountView::from_row(&row, None).map_err(storage_error)?;
         let mut audit = self.audit(
             None,
             json!({"from_is_admin": was_admin, "to_is_admin": grant}),
         );
-        audit.reason = Some(audit_text(self.command.reason()));
+        audit.reason = Some(audit_text(self.reason));
         audit.before_version = Some(version);
         audit.after_version = Some(view.version);
         record_audit_in_tx(&mut tx, audit)
@@ -237,21 +293,55 @@ pub async fn set_admin_role(
             "operator:sha256:{}",
             sha256_hex(command.operator_id().as_bytes()),
         ),
-        command: &command,
+        actor: RoleActor::Operator(command.operator_id()),
+        target: command.target_id(),
+        grant: command.is_admin(),
+        reason: command.reason(),
         request_id,
     };
-    let target = command.target_id().0.to_string();
-    let payload = json!({
-        "is_admin": command.is_admin(),
-        "reason": command.reason(),
+    run_role_change(db, change, command.idempotency_key()).await
+}
+
+pub(crate) async fn set_account_role(
+    db: &PgPool,
+    actor: &share_storage::VerifiedSession,
+    target: AccountId,
+    key: &str,
+    input: crate::admin_inputs::SetAccountRoleRequest,
+    request_id: &str,
+) -> Result<AccountView, AppError> {
+    let input = input.0;
+    let change = RoleChange {
+        actor: RoleActor::Admin(actor, input.expected_version),
+        actor_key: actor.account_public_id.0.to_string(),
+        target,
+        grant: input.role == crate::admin_inputs::Role::Admin,
+        reason: input.reason.trim(),
+        request_id,
+    };
+    run_role_change(db, change, key).await
+}
+
+async fn run_role_change(
+    db: &PgPool,
+    change: RoleChange<'_>,
+    key: &str,
+) -> Result<AccountView, AppError> {
+    let target = change.target.0.to_string();
+    let mut payload = json!({
+        "is_admin": change.grant,
+        "reason": change.reason,
         "target_id": target,
     });
+    if let RoleActor::Admin(_, expected) = change.actor {
+        payload["expected_version"] = json!(expected);
+    }
     let hash = sha256_hex(&serde_json::to_vec(&payload).map_err(storage_error)?);
     let scope = IdempotencyScope {
         actor_key: &change.actor_key,
-        operation_id: SET_ROLE,
+        operation_id: change.operation(),
         target_id: &target,
-        idempotency_key: command.idempotency_key(),
+        idempotency_key: key,
         request_hash: &hash,
     };
     match acquire_idempotency(db, scope).await {

@@ -13,22 +13,25 @@ const REBUILD_TARGET: Duration = Duration::from_secs(60);
 pub(crate) async fn run(pool: &PgPool) -> Result<usize, AppError> {
     let started = Instant::now();
     let backlog = Backlog::load(pool).await.map_err(internal)?;
-    if backlog.rebuild_due {
-        // A fresh import has no planner statistics until autovacuum gets to it,
-        // and the rebuild then takes minutes instead of seconds. Running outside
-        // the rebuild transaction keeps the table locks short.
-        let analyzed = sqlx::query(
-            "ANALYZE achievements, contributions, scholars, organizations, topics,
-                     achievement_organizations, achievement_classifications",
-        )
-        .execute(pool)
-        .await;
-        if let Err(error) = analyzed {
-            // A slow rebuild still reopens the view, so carry on without them.
-            tracing::warn!(%error, "planner statistics were not refreshed before the rebuild");
+    // 每次重试都新开事务，重新读取并锁定本轮待处理事件。
+    let mut delays = [50, 150].into_iter();
+    let result = loop {
+        match refresh(pool).await {
+            Err(error)
+                if matches!(
+                    error.as_database_error().and_then(|e| e.code()).as_deref(),
+                    Some("40001" | "40P01")
+                ) =>
+            {
+                let Some(delay) = delays.next() else {
+                    break Err(internal(error));
+                };
+                let jitter = u64::from(started.elapsed().subsec_nanos() % 20);
+                tokio::time::sleep(Duration::from_millis(delay + jitter)).await;
+            }
+            result => break result.map_err(internal),
         }
-    }
-    let result = refresh(pool).await.map_err(internal);
+    };
     // Report late recoveries as well as takedowns that are still waiting.
     backlog.alert_if_overdue(started.elapsed());
     result
@@ -54,7 +57,6 @@ fn internal(error: impl std::fmt::Display) -> AppError {
 
 #[derive(sqlx::FromRow)]
 struct Backlog {
-    rebuild_due: bool,
     takedowns: i64,
     oldest_takedown_seconds: Option<f64>,
 }
@@ -62,12 +64,7 @@ struct Backlog {
 impl Backlog {
     async fn load(pool: &PgPool) -> Result<Self, sqlx::Error> {
         sqlx::query_as(
-            "SELECT count(*) FILTER (WHERE d.status = 'pending' AND d.available_at <= CURRENT_TIMESTAMP
-                        AND (e.event_type <> $3 OR e.priority = $2)) > 0
-                    OR NOT EXISTS (
-                        SELECT 1 FROM stat_summary_meta WHERE summary_key = 'stats:mixed'
-                    ) AS rebuild_due,
-                    count(*) FILTER (WHERE e.priority = $2) AS takedowns,
+            "SELECT count(*) FILTER (WHERE e.priority = $2) AS takedowns,
                     EXTRACT(EPOCH FROM clock_timestamp() - min(e.created_at) FILTER (WHERE e.priority = $2))::float8
                         AS oldest_takedown_seconds
              FROM outbox_consumer_deliveries d JOIN outbox_events e ON e.id = d.outbox_event_id
@@ -78,7 +75,6 @@ impl Backlog {
         )
         .bind(OutboxConsumer::StatsProjector.as_str())
         .bind(PRIORITY_VISIBILITY_TIGHTEN)
-        .bind(event_type::SCHOLAR_UPSERTED)
         .fetch_one(pool)
         .await
     }
@@ -95,6 +91,82 @@ impl Backlog {
                 takedowns = self.takedowns,
                 "a takedown exceeded the 60 second rebuild target"
             );
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct Event {
+    id: i64,
+    rebuild_scope: Option<String>,
+    object_kind: String,
+    object_public_id: uuid::Uuid,
+    event_type: String,
+    payload: serde_json::Value,
+}
+
+#[derive(Default)]
+struct Impact {
+    summaries: bool,
+    full: bool,
+    papers: Vec<uuid::Uuid>,
+    scholars: Vec<uuid::Uuid>,
+}
+
+impl Impact {
+    fn add(&mut self, event: &Event) {
+        let payload = &event.payload;
+        let link = payload["change_kind"] == "contribution_link";
+        self.summaries |= !link;
+        // 同一署名变动的学者通知只更新检索，合作关系由成果事件按论文刷新。
+        if link
+            && event.object_kind == "scholar"
+            && event.event_type == event_type::SCHOLAR_UPSERTED
+        {
+            return;
+        }
+        let ids = match event.object_kind.as_str() {
+            "achievement" => {
+                if matches!(
+                    payload["achievement_type"].as_str(),
+                    Some("patent" | "project" | "award")
+                ) {
+                    return;
+                }
+                &mut self.papers
+            }
+            "scholar" => &mut self.scholars,
+            "organization" => return,
+            _ => {
+                self.full = true;
+                return;
+            }
+        };
+        ids.push(event.object_public_id);
+        let (primary, key) = match event.event_type.as_str() {
+            event_type::ACHIEVEMENT_MERGED | event_type::SCHOLAR_MERGED => {
+                ("survivor_id", "absorbed_ids")
+            }
+            event_type::ACHIEVEMENT_SPLIT | "SCHOLAR_SPLIT" => ("original_id", "replacement_ids"),
+            event_type::ACHIEVEMENT_HIDDEN
+            | event_type::ACHIEVEMENT_UPSERTED
+            | event_type::SCHOLAR_UPSERTED
+            | event_type::SCHOLAR_HIDDEN => return,
+            _ => {
+                self.full = true;
+                return;
+            }
+        };
+        if let Some(id) = payload[primary]
+            .as_str()
+            .and_then(|id| uuid::Uuid::parse_str(id).ok())
+        {
+            ids.push(id);
+        }
+        if let Ok(related) = serde_json::from_value::<Vec<uuid::Uuid>>(payload[key].clone()) {
+            ids.extend(related);
+        } else {
+            self.full = true;
         }
     }
 }
@@ -120,55 +192,65 @@ async fn refresh(pool: &PgPool) -> Result<usize, sqlx::Error> {
 
     let consumer = OutboxConsumer::StatsProjector;
     // A delivery with a legacy receipt only needs its shared status updated.
-    let pending: Vec<(i64, Option<String>, String, uuid::Uuid, String)> =
-        sqlx::query_as(include_str!("projector_pending.sql"))
-            .bind(consumer.as_str())
-            .bind(PRIORITY_VISIBILITY_TIGHTEN)
-            .bind(event_type::SCHOLAR_UPSERTED)
-            .fetch_all(&mut *tx)
-            .await?;
+    let pending: Vec<Event> = sqlx::query_as(include_str!("projector_pending.sql"))
+        .bind(consumer.as_str())
+        .bind(PRIORITY_VISIBILITY_TIGHTEN)
+        .bind(event_type::SCHOLAR_UPSERTED)
+        .fetch_all(&mut *tx)
+        .await?;
     let dirty = |scope: &str| {
         pending
             .iter()
-            .any(|(_, rebuild_scope, _, _, _)| rebuild_scope.as_deref() == Some(scope))
+            .any(|e| e.rebuild_scope.as_deref() == Some(scope))
     };
-    let both = current_version.is_none() || dirty("mixed");
+    let mut impact = Impact::default();
+    for event in pending.iter().filter(|e| e.rebuild_scope.is_some()) {
+        impact.add(event);
+    }
+    let bootstrap = current_version.is_none() && pending.is_empty();
+    if bootstrap {
+        impact.summaries = true;
+        impact.full = true;
+    }
+    if !impact.summaries {
+        impact.full = false;
+    }
+    let both = bootstrap || dirty("mixed") || (current_version.is_none() && impact.summaries);
     let scopes: Vec<_> = ["real", "simulated"]
         .into_iter()
         .filter(|scope| both || dirty(scope))
         .collect();
-    if !scopes.is_empty() {
+    let mut will_full = impact.full;
+    if impact.summaries
+        && !will_full
+        && (!impact.papers.is_empty() || !impact.scholars.is_empty())
+    {
+        will_full = sqlx::query_scalar(
+            "SELECT NOT EXISTS(SELECT FROM coauthor_edge_evidences WHERE data_scope=ANY($1))",
+        )
+        .bind(&scopes)
+        .fetch_one(&mut *tx)
+        .await?;
+        impact.full = will_full;
+    }
+    if impact.summaries && will_full {
+        // 在独立连接上非阻塞刷新统计信息，既让随后全量重建拿到准确执行计划，又不因 VACUUM 锁超时中断事务。
+        if let Err(error) = sqlx::query(
+            "ANALYZE achievements, contributions, scholars, organizations, topics,
+            achievement_organizations, achievement_classifications",
+        )
+        .execute(pool)
+        .await
+        {
+            tracing::warn!(error = %error, "planner statistics refresh skipped");
+        }
+    }
+    if impact.summaries || impact.full || !impact.papers.is_empty() || !impact.scholars.is_empty() {
         let version = current_version.unwrap_or(0).saturating_add(1);
-        let dirty_events: Vec<_> = pending
-            .iter()
-            .filter(|(_, rebuild_scope, _, _, _)| rebuild_scope.is_some())
-            .collect();
-        let has_existing_edges: bool = if current_version.is_some() {
-            sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM coauthor_edge_evidences WHERE data_scope = ANY($1))",
-            )
-            .bind(&scopes)
-            .fetch_one(&mut *tx)
-            .await?
-        } else {
-            false
-        };
-        let incremental_ids: Option<Vec<uuid::Uuid>> = if has_existing_edges
-            && !dirty_events.is_empty()
-            && dirty_events.iter().all(|(_, _, kind, _, ev)| {
-                kind == "achievement" && ev.as_str() == event_type::ACHIEVEMENT_UPSERTED
-            }) {
-            let mut ids: Vec<uuid::Uuid> = dirty_events.iter().map(|(_, _, _, id, _)| *id).collect();
-            ids.sort_unstable();
-            ids.dedup();
-            (ids.len() <= 2000).then_some(ids)
-        } else {
-            None
-        };
-        rebuild(&mut tx, scopes, version, incremental_ids.as_deref()).await?;
+        rebuild(&mut tx, scopes, version, impact).await?;
     }
 
-    let delivery_ids: Vec<_> = pending.into_iter().map(|(id, _, _, _, _)| id).collect();
+    let delivery_ids: Vec<_> = pending.into_iter().map(|e| e.id).collect();
     if !delivery_ids.is_empty() {
         // The frozen share-storage crate has no acknowledgement helper, so this
         // module updates its own delivery rows, as its proposal allows.
@@ -197,45 +279,74 @@ async fn rebuild(
     tx: &mut PgConnection,
     mut scopes: Vec<&str>,
     version: i64,
-    incremental_achievements: Option<&[uuid::Uuid]>,
+    mut impact: Impact,
 ) -> Result<(), sqlx::Error> {
-    for delete in [
-        "DELETE FROM stat_org_yearly WHERE data_scope = ANY($1)",
-        "DELETE FROM stat_topic_yearly WHERE data_scope = ANY($1)",
-        "DELETE FROM stat_keyword_yearly WHERE data_scope = ANY($1)",
-    ] {
-        sqlx::query(delete).bind(&scopes).execute(&mut *tx).await?;
-    }
-    if let Some(ids) = incremental_achievements {
-        sqlx::query(include_str!("rebuild_stats_only.sql"))
-            .bind(&scopes)
-            .bind(version)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query(
-            "DELETE FROM coauthor_edge_evidences
-             WHERE achievement_id IN (SELECT id FROM achievements WHERE public_id = ANY($1))",
+    if impact.summaries
+        && !impact.full
+        && (!impact.papers.is_empty() || !impact.scholars.is_empty())
+    {
+        impact.full = sqlx::query_scalar(
+            "SELECT NOT EXISTS(SELECT FROM coauthor_edge_evidences WHERE data_scope=ANY($1))",
         )
-        .bind(ids)
-        .execute(&mut *tx)
+        .bind(&scopes)
+        .fetch_one(&mut *tx)
         .await?;
-        sqlx::query(include_str!("rebuild_coauthor_subset.sql"))
-            .bind(&scopes)
-            .bind(ids)
-            .execute(&mut *tx)
-            .await?;
-    } else {
-        sqlx::query("DELETE FROM coauthor_edge_evidences WHERE data_scope = ANY($1)")
-            .bind(&scopes)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query(include_str!("rebuild_projection.sql"))
+    }
+    if impact.summaries {
+        for delete in [
+            "DELETE FROM stat_org_yearly WHERE data_scope = ANY($1)",
+            "DELETE FROM stat_topic_yearly WHERE data_scope = ANY($1)",
+            "DELETE FROM stat_keyword_yearly WHERE data_scope = ANY($1)",
+        ] {
+            sqlx::query(delete).bind(&scopes).execute(&mut *tx).await?;
+        }
+        if impact.full {
+            sqlx::query("DELETE FROM coauthor_edge_evidences WHERE data_scope = ANY($1)")
+                .bind(&scopes)
+                .execute(&mut *tx)
+                .await?;
+        }
+        let sql = if impact.full {
+            include_str!("rebuild_projection.sql")
+        } else {
+            include_str!("rebuild_stats_only.sql")
+        };
+        sqlx::query(sql)
             .bind(&scopes)
             .bind(version)
             .execute(&mut *tx)
             .await?;
     }
-
+    if !impact.full {
+        if !impact.scholars.is_empty() {
+            let papers:Vec<uuid::Uuid>=sqlx::query_scalar(
+                "WITH people AS (SELECT id FROM scholars WHERE public_id=ANY($1)),
+                 affected AS (
+                    SELECT achievement_id FROM contributions WHERE scholar_id IN (SELECT id FROM people)
+                    UNION SELECT achievement_id FROM coauthor_edge_evidences WHERE scholar_a_id IN (SELECT id FROM people)
+                    UNION SELECT achievement_id FROM coauthor_edge_evidences WHERE scholar_b_id IN (SELECT id FROM people)
+                 )
+                 SELECT a.public_id FROM achievements a JOIN affected ON affected.achievement_id=a.id
+                 WHERE a.type='paper' AND a.data_scope=ANY($2)")
+                .bind(&impact.scholars).bind(&scopes).fetch_all(&mut *tx).await?;
+            impact.papers.extend(papers);
+        }
+        impact.papers.sort_unstable();
+        impact.papers.dedup();
+        for ids in impact.papers.chunks(500) {
+            sqlx::query("DELETE FROM coauthor_edge_evidences
+                WHERE achievement_id IN (SELECT id FROM achievements WHERE public_id=ANY($1) AND data_scope=ANY($2))")
+                .bind(ids).bind(&scopes).execute(&mut *tx).await?;
+            sqlx::query(include_str!("rebuild_coauthor_subset.sql"))
+                .bind(&scopes)
+                .bind(ids)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    if !impact.summaries && version == 1 {
+        return Ok(());
+    }
     scopes.push("mixed");
     sqlx::query(
         "INSERT INTO stat_summary_meta (summary_key, data_scope, data_version, status, cutoff_at, generated_at)
@@ -246,4 +357,66 @@ async fn rebuild(
              cutoff_at = EXCLUDED.cutoff_at, generated_at = EXCLUDED.generated_at",
     ).bind(&scopes).bind(version).execute(&mut *tx).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use uuid::Uuid;
+
+    fn event(kind: &str, name: &str, payload: serde_json::Value) -> Event {
+        Event {
+            id: 1,
+            rebuild_scope: Some("real".into()),
+            object_kind: kind.into(),
+            object_public_id: Uuid::new_v4(),
+            event_type: name.into(),
+            payload,
+        }
+    }
+
+    #[test]
+    fn contribution_links_only_refresh_affected_papers() {
+        let mut changes = Impact::default();
+        for kind in ["patent", "award", "project"] {
+            changes.add(&event(
+                "achievement",
+                event_type::ACHIEVEMENT_UPSERTED,
+                json!({"achievement_type":kind,"change_kind":"contribution_link"}),
+            ));
+        }
+        assert!(!changes.summaries && !changes.full && changes.papers.is_empty());
+        let paper = event(
+            "achievement",
+            event_type::ACHIEVEMENT_UPSERTED,
+            json!({"achievement_type":"paper","change_kind":"contribution_link"}),
+        );
+        changes.add(&paper);
+        assert!(!changes.summaries && !changes.full);
+        assert_eq!(changes.papers, [paper.object_public_id]);
+        changes.add(&event(
+            "achievement",
+            event_type::ACHIEVEMENT_UPSERTED,
+            json!({"achievement_type":"patent"}),
+        ));
+        assert!(changes.summaries && !changes.full);
+        assert_eq!(changes.papers, [paper.object_public_id]);
+    }
+
+    #[test]
+    fn large_merges_and_splits_retain_all_participants() {
+        let ids: Vec<_> = (0..2100).map(|_| Uuid::new_v4()).collect();
+        for (name, key) in [
+            (event_type::SCHOLAR_MERGED, "absorbed_ids"),
+            ("SCHOLAR_SPLIT", "replacement_ids"),
+        ] {
+            let mut changes = Impact::default();
+            let change = event("scholar", name, json!({(key):ids}));
+            changes.add(&change);
+            assert!(!changes.full);
+            assert_eq!(changes.scholars[0], change.object_public_id);
+            assert_eq!(changes.scholars[1..], ids);
+        }
+    }
 }

@@ -47,6 +47,20 @@ async function loadMore(append = false) {
   void resolveScholarNames(mine.map((item) => item.scholar_id))
 }
 
+function claimBadgeClass(statusValue: string): string {
+  if (statusValue === 'approved') return 'tag tag-success'
+  if (statusValue === 'rejected') return 'tag tag-danger'
+  if (statusValue === 'needs_supplement') return 'tag tag-warn'
+  if (statusValue === 'pending_review') return 'tag tag-brand'
+  return 'tag tag-neutral'
+}
+
+function displayScholarName(entry: Claim): string {
+  const enriched = (entry as Claim & { scholar_name?: string }).scholar_name
+  if (enriched) return enriched
+  return scholarNames.value[entry.scholar_id] || '学者门户'
+}
+
 onMounted(() => loadMore())
 </script>
 
@@ -82,10 +96,10 @@ onMounted(() => loadMore())
           <tr v-for="entry in entries" :key="entry.id">
             <td>
               <RouterLink class="font-medium text-brand hover:underline" :to="`/scholars/${entry.scholar_id}`">
-                {{ scholarNames[entry.scholar_id] || `${entry.scholar_id.slice(0, 8)}…` }}
+                {{ displayScholarName(entry) }}
               </RouterLink>
             </td>
-            <td><span class="console-badge">{{ claimStatusLabel(entry.claim_status) }}</span></td>
+            <td><span :class="claimBadgeClass(entry.claim_status)">{{ claimStatusLabel(entry.claim_status) }}</span></td>
             <td>{{ channelLabel(entry.control_channel) }}</td>
             <td>{{ new Date(entry.created_at).toLocaleString('zh-CN') }}</td>
             <td><RouterLink class="console-pill-link" :to="`/console/claims/${entry.id}`">查看详情</RouterLink></td>

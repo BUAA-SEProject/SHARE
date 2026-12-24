@@ -224,7 +224,6 @@ pub(super) async fn confirm_password_reset(
         .map(Json)
 }
 
-// Only the two session-authenticated, idempotent writes use this extractor.
 // Check live authority before path/body validation or consulting the replay record.
 pub(super) struct WriteAccess<const ADMIN: bool> {
     session: VerifiedSession,
@@ -294,6 +293,24 @@ impl FromRequestParts<AppState> for AccountPath {
                 message: "Invalid account ID".into(),
             })
     }
+}
+
+pub(super) async fn set_account_role(
+    State(state): State<AppState>,
+    access: WriteAccess<true>,
+    path: AccountPath,
+    StrictJson(req): StrictJson<crate::admin_inputs::SetAccountRoleRequest>,
+) -> Result<Json<AccountView>, AppError> {
+    crate::maintenance::set_account_role(
+        &state.pool,
+        &access.session,
+        path.account_id,
+        &access.key,
+        req,
+        &access.request_id,
+    )
+    .await
+    .map(Json)
 }
 
 pub(super) async fn set_account_status(

@@ -25,10 +25,11 @@
       "required_inputs": [
         "username",
         "password",
-        "email",
+        "email"
+      ],
+      "optional_inputs": [
         "display_name"
       ],
-      "optional_inputs": [],
       "conditional_inputs": []
     },
     {
@@ -1102,7 +1103,8 @@
       "input_fields": [
         "claim_status",
         "page_size",
-        "cursor"
+        "cursor",
+        "scope"
       ],
       "output": "ClaimPage",
       "rules": [
@@ -1115,7 +1117,8 @@
       "optional_inputs": [
         "claim_status",
         "page_size",
-        "cursor"
+        "cursor",
+        "scope"
       ],
       "conditional_inputs": []
     },
@@ -1769,7 +1772,8 @@
         "record_type",
         "status",
         "page_size",
-        "cursor"
+        "cursor",
+        "scope"
       ],
       "output": "SubmissionPage",
       "rules": [
@@ -1784,7 +1788,8 @@
       "optional_inputs": [
         "status",
         "page_size",
-        "cursor"
+        "cursor",
+        "scope"
       ],
       "conditional_inputs": []
     },
@@ -2345,7 +2350,8 @@
         "q",
         "status",
         "page_size",
-        "cursor"
+        "cursor",
+        "role"
       ],
       "output": "AccountPage",
       "rules": [
@@ -2360,7 +2366,8 @@
         "q",
         "status",
         "page_size",
-        "cursor"
+        "cursor",
+        "role"
       ],
       "conditional_inputs": []
     },
@@ -2492,7 +2499,8 @@
       "input_fields": [
         "status",
         "page_size",
-        "cursor"
+        "cursor",
+        "scope"
       ],
       "output": "DisputePage",
       "rules": [
@@ -2505,7 +2513,8 @@
       "optional_inputs": [
         "status",
         "page_size",
-        "cursor"
+        "cursor",
+        "scope"
       ],
       "conditional_inputs": []
     },
@@ -3230,7 +3239,10 @@
       "actor": "admin",
       "input_fields": [
         "organization_id",
+        "kind",
         "pair_kind",
+        "q",
+        "offset",
         "limit"
       ],
       "output": "AiScholarCandidatesResult",
@@ -3244,10 +3256,15 @@
       "required_inputs": [],
       "optional_inputs": [
         "organization_id",
+        "kind",
         "pair_kind",
+        "q",
+        "offset",
         "limit"
       ],
-      "conditional_inputs": []
+      "conditional_inputs": [
+        "kind 与 pair_kind 只能传入一个，默认 all"
+      ]
     },
     {
       "id": "ai_disambiguate_scholars",
@@ -3261,9 +3278,11 @@
       "actor": "admin",
       "input_fields": [
         "primary_scholar_id",
+        "candidate_scholar_ids",
         "secondary_scholar_id",
         "contribution_ids",
-        "raw_name"
+        "raw_name",
+        "organization_id"
       ],
       "output": "AiDisambiguateResult",
       "rules": [
@@ -3273,15 +3292,19 @@
       "success": "综合跨源成果、机构与合作者信号执行只读 AI 消歧研判并返回结构化理由，不直接修改数据库",
       "exceptions": "401 unauthenticated; 403 forbidden; 404 not_found; 422 invalid_input",
       "mutates": false,
-      "required_inputs": [
-        "primary_scholar_id"
-      ],
+      "required_inputs": [],
       "optional_inputs": [
+        "primary_scholar_id",
+        "candidate_scholar_ids",
         "secondary_scholar_id",
         "contribution_ids",
-        "raw_name"
+        "raw_name",
+        "organization_id"
       ],
-      "conditional_inputs": []
+      "conditional_inputs": [
+        "提供 primary_scholar_id 或非空且不重复的 candidate_scholar_ids，合并时只能选择一位主学者。",
+        "secondary_scholar_id 与 1 至 50 个 contribution_ids 二选一。提供机构时，署名必须属于该机构。"
+      ]
     },
     {
       "id": "get_correction_target",
@@ -3522,6 +3545,7 @@
       "input_fields": [
         "pair_kind",
         "primary_scholar_id",
+        "candidate_scholar_ids",
         "secondary_scholar_id",
         "organization_id",
         "raw_name",
@@ -3536,10 +3560,11 @@
       "exceptions": "401 unauthenticated; 403 forbidden; 404 not_found; 422 invalid_input",
       "mutates": true,
       "required_inputs": [
-        "pair_kind",
-        "primary_scholar_id"
+        "pair_kind"
       ],
       "optional_inputs": [
+        "primary_scholar_id",
+        "candidate_scholar_ids",
         "secondary_scholar_id",
         "organization_id",
         "raw_name",
@@ -3547,8 +3572,341 @@
       ],
       "conditional_inputs": [
         "scholar_merge 需提供另一位学者的 secondary_scholar_id",
-        "contribution_link 需提供 organization_id 和非空 raw_name"
+        "contribution_link 需提供 organization_id 和非空 raw_name",
+        "提供 primary_scholar_id 或非空且不重复的 candidate_scholar_ids，合并时只能选择一位主学者。"
       ]
+    },
+    {
+      "id": "set_account_role",
+      "actor": "admin",
+      "requirements": [
+        "FR01",
+        "FR15"
+      ],
+      "rules": [
+        "DI01",
+        "DI03"
+      ],
+      "use_cases": [
+        "UC01",
+        "UC12"
+      ],
+      "output": "AccountView",
+      "success": "修改账号角色并撤销角色变更账号的会话",
+      "exceptions": "401 未登录，403 权限不足，422 参数无效，404 记录不存在，409 版本或状态冲突",
+      "mutates": true,
+      "conditional_inputs": [],
+      "input_fields": [
+        "account_id",
+        "role",
+        "expected_version",
+        "reason"
+      ],
+      "required_inputs": [
+        "account_id",
+        "role",
+        "expected_version",
+        "reason"
+      ],
+      "optional_inputs": []
+    },
+    {
+      "id": "list_admin_inbox",
+      "actor": "admin",
+      "requirements": [
+        "FR10",
+        "FR11",
+        "FR15",
+        "FR16"
+      ],
+      "rules": [
+        "DI12",
+        "DI18",
+        "DI19"
+      ],
+      "use_cases": [
+        "UC08",
+        "UC12"
+      ],
+      "output": "AdminInbox",
+      "success": "按关键词统计各类待办并返回所选类型的分页结果",
+      "exceptions": "401 未登录，403 权限不足，422 参数无效",
+      "mutates": false,
+      "conditional_inputs": [],
+      "input_fields": [
+        "kind",
+        "q",
+        "offset",
+        "limit"
+      ],
+      "required_inputs": [],
+      "optional_inputs": [
+        "kind",
+        "q",
+        "offset",
+        "limit"
+      ]
+    },
+    {
+      "id": "get_audit_log",
+      "actor": "admin",
+      "requirements": [
+        "FR15"
+      ],
+      "rules": [
+        "DI19"
+      ],
+      "use_cases": [
+        "UC12"
+      ],
+      "output": "AuditEntry",
+      "success": "读取单条审计日志",
+      "exceptions": "401 未登录，403 权限不足，422 参数无效，404 记录不存在",
+      "mutates": false,
+      "conditional_inputs": [],
+      "input_fields": [
+        "audit_id"
+      ],
+      "required_inputs": [
+        "audit_id"
+      ],
+      "optional_inputs": []
+    },
+    {
+      "id": "create_ai_governance_run",
+      "actor": "admin",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "rules": [
+        "DI11",
+        "DI14"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "output": "AiGovernanceRun",
+      "success": "创建并排队执行 AI 治理任务",
+      "exceptions": "401 未登录，403 权限不足，422 参数无效，409 版本或状态冲突",
+      "mutates": true,
+      "conditional_inputs": [
+        "指定机构时范围为 organization，未指定时为 all_active_orgs。"
+      ],
+      "input_fields": [
+        "mode",
+        "scope_type",
+        "organization_id",
+        "tasks",
+        "min_confidence",
+        "max_items"
+      ],
+      "required_inputs": [],
+      "optional_inputs": [
+        "mode",
+        "scope_type",
+        "organization_id",
+        "tasks",
+        "min_confidence",
+        "max_items"
+      ]
+    },
+    {
+      "id": "list_ai_governance_runs",
+      "actor": "admin",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "rules": [
+        "DI11",
+        "DI14"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "output": "AiGovernanceRunPage",
+      "success": "按创建时间倒序查询 AI 治理任务",
+      "exceptions": "401 未登录，403 权限不足，422 参数无效",
+      "mutates": false,
+      "conditional_inputs": [],
+      "input_fields": [
+        "offset",
+        "limit"
+      ],
+      "required_inputs": [],
+      "optional_inputs": [
+        "offset",
+        "limit"
+      ]
+    },
+    {
+      "id": "get_ai_governance_run",
+      "actor": "admin",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "rules": [
+        "DI11",
+        "DI14"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "output": "AiGovernanceRun",
+      "success": "读取 AI 治理任务进度",
+      "exceptions": "401 未登录，403 权限不足，422 参数无效，404 记录不存在",
+      "mutates": false,
+      "conditional_inputs": [],
+      "input_fields": [
+        "run_id"
+      ],
+      "required_inputs": [
+        "run_id"
+      ],
+      "optional_inputs": []
+    },
+    {
+      "id": "list_ai_governance_run_items",
+      "actor": "admin",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "rules": [
+        "DI11",
+        "DI14"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "output": "AiGovernanceRunItemPage",
+      "success": "按状态和类型查询治理明细",
+      "exceptions": "401 未登录，403 权限不足，422 参数无效，404 记录不存在",
+      "mutates": false,
+      "conditional_inputs": [],
+      "input_fields": [
+        "run_id",
+        "status",
+        "item_kind",
+        "offset",
+        "limit"
+      ],
+      "required_inputs": [
+        "run_id"
+      ],
+      "optional_inputs": [
+        "status",
+        "item_kind",
+        "offset",
+        "limit"
+      ]
+    },
+    {
+      "id": "cancel_ai_governance_run",
+      "actor": "admin",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "rules": [
+        "DI11",
+        "DI14"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "output": "AiGovernanceRun",
+      "success": "请求取消排队或执行中的任务",
+      "exceptions": "401 未登录，403 权限不足，422 参数无效，404 记录不存在，409 版本或状态冲突",
+      "mutates": true,
+      "conditional_inputs": [],
+      "input_fields": [
+        "run_id"
+      ],
+      "required_inputs": [
+        "run_id"
+      ],
+      "optional_inputs": []
+    },
+    {
+      "id": "retry_ai_governance_run",
+      "actor": "admin",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "rules": [
+        "DI11",
+        "DI14"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "output": "AiGovernanceRun",
+      "success": "将已结束任务的失败项重新排队",
+      "exceptions": "401 未登录，403 权限不足，422 参数无效，404 记录不存在，409 版本或状态冲突",
+      "mutates": true,
+      "conditional_inputs": [],
+      "input_fields": [
+        "run_id"
+      ],
+      "required_inputs": [
+        "run_id"
+      ],
+      "optional_inputs": []
+    },
+    {
+      "id": "get_scholar_portal",
+      "actor": "active_owner",
+      "requirements": [
+        "FR11"
+      ],
+      "rules": [
+        "DI12"
+      ],
+      "use_cases": [
+        "UC09"
+      ],
+      "output": "Scholar",
+      "success": "读取本人绑定的学者门户",
+      "exceptions": "401 未登录，403 权限不足，422 参数无效，404 记录不存在",
+      "mutates": false,
+      "conditional_inputs": [],
+      "input_fields": [
+        "scholar_id"
+      ],
+      "required_inputs": [
+        "scholar_id"
+      ],
+      "optional_inputs": []
+    },
+    {
+      "id": "get_scholar_binding_status",
+      "actor": "authenticated",
+      "requirements": [
+        "FR09"
+      ],
+      "rules": [
+        "DI18",
+        "DI32"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "output": "ScholarBindingStatus",
+      "success": "查询学者绑定状态及当前账号是否为持有人",
+      "exceptions": "401 未登录，403 权限不足，422 参数无效，404 记录不存在",
+      "mutates": false,
+      "conditional_inputs": [],
+      "input_fields": [
+        "scholar_id"
+      ],
+      "required_inputs": [
+        "scholar_id"
+      ],
+      "optional_inputs": []
     }
   ],
   "version": "2.2"

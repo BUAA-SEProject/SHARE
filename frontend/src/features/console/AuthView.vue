@@ -105,12 +105,13 @@ async function submit() {
       }
       case 'register': {
         if (session.capabilities?.registration !== true) throw new Error('当前暂停注册。')
+        const cleanUser = username.value.trim()
         const result = expectData(
           await apiClient.POST('/auth/register', {
             body: {
-              username: username.value.trim(),
+              username: cleanUser,
               email: email.value.trim(),
-              display_name: displayName.value.trim(),
+              display_name: displayName.value.trim() || cleanUser,
               password: password.value,
             },
           }),
@@ -204,13 +205,20 @@ async function submit() {
           重发激活邮件
         </RouterLink>
       </p>
-      <p
+      <div
         v-if="message"
-        class="mb-4 rounded-[var(--radius-sm)] border border-sem-success/25 bg-sem-success-bg px-3 py-2 text-[12.5px] text-sem-success"
+        class="mb-4 space-y-2.5 rounded-[var(--radius-sm)] border border-sem-success/25 bg-sem-success-bg px-3.5 py-2.5 text-[12.5px] text-sem-success"
         role="status"
       >
-        {{ message }}
-      </p>
+        <p class="m-0">{{ message }}</p>
+        <RouterLink
+          v-if="mode === 'activate' && !resend && !token"
+          class="btn-primary btn-sm inline-flex no-underline"
+          :to="{ name: 'console-login', query: route.query.next ? { next: String(route.query.next) } : undefined }"
+        >
+          立即前往登录
+        </RouterLink>
+      </div>
 
       <p
         v-if="mockEnabled && mode === 'login'"
@@ -232,31 +240,32 @@ async function submit() {
         @submit.prevent="submit"
       >
         <div v-if="mode === 'login' || mode === 'register'" class="space-y-1">
-          <label for="auth-username" class="block text-[12.5px] font-medium text-ink">用户名</label>
+          <label for="auth-username" class="block text-[12.5px] font-medium text-ink">
+            {{ mode === 'login' ? '用户名 / 账号' : '用户名' }}
+          </label>
           <input
             id="auth-username"
             v-model="username"
             name="username"
             autocomplete="username"
             required
-            minlength="3"
-            maxlength="32"
-            pattern="[A-Za-z][A-Za-z0-9_]{2,31}"
-            placeholder="3–32 位字母、数字或下划线"
+            :minlength="mode === 'register' ? 3 : 1"
+            :maxlength="mode === 'register' ? 32 : 254"
+            :pattern="mode === 'register' ? '[A-Za-z][A-Za-z0-9_]{2,31}' : undefined"
+            :placeholder="mode === 'register' ? '3–32 位字母、数字或下划线' : '输入用户名'"
             class="field-input"
           />
         </div>
 
         <div v-if="mode === 'register'" class="space-y-1">
-          <label for="auth-display-name" class="block text-[12.5px] font-medium text-ink">姓名 / 显示名</label>
+          <label for="auth-display-name" class="block text-[12.5px] font-medium text-ink">姓名 / 显示名（选填）</label>
           <input
             id="auth-display-name"
             v-model="displayName"
             name="display_name"
             autocomplete="name"
-            required
             maxlength="80"
-            placeholder="例如：张明远"
+            placeholder="留空则默认使用用户名"
             class="field-input"
           />
         </div>

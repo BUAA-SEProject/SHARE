@@ -3,9 +3,11 @@ import { ref } from 'vue'
 import { apiClient } from '../../../api/client'
 import type { components } from '../../../api/generated/schema'
 import { expectData, useMutation, useRequest } from '../console-api'
+import { useConsoleSession } from '../session'
 import { displayTime } from './records'
 
 type Notification = components['schemas']['Resp_Notification']
+const session = useConsoleSession()
 const page = ref<components['schemas']['Resp_NotificationPage']>()
 const unreadCount = ref<number>()
 const unreadOnly = ref(false)
@@ -33,6 +35,7 @@ async function loadPage() {
   if (response) {
     page.value = response.listed
     unreadCount.value = response.unread
+    if (response.unread !== undefined) session.unreadCount = response.unread
   }
 }
 
@@ -58,7 +61,10 @@ async function markRead(notification: Notification) {
     params: { path: { notification_id: notification.id }, header: { 'Idempotency-Key': key } },
   })))
   if (!updated) return
-  if (unreadCount.value !== undefined) unreadCount.value = Math.max(0, unreadCount.value - 1)
+  if (unreadCount.value !== undefined) {
+    unreadCount.value = Math.max(0, unreadCount.value - 1)
+    session.unreadCount = unreadCount.value
+  }
   if (unreadOnly.value) {
     filterPage()
   } else if (page.value) {

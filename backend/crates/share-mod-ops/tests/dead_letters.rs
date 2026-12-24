@@ -165,7 +165,15 @@ async fn lists_only_latest_dead_attempts_with_admin_pagination() {
         assert_eq!(item["status"], "dead");
         assert_eq!(item["attempt_count"], 1);
         assert!(item["next_attempt_at"].is_null());
-        assert_eq!(item.as_object().unwrap().len(), 9);
+        assert_eq!(item.as_object().unwrap().len(), 13);
+        assert!(item["recipient_display_name"].is_string());
+        assert!(
+            item["recipient_email_masked"]
+                .as_str()
+                .unwrap()
+                .starts_with("***@")
+        );
+        assert!(item["template_label"].is_string() && item["error_label"].is_string());
     }
     assert!(items.iter().any(|item| item["last_error_code"].is_null()));
     assert!(
@@ -570,4 +578,65 @@ async fn smtp_retries_and_manual_retry_target_only_the_failed_recipient() {
             (failed, true, "sent".into(), 7)
         ]
     );
+}
+
+#[tokio::test]
+async fn inbox_counts_all_kinds_before_paging_and_recuses_submitter() {
+    let Ok(url) = std::env::var("DATABASE_URL") else {
+        return;
+    };
+    let pool = connect_pg_pool(&url, 2).await.unwrap();
+    ensure_initial_schema(&pool).await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    let (admin, _, _) = account_with_session(&mut tx, true).await;
+    let (user, _, _) = account_with_session(&mut tx, false).await;
+    let name = format!("收件箱测试{}", Uuid::new_v4().simple());
+    let scholar: i64 = sqlx::query_scalar(
+        "INSERT INTO scholars(name,normalized_name,publication_status)
+        VALUES($1,$1,'published') RETURNING id",
+    )
+    .bind(&name)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    for statement in [
+        "INSERT INTO claim_applications(scholar_id,applicant_account_id,control_channel,materials)
+            VALUES($1,$2,'manual','[{}]')",
+        "INSERT INTO submissions(scholar_id,submitter_account_id,achievement_payload,status)
+            VALUES($1,$2,jsonb_build_object('achievement_spec',jsonb_build_object('type','paper','title','论文')),'submitted')",
+        "INSERT INTO corrections(target_type,target_public_id,target_version,submitter_account_id,patch,evidence,status)
+            SELECT 'scholar',public_id,version,$2,'[]','[]','submitted' FROM scholars WHERE id=$1",
+        "INSERT INTO privacy_requests(scholar_id,requester_account_id,request_type,contact_email,control_channel,materials,reason)
+            VALUES($1,$2,'other','test@example.org','manual','[]','修改信息')",
+    ] {
+        sqlx::query(statement).bind(scholar).bind(admin).execute(&mut *tx).await.unwrap();
+    }
+    sqlx::query("WITH claim AS (INSERT INTO claim_applications(scholar_id,applicant_account_id,control_channel,materials,
+         claim_status,reviewer_account_id,reviewed_at) VALUES($1,$2,'manual','[{}]','approved',$3,now()) RETURNING id),
+         binding AS (INSERT INTO ownership_bindings(scholar_id,account_id,approved_claim_id)
+         SELECT $1,$2,id FROM claim RETURNING id)
+         INSERT INTO ownership_disputes(scholar_id,target_binding_id,target_binding_version,initiator_account_id,evidence,reason)
+         SELECT $1,id,1,$3,'[]','核实归属' FROM binding")
+        .bind(scholar).bind(user).bind(admin).execute(&mut *tx).await.unwrap();
+    let inbox = |kind: &'static str, offset: i64| {
+        sqlx::query_scalar::<_, Value>(include_str!("../src/inbox.sql"))
+            .bind(admin)
+            .bind(kind)
+            .bind(name.clone())
+            .bind(offset)
+            .bind(20_i64)
+    };
+    let all = inbox("all", 0).fetch_one(&mut *tx).await.unwrap();
+    assert_eq!(all["total"], 5);
+    for item in all["items"].as_array().unwrap() {
+        assert_eq!(item["self_submitted"], true);
+        assert_eq!(item["allowed_actions"], serde_json::json!([]));
+        assert!(item["blocked_reason"].is_string());
+        assert_eq!(all["counts"][item["kind"].as_str().unwrap()], 1);
+    }
+    let empty = inbox("claim", 1).fetch_one(&mut *tx).await.unwrap();
+    assert_eq!(empty["total"], 1);
+    assert_eq!(empty["counts"]["all"], 5);
+    assert_eq!(empty["items"], serde_json::json!([]));
+    tx.rollback().await.unwrap();
 }

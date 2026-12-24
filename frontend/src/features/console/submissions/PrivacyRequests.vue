@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { apiClient } from '../../../api/client'
 import type { components, paths } from '../../../api/generated/schema'
+import CopyChip from '../../../shared/ui/CopyChip.vue'
+import ScholarPicker from '../../public/components/ScholarPicker.vue'
+import { formatBilingualScholarName } from '../../public/public-format'
+import type { ScholarSelection } from '../../public/public-types'
 import { expectData, useMutation, useRequest } from '../console-api'
 import { useConsoleSession } from '../session'
 import MaterialFields from './MaterialFields.vue'
@@ -20,16 +24,13 @@ const form = ref<CreateBody>({
   materials: [emptyMaterial()],
   reason: '',
 })
-const scholarKeyword = ref('')
-const selectedScholarName = ref('')
-const showManualUuid = ref(false)
-const scholarMatches = ref<components['schemas']['Resp_ScholarSummary'][]>([])
-const { pending: searchingScholar, run: runSearchScholar } = useRequest()
+const selectedScholar = ref<ScholarSelection | null>(
+  props.scholarId ? { id: props.scholarId, name: '加载中学者…' } : null,
+)
 const receipt = ref<PrivacyRequest>()
 const requestIdInput = ref(props.requestId ?? '')
 const withdrawId = ref(props.requestId ?? '')
 const withdrawVersion = ref<number>(1)
-const showWithdrawVersion = ref(false)
 const withdrawToken = ref('')
 const withdrawReason = ref('')
 const notice = ref('')
@@ -52,17 +53,30 @@ function showReceipt(result: PrivacyRequest) {
   withdrawVersion.value = result.version
 }
 
-function selectScholar(item: components['schemas']['Resp_ScholarSummary']) {
-  form.value.scholar_id = item.id
-  selectedScholarName.value = item.name
-  scholarMatches.value = []
-  scholarKeyword.value = ''
+async function hydrateScholar(id: string) {
+  if (!id || !new RegExp(`^${uuidPattern}$`).test(id)) return
+  try {
+    const detail = expectData(
+      await apiClient.GET('/scholars/{scholar_id}', {
+        params: { path: { scholar_id: id }, query: { data_scope: 'real' } },
+      }),
+    )
+    if (detail.scholar) {
+      const bi = formatBilingualScholarName(detail.scholar.name, detail.scholar.aliases)
+      selectedScholar.value = { id, name: bi.secondary ? `${bi.primary} (${bi.secondary})` : bi.primary }
+    }
+  } catch {
+    // non-blocking
+  }
 }
 
-function clearScholar() {
-  form.value.scholar_id = ''
-  selectedScholarName.value = ''
-}
+watch(selectedScholar, (val) => {
+  form.value.scholar_id = val?.id ?? ''
+})
+
+onMounted(() => {
+  if (props.scholarId) void hydrateScholar(props.scholarId)
+})
 
 async function submit() {
   notice.value = ''
@@ -137,19 +151,6 @@ watch(
   { immediate: true },
 )
 
-async function findScholars() {
-  const q = scholarKeyword.value.trim()
-  if (!q) return
-  const page = await runSearchScholar(async () =>
-    expectData(
-      await apiClient.POST('/search/scholars', {
-        body: { search_query: { mode: 'scholar', q, data_scope: 'real', page_size: 8 } },
-      }),
-    ),
-  )
-  if (page) scholarMatches.value = page.results
-}
-
 watch(
   () => session.session?.account.email,
   (email) => {
@@ -161,7 +162,11 @@ watch(
 watch(
   () => props.scholarId,
   (id) => {
-    if (id) form.value.scholar_id = id
+    if (id) {
+      form.value.scholar_id = id
+      selectedScholar.value = { id, name: '加载中学者…' }
+      void hydrateScholar(id)
+    }
   },
 )
 </script>
@@ -174,74 +179,13 @@ watch(
         <span class="text-[12px] text-ink-muted">请勿上传身份证件、人脸照片等敏感私密材料</span>
       </div>
 
-      <!-- Integrated Scholar Selector (no clunky two-box UUID copy) -->
-      <div class="space-y-2">
-        <span class="block text-[12.5px] font-medium text-ink">涉及的学者门户</span>
-        <div
-          v-if="form.scholar_id && !showManualUuid"
-          class="flex items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-brand/30 bg-brand-soft/60 px-3 py-2 text-[13px]"
-        >
-          <span class="font-medium text-brand-ink">
-            {{ selectedScholarName || `已选门户 (${form.scholar_id.slice(0, 8)}…)` }}
-          </span>
-          <button type="button" class="btn-ghost btn-sm" @click="clearScholar">更换</button>
-        </div>
-
-        <template v-else>
-          <div class="flex gap-2">
-            <input
-              id="privacy-scholar-search"
-              v-model="scholarKeyword"
-              name="scholar_search"
-              type="search"
-              class="field-input flex-1"
-              placeholder="输入学者姓名查找…"
-              @keydown.enter.prevent="findScholars"
-            />
-            <button
-              type="button"
-              class="btn-secondary shrink-0"
-              :disabled="searchingScholar || !scholarKeyword.trim()"
-              @click="findScholars"
-            >
-              {{ searchingScholar ? '查找中…' : '查找' }}
-            </button>
-          </div>
-          <div
-            v-if="scholarMatches.length"
-            class="divide-y divide-hairline rounded-[var(--radius-sm)] border border-hairline bg-canvas/50 px-3"
-          >
-            <div
-              v-for="item in scholarMatches"
-              :key="item.id"
-              class="flex items-center justify-between gap-3 py-2 text-[13px]"
-            >
-              <span class="truncate font-medium text-ink">{{ item.name }}</span>
-              <button type="button" class="btn-secondary btn-sm shrink-0" @click="selectScholar(item)">
-                选择
-              </button>
-            </div>
-          </div>
-          <div>
-            <button
-              type="button"
-              class="cursor-pointer border-0 bg-transparent p-0 text-[12px] text-ink-muted hover:text-brand"
-              @click="showManualUuid = !showManualUuid"
-            >
-              {{ showManualUuid ? '隐藏手动输入' : '直接输入门户编号' }}
-            </button>
-            <input
-              v-if="showManualUuid"
-              id="privacy-scholar-uuid"
-              v-model.trim="form.scholar_id"
-              name="scholar_id"
-              class="field-input mt-1.5 font-mono text-[12.5px]"
-              :pattern="uuidPattern"
-              placeholder="输入门户 UUID"
-            />
-          </div>
-        </template>
-      </div>
+      <!-- Unified Scholar Picker -->
+      <ScholarPicker
+        v-model="selectedScholar"
+        scope="real"
+        label="涉及的学者门户"
+        placeholder="输入中文或英文姓名搜索学者…"
+      />
 
       <form class="console-form console-stack" @submit.prevent="submit">
         <fieldset :disabled="submitting" class="min-w-0 border-t border-hairline pt-4">
@@ -329,7 +273,7 @@ watch(
       <p v-if="detailError" class="console-error" role="alert">{{ detailError }}</p>
 
       <dl v-if="receipt" class="privacy-receipt rounded-[var(--radius-sm)] border border-hairline bg-canvas p-3.5 text-[13px]">
-        <dt class="text-ink-muted">异议编号</dt><dd class="console-mono">{{ receipt.id }}</dd>
+        <dt class="text-ink-muted">异议回执</dt><dd><CopyChip :value="receipt.id" compact /></dd>
         <dt class="text-ink-muted">类型</dt><dd>{{ requestTypes[receipt.type] ?? receipt.type }}</dd>
         <dt class="text-ink-muted">状态</dt><dd><span class="console-badge">{{ changeStates[receipt.status] ?? receipt.status }}</span></dd>
         <dt class="text-ink-muted">提交时间</dt><dd>{{ displayTime(receipt.created_at) }}</dd>
@@ -384,26 +328,6 @@ watch(
                 maxlength="1000"
               />
             </label>
-
-            <div>
-              <button
-                type="button"
-                class="cursor-pointer border-0 bg-transparent p-0 text-[12px] text-ink-muted hover:text-brand"
-                @click="showWithdrawVersion = !showWithdrawVersion"
-              >
-                {{ showWithdrawVersion ? '隐藏版本号' : '高级：指定记录版本' }}
-              </button>
-              <input
-                v-if="showWithdrawVersion"
-                id="privacy-withdraw-version"
-                v-model.number="withdrawVersion"
-                name="withdraw_version"
-                class="field-input mt-1.5 w-32 tabular-nums"
-                type="number"
-                min="1"
-                step="1"
-              />
-            </div>
 
             <p v-if="withdrawError" class="console-error" role="alert">{{ withdrawError }}</p>
             <div class="border-t border-hairline pt-3">

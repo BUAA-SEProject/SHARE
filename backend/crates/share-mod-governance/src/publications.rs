@@ -356,10 +356,26 @@ async fn apply_contribution(
         .await
         .map_err(db)?;
     if published {
-        emit(tx, Target::Achievement, row.achievement, priority, false).await?;
+        emit_change(
+            tx,
+            Target::Achievement,
+            row.achievement,
+            priority,
+            false,
+            Some("contribution_link"),
+        )
+        .await?;
     }
     for id in affected {
-        emit(tx, Target::Scholar, id, priority, false).await?;
+        emit_change(
+            tx,
+            Target::Scholar,
+            id,
+            priority,
+            false,
+            Some("contribution_link"),
+        )
+        .await?;
     }
     let mut details =
         json!({"previous_scholar_id":row.scholar,"scholar_id":scholar,"status":status});

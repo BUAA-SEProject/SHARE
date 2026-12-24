@@ -1198,6 +1198,101 @@
         "withdraw_privacy_request",
         "decide_privacy_request"
       ]
+    },
+    {
+      "id": "AC61",
+      "requirements": [
+        "FR10",
+        "FR15"
+      ],
+      "original_acceptance": [
+        "AT10",
+        "AT15"
+      ],
+      "operation": "decide_claim",
+      "given": "非申请人管理员持有当前版本并填写理由",
+      "when": "分别对已提交、验证中、待补充、待审核的申请执行 reject 和 request_supplement",
+      "then": "四种状态均可驳回。已提交、验证中、待审核可要求补充，待补充再次要求补充返回 409。批准仍须处于待审核并通过证明及绑定检查。",
+      "status": "not_executed",
+      "operations": [
+        "decide_claim"
+      ]
+    },
+    {
+      "id": "AC62",
+      "requirements": [
+        "FR01",
+        "FR15"
+      ],
+      "original_acceptance": [
+        "AT01",
+        "AT15"
+      ],
+      "operation": "set_account_role",
+      "given": "管理员持有另一普通账号的当前版本",
+      "when": "使用相同幂等键和理由两次授予管理员角色",
+      "then": "返回更新后的账号，原会话失效，重放不重复修改版本。",
+      "status": "not_executed",
+      "operations": [
+        "set_account_role"
+      ]
+    },
+    {
+      "id": "AC63",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "original_acceptance": [
+        "AT04",
+        "AT11"
+      ],
+      "operation": "create_ai_governance_run",
+      "given": "指定范围没有活动任务",
+      "when": "提交空对象，再次在同一范围创建任务",
+      "then": "首次返回 202，任务以 dry_run 模式排队。同一范围已有活动任务时返回 409。",
+      "status": "not_executed",
+      "operations": [
+        "create_ai_governance_run"
+      ]
+    },
+    {
+      "id": "AC64",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "original_acceptance": [
+        "AT04",
+        "AT11"
+      ],
+      "operation": "cancel_ai_governance_run",
+      "given": "任务正在执行且有未处理项",
+      "when": "管理员请求取消",
+      "then": "返回更新后的任务，取消标志为真，待处理项转为 cancelled。",
+      "status": "not_executed",
+      "operations": [
+        "cancel_ai_governance_run"
+      ]
+    },
+    {
+      "id": "AC65",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "original_acceptance": [
+        "AT04",
+        "AT11"
+      ],
+      "operation": "retry_ai_governance_run",
+      "given": "已结束任务包含失败项，范围内没有活动任务",
+      "when": "管理员请求重试",
+      "then": "失败项恢复 pending，任务恢复 queued，已成功的明细保持不变。",
+      "status": "not_executed",
+      "operations": [
+        "retry_ai_governance_run"
+      ]
     }
   ],
   "revision": "2026-12-01：基线2.2收敛与终审修补（97操作/115字段/60AC）；SP03改精确置顶+加权BM25，DI20明确total为索引查询时刻命中数"

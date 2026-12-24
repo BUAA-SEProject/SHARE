@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useDebounceFn } from '@vueuse/core'
 import type { EChartsOption } from 'echarts'
 import {
   BarChart3,
   Building2,
+  Download,
   Loader2,
   SlidersHorizontal,
   TrendingUp,
@@ -41,9 +42,12 @@ import type {
   TopicSystem,
 } from './public-types'
 
+const route = useRoute()
 const router = useRouter()
 
 const form = reactive<StatisticsFormState>(defaultStatisticsForm())
+const topicLabelsMap = ref<Record<string, string>>({})
+const orgLabelsMap = ref<Record<string, string>>({})
 const result = ref<StatisticsResult | null>(null)
 const loading = ref(false)
 const error = ref<PublicApiError | null>(null)
@@ -273,9 +277,10 @@ function chartOptionFor(value: StatisticsResult): EChartsOption | null {
   const years = [...new Set(rows.map((row) => row.year))].sort((left, right) => left - right)
   const totals = new Map<string, number>()
   for (const row of rows) totals.set(row.keyword, (totals.get(row.keyword) ?? 0) + row.count)
+  const chartLimit = Math.min(form.topN, 12)
   const topKeywords = [...totals.entries()]
     .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
-    .slice(0, 8)
+    .slice(0, chartLimit)
     .map(([keyword]) => keyword)
   const counts = new Map<string, number>()
   for (const row of rows) counts.set(`${row.keyword}|${row.year}`, row.count)
@@ -288,6 +293,10 @@ function chartOptionFor(value: StatisticsResult): EChartsOption | null {
     '#0369a1',
     '#6d28d9',
     '#b45309',
+    '#0f766e',
+    '#be123c',
+    '#3730a3',
+    '#3f6212',
   ]
   return {
     aria: { enabled: true },
@@ -346,13 +355,51 @@ const chartHeight = computed(() => {
 })
 
 function buildDrilldownBase(): Record<string, string> {
+  const topicId = form.topicIds[0]
+  const orgId = form.organizationIds[0]
   return {
     type: form.type,
     ...(form.yearFrom !== null ? { year_from: String(form.yearFrom) } : {}),
     ...(form.yearTo !== null ? { year_to: String(form.yearTo) } : {}),
-    ...(form.topicIds[0] ? { topic_id: form.topicIds[0] } : {}),
-    ...(form.organizationIds[0] ? { organization_id: form.organizationIds[0] } : {}),
+    ...(topicId ? { topic_id: topicId, ...(topicLabelsMap.value[topicId] ? { topic_name: topicLabelsMap.value[topicId] } : {}) } : {}),
+    ...(orgId ? { organization_id: orgId, ...(orgLabelsMap.value[orgId] ? { organization_name: orgLabelsMap.value[orgId] } : {}) } : {}),
   }
+}
+
+function exportCsv() {
+  const table = chartTable.value
+  const value = result.value
+  if (!table || !table.rows.length || !value) return
+  const escapeCell = (cell: string) => {
+    const clean = cell.replaceAll('"', '""')
+    return /[",\n]/.test(clean) ? `"${clean}"` : clean
+  }
+  const lines = [
+    table.columns.map(escapeCell).join(','),
+    ...table.rows.map((r) => r.cells.map(escapeCell).join(',')),
+  ]
+  const blob = new Blob([`\uFEFF${lines.join('\n')}`], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `share-${value.statistic}-${form.type}.csv`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+function syncUrlFromForm() {
+  const query: Record<string, string> = {
+    statistic: form.statistic,
+    type: form.type,
+  }
+  if (form.yearFrom !== null) query.year_from = String(form.yearFrom)
+  if (form.yearTo !== null) query.year_to = String(form.yearTo)
+  if (form.topN !== 10) query.top_n = String(form.topN)
+  if (form.statistic === 'institution_ranking') query.institution_role = form.institutionRole
+  if (form.statistic === 'topic_distribution') query.topic_system = form.topicSystem
+  if (form.topicIds.length) query.topic_ids = form.topicIds.join(',')
+  if (form.organizationIds.length) query.organization_ids = form.organizationIds.join(',')
+  void router.replace({ name: 'stats', query })
 }
 
 function drillDown(extra: Record<string, string>) {
@@ -471,6 +518,7 @@ async function applyFilters() {
   const errors = statisticsFormErrors(form)
   validationError.value = errors.join(' ')
   if (errors.length) return
+  syncUrlFromForm()
   const query = buildStatisticsQuery(form)
   await fetchStatistics(query)
 }
@@ -513,6 +561,33 @@ watch(
 
 onMounted(() => {
   form.dataScope = 'real'
+  const q = route.query
+  if (typeof q.statistic === 'string' && statisticChoices.some((c) => c.value === q.statistic)) {
+    form.statistic = q.statistic as StatisticsName
+  }
+  if (typeof q.type === 'string' && typeChoices.includes(q.type as AchievementType)) {
+    form.type = q.type as AchievementType
+  }
+  if (typeof q.year_from === 'string' && /^\d{4}$/.test(q.year_from)) {
+    form.yearFrom = Number(q.year_from)
+  }
+  if (typeof q.year_to === 'string' && /^\d{4}$/.test(q.year_to)) {
+    form.yearTo = Number(q.year_to)
+  }
+  if (typeof q.top_n === 'string' && topNChoices.includes(Number(q.top_n))) {
+    form.topN = Number(q.top_n)
+  }
+  if (typeof q.topic_system === 'string' && topicSystemChoices.includes(q.topic_system as TopicSystem)) {
+    form.topicSystem = q.topic_system as TopicSystem
+  }
+  if (typeof q.topic_ids === 'string' && q.topic_ids.trim()) {
+    form.topicIds = q.topic_ids.split(',').filter(Boolean)
+    advancedOpen.value = true
+  }
+  if (typeof q.organization_ids === 'string' && q.organization_ids.trim()) {
+    form.organizationIds = q.organization_ids.split(',').filter(Boolean)
+    advancedOpen.value = true
+  }
   mounted = true
   void applyFilters()
 })
@@ -562,13 +637,13 @@ onMounted(() => {
 
     <!-- Reactive Filter Bar (auto-updates without manual button) -->
     <section
-      class="relative overflow-hidden rounded-[var(--radius-md)] border border-hairline bg-surface p-3.5"
+      class="relative rounded-[var(--radius-md)] border border-hairline bg-surface p-3.5"
       aria-label="统计筛选"
     >
       <LoadingBar
         :active="loading"
         label="正在更新统计数据"
-        class="absolute inset-x-0 bottom-0"
+        class="absolute inset-x-0 bottom-0 rounded-b-[var(--radius-md)]"
       />
       <div class="flex flex-wrap items-end gap-3">
         <div class="w-[136px] space-y-1">
@@ -671,12 +746,14 @@ onMounted(() => {
           kind="topics"
           label="限定学科"
           placeholder="搜索学科名称…"
+          @labels-change="(m) => (topicLabelsMap = { ...topicLabelsMap, ...m })"
         />
         <EntityPicker
           v-model="form.organizationIds"
           kind="organizations"
           label="限定机构"
           placeholder="搜索机构名称…"
+          @labels-change="(m) => (orgLabelsMap = { ...orgLabelsMap, ...m })"
         />
       </div>
 
@@ -736,10 +813,29 @@ onMounted(() => {
           class="absolute inset-x-0 top-0"
         />
         <div class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2.5">
-          <h2 class="m-0 text-[15px] font-semibold text-ink">
-            {{ statisticLabelOf(result.statistic) }}
-          </h2>
-          <span class="text-[12px] text-ink-muted">点击图表或明细行可直达对应成果</span>
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 class="m-0 text-[15px] font-semibold text-ink">
+              {{ statisticLabelOf(result.statistic) }}
+            </h2>
+            <span
+              v-if="result.statistic === 'keyword_trend' && form.topN > 12"
+              class="text-[11.5px] text-ink-muted"
+            >
+              折线图展示前 12 个核心热词，下表含完整明细
+            </span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="hidden text-[12px] text-ink-muted sm:inline">点击图表或明细行可直达对应成果</span>
+            <button
+              v-if="chartTable && chartTable.rows.length"
+              type="button"
+              class="btn-secondary btn-sm"
+              @click="exportCsv"
+            >
+              <Download class="h-3.5 w-3.5" />
+              <span>导出 CSV</span>
+            </button>
+          </div>
         </div>
 
         <EChartPanel

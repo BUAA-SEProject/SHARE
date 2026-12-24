@@ -57,14 +57,13 @@ const aiImporting = ref(false)
 const aiImportError = ref('')
 
 const SAMPLE_AWARD_ANNOUNCEMENT = `2025年度科技奖励正式授奖名单（示例）
-1. 编号：2025-Z-1-003｜面向空天地一体化网络的高可靠智能计算理论与方法｜自然科学奖｜一等奖｜主要完成人：王自强、李明哲、陈思远｜主要完成单位：北京航空航天大学、清华大学
-2. 编号：2025-J-1-012｜复杂装备精密制造数字孪生关键技术及工业应用｜科学技术进步奖｜一等奖｜主要完成人：张大义、赵宇航、孙赫｜主要完成单位：北京航空航天大学、北京理工大学
-3. 编号：2025-F-2-008｜超低时延光通信芯片与智能光交换系统｜技术发明奖｜二等奖｜主要完成人：周明轩、刘晓峰｜主要完成单位：北京邮电大学、北京大学`
+1. 编号：2025-Z-1-003｜面向空天地一体化网络的高可靠智能计算理论与方法｜自然科学奖｜一等奖｜主要完成人：王自强、李明哲、陈思远｜主要完成单位：示例理工大学、创新大学
+2. 编号：2025-J-1-012｜复杂装备精密制造数字孪生关键技术及工业应用｜科学技术进步奖｜一等奖｜主要完成人：张大义、赵宇航、孙赫｜主要完成单位：示例理工大学、科技研究院`
 
 function fillSampleAnnouncement() {
-  aiForm.awardSystem = '北京市科学技术奖'
-  aiForm.awardYear = 2025
-  aiForm.announcementUrl = 'https://kw.beijing.gov.cn/art/2025/11/18/art_736_710001.html'
+  aiForm.awardSystem = '省级科学技术奖'
+  aiForm.awardYear = new Date().getFullYear()
+  aiForm.announcementUrl = 'https://example.gov.cn/awards/2025/list.html'
   aiForm.rawText = SAMPLE_AWARD_ANNOUNCEMENT
 }
 
@@ -77,7 +76,7 @@ async function runAiExtraction() {
       announcement_url: aiForm.announcementUrl.trim(),
       award_system: aiForm.awardSystem.trim() || undefined,
       award_year: aiForm.awardYear && Number.isInteger(aiForm.awardYear) ? aiForm.awardYear : undefined,
-      source_code: 'haidian_public_files',
+      source_code: 'public_file_import',
     }),
   )
   if (res) aiResult.value = res
@@ -193,9 +192,9 @@ function selectFile(event: Event) {
 function downloadJsonlTemplate() {
   const sample = JSON.stringify({
     kind: 'award',
-    source: 'haidian_public_files',
+    source: 'public_file_import',
     source_record_id: '2025:科学技术进步奖:2025-J-1-001',
-    source_url: 'https://www.most.gov.cn/cxfw/kjjlcx/kjjl2025/example.html',
+    source_url: 'https://example.gov.cn/awards/2025/example.html',
     title: '示例国家级科学技术进步奖项目名称',
     data_scope: 'real',
     source_fields: {
@@ -204,11 +203,11 @@ function downloadJsonlTemplate() {
       award_category: '国家科学技术进步奖',
       grade: '一等奖',
       official_entry_id: '2025-J-1-001',
-      issuer: '中华人民共和国国务院',
-      announcement_url: 'https://www.most.gov.cn/cxfw/kjjlcx/kjjl2025/example.html',
+      issuer: '授奖机构名称',
+      announcement_url: 'https://example.gov.cn/awards/2025/example.html',
       release_status: 'official',
       recipients: ['张明远', '李子涵'],
-      completing_organizations: ['北京航空航天大学', '清华大学'],
+      completing_organizations: ['示例理工大学', '示例大学'],
     },
   })
   const blob = new Blob([`${sample}\n`], { type: 'application/x-ndjson;charset=utf-8' })
@@ -415,7 +414,7 @@ async function createTask() {
             <tbody>
               <tr v-for="row in preview.sample_rows" :key="row.locator">
                 <td>{{ row.locator }}</td>
-                <td>{{ row.mapped_fields?.title ?? '—' }}</td>
+                <td>{{ (row.raw_fields as Record<string, unknown> | undefined)?.title ?? row.mapped_fields?.title ?? '—' }}</td>
                 <td>
                   <span class="console-badge" :class="row.disposition === 'ready' ? 'console-badge--success' : 'console-badge--warning'">
                     {{ { ready: '校验通过', quarantine: '待隔离', out_of_scope: '超出范围' }[row.disposition] }}

@@ -7,6 +7,16 @@ use share_domain::{
 use share_storage::{OutboxEventInput, publish_outbox_in_tx};
 use sqlx::Acquire;
 
+impl ClaimDecision {
+    fn allowed_states(&self) -> &'static [&'static str] {
+        match self {
+            Self::Approve => &["pending_review"],
+            Self::Reject => &OPEN,
+            Self::RequestSupplement => &["submitted", "verifying", "pending_review"],
+        }
+    }
+}
+
 impl ClaimWriter<'_> {
     pub(crate) async fn audit_denied_review(
         &self,
@@ -85,7 +95,7 @@ impl ClaimWriter<'_> {
                 &row,
                 input.expected_version,
                 "decide_claim",
-                &["pending_review"],
+                input.decision.allowed_states(),
             )
             .await?
         {
@@ -159,6 +169,9 @@ impl ClaimWriter<'_> {
                 "认领申请需要补充材料",
             ),
         };
+        if !matches!(input.decision, ClaimDecision::Approve) {
+            invalidate_challenges(tx, row.id).await?;
+        }
         sqlx::query("UPDATE claim_applications SET claim_status=$2, reason=$3,review_comment=$3,reviewer_account_id=CASE WHEN $2 IN ('approved','rejected') THEN $4::bigint END,reviewed_at=CASE WHEN $2 IN ('approved','rejected') THEN statement_timestamp() END,version=version+1,updated_at=statement_timestamp() WHERE id=$1")
             .bind(row.id).bind(status).bind(&input.reason).bind(self.actor.account_db_id).execute(&mut **tx).await.map_err(db)?;
         self.audit(tx,Change{operation:"decide_claim",target_kind:object_kind::CLAIM,target:id.0,before:Some(row.version),after:Some(row.version+1),failure:None,details:json!({"decision":input.decision,"reason":input.reason,"evidence_version":row.evidence_version})}).await?;
@@ -179,5 +192,36 @@ impl ClaimWriter<'_> {
             )
             .await?;
         get(tx, self.actor, id).await.map(WriteResult::from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_decisions_preserve_approval_and_terminal_guards() {
+        for state in OPEN {
+            assert!(ClaimDecision::Reject.allowed_states().contains(&state));
+            assert_eq!(
+                ClaimDecision::Approve.allowed_states().contains(&state),
+                state == "pending_review"
+            );
+            assert_eq!(
+                ClaimDecision::RequestSupplement
+                    .allowed_states()
+                    .contains(&state),
+                state != "needs_supplement"
+            );
+        }
+        for decision in [
+            ClaimDecision::Approve,
+            ClaimDecision::RequestSupplement,
+            ClaimDecision::Reject,
+        ] {
+            for state in ["withdrawn", "approved", "rejected"] {
+                assert!(!decision.allowed_states().contains(&state));
+            }
+        }
     }
 }

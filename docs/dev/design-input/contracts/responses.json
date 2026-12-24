@@ -663,19 +663,13 @@
     "AiScholarCandidatesResult": [
       "ai_configured:boolean",
       "model:string|null",
+      "total:integer",
+      "offset:integer",
+      "limit:integer",
       "items:AiScholarCandidate[]"
     ],
     "AiDisambiguateResult": [
-      "ai_configured:boolean",
-      "model:string|null",
-      "used_llm:boolean",
-      "notice:string|null",
-      "verdict:string",
-      "confidence:integer",
-      "recommended_name:string",
-      "recommended_aliases:string[]",
-      "reasons:string[]",
-      "signals:AiDisambiguationSignals"
+      "AiDisambiguationResult|AiBatchDisambiguationResult"
     ],
     "CorrectionTargetContext": [
       "target_type:string",
@@ -734,6 +728,89 @@
     ],
     "AiDismissCandidateResult": [
       "dismissed:boolean"
+    ],
+    "AdminInbox": [
+      "total:integer",
+      "offset:integer",
+      "limit:integer",
+      "items:AdminInboxItem[]",
+      "counts:AdminInboxCounts"
+    ],
+    "ScholarBindingStatus": [
+      "scholar_id:uuid",
+      "has_active_binding:boolean",
+      "binding_id:uuid|null",
+      "binding_version:integer|null",
+      "is_current_account_owner:boolean"
+    ],
+    "AiGovernanceRun": [
+      "id:uuid",
+      "public_id:uuid",
+      "organization_id:uuid|null",
+      "organization_name:string|null",
+      "error_message:string|null",
+      "created_at:date-time",
+      "updated_at:date-time",
+      "mode:string",
+      "status:string",
+      "scope_type:string",
+      "tasks:string[]",
+      "policy_version:string",
+      "min_confidence:number",
+      "max_items:integer",
+      "trigger_source:string",
+      "operator_label:string",
+      "cancel_requested:boolean",
+      "current_phase:string",
+      "discovered_total:integer",
+      "processed_total:integer",
+      "applied_total:integer",
+      "linked_contributions:integer",
+      "merged_scholars:integer",
+      "resolved_review_cases:integer",
+      "dismissed_total:integer",
+      "manual_remaining:integer",
+      "failed_total:integer",
+      "summary:object",
+      "started_at:date-time|null",
+      "finished_at:date-time|null"
+    ],
+    "AiGovernanceRunItem": [
+      "id:uuid",
+      "public_id:uuid",
+      "organization_id:uuid|null",
+      "organization_name:string|null",
+      "error_message:string|null",
+      "created_at:date-time",
+      "updated_at:date-time",
+      "run_id:uuid",
+      "item_kind:string",
+      "item_key:string",
+      "display_label:string",
+      "target_public_id:uuid|null",
+      "candidate_payload:AiCandidatePayload",
+      "status:string",
+      "decision:string|null",
+      "confidence:number|null",
+      "used_llm:boolean",
+      "model_name:string|null",
+      "rationale:string",
+      "result_payload:object",
+      "attempts:integer",
+      "lease_expires_at:date-time|null",
+      "candidates:AiCandidateScholar[]|null"
+    ],
+    "AiGovernanceRunPage": [
+      "total:integer",
+      "offset:integer",
+      "limit:integer",
+      "items:AiGovernanceRun[]"
+    ],
+    "AiGovernanceRunItemPage": [
+      "total:integer",
+      "offset:integer",
+      "limit:integer",
+      "items:AiGovernanceRunItem[]"
     ]
   },
   "nested_schemas": {
@@ -747,7 +824,14 @@
     "AiCandidateScholar": "../../contracts/openapi.json#/components/schemas/AiCandidateScholar",
     "AiUnlinkedContribution": "../../contracts/openapi.json#/components/schemas/AiUnlinkedContribution",
     "AiDisambiguationSignals": "../../contracts/openapi.json#/components/schemas/AiDisambiguationSignals",
-    "ReviewTargetSummary": "../../contracts/openapi.json#/components/schemas/ReviewTargetSummary"
+    "ReviewTargetSummary": "../../contracts/openapi.json#/components/schemas/ReviewTargetSummary",
+    "AccountBinding": "../../contracts/openapi.json#/components/schemas/AccountBinding",
+    "AdminInboxItem": "../../contracts/openapi.json#/components/schemas/AdminInboxItem",
+    "AdminInboxCounts": "../../contracts/openapi.json#/components/schemas/AdminInboxCounts",
+    "AiCandidatePayload": "../../contracts/openapi.json#/components/schemas/AiCandidatePayload",
+    "AiCandidateResult": "../../contracts/openapi.json#/components/schemas/AiCandidateResult",
+    "AiBatchDisambiguationResult": "../../contracts/openapi.json#/components/schemas/AiBatchDisambiguationResult",
+    "AiDisambiguationResult": "../../contracts/openapi.json#/components/schemas/AiDisambiguationResult"
   },
   "optional_fields": {
     "ReviewCase": [
@@ -757,6 +841,59 @@
       "work_count:integer",
       "organizations:string[]",
       "sample_titles:string[]"
+    ],
+    "AccountView": [
+      "active_bindings:AccountBinding[]"
+    ],
+    "SessionView": [
+      "active_bindings[].scholar_name:string|null"
+    ],
+    "AuditEntry": [
+      "actor_display_name:string|null",
+      "actor_username:string|null",
+      "target_label:string|null",
+      "operation_label:string"
+    ],
+    "DeliveryAttempt": [
+      "recipient_display_name:string",
+      "recipient_email_masked:string",
+      "template_label:string",
+      "error_label:string"
+    ],
+    "ClaimApplication": [
+      "scholar_organization_name:string|null",
+      "scholar_name:string",
+      "applicant_username:string",
+      "applicant_display_name:string",
+      "applicant_email_masked:string",
+      "verification_channel:string"
+    ],
+    "OwnershipDispute": [
+      "scholar_name:string",
+      "initiator_username:string",
+      "initiator_display_name:string",
+      "current_holder_username:string",
+      "current_holder_display_name:string"
+    ],
+    "Submission": [
+      "target_title:string|null",
+      "scholar_name:string|null",
+      "submitter_username:string",
+      "submitter_display_name:string"
+    ],
+    "Correction": [
+      "target_title:string|null",
+      "scholar_name:string|null",
+      "submitter_username:string",
+      "submitter_display_name:string"
+    ],
+    "PrivacyRequest": [
+      "applicant_username:string|null",
+      "applicant_display_name:string|null",
+      "scholar_name:string"
+    ],
+    "AdminEntityContext": [
+      "source_person_mapping_ids:uuid[]"
     ]
   }
 }

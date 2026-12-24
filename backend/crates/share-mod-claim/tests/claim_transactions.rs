@@ -827,7 +827,16 @@ async fn create_visibility_binding_and_pagination(pool: PgPool) {
         .as_array()
         .unwrap();
     let serialized = json!(&created);
-    assert_eq!(serialized.as_object().unwrap().len(), required.len());
+    assert_eq!(serialized.as_object().unwrap().len(), required.len() + 6);
+    assert_eq!(serialized["applicant_username"], "owner");
+    assert_eq!(serialized["applicant_display_name"], "owner");
+    assert_eq!(serialized["applicant_email_masked"], "***@example.edu");
+    assert_eq!(
+        serialized["verification_channel"],
+        serialized["control_channel"]
+    );
+    assert!(serialized["scholar_name"].is_string());
+    assert!(serialized.get("scholar_organization_name").is_some());
     assert!(
         required
             .iter()
@@ -1477,4 +1486,75 @@ async fn supplement_withdraw_and_invalidate(pool: PgPool) {
             .unwrap(),
         3
     );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "需要 PostgreSQL 17 测试库"]
+async fn direct_decisions_close_pending_challenges_and_preserve_proof(pool: PgPool) {
+    let state = setup(pool).await;
+    let owner = account(&state.pool, "owner", false).await;
+    let reviewer = account(&state.pool, "reviewer", true).await;
+    let applicant = ClaimWriter::new(&state, &owner).unwrap();
+    let admin = ClaimWriter::new(&state, &reviewer).unwrap();
+    let portal = scholar(&state.pool, "published").await;
+    let mut tx = state.pool.begin().await.unwrap();
+    for status in [
+        "submitted",
+        "verifying",
+        "pending_review",
+        "needs_supplement",
+    ] {
+        let id = ClaimId(applied(applicant.create(&mut tx, &request(portal)).await.unwrap()).id);
+        seed_evidence(&mut tx, id).await;
+        sqlx::query("UPDATE claim_applications SET claim_status=$1 WHERE public_id=$2")
+            .bind(status)
+            .bind(id.0)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let decide = |decision: &str, version: i64| {
+            serde_json::from_value(json!({"expected_version":version,
+            "decision":decision,"reason":"核实申请材料"}))
+            .unwrap()
+        };
+        if status == "verifying" {
+            let view = applied(
+                admin
+                    .decide(&mut tx, id, &decide("request_supplement", 1))
+                    .await
+                    .unwrap(),
+            );
+            assert_eq!(view.claim_status, "needs_supplement");
+            assert!(view.proof_expires_at.is_some());
+            assert!(matches!(
+                admin
+                    .decide(&mut tx, id, &decide("request_supplement", 2))
+                    .await
+                    .unwrap(),
+                WriteResult::Conflict {
+                    code: "STATE_CONFLICT",
+                    ..
+                }
+            ));
+        }
+        let version = if status == "verifying" { 2 } else { 1 };
+        let view = applied(
+            admin
+                .decide(&mut tx, id, &decide("reject", version))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(view.claim_status, "rejected");
+        let closed: bool = sqlx::query_scalar(
+            "SELECT e.invalidated_at IS NOT NULL AND o.status='failed'
+           FROM claim_applications c JOIN claim_email_challenges e ON e.claim_id=c.id
+           JOIN orcid_oauth_states o ON o.claim_id=c.id WHERE c.public_id=$1",
+        )
+        .bind(id.0)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        assert!(closed);
+    }
+    tx.rollback().await.unwrap();
 }

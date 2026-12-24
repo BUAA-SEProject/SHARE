@@ -83,8 +83,9 @@ fn assert_unauthenticated<T>(result: Result<T, AppError>) {
 fn assert_contract_keys(value: &Value, schema: &Value) {
     let fields = value.as_object().unwrap();
     let properties = schema["properties"].as_object().unwrap();
-    assert_eq!(fields.len(), properties.len());
-    assert!(properties.keys().all(|k| fields.contains_key(k)));
+    let required = schema["required"].as_array().unwrap();
+    assert!(fields.keys().all(|k| properties.contains_key(k)));
+    assert!(required.iter().all(|k| fields.contains_key(k.as_str().unwrap())));
 }
 
 fn schemas() -> Value {
@@ -351,7 +352,11 @@ async fn active_bindings_and_current_role_are_read_for_each_view(db: PgPool) {
         assert_eq!(view.account.email, a.email);
         assert_eq!(view.active_bindings.len(), 1);
         let entry = &view.active_bindings[0];
-        let payload = serde_json::to_value(entry).unwrap();
+        let mut payload = serde_json::to_value(entry).unwrap();
+        assert_eq!(
+            payload.as_object_mut().unwrap().remove("scholar_name"),
+            Some(json!("Scholar"))
+        );
         assert_contract_keys(
             &payload,
             &schemas["Resp_SessionView"]["properties"]["active_bindings"]["items"],

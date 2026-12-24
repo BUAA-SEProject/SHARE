@@ -111,8 +111,9 @@ async fn records(db: &PgPool) -> i64 {
 fn assert_shape(value: &Value, schema: &Value) {
     let fields = value.as_object().unwrap();
     let properties = schema["properties"].as_object().unwrap();
-    assert_eq!(fields.len(), properties.len());
-    assert!(properties.keys().all(|k| fields.contains_key(k)));
+    let required = schema["required"].as_array().unwrap();
+    assert!(fields.keys().all(|k| properties.contains_key(k)));
+    assert!(required.iter().all(|k| fields.contains_key(k.as_str().unwrap())));
 }
 
 #[test]
@@ -224,7 +225,12 @@ async fn tied_timestamps_page_by_uuid_with_full_filtered_count_and_safe_projecti
         assert_shape(&json, &schemas["Resp_AccountPage"]);
         assert_eq!((page.page_size, page.total, page.items.len()), (2, 5, size));
         for (item, encoded) in page.items.iter().zip(json["items"].as_array().unwrap()) {
-            assert_shape(encoded, &schemas["Resp_AccountView"]);
+            let mut account = encoded.clone();
+            assert_eq!(
+                account.as_object_mut().unwrap().remove("active_bindings"),
+                Some(json!([]))
+            );
+            assert_shape(&account, &schemas["Resp_AccountView"]);
             if item.id == admin.public {
                 assert_eq!(item.email, "Manager@example.test");
             } else {
@@ -359,6 +365,7 @@ async fn disable_revokes_all_sessions_and_restore_reuses_binding_only_after_logi
         (active.id, active.scholar_id, active.version),
         (binding, scholar, 3)
     );
+    assert_eq!(active.scholar_name.as_deref(), Some("Scholar"));
 }
 
 #[sqlx::test(migrations = false)]

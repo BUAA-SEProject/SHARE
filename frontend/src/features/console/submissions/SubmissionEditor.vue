@@ -46,8 +46,13 @@ const keywords = ref(form.value.keywords.join('\n'))
 const publicationNumbers = ref(form.value.type_details.type === 'patent' ? form.value.type_details.publication_numbers.join('\n') : '')
 const personNames = ref('')
 const organizationNames = ref('')
-const addedPeopleRole = ref<Schema['PersonInput']['role']>()
-const addedOrganizationRole = ref<Schema['OrganizationRelation']['role']>()
+const submitImmediately = ref(true)
+const defaultPersonRole = (type: AchievementType): Schema['PersonInput']['role'] =>
+  type === 'paper' ? 'author' : type === 'patent' ? 'inventor' : type === 'project' ? 'principal_investigator' : 'recipient'
+const defaultOrgRole = (type: AchievementType): Schema['OrganizationRelation']['role'] =>
+  type === 'paper' ? 'affiliation' : type === 'patent' ? 'applicant' : type === 'project' ? 'host' : 'completing_organization'
+const addedPeopleRole = ref<Schema['PersonInput']['role'] | undefined>(defaultPersonRole(form.value.type))
+const addedOrganizationRole = ref<Schema['OrganizationRelation']['role'] | undefined>(defaultOrgRole(form.value.type))
 
 const personRoles: Record<AchievementType, Partial<Record<Schema['PersonInput']['role'], string>>> = {
   paper: { author: '作者' },
@@ -69,8 +74,25 @@ function changeType(event: Event) {
   form.value.people = []
   form.value.organizations = []
   publicationNumbers.value = ''
-  addedPeopleRole.value = undefined
-  addedOrganizationRole.value = undefined
+  addedPeopleRole.value = defaultPersonRole(type)
+  addedOrganizationRole.value = defaultOrgRole(type)
+}
+
+function inferDatePrecision(statisticalYear: number | null): AchievementSpec['date_precision'] {
+  const d = form.value.type_details
+  const hasExactDate =
+    (d.type === 'paper' && Boolean(d.published_on?.trim())) ||
+    (d.type === 'patent' && Boolean(d.granted_on?.trim() || d.applied_on?.trim())) ||
+    (d.type === 'project' && Boolean(d.start_on?.trim())) ||
+    (d.type === 'award' && Boolean(d.announcement_date?.trim()))
+  if (hasExactDate) return 'day'
+  if (statisticalYear !== null) return 'year'
+  return 'unknown'
+}
+
+function bindingLabel(binding: (typeof bindings.value)[number], idx: number): string {
+  const enriched = binding as typeof binding & { scholar_name?: string }
+  return enriched.scholar_name || `我的学者门户 #${idx + 1}`
 }
 
 function textOrNull(value: string | null): string | null {
@@ -119,43 +141,48 @@ function cleanDetails(): AchievementSpec['type_details'] {
   }
 }
 
-async function save() {
+async function save(andSubmit = true) {
+  submitImmediately.value = andSubmit
   const record = await runWrite(async (key) => {
     if (!bindings.value.some((binding) => binding.scholar_id === scholarId.value)) {
       throw new Error('请选择当前绑定的学者门户。')
     }
     const sourceUrl = form.value.source_url.trim()
-    if (!validPublicLink(sourceUrl) || !form.value.title.trim() || !form.value.source_explanation.trim()) {
-      throw new Error('请填写题名、公开 HTTPS 来源和来源说明。')
+    const sourceExplanation = form.value.source_explanation.trim() || '成果原始公开详情链接'
+    if (!validPublicLink(sourceUrl) || !form.value.title.trim()) {
+      throw new Error('请填写成果题名与公开 HTTPS 来源链接。')
     }
     const keywordList = lines(keywords.value)
     if (keywordList.length > 50 || keywordList.some((keyword) => keyword.length > 100)) {
       throw new Error('关键词最多 50 项，每项不超过 100 字符。')
     }
-    const evidence: Schema['Evidence'][] = [{ kind: 'public_url', url: sourceUrl, explanation: form.value.source_explanation.trim() }]
+    const evidence: Schema['Evidence'][] = [{ kind: 'public_url', url: sourceUrl, explanation: sourceExplanation }]
     const people = [...form.value.people]
     const organizations = [...form.value.organizations]
     const names = lines(personNames.value)
     const orgNames = lines(organizationNames.value)
-    const personRole = addedPeopleRole.value
-    const organizationRole = addedOrganizationRole.value
-    if (names.length && !personRole) throw new Error('请选择新增人员的角色。')
-    if (orgNames.length && !organizationRole) throw new Error('请选择新增机构的角色。')
+    const personRole = addedPeopleRole.value ?? defaultPersonRole(form.value.type)
+    const organizationRole = addedOrganizationRole.value ?? defaultOrgRole(form.value.type)
     if (people.length + names.length > 5000 || names.some((name) => name.length > 200) ||
       organizations.length + orgNames.length > 500 || orgNames.some((name) => name.length > 300)) {
       throw new Error('人员姓名最多 200 字符，机构名称最多 300 字符。')
     }
-    if (personRole) {
+    if (names.length) {
       const lastOrder = people.reduce((last, person) => Math.max(last, person.order ?? 0), 0)
       people.push(...names.map((name, index) => ({
         name, role: personRole, order: lastOrder + index + 1, source_person_key: null, scholar_id: null, evidence,
       })))
     }
-    if (organizationRole) {
+    if (orgNames.length) {
       organizations.push(...orgNames.map((display_name) => ({ display_name, role: organizationRole, organization_id: null, evidence })))
     }
     const statisticalYear = typeof form.value.statistical_year === 'number' ? form.value.statistical_year : null
-    return expectData(await apiClient.POST('/submissions', {
+    const filledMaterials = materials.value.filter((m) => m.url.trim() || m.explanation.trim())
+    const finalMaterials = filledMaterials.length
+      ? cleanMaterials(filledMaterials)
+      : [{ kind: 'achievement' as const, url: sourceUrl, explanation: sourceExplanation }]
+
+    const savedDraft = expectData(await apiClient.POST('/submissions', {
       params: { header: { 'Idempotency-Key': key } },
       body: {
         scholar_id: scholarId.value,
@@ -163,21 +190,32 @@ async function save() {
         expected_version: props.draft?.version ?? 0,
         achievement_spec: {
           ...form.value, title: form.value.title.trim(), statistical_year: statisticalYear,
-          date_precision: statisticalYear === null ? 'unknown' : form.value.date_precision,
-          source_url: sourceUrl, source_explanation: form.value.source_explanation.trim(),
+          date_precision: inferDatePrecision(statisticalYear),
+          source_url: sourceUrl, source_explanation: sourceExplanation,
           type_details: cleanDetails(), keywords: keywordList, people, organizations,
         },
-        materials: cleanMaterials(materials.value),
+        materials: finalMaterials,
       },
     }))
+    if (!andSubmit) return savedDraft
+    try {
+      return expectData(await apiClient.POST('/submissions/{submission_id}/submit', {
+        params: {
+          path: { submission_id: savedDraft.id },
+          header: { 'Idempotency-Key': `${key}-submit`.slice(0, 128) },
+        },
+        body: { expected_version: savedDraft.version },
+      }))
+    } catch {
+      return savedDraft
+    }
   })
   if (record) emit('saved', record)
 }
 </script>
 
 <template>
-  <form class="console-form console-stack" @submit.prevent="save">
-    <h3>{{ draft ? '编辑补录草稿' : '新建成果补录' }}</h3>
+  <form class="console-form console-stack" @submit.prevent="save(true)">
     <div v-if="!bindings.length" class="console-warning console-section-heading" style="align-items: center">
       <span>成果补录需要先绑定本人学者门户，当前表单处于只读预览状态。</span>
       <RouterLink class="console-secondary" to="/console/claims/new">发起门户认领</RouterLink>
@@ -190,7 +228,9 @@ async function save() {
           关联门户
           <select v-model="scholarId" class="field-select" required>
             <option value="" disabled>选择已绑定的学者门户</option>
-            <option v-for="binding in bindings" :key="binding.id" :value="binding.scholar_id">{{ binding.scholar_id }}</option>
+            <option v-for="(binding, idx) in bindings" :key="binding.id" :value="binding.scholar_id">
+              {{ bindingLabel(binding, idx) }}
+            </option>
           </select>
         </label>
         <label>
@@ -200,18 +240,9 @@ async function save() {
           </select>
         </label>
       </div>
-      <label>题名 <input v-model.trim="form.title" class="field-input" required maxlength="500" /></label>
       <div class="console-grid">
-        <label>统计年份 <input v-model.number="form.statistical_year" class="field-input tabular-nums" type="number" min="1000" max="9999" step="1" /></label>
-        <label>
-          日期精度
-          <select v-model="form.date_precision" class="field-select" :disabled="typeof form.statistical_year !== 'number'">
-            <option value="unknown">未知</option>
-            <option value="year">年</option>
-            <option value="month">月</option>
-            <option value="day">日</option>
-          </select>
-        </label>
+        <label class="sm:col-span-2">题名 <input v-model.trim="form.title" class="field-input" required maxlength="500" placeholder="填写完整成果题名" /></label>
+        <label>发表 / 公布年份 <input v-model.number="form.statistical_year" class="field-input tabular-nums" type="number" min="1900" max="2035" step="1" placeholder="例如 2025" /></label>
       </div>
 
       <template v-if="form.type_details.type === 'paper'">
@@ -286,14 +317,15 @@ async function save() {
         <label>官方公示链接 <input v-model.trim="form.type_details.announcement_url" class="field-input" type="url" required :pattern="httpsPattern" maxlength="2048" /></label>
       </template>
       <label>
-        公开来源
-        <input v-model.trim="form.source_url" class="field-input" type="url" :pattern="httpsPattern" required maxlength="2048" />
+        公开来源链接（HTTPS）
+        <input v-model.trim="form.source_url" class="field-input" type="url" :pattern="httpsPattern" required maxlength="2048" placeholder="https://..." />
       </label>
-      <p v-if="form.type_details.type === 'paper' && !form.type_details.doi" class="console-muted">未填写 DOI 时，公开来源须能唯一定位论文详情。</p>
-      <label>来源说明 <textarea v-model.trim="form.source_explanation" class="field-textarea" required rows="2" maxlength="1000" /></label>
-      <details class="console-stack border-t border-hairline pt-3">
-        <summary class="text-[13px] font-semibold text-ink">关键词、人员与机构</summary>
-        <label class="mt-2">关键词（每行一个） <textarea v-model.trim="keywords" class="field-textarea" rows="2" /></label>
+      <p v-if="form.type_details.type === 'paper' && !form.type_details.doi" class="console-muted m-0">未填写 DOI 时，公开来源须能唯一定位论文详情。</p>
+      <label>来源说明（选填） <textarea v-model.trim="form.source_explanation" class="field-textarea" rows="2" maxlength="1000" placeholder="可说明出处或页码，留空自动使用来源链接说明" /></label>
+
+      <!-- Always-visible Authors / Organizations section (no hidden <details>!) -->
+      <div class="console-stack border-t border-hairline pt-3">
+        <div class="text-[13px] font-semibold text-ink">作者 / 机构与关键词</div>
         <ul v-if="form.people.length" class="m-0 space-y-1.5 pl-4 text-[13px]">
           <li v-for="(person, index) in form.people" :key="index">
             {{ person.name }} · {{ personRoles[form.type][person.role] }}
@@ -303,23 +335,21 @@ async function save() {
         <div class="console-grid">
           <div class="console-stack">
             <label>
-              新增人员角色
-              <select v-model="addedPeopleRole" class="field-select" :required="!!personNames">
-                <option :value="undefined">请选择</option>
+              人员角色
+              <select v-model="addedPeopleRole" class="field-select">
                 <option v-for="(label, value) in personRoles[form.type]" :key="value" :value="value">{{ label }}</option>
               </select>
             </label>
-            <label>新增人员（每行一人） <textarea v-model.trim="personNames" class="field-textarea" rows="2" /></label>
+            <label>人员姓名（每行一人） <textarea v-model.trim="personNames" class="field-textarea" rows="2" placeholder="每行输入一位作者/发明人姓名" /></label>
           </div>
           <div class="console-stack">
             <label>
-              新增机构角色
-              <select v-model="addedOrganizationRole" class="field-select" :required="!!organizationNames">
-                <option :value="undefined">请选择</option>
+              机构角色
+              <select v-model="addedOrganizationRole" class="field-select">
                 <option v-for="(label, value) in organizationRoles[form.type]" :key="value" :value="value">{{ label }}</option>
               </select>
             </label>
-            <label>新增机构（每行一个） <textarea v-model.trim="organizationNames" class="field-textarea" rows="2" /></label>
+            <label>机构名称（每行一个） <textarea v-model.trim="organizationNames" class="field-textarea" rows="2" placeholder="每行输入一个署名或依托机构" /></label>
           </div>
         </div>
         <ul v-if="form.organizations.length" class="m-0 space-y-1.5 pl-4 text-[13px]">
@@ -328,10 +358,27 @@ async function save() {
             <button type="button" class="btn-secondary btn-sm ml-2" @click="form.organizations.splice(index, 1)">移除</button>
           </li>
         </ul>
+        <label>关键词（每行一个，选填） <textarea v-model.trim="keywords" class="field-textarea" rows="2" /></label>
+      </div>
+
+      <details class="border-t border-hairline pt-3">
+        <summary class="cursor-pointer text-[12.5px] font-medium text-ink-secondary hover:text-ink">
+          补充更多佐证材料（选填，默认自动复用公开来源链接）
+        </summary>
+        <div class="pt-2">
+          <MaterialFields v-model="materials" />
+        </div>
       </details>
-      <MaterialFields v-model="materials" />
+
       <p v-if="error" class="console-error" role="alert">{{ error }}</p>
-      <div class="border-t border-hairline pt-3"><button type="submit" class="btn-primary">{{ pending ? '正在保存…' : '保存补录草稿' }}</button></div>
+      <div class="flex flex-wrap items-center gap-2 border-t border-hairline pt-3">
+        <button type="submit" class="btn-primary" :disabled="pending">
+          {{ pending && submitImmediately ? '正在提交审核…' : '保存并提交审核' }}
+        </button>
+        <button type="button" class="btn-secondary" :disabled="pending" @click="save(false)">
+          {{ pending && !submitImmediately ? '正在保存…' : '仅存为草稿' }}
+        </button>
+      </div>
       </div>
     </fieldset>
   </form>

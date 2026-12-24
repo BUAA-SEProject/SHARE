@@ -451,13 +451,24 @@ async fn check_published_papers(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{result}");
     assert_eq!(result["total_achievements"], 3);
     assert!(!result["affected_partitions_rebuilt_at"].is_null());
+    let paper_101_edges: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM coauthor_edge_evidences e
+         JOIN achievements a ON a.id = e.achievement_id
+         WHERE a.public_id = $1",
+    )
+    .bind(id(101))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(paper_101_edges, 0);
     let projected_edges: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM coauthor_edge_evidences WHERE data_scope = 'real'",
     )
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(projected_edges, 1);
+    // Paper 101 was incrementally removed; paper 103 was hidden via raw SQL without an outbox event.
+    assert_eq!(projected_edges, 2);
     assert_eq!(
         share_mod_stats::run_projector_tick(&state).await.unwrap(),
         0

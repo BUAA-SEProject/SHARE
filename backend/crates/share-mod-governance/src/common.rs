@@ -254,7 +254,7 @@ pub async fn recuse(tx: &mut PgTx<'_>, actor: i64, id: Uuid) -> Result<()> {
     ensure_not_same_account(actor, owner)
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Evidence {
     PublicUrl {

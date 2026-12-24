@@ -367,7 +367,7 @@ export function formatSourceName(raw: string, url?: string | null): string {
   if (raw === 'openalex' || raw === 'openalex_works') return 'OpenAlex 学术论文库'
   if (raw === 'openalex_awards') return 'OpenAlex 科研项目库'
   if (raw === 'lens_patents') return 'The Lens 专利数据库'
-  if (raw === 'haidian_public_files') return '海淀五校官方获奖公报'
+  if (raw === 'haidian_public_files') return '官方公开文件导入源'
   if (raw === 'most_award') return '国家科学技术奖公报'
   if (raw === 'cie_award') return '中国电子学会科技奖公报'
   if (url) {
@@ -397,6 +397,7 @@ export function formatShortVersion(version: string | number | null | undefined):
 export function formatGroupedOrganizations(
   roles: Record<string, unknown>[],
   maxPerRole = 5,
+  omitSingleAffiliationLabel = false,
 ): string {
   const byRole = new Map<string, string[]>()
   for (const role of roles) {
@@ -422,46 +423,65 @@ export function formatGroupedOrganizations(
       byRole.set(roleLabel, list)
     }
   }
-  return [...byRole.entries()]
-    .map(([roleLabel, names]) =>
-      names.length > maxPerRole
-        ? `${roleLabel}：${names.slice(0, maxPerRole).join('、')} 等 ${names.length} 家`
-        : `${roleLabel}：${names.join('、')}`,
-    )
+  const entries = [...byRole.entries()]
+  return entries
+    .map(([roleLabel, names]) => {
+      const joined =
+        names.length > maxPerRole
+          ? `${names.slice(0, maxPerRole).join('、')} 等 ${names.length} 家`
+          : names.join('、')
+      if (omitSingleAffiliationLabel && entries.length === 1 && roleLabel === '署名机构') {
+        return joined
+      }
+      return `${roleLabel}：${joined}`
+    })
     .join(' ｜ ')
 }
 
-export function formatScholarAffiliations(entries: string[]): string {
-  if (!entries.length) return ''
+export interface ParsedAffiliation {
+  name: string
+  yearsSummary: string | null
+}
+
+export function parseScholarAffiliations(entries: string[]): ParsedAffiliation[] {
+  if (!entries.length) return []
   const byOrg = new Map<string, Set<string>>()
-  const plain: string[] = []
+  const order: string[] = []
   for (const raw of entries) {
     const trimmed = raw.trim()
     if (!trimmed) continue
     const match = trimmed.match(/^(.+?)\s*[/／]\s*(\d{4})$/)
-    if (match) {
-      const org = match[1].trim()
-      const year = match[2]
-      const years = byOrg.get(org) ?? new Set<string>()
-      years.add(year)
-      byOrg.set(org, years)
-    } else if (!plain.includes(trimmed)) {
-      plain.push(trimmed)
+    const org = match ? match[1].trim() : trimmed
+    const year = match ? match[2] : null
+    if (!byOrg.has(org)) {
+      byOrg.set(org, new Set<string>())
+      order.push(org)
     }
+    if (year) byOrg.get(org)!.add(year)
   }
-  const parts: string[] = []
-  for (const [org, yearSet] of byOrg.entries()) {
-    const sorted = [...yearSet].sort()
-    const yearSummary =
-      sorted.length <= 2
+  return order.map((name) => {
+    const sorted = [...(byOrg.get(name) ?? [])].sort()
+    const yearsSummary = !sorted.length
+      ? null
+      : sorted.length <= 2
         ? sorted.join('、')
         : `${sorted[0]}–${sorted[sorted.length - 1]}`
-    parts.push(`${org}（${yearSummary}）`)
-  }
-  for (const org of plain) {
-    if (!byOrg.has(org)) parts.push(org)
-  }
-  return parts.join('；')
+    return { name, yearsSummary }
+  })
+}
+
+export function formatScholarAffiliations(
+  entries: string[],
+  options?: { includeYears?: boolean },
+): string {
+  const parsed = parseScholarAffiliations(entries)
+  if (!parsed.length) return ''
+  const includeYears = options?.includeYears ?? false
+  return parsed
+    .map((item) =>
+      includeYears && item.yearsSummary ? `${item.name}（${item.yearsSummary}）` : item.name,
+    )
+    .join('；')
 }
 
 export type ExplanationRow = { key: string; label: string; text: string }

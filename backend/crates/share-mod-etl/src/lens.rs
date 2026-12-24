@@ -360,7 +360,7 @@ mod tests {
     #[test]
     fn phrases_and_scroll() {
         let query: LensQuery = serde_json::from_value(json!({
-            "applicants":["北京航空航天大学","Beihang University"],
+            "applicants":["甲大学","Example University"],
             "year_from":2022,"year_to":2026,"jurisdictions":["CN","US"]
         }))
         .unwrap();
@@ -372,7 +372,7 @@ mod tests {
                 {"term":{"publication_type":"GRANTED_PATENT"}},
                 {"range":{"date_published":{"gte":"2022-01-01","lte":"2026-12-31"}}},
                 {"terms":{"jurisdiction":["CN","US"]}},
-                {"bool":{"should":[{"match_phrase":{"applicant.name":"北京航空航天大学"}},{"match_phrase":{"applicant.name":"Beihang University"}}],"minimum_should_match":1}}
+                {"bool":{"should":[{"match_phrase":{"applicant.name":"甲大学"}},{"match_phrase":{"applicant.name":"Example University"}}],"minimum_should_match":1}}
             ])
         );
         assert_eq!(

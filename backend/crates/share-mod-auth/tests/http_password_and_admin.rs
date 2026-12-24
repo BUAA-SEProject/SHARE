@@ -339,7 +339,12 @@ async fn list_requires_admin_and_pages_only_matching_public_views(db: PgPool) {
         fields(page, &["items", "next_cursor", "page_size", "total"]);
         assert!(page["total"] == 2 && page["page_size"] == 1);
         assert_eq!(page["items"].as_array().unwrap().len(), 1);
-        let row = &page["items"][0];
+        let mut account = page["items"][0].clone();
+        assert_eq!(
+            account.as_object_mut().unwrap().remove("active_bindings"),
+            Some(json!([]))
+        );
+        let row = &account;
         if row["username"] == ADMIN {
             account_view(row, manager, ADMIN, ADMIN_EMAIL, "admin", "active", 1);
         } else {
@@ -434,5 +439,53 @@ async fn status_requires_admin_version_and_key_and_replays_the_masked_view(db: P
     let page = call(&app, admin.get(&format!("{LIST}?q={AUTHOR}")), 200)
         .await
         .body;
-    assert!(page["items"] == json!([changed]));
+    let mut expected = changed;
+    expected["active_bindings"] = json!([]);
+    assert_eq!(page["items"], json!([expected]));
+}
+
+#[sqlx::test(migrations = false)]
+async fn role_change_requires_admin_and_revokes_target_sessions(db: PgPool) {
+    ensure_initial_schema(&db).await.unwrap();
+    let manager = seed(&db, ADMIN, ADMIN_EMAIL, "active", true).await;
+    let author = seed(&db, AUTHOR, smtp::TO, "active", false).await;
+    let app = app(&db, smtp::config(1));
+    let admin = Session::login(&app, ADMIN, &FIXTURE.0).await;
+    let member = Session::login(&app, AUTHOR, &FIXTURE.0).await;
+    let path = format!("{LIST}/{author}/role");
+    let grant = json!({"role":"admin","expected_version":1,"reason":"接手审核"});
+    write_guards(&app, &admin, &path, &grant).await;
+    denied(&app, body(member.write(&path), &grant), 403, "FORBIDDEN").await;
+    let own = format!("{LIST}/{manager}/role");
+    denied(
+        &app,
+        body(
+            admin.write(&own),
+            &json!({"role":"user","expected_version":1,"reason":"交接"}),
+        ),
+        403,
+        "FORBIDDEN",
+    )
+    .await;
+    let stale = json!({"role":"admin","expected_version":2,"reason":"接手审核"});
+    denied(
+        &app,
+        body(admin.write(&path), &stale),
+        409,
+        "VERSION_CONFLICT",
+    )
+    .await;
+    let changed = call(&app, body(admin.write(&path), &grant), 200).await.body;
+    assert_eq!(changed["role"], "admin");
+    assert_eq!(changed["version"], 2);
+    assert_eq!(
+        changed,
+        call(&app, body(admin.write(&path), &grant), 200).await.body
+    );
+    denied(&app, member.get(SESSION), 401, "UNAUTHENTICATED").await;
+    let page = call(&app, admin.get(&format!("{LIST}?role=admin")), 200)
+        .await
+        .body;
+    assert_eq!(page["total"], 2);
+    assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM audit_logs WHERE target_public_id=$1 AND operation_id='set_account_role' AND result='succeeded'").bind(author).fetch_one(&db).await.unwrap(),1);
 }

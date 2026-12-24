@@ -82,6 +82,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "share-collector worker started"
     );
 
+    if std::env::args().any(|arg| arg == "--ai-once") {
+        let total = share_mod_etl::run_ai_governance_worker_tick(&state).await?;
+        tracing::info!(processed_items = total, "自动治理单轮完成");
+        return Ok(());
+    }
     if run_single_pass {
         let (total, err) = run_pass(&state).await;
         if let Some(e) = err {
@@ -91,19 +96,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    loop {
-        let (work_done, _err) = run_pass(&state).await;
-        if work_done > 0 {
-            continue;
-        }
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {
-                tracing::info!("share-collector received shutdown signal");
-                break;
+    let (stop, mut shutdown) = tokio::sync::watch::channel(false);
+    let ai_state = state.clone();
+    let delay = Duration::from_millis(poll_ms);
+    let ai = tokio::spawn(async move {
+        while !*shutdown.borrow() {
+            match share_mod_etl::run_ai_governance_worker_tick(&ai_state).await {
+                Ok(0) => {}
+                Ok(_) => continue,
+                Err(err) => tracing::error!(error=%err,"自动治理轮询失败"),
             }
-            _ = tokio::time::sleep(Duration::from_millis(poll_ms)) => {}
+            tokio::select! {
+                _=shutdown.changed()=>break,
+                _=tokio::time::sleep(delay)=>{}
+            }
+        }
+    });
+    let signal = tokio::signal::ctrl_c();
+    tokio::pin!(signal);
+    loop {
+        let pass = run_pass(&state);
+        tokio::pin!(pass);
+        let (work_done, _) = tokio::select! {
+            _=&mut signal=>{pass.await;break;},
+            result=&mut pass=>result,
+        };
+        if work_done == 0 {
+            tokio::select! {
+                _=&mut signal=>break,
+                _=tokio::time::sleep(delay)=>{}
+            }
         }
     }
+    let _ = stop.send(true);
+    ai.await?;
     Ok(())
 }
 
@@ -118,7 +144,11 @@ mod tests {
             logged.push(stage);
         });
         assert_eq!(total, 4, "etl tick must still run when scheduler fails");
-        assert_eq!(err, Some("sched_boom"), "--once mode must propagate failure");
+        assert_eq!(
+            err,
+            Some("sched_boom"),
+            "--once mode must propagate failure"
+        );
         assert_eq!(logged, vec!["collection_scheduler"]);
     }
 }

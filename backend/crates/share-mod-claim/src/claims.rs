@@ -30,6 +30,12 @@ pub struct ClaimView {
     pub id: Uuid,
     pub account_id: Uuid,
     pub scholar_id: Uuid,
+    pub scholar_name: String,
+    pub scholar_organization_name: Option<String>,
+    pub applicant_username: String,
+    pub applicant_display_name: String,
+    pub applicant_email_masked: String,
+    pub verification_channel: String,
     pub claim_status: String,
     pub control_status: String,
     pub version: i64,
@@ -668,10 +674,16 @@ impl<'a> ClaimWriter<'a> {
 }
 
 async fn invalidate(tx: &mut PgTx<'_>, claim: i64) -> Result<(), AppError> {
+    invalidate_challenges(tx, claim).await?;
+    sqlx::query("UPDATE control_proofs SET invalidated_at=clock_timestamp() WHERE claim_id=$1 AND invalidated_at IS NULL")
+        .bind(claim).execute(&mut **tx).await.map_err(db)?;
+    Ok(())
+}
+
+async fn invalidate_challenges(tx: &mut PgTx<'_>, claim: i64) -> Result<(), AppError> {
     for statement in [
         "UPDATE claim_email_challenges SET invalidated_at=clock_timestamp() WHERE claim_id=$1 AND invalidated_at IS NULL AND consumed_at IS NULL",
         "UPDATE orcid_oauth_states SET status='failed',updated_at=clock_timestamp() WHERE claim_id=$1 AND status IN ('unused','exchanging')",
-        "UPDATE control_proofs SET invalidated_at=clock_timestamp() WHERE claim_id=$1 AND invalidated_at IS NULL",
     ] {
         sqlx::query(statement)
             .bind(claim)

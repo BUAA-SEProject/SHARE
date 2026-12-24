@@ -180,8 +180,7 @@
   },
   "display_name": {
     "type": "string",
-    "definition": "See DI rules on its operation",
-    "min_length": 1,
+    "definition": "注册时可省略，省略或全为空白时使用用户名。",
     "max_length": 80
   },
   "display_topic_ids": {
@@ -427,8 +426,26 @@
     "schema": "payload-schemas.json#/$defs/ScholarSpec"
   },
   "scope": {
-    "type": "object",
-    "definition": "source-specific query, allowed years or registered document URL/file; no arbitrary domains"
+    "oneOf": [
+      {
+        "type": "object",
+        "definition": "source-specific query, allowed years or registered document URL/file; no arbitrary domains"
+      },
+      {
+        "type": "string",
+        "enum": [
+          "mine",
+          "admin"
+        ]
+      },
+      {
+        "type": "string",
+        "enum": [
+          "review"
+        ]
+      }
+    ],
+    "definition": "采集操作使用查询对象，认领列表使用 mine 或 review，争议与变更列表使用 mine 或 admin。"
   },
   "search_query": {
     "type": "object",
@@ -807,15 +824,107 @@
     "type": "string",
     "enum": [
       "scholar_merge",
-      "contribution_link"
+      "contribution_link",
+      "all"
     ],
-    "definition": "消歧候选类型"
+    "definition": "排除候选时指定具体类型。查询候选时也可作为 kind 的别名，支持 all。"
   },
   "limit": {
     "type": "integer",
     "min": 1,
     "max": 100,
-    "default": 30,
-    "definition": "消歧候选返回上限"
+    "default": 20,
+    "definition": "每页最多返回的条数"
+  },
+  "role": {
+    "type": "string",
+    "enum": [
+      "admin",
+      "user"
+    ]
+  },
+  "audit_id": {
+    "type": "string",
+    "format": "uuid"
+  },
+  "run_id": {
+    "type": "string",
+    "format": "uuid"
+  },
+  "kind": {
+    "type": "string",
+    "enum": [
+      "all",
+      "claim",
+      "submission",
+      "correction",
+      "privacy",
+      "dispute",
+      "contribution_link",
+      "scholar_merge"
+    ],
+    "definition": "按收件箱或消歧候选接口选择类型，默认 all"
+  },
+  "item_kind": {
+    "type": "string",
+    "enum": [
+      "contribution_group",
+      "scholar_pair",
+      "review_case"
+    ]
+  },
+  "offset": {
+    "type": "integer",
+    "min": 0,
+    "default": 0
+  },
+  "candidate_scholar_ids": {
+    "type": "array",
+    "items_type": "uuid",
+    "definition": "候选学者公开编号，不能重复"
+  },
+  "mode": {
+    "type": "string",
+    "enum": [
+      "dry_run",
+      "apply"
+    ],
+    "default": "dry_run"
+  },
+  "scope_type": {
+    "type": "string",
+    "enum": [
+      "all_active_orgs",
+      "organization"
+    ]
+  },
+  "tasks": {
+    "type": "array",
+    "items": {
+      "type": "string",
+      "enum": [
+        "contribution_link",
+        "scholar_merge",
+        "review_cases"
+      ]
+    },
+    "minItems": 1,
+    "default": [
+      "contribution_link",
+      "scholar_merge",
+      "review_cases"
+    ]
+  },
+  "min_confidence": {
+    "type": "number",
+    "exclusiveMinimum": 0,
+    "maximum": 1,
+    "default": 0.9
+  },
+  "max_items": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 20000,
+    "default": 500
   }
 }

@@ -30,7 +30,8 @@ pub async fn get_organization(
     Id(id): Id,
 ) -> Result<Json<Value>> {
     context.require_admin()?;
-    let sql = format!("{ORGANIZATION} || jsonb_build_object(
+    let sql = format!(
+        "{ORGANIZATION} || jsonb_build_object(
         'aliases', o.aliases, 'country_code', o.country_code,
         'email_domains', coalesce((
             SELECT jsonb_agg(jsonb_build_object(
@@ -38,7 +39,8 @@ pub async fn get_organization(
                 'verified_at', d.verified_at, 'status', d.status
             ) ORDER BY d.domain)
             FROM organization_email_domains d WHERE d.organization_id=o.id
-        ), '[]')) FROM organizations o WHERE o.public_id=$1");
+        ), '[]')) FROM organizations o WHERE o.public_id=$1"
+    );
     sqlx::query_scalar(&sql)
         .bind(id)
         .fetch_one(&state.pool)
@@ -134,6 +136,19 @@ pub async fn save_organization(
         .await
 }
 
+fn mapping_evidence(supplied: &[Evidence]) -> Vec<Evidence> {
+    let mut items = Vec::new();
+    for item in supplied {
+        if !items.contains(item) {
+            items.push(item.clone());
+            if items.len() == 5 {
+                break;
+            }
+        }
+    }
+    items
+}
+
 async fn save(
     tx: &mut PgTx<'_>,
     admin: &AdminWrite,
@@ -156,6 +171,12 @@ async fn save(
         check(country.len() == 2 && country.bytes().all(|byte| byte.is_ascii_uppercase()))?;
     }
     let name = spec.name.trim();
+    let renamed = if let Some(id) = input.organization_id {
+        sqlx::query_scalar::<_,bool>("SELECT canonical_name<>$2 FROM organizations WHERE public_id=$1 AND version=$3 FOR UPDATE")
+            .bind(id).bind(name).bind(input.expected_version).fetch_optional(&mut **tx).await.map_err(db)?.ok_or_else(conflict)?
+    } else {
+        false
+    };
     let mut query=if input.organization_id.is_some(){
             sqlx::query_as("UPDATE organizations SET canonical_name=$1,normalized_name=$2,aliases=$3,country_code=$4,
                 version=version+1,updated_at=now() WHERE public_id=$5 AND version=$6 AND status='active' RETURNING id,public_id")
@@ -173,7 +194,8 @@ async fn save(
     for mapping in &spec.source_mappings {
         text(&mapping.source_name, 300)?;
         text(&mapping.source_organization_key, 240)?;
-        evidence(tx, &mapping.evidence).await?;
+        let items = mapping_evidence(&mapping.evidence);
+        evidence(tx, &items).await?;
         let source: i64 = sqlx::query_scalar("SELECT id FROM data_sources WHERE public_id=$1")
             .bind(mapping.source_id)
             .fetch_optional(&mut **tx)
@@ -182,11 +204,15 @@ async fn save(
             .ok_or_else(|| invalid("来源不存在"))?;
         let saved=sqlx::query("INSERT INTO organization_source_mappings(source_id,external_org_key,organization_id,evidence)
                 VALUES($1,$2,$3,$4) ON CONFLICT(source_id,external_org_key) DO UPDATE SET confirmed=true,
-                evidence=organization_source_mappings.evidence || excluded.evidence WHERE organization_source_mappings.organization_id=excluded.organization_id")
-                .bind(source).bind(&mapping.source_organization_key).bind(org).bind(json!(mapping.evidence)).execute(&mut **tx).await.map_err(db)?;
+                evidence=excluded.evidence WHERE organization_source_mappings.organization_id=excluded.organization_id")
+                .bind(source).bind(&mapping.source_organization_key).bind(org).bind(json!(items)).execute(&mut **tx).await.map_err(db)?;
         if saved.rows_affected() != 1 {
             return Err(conflict());
         }
+    }
+    if renamed {
+        let affected = related_works(tx, &[org]).await?;
+        publish_works(tx, &affected, &[id]).await?;
     }
     let mut domains = HashSet::new();
     for item in &spec.email_domains {
@@ -268,14 +294,7 @@ async fn migrate_relations(
     absorbed: &[i64],
     organizations: &[Uuid],
 ) -> Result<()> {
-    let affected: Vec<i64> = sqlx::query_scalar(
-        "SELECT achievement_id FROM achievement_organizations WHERE organization_id=ANY($1)
-        UNION SELECT achievement_id FROM contributions WHERE affiliation_org_id=ANY($1)",
-    )
-    .bind(absorbed)
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(db)?;
+    let affected = related_works(tx, absorbed).await?;
     sqlx::query("UPDATE contributions SET affiliation_org_id=$1,version=version+1,updated_at=now() WHERE affiliation_org_id=ANY($2)")
         .bind(survivor).bind(absorbed).execute(&mut **tx).await.map_err(db)?;
     sqlx::query(
@@ -294,6 +313,21 @@ async fn migrate_relations(
         FROM groups g WHERE keep.id=g.keeper RETURNING keep.id)
         DELETE FROM achievement_organizations rel USING groups g WHERE rel.id=ANY(g.members) AND rel.id<>g.keeper")
         .bind(survivor).bind(&affected).execute(&mut **tx).await.map_err(db)?;
+    publish_works(tx, &affected, organizations).await
+}
+
+async fn related_works(tx: &mut PgTx<'_>, organizations: &[i64]) -> Result<Vec<i64>> {
+    sqlx::query_scalar(
+        "SELECT achievement_id FROM achievement_organizations WHERE organization_id=ANY($1)
+        UNION SELECT achievement_id FROM contributions WHERE affiliation_org_id=ANY($1)",
+    )
+    .bind(organizations)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(db)
+}
+
+async fn publish_works(tx: &mut PgTx<'_>, affected: &[i64], organizations: &[Uuid]) -> Result<()> {
     let changes=sqlx::query_as("WITH changed AS (UPDATE achievements SET version=version+1,updated_at=now()
         WHERE id=ANY($1) RETURNING public_id,version,publication_status,data_scope,type,statistical_year)
         SELECT public_id,version,jsonb_build_object('data_scope',data_scope,'achievement_type',type,
@@ -398,6 +432,24 @@ async fn merge(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repeated_mapping_keeps_five_distinct_items_at_most() {
+        let proof = |i| Evidence::PublicUrl {
+            url: format!("https://example.org/{i}"),
+            explanation: "机构主页".into(),
+        };
+        let mut items = vec![proof(0)];
+        for _ in 0..10 {
+            items.push(proof(0));
+            items = mapping_evidence(&items);
+            assert_eq!(items.len(), 1);
+        }
+        items.extend((1..7).map(proof));
+        let unique = mapping_evidence(&items);
+        assert_eq!(unique.len(), 5);
+        assert!(unique[4] == proof(4));
+    }
+
     #[test]
     fn merge_requires_distinct_exact_versions() {
         let survivor = Uuid::new_v4();

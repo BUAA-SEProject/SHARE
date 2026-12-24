@@ -13,7 +13,10 @@ use crate::scholar_input::invalid_input;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DisambiguateRequest {
-    primary_scholar_id: Uuid,
+    primary_scholar_id: Option<Uuid>,
+    #[serde(default, alias = "candidate_ids")]
+    candidate_scholar_ids: Vec<Uuid>,
+    organization_id: Option<Uuid>,
     secondary_scholar_id: Option<Uuid>,
     #[serde(default)]
     contribution_ids: Vec<Uuid>,
@@ -75,7 +78,7 @@ async fn profile(pool: &PgPool, scholar: Option<Uuid>, ids: &[Uuid]) -> Result<P
             WHERE ac.achievement_id IN (SELECT id FROM sample)
         )
         SELECT (SELECT count(*) FROM selected) AS contribution_count,
-            ARRAY(SELECT DISTINCT raw_name::text FROM selected ORDER BY 1) AS names,
+            ARRAY(SELECT DISTINCT lower(btrim(raw_name)) FROM selected ORDER BY 1) AS names,
             ARRAY(SELECT DISTINCT o.canonical_name::text FROM selected c
                   LEFT JOIN achievement_organizations ao ON ao.achievement_id=c.achievement_id
                     AND c.affiliation_org_id IS NULL
@@ -164,7 +167,7 @@ impl Profile {
     fn fallback(&self, other: &Self, signals: &Signals) -> Recommendation {
         let (mut confidence, reason) = match signals.pinyin_match {
             "exact_full" => (55, "中文姓名与完整拼音一致。"),
-            "exact_name" => (50, "两侧姓名规范化后一致。"),
+            "exact_name" | "reversed_name" => (50, "两侧姓名规范化后一致。"),
             "initial_match" => (30, "姓氏拼音和名字首字母一致。"),
             _ => (0, "未发现姓名或拼音匹配。"),
         };
@@ -218,7 +221,10 @@ impl Profile {
 
 impl DisambiguateRequest {
     fn validate(&self) -> Result<(), AppError> {
-        if self.secondary_scholar_id == Some(self.primary_scholar_id)
+        let ids = super::selection(self.primary_scholar_id, &self.candidate_scholar_ids)?;
+        if self
+            .secondary_scholar_id
+            .is_some_and(|id| ids.len() != 1 || ids.contains(&id))
             || self.secondary_scholar_id.is_some() != self.contribution_ids.is_empty()
             || self.contribution_ids.len() > 50
         {
@@ -231,19 +237,37 @@ impl DisambiguateRequest {
 
     pub(crate) async fn disambiguate(self, pool: &PgPool) -> Result<Value, AppError> {
         self.validate()?;
-        let a = profile(pool, Some(self.primary_scholar_id), &[]).await?;
+        let ids = super::selection(self.primary_scholar_id, &self.candidate_scholar_ids)?;
+        if let Some(org) = self.organization_id {
+            super::candidates::validate_scope(pool, org, &self.contribution_ids).await?;
+        }
         let b = profile(pool, self.secondary_scholar_id, &self.contribution_ids).await?;
         if self.secondary_scholar_id.is_none()
             && self
                 .raw_name
                 .as_deref()
-                .is_some_and(|raw| raw.trim() != b.name.trim())
+                .is_some_and(|raw| raw.trim().to_lowercase() != b.name.trim().to_lowercase())
         {
             return Err(invalid_input("提供的原始姓名与贡献记录不符"));
         }
-        let signals = a.signals(&b);
-        let data = json!({"primary":a,"secondary":b,"signals":signals});
-        Ok(super::draft(PROMPT, data, |answer| a.result(&b, signals, answer)).await)
+        let mut candidates = Vec::new();
+        for id in ids {
+            let a = profile(pool, Some(id), &[]).await?;
+            let signals = a.signals(&b);
+            let data = json!({"primary":a,"secondary":b,"signals":signals});
+            let mut result = super::draft(PROMPT, data, |answer: Option<Recommendation>| {
+                a.result(&b, signals, answer)
+            })
+            .await;
+            if self.primary_scholar_id.is_some() {
+                return Ok(result);
+            }
+            result["primary_scholar_id"] = json!(id);
+            candidates.push(result);
+        }
+        Ok(
+            json!({"candidates":candidates,"used_llm":candidates.iter().all(|r|r["used_llm"]==true)}),
+        )
     }
 }
 
@@ -253,14 +277,22 @@ pub(crate) async fn evaluate_cluster(
     secondary: Option<Uuid>,
     ids: &[Uuid],
 ) -> Result<Value, AppError> {
-    DisambiguateRequest {
-        primary_scholar_id: primary,
-        secondary_scholar_id: secondary,
-        contribution_ids: ids.to_vec(),
-        raw_name: None,
-    }
-    .disambiguate(pool)
-    .await
+    let Some(model) = super::configured_model() else {
+        return Ok(json!({"used_llm":false}));
+    };
+    let a = profile(pool, Some(primary), &[]).await?;
+    let b = profile(pool, secondary, ids).await?;
+    let signals = a.signals(&b);
+    let data = json!({"primary":a,"secondary":b,"signals":signals});
+    let answer = super::complete::<Recommendation>(&model, PROMPT, data).await;
+    let Some(answer) = answer.filter(|r| (0..=100).contains(&r.confidence)) else {
+        return Ok(json!({"used_llm":false}));
+    };
+    Ok(super::with_metadata(
+        a.result(&b, signals, Some(answer)),
+        Some(model),
+        true,
+    ))
 }
 
 #[cfg(test)]
@@ -315,13 +347,15 @@ mod tests {
     #[test]
     fn requires_one_distinct_target_or_up_to_fifty_contributions() {
         let mut request = DisambiguateRequest {
-            primary_scholar_id: Uuid::from_u128(1),
+            primary_scholar_id: Some(Uuid::from_u128(1)),
+            candidate_scholar_ids: vec![],
+            organization_id: None,
             secondary_scholar_id: None,
             contribution_ids: Vec::new(),
             raw_name: None,
         };
         assert!(request.validate().is_err());
-        request.secondary_scholar_id = Some(request.primary_scholar_id);
+        request.secondary_scholar_id = request.primary_scholar_id;
         assert!(request.validate().is_err());
         request.secondary_scholar_id = Some(Uuid::from_u128(2));
         assert!(request.validate().is_ok());

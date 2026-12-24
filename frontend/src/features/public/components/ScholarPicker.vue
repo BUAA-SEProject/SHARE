@@ -3,13 +3,14 @@ import { computed, nextTick, ref, useId, watch } from 'vue'
 import { onClickOutside, useDebounceFn } from '@vueuse/core'
 import { Plus, User, X } from '@lucide/vue'
 import { searchScholars } from '../public-api'
-import { formatScholarAffiliations } from '../public-format'
+import { formatBilingualScholarName, formatScholarAffiliations } from '../public-format'
 import type { DataScope, ScholarSelection, ScholarSummary } from '../public-types'
 
 type GraphScholarNode = { id: string; name: string }
 type PickerScholar = {
   id: string
   name: string
+  secondaryName: string | null
   detail: string
   claimState: string
 }
@@ -21,14 +22,19 @@ const props = withDefaults(
     label: string
     placeholder?: string
     nodes?: GraphScholarNode[]
+    showClaimStatus?: boolean
   }>(),
   {
-    placeholder: '输入学者姓名或别名搜索',
+    placeholder: '输入学者中文或英文姓名搜索',
     nodes: () => [],
+    showClaimStatus: false,
   },
 )
 
-const emit = defineEmits<{ 'update:modelValue': [value: ScholarSelection | null] }>()
+const emit = defineEmits<{
+  'update:modelValue': [value: ScholarSelection | null]
+  select: [scholar: PickerScholar]
+}>()
 
 const inputId = useId()
 const listboxId = `${inputId}-options`
@@ -36,6 +42,7 @@ const root = ref<HTMLElement | null>(null)
 const input = ref<HTMLInputElement | null>(null)
 const query = ref('')
 const open = ref(false)
+const activeIndex = ref(-1)
 const loading = ref(false)
 const error = ref('')
 const results = ref<ScholarSummary[]>([])
@@ -52,19 +59,27 @@ const localOptions = computed<PickerScholar[]>(() => {
     .map((node) => ({
       id: node.id,
       name: node.name,
+      secondaryName: null,
       detail: '当前合作图节点',
       claimState: '',
     }))
 })
 
 const remoteOptions = computed<PickerScholar[]>(() =>
-  results.value.map((scholar) => ({
-    id: scholar.id,
-    name: scholar.name,
-    detail:
-      formatScholarAffiliations(scholar.source_affiliation_and_years.slice(0, 1)) || '公开学者门户',
-    claimState: scholar.claim_state,
-  })),
+  results.value.map((scholar) => {
+    const bilingual = formatBilingualScholarName(
+      scholar.name,
+      (scholar as ScholarSummary & { aliases?: string[] }).aliases,
+    )
+    return {
+      id: scholar.id,
+      name: bilingual.primary,
+      secondaryName: bilingual.secondary,
+      detail:
+        formatScholarAffiliations(scholar.source_affiliation_and_years.slice(0, 2)) || '公开学者门户',
+      claimState: scholar.claim_state,
+    }
+  }),
 )
 
 const options = computed<PickerScholar[]>(() => {
@@ -108,16 +123,40 @@ const scheduleSearch = useDebounceFn(() => {
 
 async function openPicker() {
   open.value = true
+  activeIndex.value = -1
   await search(query.value)
 }
 
 function onInput() {
   error.value = ''
+  activeIndex.value = -1
+  if (!open.value) open.value = true
   scheduleSearch()
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (!open.value && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+    event.preventDefault()
+    void openPicker()
+    return
+  }
+  const list = options.value
+  if (!list.length) return
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    activeIndex.value = (activeIndex.value + 1) % list.length
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    activeIndex.value = activeIndex.value <= 0 ? list.length - 1 : activeIndex.value - 1
+  } else if (event.key === 'Enter' && activeIndex.value >= 0 && list[activeIndex.value]) {
+    event.preventDefault()
+    choose(list[activeIndex.value])
+  }
 }
 
 function choose(option: PickerScholar) {
   emit('update:modelValue', { id: option.id, name: option.name })
+  emit('select', option)
   open.value = false
   query.value = ''
   choosing.value = false
@@ -187,13 +226,14 @@ watch(
         class="field-input"
         @focus="openPicker"
         @input="onInput"
+        @keydown="onKeydown"
         @keydown.esc.stop="onEscape"
       />
 
       <div
         v-if="open"
         :id="listboxId"
-        class="absolute top-[calc(100%+4px)] right-0 left-0 z-30 max-h-64 overflow-y-auto rounded-[var(--radius-md)] border border-border-strong bg-surface p-1 shadow-[var(--shadow-float)]"
+        class="absolute top-[calc(100%+4px)] right-0 left-0 z-50 max-h-64 overflow-y-auto rounded-[var(--radius-md)] border border-border-strong bg-surface p-1 shadow-[var(--shadow-float)]"
         role="listbox"
       >
         <div v-if="loading" class="px-2.5 py-2 text-[12px] text-ink-muted" role="status">
@@ -211,12 +251,16 @@ watch(
         </div>
         <template v-else>
           <button
-            v-for="option in options"
+            v-for="(option, idx) in options"
             :key="option.id"
             type="button"
             role="option"
-            :aria-selected="false"
-            class="flex w-full cursor-pointer items-start gap-2 rounded-[var(--radius-xs)] px-2 py-1.5 text-left transition-colors hover:bg-subtle"
+            :aria-selected="idx === activeIndex"
+            :class="[
+              'flex w-full cursor-pointer items-start gap-2 rounded-[var(--radius-xs)] px-2 py-1.5 text-left transition-colors',
+              idx === activeIndex ? 'bg-subtle' : 'hover:bg-subtle',
+            ]"
+            @mousedown.prevent
             @click="choose(option)"
           >
             <span
@@ -226,8 +270,22 @@ watch(
               <Plus class="h-2.5 w-2.5" />
             </span>
             <span class="min-w-0 flex-1">
-              <span class="block truncate text-[12.5px] font-medium text-ink">
-                {{ option.name }}
+              <span class="flex items-center gap-1.5">
+                <span class="truncate text-[12.5px] font-medium text-ink">{{ option.name }}</span>
+                <span v-if="option.secondaryName" class="truncate text-[11.5px] text-ink-muted">
+                  {{ option.secondaryName }}
+                </span>
+                <span
+                  v-if="showClaimStatus && option.claimState"
+                  :class="[
+                    'ml-auto shrink-0 rounded px-1.5 py-0 text-[10.5px] font-medium',
+                    option.claimState === 'claimed'
+                      ? 'bg-brand-soft text-brand-ink'
+                      : 'bg-subtle text-ink-muted',
+                  ]"
+                >
+                  {{ option.claimState === 'claimed' ? '已认证' : '待认领' }}
+                </span>
               </span>
               <span class="block truncate text-[11px] text-ink-muted">{{ option.detail }}</span>
             </span>

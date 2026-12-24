@@ -1,0 +1,337 @@
+import { API_BASE_URL, generateIdempotencyKey, getCsrfToken, setCsrfToken } from '../../../api/client'
+import { ConsoleApiError } from '../console-http'
+
+async function requestJson<T>(
+  path: string,
+  options?: { method?: string; body?: unknown; idempotent?: boolean },
+): Promise<T> {
+  const method = (options?.method ?? 'GET').toUpperCase()
+  const headers = new Headers({ Accept: 'application/json' })
+  if (options?.body !== undefined) {
+    headers.set('Content-Type', 'application/json')
+  }
+  if (method !== 'GET' && method !== 'HEAD') {
+    const csrf = getCsrfToken()
+    if (csrf) headers.set('X-CSRF-Token', csrf)
+    if (options?.idempotent) {
+      headers.set('Idempotency-Key', generateIdempotencyKey('admin'))
+    }
+  }
+  const resp = await fetch(`${API_BASE_URL}${path}`, {
+    method,
+    credentials: 'include',
+    headers,
+    body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
+  })
+  const nextCsrf = resp.headers.get('X-CSRF-Token')
+  if (nextCsrf) setCsrfToken(nextCsrf)
+  const data = await resp.json().catch(() => null)
+  if (!resp.ok) {
+    const msg =
+      (data && typeof data === 'object' && typeof (data as { message?: string }).message === 'string'
+        ? (data as { message: string }).message
+        : `请求失败（HTTP ${resp.status}）`)
+    throw new ConsoleApiError(msg, resp.status)
+  }
+  return data as T
+}
+
+export interface AdminAccountBinding {
+  scholar_id: string
+  scholar_name: string
+  publication_status: string
+  bound_at: string
+}
+
+export interface AdminAccountRow {
+  id: string
+  username: string
+  display_name: string
+  email: string
+  role: string
+  status: string
+  version: number
+  created_at: string
+  active_bindings?: AdminAccountBinding[]
+}
+
+export interface AdminAccountPage {
+  items: AdminAccountRow[]
+  next_cursor: string | null
+  page_size: number
+  total: number
+}
+
+export async function listAdminAccounts(params: {
+  q?: string
+  role?: 'admin' | 'user'
+  status?: 'pending' | 'active' | 'disabled'
+  cursor?: string
+  page_size?: number
+}): Promise<AdminAccountPage> {
+  const qs = new URLSearchParams()
+  if (params.q?.trim()) qs.set('q', params.q.trim())
+  if (params.role) qs.set('role', params.role)
+  if (params.status) qs.set('status', params.status)
+  if (params.cursor) qs.set('cursor', params.cursor)
+  qs.set('page_size', String(params.page_size ?? 20))
+  return requestJson<AdminAccountPage>(`/admin/accounts?${qs.toString()}`)
+}
+
+export async function setAdminAccountRole(
+  accountId: string,
+  body: { role: 'admin' | 'user'; expected_version: number; reason: string },
+): Promise<AdminAccountRow> {
+  return requestJson<AdminAccountRow>(`/admin/accounts/${encodeURIComponent(accountId)}/role`, {
+    method: 'POST',
+    body,
+    idempotent: true,
+  })
+}
+
+export async function setAdminAccountStatus(
+  accountId: string,
+  body: { account_status: 'active' | 'disabled'; expected_version: number; reason: string },
+): Promise<AdminAccountRow> {
+  return requestJson<AdminAccountRow>(`/admin/accounts/${encodeURIComponent(accountId)}/status`, {
+    method: 'POST',
+    body,
+    idempotent: true,
+  })
+}
+
+export type InboxKind = 'all' | 'claim' | 'submission' | 'correction' | 'privacy' | 'dispute'
+
+export interface InboxItem {
+  id: string
+  kind: Exclude<InboxKind, 'all'>
+  status: string
+  status_label: string
+  version: number
+  title: string
+  subtitle: string
+  summary: string
+  applicant_name: string
+  applicant_username: string | null
+  target_id: string
+  target_type: string
+  target_name: string
+  created_at: string
+  self_submitted: boolean
+  allowed_actions: string[]
+  blocked_reason: string | null
+  detail: Record<string, unknown>
+}
+
+export interface InboxPage {
+  items: InboxItem[]
+  total: number
+  offset: number
+  limit: number
+  counts: {
+    all: number
+    claim: number
+    submission: number
+    correction: number
+    privacy: number
+    dispute: number
+  }
+}
+
+export async function fetchAdminInbox(params: {
+  kind?: InboxKind
+  q?: string
+  offset?: number
+  limit?: number
+}): Promise<InboxPage> {
+  const qs = new URLSearchParams()
+  if (params.kind && params.kind !== 'all') qs.set('kind', params.kind)
+  if (params.q?.trim()) qs.set('q', params.q.trim())
+  if (params.offset) qs.set('offset', String(params.offset))
+  qs.set('limit', String(params.limit ?? 20))
+  return requestJson<InboxPage>(`/admin/inbox?${qs.toString()}`)
+}
+
+export interface AiGovernanceRun {
+  id: string
+  mode: 'dry_run' | 'apply'
+  status: 'queued' | 'running' | 'completed' | 'completed_with_errors' | 'failed' | 'cancelled'
+  scope_type: 'all_active_orgs' | 'organization'
+  organization_id: string | null
+  organization_name: string | null
+  tasks: string[]
+  policy_version: string
+  min_confidence: number
+  max_items: number
+  trigger_source: string
+  operator_label: string
+  cancel_requested: boolean
+  current_phase: string
+  discovered_total: number
+  processed_total: number
+  applied_total: number
+  linked_contributions: number
+  merged_scholars: number
+  resolved_review_cases: number
+  dismissed_total: number
+  manual_remaining: number
+  failed_total: number
+  error_message: string | null
+  started_at: string | null
+  finished_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface AiGovernanceRunItem {
+  id: string
+  run_id: string
+  item_kind: 'contribution_group' | 'scholar_pair' | 'review_case'
+  item_key: string
+  organization_id: string | null
+  organization_name: string | null
+  display_label: string
+  status: string
+  decision: string | null
+  confidence: number | null
+  used_llm: boolean
+  model_name: string | null
+  rationale: string
+  error_message: string | null
+  attempts: number
+  result_payload: Record<string, unknown>
+  created_at: string
+  updated_at: string
+}
+
+export interface AiGroupedScholar {
+  id: string
+  version: number
+  name: string
+  aliases: string[]
+  work_count: number
+  sample_titles: string[]
+  match_reason: string
+}
+
+export interface AiGroupedWorkSample {
+  contribution_id: string
+  version: number
+  achievement_id: string
+  achievement_type: string
+  achievement_title: string
+  statistical_year: number | null
+  role_code: string
+}
+
+export interface AiGroupedCandidateCard {
+  kind: 'contribution_link' | 'scholar_merge'
+  group_key: string
+  organization_id: string
+  organization_name: string
+  raw_name?: string
+  contribution_count?: number
+  work_type_counts?: Record<string, number>
+  sample_works?: AiGroupedWorkSample[]
+  contribution_ids?: string[]
+  candidates?: AiGroupedScholar[]
+  primary_scholar?: AiGroupedScholar
+  secondary_scholar?: AiGroupedScholar
+  match_reason?: string
+}
+
+export interface AiGroupedCandidatesPage {
+  ai_configured: boolean
+  model: string | null
+  total: number
+  offset: number
+  limit: number
+  items: AiGroupedCandidateCard[]
+}
+
+export async function createAiGovernanceRun(body: {
+  mode: 'apply' | 'dry_run'
+  scope_type: 'all_active_orgs' | 'organization'
+  organization_id?: string | null
+  tasks: string[]
+  min_confidence: number
+  max_items: number
+}): Promise<AiGovernanceRun> {
+  return requestJson<AiGovernanceRun>('/admin/ai/runs', {
+    method: 'POST',
+    body: {
+      mode: body.mode,
+      scope_type: body.scope_type,
+      ...(body.organization_id ? { organization_id: body.organization_id } : {}),
+      tasks: body.tasks,
+      min_confidence: body.min_confidence,
+      max_items: body.max_items,
+    },
+  })
+}
+
+export async function listAiGovernanceRuns(limit = 15, offset = 0): Promise<{
+  total: number
+  offset: number
+  limit: number
+  items: AiGovernanceRun[]
+}> {
+  return requestJson(`/admin/ai/runs?limit=${limit}&offset=${offset}`)
+}
+
+export async function getAiGovernanceRun(runId: string): Promise<AiGovernanceRun> {
+  return requestJson<AiGovernanceRun>(`/admin/ai/runs/${encodeURIComponent(runId)}`)
+}
+
+export async function listAiGovernanceRunItems(
+  runId: string,
+  params?: { status?: string; item_kind?: string; offset?: number; limit?: number },
+): Promise<{ total: number; offset: number; limit: number; items: AiGovernanceRunItem[] }> {
+  const qs = new URLSearchParams()
+  if (params?.status) qs.set('status', params.status)
+  if (params?.item_kind) qs.set('item_kind', params.item_kind)
+  if (params?.offset) qs.set('offset', String(params.offset))
+  qs.set('limit', String(params?.limit ?? 20))
+  return requestJson(`/admin/ai/runs/${encodeURIComponent(runId)}/items?${qs.toString()}`)
+}
+
+export async function cancelAiGovernanceRun(runId: string): Promise<AiGovernanceRun> {
+  return requestJson<AiGovernanceRun>(`/admin/ai/runs/${encodeURIComponent(runId)}/cancel`, {
+    method: 'POST',
+  })
+}
+
+export async function retryAiGovernanceRun(runId: string): Promise<AiGovernanceRun> {
+  return requestJson<AiGovernanceRun>(`/admin/ai/runs/${encodeURIComponent(runId)}/retry`, {
+    method: 'POST',
+  })
+}
+
+export async function listGroupedAiCandidates(params: {
+  kind?: 'all' | 'contribution_link' | 'scholar_merge'
+  organization_id?: string
+  q?: string
+  offset?: number
+  limit?: number
+}): Promise<AiGroupedCandidatesPage> {
+  const qs = new URLSearchParams()
+  if (params.kind && params.kind !== 'all') qs.set('kind', params.kind)
+  if (params.organization_id) qs.set('organization_id', params.organization_id)
+  if (params.q?.trim()) qs.set('q', params.q.trim())
+  if (params.offset) qs.set('offset', String(params.offset))
+  qs.set('limit', String(params.limit ?? 15))
+  return requestJson<AiGroupedCandidatesPage>(`/admin/ai/scholar-candidates?${qs.toString()}`)
+}
+
+export async function linkContributionsBatch(body: {
+  scholar_id: string
+  contribution_ids: string[]
+  reason: string
+  evidence_note: string
+}): Promise<{ succeeded_count: number }> {
+  return requestJson('/admin/contributions/batch-link', {
+    method: 'POST',
+    body,
+    idempotent: true,
+  })
+}

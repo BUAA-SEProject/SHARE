@@ -23,6 +23,8 @@ use zeroize::Zeroizing;
 #[serde(deny_unknown_fields)]
 pub struct AccountView {
     pub id: AccountId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_bindings: Option<Vec<AccountBinding>>,
     pub username: String,
     pub display_name: String,
     pub email: String,
@@ -34,7 +36,18 @@ pub struct AccountView {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct AccountBinding {
+    pub scholar_id: Uuid,
+    pub scholar_name: String,
+    pub publication_status: String,
+    pub bound_at: DateTime<Utc>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ActiveBindingSummary {
+    #[serde(default)]
+    pub scholar_name: Option<String>,
     pub id: Uuid,
     pub scholar_id: Uuid,
     pub version: i64,
@@ -72,6 +85,7 @@ impl AccountView {
         let email: String = row.try_get("email")?;
         Ok(Self {
             id,
+            active_bindings: None,
             username: row.try_get("username")?,
             display_name: row.try_get("display_name")?,
             email: if Some(id) == viewer {
@@ -123,7 +137,7 @@ async fn read_session_view(
                 a.is_admin, a.status, a.version, a.created_at AS account_created_at,
                 t.public_id AS session_id, t.created_at, t.idle_expires_at, t.absolute_expires_at,
                 COALESCE((SELECT jsonb_agg(jsonb_build_object('id', b.public_id,
-                          'scholar_id', s.public_id, 'version', b.version) ORDER BY b.created_at, b.id)
+                          'scholar_id', s.public_id, 'scholar_name',s.name, 'version', b.version) ORDER BY b.created_at, b.id)
                     FROM ownership_bindings b JOIN scholars s ON s.id = b.scholar_id
                     WHERE b.account_id = a.id AND b.status = 'active'), '[]'::jsonb) AS bindings
          FROM accounts a JOIN sessions t ON t.account_id = a.id

@@ -190,7 +190,7 @@ impl ExtractAwardsRequest {
         let year = item.award_year.or(self.award_year);
         let category = nonempty(item.category.as_deref()).unwrap_or("科学技术奖");
         let grade = nonempty(item.grade.as_deref()).unwrap_or("获奖");
-        let source = nonempty(self.source_code.as_deref()).unwrap_or("haidian_public_files");
+        let source = nonempty(self.source_code.as_deref()).unwrap_or("public_files");
         let mut fields = json!({
             "award_system":system,"award_year":year,"award_category":category,"grade":grade,
             "announcement_url":self.announcement_url,

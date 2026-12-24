@@ -1,8 +1,9 @@
 WITH due AS MATERIALIZED (
-    SELECT id, outbox_event_id
-    FROM outbox_consumer_deliveries
+    SELECT d.id, d.outbox_event_id
+    FROM outbox_consumer_deliveries d JOIN outbox_events e ON e.id=d.outbox_event_id
     WHERE consumer_name = $1 AND status = 'pending' AND available_at <= CURRENT_TIMESTAMP
-    FOR UPDATE SKIP LOCKED
+    ORDER BY e.priority,d.id LIMIT 500
+    FOR UPDATE OF d SKIP LOCKED
 )
 SELECT d.id,
        CASE
@@ -26,5 +27,5 @@ SELECT d.id,
        END AS rebuild_scope,
        e.object_kind,
        e.object_public_id,
-       e.event_type
+       e.event_type, e.payload
 FROM due d JOIN outbox_events e ON e.id = d.outbox_event_id

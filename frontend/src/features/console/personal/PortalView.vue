@@ -42,6 +42,7 @@ const displayTopicIds = ref<string[]>([])
 const orderedIds = ref<string[]>([])
 const topics = ref<Topic[]>([])
 const achievements = ref<Achievement[]>([])
+const workSearchQuery = ref('')
 const cursor = ref<string | null>(null)
 const choice = ref('')
 const released = ref(false)
@@ -51,9 +52,12 @@ const notice = ref('')
 const formError = ref('')
 const redirect = ref('')
 
-const availableWorks = computed(() =>
-  achievements.value.filter(({ id }) => !orderedIds.value.includes(id)),
-)
+const availableWorks = computed(() => {
+  const needle = workSearchQuery.value.trim().toLowerCase()
+  return achievements.value.filter(
+    ({ id, title }) => !orderedIds.value.includes(id) && (!needle || title.toLowerCase().includes(needle)),
+  )
+})
 const missingTopicIds = computed(() =>
   displayTopicIds.value.filter((id) => !topics.value.some((topic) => topic.id === id)),
 )
@@ -185,6 +189,11 @@ function nameFor(id: string): string {
   return achievements.value.find((a) => a.id === id)?.title ?? id
 }
 
+function bindingOptionLabel(item: (typeof bindings.value)[number], idx: number): string {
+  const enriched = item as typeof item & { scholar_name?: string }
+  return enriched.scholar_name || (scholar.value?.id === item.scholar_id ? scholar.value.name : `学者门户 #${idx + 1}`)
+}
+
 function addAchievement() {
   if (availableWorks.value.some(({ id }) => id === choice.value) && orderedIds.value.length < 200) {
     orderedIds.value.push(choice.value)
@@ -314,7 +323,7 @@ async function release() {
             :disabled="pending || loading || findingWorks || findingTopics"
           >
             <option v-for="(item, idx) in bindings" :key="item.id" :value="item.scholar_id">
-              {{ scholar?.id === item.scholar_id ? scholar.name : `学者门户 #${idx + 1} (${item.scholar_id.slice(0, 8)})` }}
+              {{ bindingOptionLabel(item, idx) }}
             </option>
           </select>
         </label>
@@ -456,24 +465,34 @@ async function release() {
             </li>
           </ol>
 
-          <div v-if="availableWorks.length" class="flex flex-wrap items-end gap-2">
-            <label class="min-w-[240px] flex-1 space-y-1">
-              <span class="text-[12px] font-medium text-ink-secondary">添加关联成果</span>
-              <select v-model="choice" aria-label="添加关联成果" class="field-select">
-                <option value="">选择成果</option>
-                <option v-for="item in availableWorks" :key="item.id" :value="item.id">
-                  {{ item.title }}
-                </option>
-              </select>
-            </label>
-            <button
-              type="button"
-              class="btn-secondary"
-              :disabled="!choice || orderedIds.length >= 200"
-              @click="addAchievement"
-            >
-              添加到排序
-            </button>
+          <div v-if="achievements.length > orderedIds.length" class="space-y-2">
+            <input
+              v-if="achievements.length > 8"
+              v-model="workSearchQuery"
+              type="search"
+              class="field-input"
+              placeholder="按题名关键词筛选可选成果…"
+              aria-label="筛选可选成果"
+            />
+            <div class="flex flex-wrap items-end gap-2">
+              <label class="min-w-[240px] flex-1 space-y-1">
+                <span class="text-[12px] font-medium text-ink-secondary">添加关联成果</span>
+                <select v-model="choice" aria-label="添加关联成果" class="field-select">
+                  <option value="">选择成果（共 {{ availableWorks.length }} 项可选）</option>
+                  <option v-for="item in availableWorks" :key="item.id" :value="item.id">
+                    {{ item.title }}
+                  </option>
+                </select>
+              </label>
+              <button
+                type="button"
+                class="btn-secondary"
+                :disabled="!choice || orderedIds.length >= 200"
+                @click="addAchievement"
+              >
+                添加到排序
+              </button>
+            </div>
           </div>
 
           <p v-if="findingWorks" class="m-0 text-[12.5px] text-ink-muted" role="status">

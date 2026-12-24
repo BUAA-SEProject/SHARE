@@ -1823,7 +1823,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** 读取本人绑定的学者门户 */
+        get: operations["get_scholar_portal"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2258,6 +2259,160 @@ export interface paths {
         put?: never;
         /** 忽略学者合并或署名关联候选并记录审计 */
         post: operations["ai_dismiss_candidate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/accounts/{account_id}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 修改账号角色并撤销角色变更账号的会话 */
+        post: operations["set_account_role"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按创建时间倒序查询 AI 治理任务 */
+        get: operations["list_ai_governance_runs"];
+        put?: never;
+        /** 创建并排队执行 AI 治理任务 */
+        post: operations["create_ai_governance_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取 AI 治理任务进度 */
+        get: operations["get_ai_governance_run"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/runs/{run_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 请求取消排队或执行中的任务 */
+        post: operations["cancel_ai_governance_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/runs/{run_id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按状态和类型查询治理明细 */
+        get: operations["list_ai_governance_run_items"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/runs/{run_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 将已结束任务的失败项重新排队 */
+        post: operations["retry_ai_governance_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/audit-logs/{audit_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取单条审计日志 */
+        get: operations["get_audit_log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按关键词统计各类待办并返回所选类型的分页结果 */
+        get: operations["list_admin_inbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scholars/{scholar_id}/binding-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询学者绑定状态及当前账号是否为持有人 */
+        get: operations["get_scholar_binding_status"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2863,6 +3018,7 @@ export interface components {
             version: number;
             /** Format: date-time */
             created_at: string;
+            active_bindings?: components["schemas"]["AccountBinding"][];
         };
         /** @description Baseline 2.2 response contract for SessionView */
         Resp_SessionView: {
@@ -2881,6 +3037,7 @@ export interface components {
                 /** Format: uuid */
                 scholar_id: string;
                 version: number;
+                scholar_name?: string | null;
             }[];
             csrf_token: string;
         };
@@ -3089,6 +3246,12 @@ export interface components {
             updated_at: string;
             manual_verification_requested_at: string | null;
             manual_verification_requested_by: string | null;
+            scholar_organization_name?: string | null;
+            scholar_name?: string;
+            applicant_username?: string;
+            applicant_display_name?: string;
+            applicant_email_masked?: string;
+            verification_channel?: string;
         };
         /** @description Baseline 2.2 response contract for ChallengeView */
         Resp_ChallengeView: {
@@ -3125,6 +3288,11 @@ export interface components {
             version: number;
             /** Format: date-time */
             created_at: string;
+            scholar_name?: string;
+            initiator_username?: string;
+            initiator_display_name?: string;
+            current_holder_username?: string;
+            current_holder_display_name?: string;
         };
         /** @description Baseline 2.2 response contract for Submission */
         Resp_Submission: {
@@ -3148,6 +3316,10 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            target_title?: string | null;
+            scholar_name?: string | null;
+            submitter_username?: string;
+            submitter_display_name?: string;
         };
         /** @description Baseline 2.2 response contract for Correction */
         Resp_Correction: {
@@ -3172,6 +3344,10 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            target_title?: string | null;
+            scholar_name?: string | null;
+            submitter_username?: string;
+            submitter_display_name?: string;
         };
         /** @description Baseline 2.2 response contract for ReviewCase */
         Resp_ReviewCase: {
@@ -3377,6 +3553,10 @@ export interface components {
             next_attempt_at: string | null;
             /** Format: date-time */
             created_at: string;
+            recipient_display_name?: string;
+            recipient_email_masked?: string;
+            template_label?: string;
+            error_label?: string;
         };
         /** @description Baseline 2.2 response contract for Capabilities */
         Resp_Capabilities: {
@@ -3674,6 +3854,10 @@ export interface components {
             request_id: string;
             /** Format: date-time */
             occurred_at: string;
+            actor_display_name?: string | null;
+            actor_username?: string | null;
+            target_label?: string | null;
+            operation_label?: string;
         };
         /** @description Baseline 2.2 response contract for Organization */
         Resp_Organization: {
@@ -3760,6 +3944,9 @@ export interface components {
             version: number;
             /** Format: date-time */
             created_at: string;
+            applicant_username?: string | null;
+            applicant_display_name?: string | null;
+            scholar_name?: string;
         };
         /** @description Baseline 2.2 response contract for OwnershipBinding */
         Resp_OwnershipBinding: {
@@ -3886,21 +4073,12 @@ export interface components {
         Resp_AiScholarCandidatesResult: {
             ai_configured: boolean;
             model: string | null;
+            total: number;
+            offset: number;
+            limit: number;
             items: components["schemas"]["AiScholarCandidate"][];
         };
-        Resp_AiDisambiguateResult: {
-            ai_configured: boolean;
-            model: string | null;
-            used_llm: boolean;
-            notice: string | null;
-            /** @enum {string} */
-            verdict: "likely_same" | "uncertain" | "different";
-            confidence: number;
-            recommended_name: string;
-            recommended_aliases: string[];
-            reasons: string[];
-            signals: components["schemas"]["AiDisambiguationSignals"];
-        };
+        Resp_AiDisambiguateResult: components["schemas"]["AiDisambiguationResult"] | components["schemas"]["AiBatchDisambiguationResult"];
         Resp_CorrectionTargetContext: {
             /** @enum {string} */
             target_type: "achievement" | "scholar";
@@ -3958,6 +4136,7 @@ export interface components {
                 source_type: string;
                 value: unknown;
             }[];
+            source_person_mapping_ids?: string[];
         };
         Resp_AdminOrganizationDetail: {
             /** Format: uuid */
@@ -4071,33 +4250,52 @@ export interface components {
             aliases: string[];
             work_count: number;
             sample_titles: string[];
+            match_reason: string;
         };
         AiUnlinkedContribution: {
             /** Format: uuid */
             contribution_id: string;
             version: number;
-            raw_name: string;
-            role_code: string;
             /** Format: uuid */
             achievement_id: string;
+            achievement_version: number;
             achievement_type: string;
             achievement_title: string;
             statistical_year: number | null;
-            source_url: string | null;
+            role_code: string;
+            review_versions: {
+                [key: string]: number;
+            };
         };
         AiScholarCandidate: {
-            /** @enum {string} */
-            pair_kind: "scholar_merge" | "contribution_link";
+            /** @constant */
+            kind: "contribution_link";
+            /** @constant */
+            pair_kind: "contribution_link";
+            group_key: string;
             /** Format: uuid */
             organization_id: string;
             organization_name: string;
-            /** @enum {string} */
-            match_reason: "exact_name" | "exact_full" | "initial_match";
-            rule_score: number;
+            raw_name: string;
+            contribution_count: number;
+            work_type_counts: {
+                [key: string]: number;
+            };
+            sample_works: components["schemas"]["AiUnlinkedContribution"][];
+            contribution_ids: string[];
+            candidates: components["schemas"]["AiCandidateScholar"][];
+        } | {
+            /** @constant */
+            kind: "scholar_merge";
+            /** @constant */
+            pair_kind: "scholar_merge";
+            group_key: string;
+            /** Format: uuid */
+            organization_id: string;
+            organization_name: string;
             primary_scholar: components["schemas"]["AiCandidateScholar"];
-            secondary_scholar: components["schemas"]["AiCandidateScholar"] | null;
-            unlinked_count: number;
-            unlinked_contributions: components["schemas"]["AiUnlinkedContribution"][];
+            secondary_scholar: components["schemas"]["AiCandidateScholar"];
+            match_reason: string;
         };
         AiDisambiguationSignals: {
             /** @enum {string} */
@@ -4144,6 +4342,250 @@ export interface components {
             source_record_key: string;
             source_url: string | null;
             quarantine_reason: string | null;
+        };
+        AccountBinding: {
+            /** Format: uuid */
+            scholar_id: string;
+            scholar_name: string;
+            publication_status: string;
+            /** Format: date-time */
+            bound_at: string;
+        };
+        Resp_Claim: components["schemas"]["Resp_ClaimApplication"];
+        AdminInboxItem: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "claim" | "submission" | "correction" | "privacy" | "dispute";
+            status: string;
+            version: number;
+            title: string;
+            subtitle: string;
+            summary: string;
+            applicant_name: string;
+            applicant_username: string | null;
+            /** Format: uuid */
+            target_id: string;
+            target_type: string;
+            target_name: string;
+            /** Format: date-time */
+            created_at: string;
+            self_submitted: boolean;
+            status_label: string;
+            allowed_actions: ("approve" | "request_supplement" | "reject" | "record_manual_proof" | "request_changes" | "dismiss" | "revoke")[];
+            blocked_reason: string | null;
+            /** @description 字段随事项类型变化，需回避的管理员仅收到空对象。 */
+            detail: {
+                proof?: string;
+                control_status?: string;
+                channel?: string;
+                verification_channel?: string;
+                email_masked?: string;
+                /** Format: date-time */
+                proof_expires_at?: string | null;
+                evidence_version?: number;
+                materials?: {
+                    [key: string]: unknown;
+                }[];
+                manual_reason?: string | null;
+                multi_portal_reason?: string | null;
+                achievement_type?: string;
+                title?: string;
+                year?: number | null;
+                spec?: {
+                    [key: string]: unknown;
+                };
+                evidence?: {
+                    [key: string]: unknown;
+                }[];
+                target_type?: string;
+                target_name?: string;
+                target_version?: number;
+                patch?: {
+                    [key: string]: unknown;
+                }[] | null;
+                request_type?: string;
+                reason?: string;
+                contact_verified?: null;
+                current_holder_name?: string;
+                /** Format: uuid */
+                binding_id?: string;
+                binding_version?: number;
+                expected_binding_version?: number;
+            };
+        };
+        AdminInboxCounts: {
+            all: number;
+            claim: number;
+            submission: number;
+            correction: number;
+            privacy: number;
+            dispute: number;
+        };
+        Resp_AdminInbox: {
+            total: number;
+            offset: number;
+            limit: number;
+            items: components["schemas"]["AdminInboxItem"][];
+            counts: components["schemas"]["AdminInboxCounts"];
+        };
+        Resp_ScholarBindingStatus: {
+            /** Format: uuid */
+            scholar_id: string;
+            has_active_binding: boolean;
+            /** Format: uuid */
+            binding_id: string | null;
+            binding_version: number | null;
+            is_current_account_owner: boolean;
+        };
+        Resp_AiGovernanceRun: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            public_id: string;
+            /** Format: uuid */
+            organization_id: string | null;
+            organization_name: string | null;
+            error_message: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** @enum {string} */
+            mode: "dry_run" | "apply";
+            /** @enum {string} */
+            status: "queued" | "running" | "completed" | "completed_with_errors" | "failed" | "cancelled";
+            /** @enum {string} */
+            scope_type: "all_active_orgs" | "organization";
+            tasks: ("contribution_link" | "scholar_merge" | "review_cases")[];
+            policy_version: string;
+            min_confidence: number;
+            max_items: number;
+            /** @enum {string} */
+            trigger_source: "web" | "cli" | "system";
+            operator_label: string;
+            cancel_requested: boolean;
+            current_phase: string;
+            discovered_total: number;
+            processed_total: number;
+            applied_total: number;
+            linked_contributions: number;
+            merged_scholars: number;
+            resolved_review_cases: number;
+            dismissed_total: number;
+            manual_remaining: number;
+            failed_total: number;
+            summary: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            started_at: string | null;
+            /** Format: date-time */
+            finished_at: string | null;
+        };
+        AiCandidatePayload: {
+            /** Format: uuid */
+            organization_id: string;
+            organization_name: string;
+            raw_name: string;
+            credits: components["schemas"]["AiUnlinkedContribution"][];
+            candidates: components["schemas"]["AiCandidateScholar"][];
+            pair: boolean;
+            review: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+                case_type: string;
+                target_type: string | null;
+                /** Format: uuid */
+                target_public_id: string | null;
+                quarantine_reason: string | null;
+                submitted: boolean;
+                source_record_ids: string[];
+                candidates: unknown;
+                covered_by_group: boolean;
+            } | null;
+        };
+        Resp_AiGovernanceRunItem: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            public_id: string;
+            /** Format: uuid */
+            organization_id: string | null;
+            organization_name: string | null;
+            error_message: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: uuid */
+            run_id: string;
+            /** @enum {string} */
+            item_kind: "contribution_group" | "scholar_pair" | "review_case";
+            item_key: string;
+            display_label: string;
+            /** Format: uuid */
+            target_public_id: string | null;
+            candidate_payload: components["schemas"]["AiCandidatePayload"];
+            /** @enum {string} */
+            status: "pending" | "processing" | "applied" | "dry_run_ready" | "dismissed" | "manual_review" | "skipped" | "failed" | "cancelled";
+            decision: string | null;
+            confidence: number | null;
+            used_llm: boolean;
+            model_name: string | null;
+            rationale: string;
+            result_payload: {
+                [key: string]: unknown;
+            };
+            attempts: number;
+            /** Format: date-time */
+            lease_expires_at: string | null;
+            candidates: components["schemas"]["AiCandidateScholar"][] | null;
+        };
+        Resp_AiGovernanceRunPage: {
+            total: number;
+            offset: number;
+            limit: number;
+            items: components["schemas"]["Resp_AiGovernanceRun"][];
+        };
+        Resp_AiGovernanceRunItemPage: {
+            total: number;
+            offset: number;
+            limit: number;
+            items: components["schemas"]["Resp_AiGovernanceRunItem"][];
+        };
+        AiDisambiguationResult: {
+            ai_configured: boolean;
+            model: string | null;
+            used_llm: boolean;
+            notice: string | null;
+            /** @enum {string} */
+            verdict: "likely_same" | "uncertain" | "different";
+            confidence: number;
+            recommended_name: string;
+            recommended_aliases: string[];
+            reasons: string[];
+            signals: components["schemas"]["AiDisambiguationSignals"];
+        };
+        AiCandidateResult: {
+            /** Format: uuid */
+            primary_scholar_id: string;
+            ai_configured: boolean;
+            model: string | null;
+            used_llm: boolean;
+            notice: string | null;
+            /** @enum {string} */
+            verdict: "likely_same" | "uncertain" | "different";
+            confidence: number;
+            recommended_name: string;
+            recommended_aliases: string[];
+            reasons: string[];
+            signals: components["schemas"]["AiDisambiguationSignals"];
+        };
+        AiBatchDisambiguationResult: {
+            candidates: components["schemas"]["AiCandidateResult"][];
+            used_llm: boolean;
         };
     };
     responses: never;
@@ -4196,6 +4638,7 @@ export interface operations {
                 status?: string;
                 page_size?: number;
                 cursor?: string;
+                role?: "admin" | "user";
             };
             header?: never;
             path?: never;
@@ -6341,8 +6784,8 @@ export interface operations {
                      * @description See DI rules on its operation
                      */
                     email: string;
-                    /** @description See DI rules on its operation */
-                    display_name: string;
+                    /** @description 省略或全为空白时使用用户名 */
+                    display_name?: string;
                 };
             };
         };
@@ -6481,6 +6924,7 @@ export interface operations {
                 status?: string;
                 page_size?: number;
                 cursor?: string;
+                scope?: "mine" | "admin";
             };
             header?: never;
             path?: never;
@@ -7478,6 +7922,7 @@ export interface operations {
                 status?: string;
                 page_size?: number;
                 cursor?: string;
+                scope?: "mine" | "admin";
             };
             header?: never;
             path?: never;
@@ -7916,6 +8361,37 @@ export interface operations {
                 };
             };
             /** @description 403 not_owner; 409 stale_binding */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_scholar_portal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scholar_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 读取本人绑定的学者门户 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_Scholar"];
+                };
+            };
+            /** @description Error */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -8463,8 +8939,11 @@ export interface operations {
         parameters: {
             query?: {
                 organization_id?: string;
+                kind?: "all" | "contribution_link" | "scholar_merge";
+                pair_kind?: "all" | "contribution_link" | "scholar_merge";
+                q?: string;
+                offset?: number;
                 limit?: number;
-                pair_kind?: "scholar_merge" | "contribution_link";
             };
             header?: never;
             path?: never;
@@ -8501,14 +8980,29 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
+                "application/json": ({
                     /** Format: uuid */
-                    primary_scholar_id: string;
+                    primary_scholar_id?: string;
                     /** Format: uuid */
                     secondary_scholar_id?: string | null;
                     contribution_ids?: string[];
                     raw_name?: string | null;
-                };
+                    candidate_scholar_ids?: string[];
+                    /** Format: uuid */
+                    organization_id?: string | null;
+                } & ({
+                    /** Format: uuid */
+                    secondary_scholar_id: string;
+                    contribution_ids?: unknown;
+                    candidate_scholar_ids?: unknown;
+                } | {
+                    secondary_scholar_id?: null;
+                    contribution_ids: unknown;
+                })) & ({
+                    candidate_scholar_ids?: unknown;
+                } | {
+                    candidate_scholar_ids: unknown;
+                });
             };
         };
         responses: {
@@ -8792,29 +9286,39 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
+                "application/json": ({
                     /** @constant */
                     pair_kind: "scholar_merge";
                     /** Format: uuid */
-                    primary_scholar_id: string;
+                    primary_scholar_id?: string;
                     /** Format: uuid */
                     secondary_scholar_id: string;
                     reason?: string | null;
                     /** Format: uuid */
                     organization_id?: string | null;
                     raw_name?: string | null;
+                    candidate_scholar_ids?: string[];
+                } & ({
+                    candidate_scholar_ids?: unknown;
                 } | {
+                    candidate_scholar_ids: unknown;
+                })) | ({
                     /** @constant */
                     pair_kind: "contribution_link";
                     /** Format: uuid */
-                    primary_scholar_id: string;
+                    primary_scholar_id?: string;
                     /** Format: uuid */
                     organization_id: string;
                     raw_name: string;
                     reason?: string | null;
                     /** Format: uuid */
                     secondary_scholar_id?: string | null;
-                };
+                    candidate_scholar_ids?: string[];
+                } & ({
+                    candidate_scholar_ids?: unknown;
+                } | {
+                    candidate_scholar_ids: unknown;
+                }));
             };
         };
         responses: {
@@ -8825,6 +9329,361 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resp_AiDismissCandidateResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    set_account_role: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 24小时幂等键（DI17：16–128个可见ASCII字符；作用域=操作者+操作+目标ID+键） */
+                "Idempotency-Key": string;
+            };
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    role: "admin" | "user";
+                    expected_version: number;
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 修改账号角色并撤销角色变更账号的会话 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AccountView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_ai_governance_runs: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按创建时间倒序查询 AI 治理任务 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiGovernanceRunPage"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_ai_governance_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @default dry_run
+                     * @enum {string}
+                     */
+                    mode?: "dry_run" | "apply";
+                    /** @enum {string} */
+                    scope_type?: "all_active_orgs" | "organization";
+                    /** Format: uuid */
+                    organization_id?: string | null;
+                    /**
+                     * @default [
+                     *       "contribution_link",
+                     *       "scholar_merge",
+                     *       "review_cases"
+                     *     ]
+                     */
+                    tasks?: ("contribution_link" | "scholar_merge" | "review_cases")[];
+                    /** @default 0.9 */
+                    min_confidence?: number;
+                    /** @default 500 */
+                    max_items?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description 创建并排队执行 AI 治理任务 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiGovernanceRun"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_ai_governance_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 读取 AI 治理任务进度 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiGovernanceRun"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    cancel_ai_governance_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 请求取消排队或执行中的任务 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiGovernanceRun"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_ai_governance_run_items: {
+        parameters: {
+            query?: {
+                status?: "pending" | "processing" | "applied" | "dry_run_ready" | "dismissed" | "manual_review" | "skipped" | "failed" | "cancelled";
+                item_kind?: "contribution_group" | "scholar_pair" | "review_case";
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按状态和类型查询治理明细 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiGovernanceRunItemPage"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    retry_ai_governance_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 将已结束任务的失败项重新排队 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiGovernanceRun"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_audit_log: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                audit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 读取单条审计日志 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AuditEntry"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_admin_inbox: {
+        parameters: {
+            query?: {
+                kind?: "all" | "claim" | "submission" | "correction" | "privacy" | "dispute";
+                q?: string;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按关键词统计各类待办并返回所选类型的分页结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AdminInbox"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_scholar_binding_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scholar_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 查询学者绑定状态及当前账号是否为持有人 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_ScholarBindingStatus"];
                 };
             };
             /** @description Error */

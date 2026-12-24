@@ -56,6 +56,7 @@ const loading = ref(false)
 const error = ref<PublicApiError | null>(null)
 const result = ref<AchievementDetailResponse | null>(null)
 const copiedBibtex = ref(false)
+const copiedGbt = ref(false)
 let requestSequence = 0
 
 function resolveScope(value: unknown): DataScope {
@@ -215,18 +216,74 @@ const fundingEvents = computed(() => {
 
 const sourceRefs = computed(() => result.value?.achievement?.source_refs ?? [])
 
+const contributorsLabel = computed(() => {
+  const t = achievement.value?.type
+  if (t === 'patent') return '发明人'
+  if (t === 'project') return '项目成员'
+  if (t === 'award') return '获奖人'
+  return '作者'
+})
+
+function escapeBibtex(input: string): string {
+  return input
+    .replaceAll('\\', '\\textbackslash{}')
+    .replaceAll('{', '\\{')
+    .replaceAll('}', '\\}')
+    .replaceAll('&', '\\&')
+    .replaceAll('%', '\\%')
+    .replaceAll('#', '\\#')
+    .replaceAll('_', '\\_')
+}
+
 const bibtexCitation = computed(() => {
   const a = achievement.value
   if (!a) return ''
   const key = `share_${a.statistical_year ?? 'nd'}_${a.id.slice(0, 6)}`
-  const authorStr = a.authors_display.join(' and ') || 'Unknown'
+  const authorStr = escapeBibtex(a.authors_display.join(' and ') || 'Unknown')
   const details = (a.type_details ?? {}) as Record<string, unknown>
+  const paperKind = typeof details.paper_kind === 'string' ? details.paper_kind : ''
+  const isConf = a.type === 'paper' && paperKind === 'conference-paper'
+  const venueField = isConf ? 'booktitle' : 'journal'
   const venue =
-    typeof details.venue === 'string' && details.venue ? `\n  journal = {${details.venue}},` : ''
+    typeof details.venue === 'string' && details.venue
+      ? `\n  ${venueField} = {${escapeBibtex(details.venue)}},`
+      : ''
   const doi =
-    typeof details.doi === 'string' && details.doi ? `\n  doi = {${details.doi}},` : ''
-  const entryType = a.type === 'paper' ? 'article' : 'misc'
-  return `@${entryType}{${key},\n  title = {${a.title}},\n  author = {${authorStr}},\n  year = {${a.statistical_year ?? ''}},${venue}${doi}\n}`
+    typeof details.doi === 'string' && details.doi ? `\n  doi = {${details.doi.trim()}},` : ''
+  const patentNo =
+    a.type === 'patent' && typeof details.application_number === 'string' && details.application_number
+      ? `\n  number = {${escapeBibtex(details.application_number)}},`
+      : ''
+  const entryType =
+    a.type === 'paper' ? (isConf ? 'inproceedings' : 'article') : a.type === 'patent' ? 'patent' : 'misc'
+  return `@${entryType}{${key},\n  title = {${escapeBibtex(a.title)}},\n  author = {${authorStr}},\n  year = {${a.statistical_year ?? ''}},${venue}${patentNo}${doi}\n}`
+})
+
+const gbtCitation = computed(() => {
+  const a = achievement.value
+  if (!a) return ''
+  const authors =
+    a.authors_display.length > 3
+      ? `${a.authors_display.slice(0, 3).join(', ')}, 等`
+      : a.authors_display.join(', ')
+  const details = (a.type_details ?? {}) as Record<string, unknown>
+  const year = a.statistical_year ?? '年份不详'
+  if (a.type === 'paper') {
+    const code = details.paper_kind === 'conference-paper' ? 'C' : 'J'
+    const venue = typeof details.venue === 'string' && details.venue ? `. ${details.venue}` : ''
+    const doi = typeof details.doi === 'string' && details.doi ? `. DOI: ${details.doi.trim()}` : ''
+    return `${authors || '佚名'}. ${a.title}[${code}]${venue}, ${year}${doi}.`
+  }
+  if (a.type === 'patent') {
+    const pubNo =
+      Array.isArray(details.publication_numbers) && details.publication_numbers[0]
+        ? String(details.publication_numbers[0])
+        : typeof details.application_number === 'string'
+          ? details.application_number
+          : ''
+    return `${authors || '佚名'}. ${a.title}: ${pubNo}[P]. ${year}.`
+  }
+  return `${authors || '佚名'}. ${a.title}[Z]. ${year}.`
 })
 
 async function copyBibtex() {
@@ -237,6 +294,20 @@ async function copyBibtex() {
     toast.success('已复制 BibTeX 引用')
     window.setTimeout(() => {
       copiedBibtex.value = false
+    }, 1800)
+  } catch {
+    toast.error('复制失败，请检查剪贴板权限')
+  }
+}
+
+async function copyGbt() {
+  if (!gbtCitation.value) return
+  try {
+    await navigator.clipboard.writeText(gbtCitation.value)
+    copiedGbt.value = true
+    toast.success('已复制 GB/T 7714 引用')
+    window.setTimeout(() => {
+      copiedGbt.value = false
     }, 1800)
   } catch {
     toast.error('复制失败，请检查剪贴板权限')
@@ -386,7 +457,13 @@ function normalizeIdentifiers(
   return rowsList
 }
 
-const identifierRows = computed(() => normalizeIdentifiers(result.value?.achievement?.identifiers))
+const identifierRows = computed(() => {
+  const details = result.value?.achievement?.type_details
+  const hasDoiInDetails = details?.type === 'paper' && Boolean(details.doi?.trim())
+  return normalizeIdentifiers(result.value?.achievement?.identifiers).filter(
+    (item) => !(hasDoiInDetails && item.label === 'DOI'),
+  )
+})
 
 async function load() {
   if (!achievementId.value) {
@@ -516,6 +593,7 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
                 v-if="unifiedAuthors.length"
                 class="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1.5 text-[13.5px]"
               >
+                <span class="mr-0.5 text-[12px] font-medium text-ink-muted">{{ contributorsLabel }}：</span>
                 <template v-for="(author, idx) in visibleAuthors" :key="author.key">
                   <RouterLink
                     v-if="author.scholarId"
@@ -571,6 +649,17 @@ watch([achievementId, dataScope], () => void load(), { immediate: true })
                   <Check v-if="copiedBibtex" class="h-3.5 w-3.5 text-sem-success" />
                   <Copy v-else class="h-3.5 w-3.5" />
                   <span>{{ copiedBibtex ? '已复制 BibTeX' : '复制 BibTeX' }}</span>
+                </button>
+
+                <button
+                  v-if="gbtCitation"
+                  type="button"
+                  class="btn-secondary btn-sm"
+                  @click="copyGbt"
+                >
+                  <Check v-if="copiedGbt" class="h-3.5 w-3.5 text-sem-success" />
+                  <Copy v-else class="h-3.5 w-3.5" />
+                  <span>{{ copiedGbt ? '已复制 GB/T 7714' : '复制 GB/T 7714' }}</span>
                 </button>
               </div>
             </header>

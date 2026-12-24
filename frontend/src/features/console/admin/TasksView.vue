@@ -37,78 +37,6 @@ interface SelectedEntity {
   country_code?: string | null
 }
 
-const PRESET_GROUPS: Record<string, { label: string; items: SelectedEntity[] }> = {
-  haidian: {
-    label: '海淀五校',
-    items: [
-      { short_id: 'I82880672', name: '北京航空航天大学', country_code: 'CN' },
-      { short_id: 'I99065089', name: '清华大学', country_code: 'CN' },
-      { short_id: 'I20231570', name: '北京大学', country_code: 'CN' },
-      { short_id: 'I125839683', name: '北京理工大学', country_code: 'CN' },
-      { short_id: 'I139759216', name: '北京邮电大学', country_code: 'CN' },
-    ],
-  },
-  buaa: {
-    label: '仅北航',
-    items: [{ short_id: 'I82880672', name: '北京航空航天大学', country_code: 'CN' }],
-  },
-  c9: {
-    label: 'C9 联盟',
-    items: [
-      { short_id: 'I99065089', name: '清华大学', country_code: 'CN' },
-      { short_id: 'I20231570', name: '北京大学', country_code: 'CN' },
-      { short_id: 'I76130692', name: '浙江大学', country_code: 'CN' },
-      { short_id: 'I24943067', name: '复旦大学', country_code: 'CN' },
-      { short_id: 'I183067930', name: '上海交通大学', country_code: 'CN' },
-      { short_id: 'I881766915', name: '南京大学', country_code: 'CN' },
-      { short_id: 'I126520041', name: '中国科学技术大学', country_code: 'CN' },
-      { short_id: 'I204983213', name: '哈尔滨工业大学', country_code: 'CN' },
-      { short_id: 'I87445476', name: '西安交通大学', country_code: 'CN' },
-    ],
-  },
-}
-
-const KNOWN_INSTITUTION_NAMES: Record<string, string> = Object.fromEntries(
-  Object.values(PRESET_GROUPS)
-    .flatMap((g) => g.items)
-    .map((item) => [item.short_id, item.name]),
-)
-
-const LENS_PRESETS: Record<string, { label: string; applicants: string[] }> = {
-  haidian: {
-    label: '海淀五校常见变体',
-    applicants: [
-      '北京航空航天大学',
-      '北京航空学院',
-      'Beihang University',
-      'UNIV BEIHANG',
-      'BEIJING UNIV AERONAUTICS',
-      '清华大学',
-      'Tsinghua University',
-      'UNIV TSINGHUA',
-      '北京大学',
-      'Peking University',
-      'UNIV PEKING',
-      '北京理工大学',
-      'Beijing Institute of Technology',
-      'UNIV BEIJING INST TECH',
-      '北京邮电大学',
-      'Beijing University of Posts and Telecommunications',
-    ],
-  },
-  buaa: {
-    label: '北航中英文变体',
-    applicants: [
-      '北京航空航天大学',
-      '北京航空学院',
-      'Beihang University',
-      'UNIV BEIHANG',
-      'UNIV BEIJING AERONAUTICS',
-      'BEIJING UNIV AERONAUTICS',
-    ],
-  },
-}
-
 const states: TaskStatus[] = ['待执行', '运行中', '重试', '成功', '失败', '已停止']
 const statusLabels: Record<string, TaskStatus> = {
   queued: '待执行',
@@ -141,17 +69,11 @@ function detectAdapter(source: Source | undefined): SourceAdapterKind {
   return 'generic'
 }
 
-const DATASET_LABELS: Record<string, string> = {
-  'haidian-lens-patents-2022-2025': '海淀五校 Lens 专利集（2022–2025）',
-  'haidian-awards-2022-2025': '海淀五校官方获奖清单（2022–2025）',
-  'real-seed-487-v1': '官方公开基线种子集（487 条）',
-}
-
 const FAILURE_CODE_LABELS: Record<string, string> = {
-  LEASE_EXPIRED: '进程重启导致租约中断，前序批次已保存',
-  UPSTREAM_RATE_LIMIT: '上游接口触发限流',
-  UPSTREAM_TIMEOUT: '上游接口响应超时',
-  INVALID_SOURCE_RESPONSE: '上游返回结构异常',
+  LEASE_EXPIRED: '后台进程重启导致租约中断，前序批次已保存（可一键续跑）',
+  UPSTREAM_RATE_LIMIT: '上游接口触发限流，请稍后续跑',
+  UPSTREAM_TIMEOUT: '上游接口响应超时，请稍后续跑',
+  INVALID_SOURCE_RESPONSE: '上游返回数据结构异常',
 }
 
 const QUARANTINE_REASON_LABELS: Record<string, string> = {
@@ -162,13 +84,20 @@ const QUARANTINE_REASON_LABELS: Record<string, string> = {
   invalid_award: '获奖元数据残缺',
 }
 
+const TYPE_LABELS_ZH: Record<string, string> = {
+  paper: '论文',
+  patent: '专利',
+  project: '项目',
+  award: '获奖',
+}
+
 function formatFailureSummary(item: Task): string {
-  const rec = item as Record<string, unknown>
-  const code = typeof rec.failure_code === 'string' ? rec.failure_code : ''
-  const msg = typeof rec.failure_message === 'string' ? rec.failure_message : ''
+  const errObj = item.error as { code?: string; message?: string } | null | undefined
+  const code = typeof errObj?.code === 'string' ? errObj.code : ''
+  const msg = typeof errObj?.message === 'string' ? errObj.message : ''
   if (code && FAILURE_CODE_LABELS[code]) return FAILURE_CODE_LABELS[code]
   if (msg) return msg
-  return ''
+  return code
 }
 
 function formatQuarantineTooltip(item: Task): string {
@@ -188,13 +117,12 @@ function summarizeScope(scope: Record<string, unknown> | undefined): string {
   if (!scope || typeof scope !== 'object') return '默认范围'
   const parts: string[] = []
   if (typeof scope.dataset_name === 'string' && scope.dataset_name.trim()) {
-    const key = scope.dataset_name.trim()
-    return DATASET_LABELS[key] ?? `数据集：${key}`
+    return `离线数据集：${scope.dataset_name.trim()}`
   }
   if (typeof scope.file_ref === 'string') return '离线文件导入批次'
   if (Array.isArray(scope.institution_ids) && scope.institution_ids.length) {
-    const first = KNOWN_INSTITUTION_NAMES[String(scope.institution_ids[0])] ?? String(scope.institution_ids[0])
-    parts.push(scope.institution_ids.length > 1 ? `${first} 等 ${scope.institution_ids.length} 所机构` : first)
+    const first = String(scope.institution_ids[0])
+    parts.push(scope.institution_ids.length > 1 ? `机构 ${first} 等 ${scope.institution_ids.length} 所` : `机构 ${first}`)
   }
   if (Array.isArray(scope.applicants) && scope.applicants.length) {
     const first = String(scope.applicants[0])
@@ -284,11 +212,12 @@ const extraLoadedSource = ref<Source | null>(null)
 
 const networkSources = computed(() => {
   const list = sourceRows.value.filter(
-    (source) => source.status === 'enabled' && (source.kind === 'api' || source.kind === 'html'),
+    (source) => source.status === 'enabled' && source.kind === 'api',
   )
   if (
     extraLoadedSource.value &&
     extraLoadedSource.value.status === 'enabled' &&
+    extraLoadedSource.value.kind === 'api' &&
     !list.some((s) => s.id === extraLoadedSource.value?.id)
   ) {
     return [extraLoadedSource.value, ...list]
@@ -418,11 +347,6 @@ function addInstitution(item: CollectionLookupItem) {
 
 function removeInstitution(shortId: string) {
   selectedInstitutions.value = selectedInstitutions.value.filter((x) => x.short_id !== shortId)
-}
-
-function applyInstitutionPreset(key: string) {
-  const group = PRESET_GROUPS[key]
-  if (group) selectedInstitutions.value = [...group.items]
 }
 
 async function searchFunders() {
@@ -806,21 +730,12 @@ onUnmounted(() => window.clearInterval(timer))
               <span class="text-[12.5px] font-semibold text-ink">目标机构（全球高校与科研院所，可留空按关键词/学科采集）</span>
               <div class="flex flex-wrap items-center gap-1.5">
                 <button
-                  v-for="(preset, key) in PRESET_GROUPS"
-                  :key="key"
-                  type="button"
-                  class="btn-secondary btn-sm"
-                  @click="applyInstitutionPreset(key)"
-                >
-                  {{ preset.label }}
-                </button>
-                <button
                   v-if="selectedInstitutions.length"
                   type="button"
                   class="btn-ghost btn-sm text-ink-muted"
                   @click="selectedInstitutions = []"
                 >
-                  清空
+                  清空已选
                 </button>
               </div>
             </div>
@@ -992,15 +907,6 @@ onUnmounted(() => window.clearInterval(timer))
             <div class="flex flex-wrap items-center justify-between gap-2">
               <span class="text-[12.5px] font-semibold text-ink">申请人名称（支持任意机构中英文，可留空按技术关键词采集）</span>
               <div class="flex flex-wrap items-center gap-1.5">
-                <button
-                  v-for="(preset, key) in LENS_PRESETS"
-                  :key="key"
-                  type="button"
-                  class="btn-secondary btn-sm"
-                  @click="form.lensApplicantsText = preset.applicants.join('\n')"
-                >
-                  {{ preset.label }}
-                </button>
                 <button
                   v-if="form.lensApplicantsText.trim()"
                   type="button"
@@ -1215,7 +1121,7 @@ onUnmounted(() => window.clearInterval(timer))
           </div>
 
           <p v-if="task.error" class="console-error" role="alert">
-            {{ task.error.message ?? task.error.code ?? '任务失败，请查看审计日志。' }}
+            {{ formatFailureSummary(task) || '任务失败，请查看审计日志。' }}
           </p>
 
           <!-- Stop / Resume controls -->
@@ -1246,7 +1152,7 @@ onUnmounted(() => window.clearInterval(timer))
                   :key="code"
                   class="tag tag-warn tabular-nums"
                 >
-                  {{ code }}：{{ cnt }}
+                  {{ QUARANTINE_REASON_LABELS[String(code)] ?? code }}：{{ cnt }}
                 </span>
               </div>
             </div>
@@ -1264,7 +1170,7 @@ onUnmounted(() => window.clearInterval(timer))
                 >
                   <span class="truncate font-medium text-ink">{{ rec.title }}</span>
                   <span class="shrink-0 text-[11.5px] text-ink-muted tabular-nums">
-                    {{ rec.type }} · {{ rec.statistical_year ?? '—' }}
+                    {{ TYPE_LABELS_ZH[rec.type] ?? rec.type }} · {{ rec.statistical_year ?? '—' }}
                   </span>
                 </RouterLink>
               </div>
@@ -1282,7 +1188,7 @@ onUnmounted(() => window.clearInterval(timer))
                   class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[12px]"
                 >
                   <span class="truncate text-ink">{{ q.title || q.source_record_key }}</span>
-                  <span class="tag tag-warn shrink-0">{{ q.quarantine_reason }}</span>
+                  <span class="tag tag-warn shrink-0">{{ QUARANTINE_REASON_LABELS[q.quarantine_reason] ?? q.quarantine_reason }}</span>
                 </div>
               </div>
             </div>

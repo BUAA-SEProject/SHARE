@@ -500,7 +500,7 @@ mod structured_tests {
                 200_000,
             ),
             ("openalex_awards", json!({"funder_id":"F1"}), 50_000),
-            ("lens_patents", json!({"applicants":["北航"]}), 100_000),
+            ("lens_patents", json!({"applicants":["甲大学"]}), 100_000),
         ] {
             stamp.scope_params = params;
             stamp.scope_params["max_records"] = json!(limit);

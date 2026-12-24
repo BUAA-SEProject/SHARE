@@ -17,6 +17,7 @@ import {
 import EntityPicker from './components/EntityPicker.vue'
 import EmptyState from '../../shared/ui/EmptyState.vue'
 import LoadingBar from '../../shared/ui/LoadingBar.vue'
+import SlideDrawer from '../../shared/ui/SlideDrawer.vue'
 import { useScopeStore } from '../../shared/scope'
 import {
   defaultSearchForm,
@@ -26,6 +27,7 @@ import {
 import type { SearchFormState } from './public-query'
 import {
   PublicApiError,
+  loadTopicCatalog,
   searchAchievements,
   searchOrganizations,
   searchScholars,
@@ -214,63 +216,84 @@ function applyRouteQueryToForm(): boolean {
   const rawOrg = Array.isArray(route.query.organization_id)
     ? route.query.organization_id[0]
     : route.query.organization_id
+  const rawOrgsMulti = Array.isArray(route.query.organization_ids)
+    ? route.query.organization_ids[0]
+    : route.query.organization_ids
   const rawOrgName = Array.isArray(route.query.organization_name)
     ? route.query.organization_name[0]
     : route.query.organization_name
-  if (typeof rawOrg === 'string' && rawOrg) {
-    if (form.organizationIds.join(',') !== rawOrg) {
-      form.organizationIds = [rawOrg]
-      changed = true
-    }
-    if (typeof rawOrgName === 'string' && rawOrgName) {
-      entityLabels.value = { ...entityLabels.value, [rawOrg]: rawOrgName }
-    }
+  const nextOrgs =
+    typeof rawOrgsMulti === 'string' && rawOrgsMulti
+      ? rawOrgsMulti.split(',').filter(Boolean)
+      : typeof rawOrg === 'string' && rawOrg
+        ? [rawOrg]
+        : []
+  if (form.organizationIds.join(',') !== nextOrgs.join(',')) {
+    form.organizationIds = nextOrgs
+    changed = true
+  }
+  if (typeof rawOrg === 'string' && rawOrg && typeof rawOrgName === 'string' && rawOrgName) {
+    entityLabels.value = { ...entityLabels.value, [rawOrg]: rawOrgName }
   }
 
   const rawTopic = Array.isArray(route.query.topic_id)
     ? route.query.topic_id[0]
     : route.query.topic_id
+  const rawTopicsMulti = Array.isArray(route.query.topic_ids)
+    ? route.query.topic_ids[0]
+    : route.query.topic_ids
   const rawTopicName = Array.isArray(route.query.topic_name)
     ? route.query.topic_name[0]
     : route.query.topic_name
-  if (typeof rawTopic === 'string' && rawTopic) {
-    if (form.topicIds.join(',') !== rawTopic) {
-      form.topicIds = [rawTopic]
-      changed = true
-    }
-    if (typeof rawTopicName === 'string' && rawTopicName) {
-      entityLabels.value = { ...entityLabels.value, [rawTopic]: rawTopicName }
-    }
+  const nextTopics =
+    typeof rawTopicsMulti === 'string' && rawTopicsMulti
+      ? rawTopicsMulti.split(',').filter(Boolean)
+      : typeof rawTopic === 'string' && rawTopic
+        ? [rawTopic]
+        : []
+  if (form.topicIds.join(',') !== nextTopics.join(',')) {
+    form.topicIds = nextTopics
+    changed = true
+  }
+  if (typeof rawTopic === 'string' && rawTopic && typeof rawTopicName === 'string' && rawTopicName) {
+    entityLabels.value = { ...entityLabels.value, [rawTopic]: rawTopicName }
   }
 
   const rawType = Array.isArray(route.query.type) ? route.query.type[0] : route.query.type
-  if (
-    rawType &&
-    (['paper', 'patent', 'project', 'award'] as string[]).includes(rawType) &&
-    !form.types.includes(rawType as AchievementType)
-  ) {
-    form.types = [rawType as AchievementType]
+  const rawTypesMulti = Array.isArray(route.query.types) ? route.query.types[0] : route.query.types
+  const validTypes = new Set<string>(['paper', 'patent', 'project', 'award'])
+  const nextTypes: AchievementType[] =
+    typeof rawTypesMulti === 'string' && rawTypesMulti
+      ? (rawTypesMulti.split(',').filter((t) => validTypes.has(t)) as AchievementType[])
+      : typeof rawType === 'string' && validTypes.has(rawType)
+        ? [rawType as AchievementType]
+        : []
+  if (form.types.join(',') !== nextTypes.join(',')) {
+    form.types = nextTypes
     changed = true
   }
 
   const rawYearFrom = Array.isArray(route.query.year_from)
     ? route.query.year_from[0]
     : route.query.year_from
-  if (typeof rawYearFrom === 'string' && /^\d{4}$/.test(rawYearFrom) && form.yearFrom !== Number(rawYearFrom)) {
-    form.yearFrom = Number(rawYearFrom)
+  const nextYearFrom = typeof rawYearFrom === 'string' && /^\d{4}$/.test(rawYearFrom) ? Number(rawYearFrom) : null
+  if (form.yearFrom !== nextYearFrom) {
+    form.yearFrom = nextYearFrom
     changed = true
   }
   const rawYearTo = Array.isArray(route.query.year_to) ? route.query.year_to[0] : route.query.year_to
-  if (typeof rawYearTo === 'string' && /^\d{4}$/.test(rawYearTo) && form.yearTo !== Number(rawYearTo)) {
-    form.yearTo = Number(rawYearTo)
+  const nextYearTo = typeof rawYearTo === 'string' && /^\d{4}$/.test(rawYearTo) ? Number(rawYearTo) : null
+  if (form.yearTo !== nextYearTo) {
+    form.yearTo = nextYearTo
     changed = true
   }
 
   const rawOrgRole = Array.isArray(route.query.organization_role)
     ? route.query.organization_role[0]
     : route.query.organization_role
-  if (typeof rawOrgRole === 'string' && rawOrgRole && form.organizationRole !== rawOrgRole) {
-    form.organizationRole = rawOrgRole as OrganizationRole
+  const nextOrgRole = typeof rawOrgRole === 'string' ? (rawOrgRole as OrganizationRole | '') : ''
+  if (form.organizationRole !== nextOrgRole) {
+    form.organizationRole = nextOrgRole
     changed = true
   }
 
@@ -372,17 +395,22 @@ async function startNewSearch() {
   if (form.q.trim()) nextQuery.q = form.q.trim()
   if (form.mode !== 'achievement') nextQuery.mode = form.mode
   if (form.types.length === 1) nextQuery.type = form.types[0]
+  else if (form.types.length > 1) nextQuery.types = form.types.join(',')
   if (form.yearFrom !== null) nextQuery.year_from = String(form.yearFrom)
   if (form.yearTo !== null) nextQuery.year_to = String(form.yearTo)
   if (form.organizationIds.length === 1) {
     nextQuery.organization_id = form.organizationIds[0]
     const orgName = entityLabels.value[form.organizationIds[0]]
     if (orgName) nextQuery.organization_name = orgName
+  } else if (form.organizationIds.length > 1) {
+    nextQuery.organization_ids = form.organizationIds.join(',')
   }
   if (form.topicIds.length === 1) {
     nextQuery.topic_id = form.topicIds[0]
     const topicName = entityLabels.value[form.topicIds[0]]
     if (topicName) nextQuery.topic_name = topicName
+  } else if (form.topicIds.length > 1) {
+    nextQuery.topic_ids = form.topicIds.join(',')
   }
   if (form.organizationRole) nextQuery.organization_role = form.organizationRole
   if (form.sort !== 'relevance') nextQuery.sort = form.sort
@@ -474,7 +502,7 @@ function clearYears() {
 }
 
 function organizationSummary(roles: Record<string, unknown>[]): string {
-  return formatGroupedOrganizations(roles)
+  return formatGroupedOrganizations(roles, 5, true)
 }
 
 function authorLine(summary: AchievementSummary): string {
@@ -505,28 +533,50 @@ const totalPagesEstimate = computed(() => {
   return Math.max(1, Math.ceil(total / form.pageSize))
 })
 
-async function resolveMissingOrgLabels() {
-  const missing = form.organizationIds.filter((id) => !entityLabels.value[id])
-  if (!missing.length) return
-  try {
-    const page = await searchOrganizations('', 50)
-    const next = { ...entityLabels.value }
-    let changed = false
-    for (const org of page.items) {
-      if (missing.includes(org.id) && next[org.id] !== org.name) {
-        next[org.id] = org.name
-        changed = true
-      }
-    }
-    if (changed) entityLabels.value = next
-  } catch {
-    // Non-blocking fallback
+async function resolveMissingEntityLabels() {
+  const missingOrgs = form.organizationIds.filter((id) => !entityLabels.value[id])
+  const missingTopics = form.topicIds.filter((id) => !entityLabels.value[id])
+  const tasks: Promise<void>[] = []
+  if (missingOrgs.length) {
+    tasks.push(
+      searchOrganizations('', 50)
+        .then((page) => {
+          const next = { ...entityLabels.value }
+          let changed = false
+          for (const org of page.items) {
+            if (missingOrgs.includes(org.id) && next[org.id] !== org.name) {
+              next[org.id] = org.name
+              changed = true
+            }
+          }
+          if (changed) entityLabels.value = next
+        })
+        .catch(() => undefined),
+    )
   }
+  if (missingTopics.length) {
+    tasks.push(
+      loadTopicCatalog()
+        .then((list) => {
+          const next = { ...entityLabels.value }
+          let changed = false
+          for (const topic of list) {
+            if (missingTopics.includes(topic.id) && next[topic.id] !== topic.name) {
+              next[topic.id] = topic.name
+              changed = true
+            }
+          }
+          if (changed) entityLabels.value = next
+        })
+        .catch(() => undefined),
+    )
+  }
+  await Promise.all(tasks)
 }
 
 onMounted(() => {
   applyRouteQueryToForm()
-  void resolveMissingOrgLabels()
+  void resolveMissingEntityLabels()
   void startNewSearch()
 })
 </script>
@@ -565,14 +615,14 @@ onMounted(() => {
       </div>
 
       <div class="relative flex-1">
-        <label class="sr-only" for="public-search-q">
+        <label class="sr-only" for="public-search-input">
           {{ form.mode === 'scholar' ? '搜索学者姓名、别名或研究方向' : '搜索论文、专利、项目、获奖或 DOI' }}
         </label>
         <Search
           class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted"
         />
         <input
-          id="public-search-q"
+          id="public-search-input"
           v-model="form.q"
           name="q"
           type="search"
@@ -627,12 +677,9 @@ onMounted(() => {
 
     <!-- 2-Column Academic Workspace -->
     <div class="grid grid-cols-1 gap-6 lg:grid-cols-[232px_minmax(0,1fr)]">
-      <!-- Left Facet Sidebar -->
+      <!-- Desktop Left Facet Sidebar -->
       <aside
-        :class="[
-          'space-y-4 pt-1 lg:sticky lg:top-[64px] lg:block lg:self-start',
-          filtersOpenMobile ? 'block' : 'hidden',
-        ]"
+        class="hidden space-y-4 pt-1 lg:sticky lg:top-[64px] lg:block lg:self-start"
         aria-label="筛选条件"
       >
         <div class="flex items-center justify-between">
@@ -749,7 +796,7 @@ onMounted(() => {
         </div>
 
         <button
-          v-if="filtersOpenMobile"
+          v-if="false"
           class="btn-primary w-full lg:hidden"
           type="button"
           @click="filtersOpenMobile = false"
@@ -757,6 +804,99 @@ onMounted(() => {
           完成筛选
         </button>
       </aside>
+
+      <!-- Mobile Filter SlideDrawer -->
+      <SlideDrawer :open="filtersOpenMobile" title="筛选条件" width="md" @close="filtersOpenMobile = false">
+        <div class="space-y-4">
+          <fieldset v-if="form.mode === 'achievement'" class="m-0 border-0 p-0">
+            <legend class="mb-1.5 text-[12.5px] font-medium text-ink">成果类型</legend>
+            <div class="grid grid-cols-2 gap-1.5">
+              <label
+                v-for="type in achievementTypeOrder"
+                :key="`m-${type}`"
+                :class="[
+                  'flex h-[32px] cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] border px-2.5 text-[12.5px] leading-none transition-colors',
+                  form.types.includes(type)
+                    ? 'border-brand/40 bg-brand-soft font-medium text-brand-ink'
+                    : 'border-hairline bg-surface text-ink-secondary',
+                ]"
+              >
+                <input
+                  v-model="form.types"
+                  :name="`m-type-${type}`"
+                  type="checkbox"
+                  :value="type"
+                  class="m-0 h-3.5 w-3.5 shrink-0 accent-brand"
+                />
+                <span>{{ achievementTypeLabels[type] }}</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="space-y-1.5">
+            <span class="block text-[12.5px] font-medium text-ink">年份</span>
+            <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
+              <input
+                type="number"
+                inputmode="numeric"
+                min="1900"
+                max="2030"
+                placeholder="起始年"
+                class="field-input tabular-nums"
+                :value="form.yearFrom ?? ''"
+                @input="setYear('yearFrom', $event)"
+              />
+              <span class="text-ink-muted">—</span>
+              <input
+                type="number"
+                inputmode="numeric"
+                min="1900"
+                max="2030"
+                placeholder="结束年"
+                class="field-input tabular-nums"
+                :value="form.yearTo ?? ''"
+                @input="setYear('yearTo', $event)"
+              />
+            </div>
+          </div>
+
+          <EntityPicker
+            v-model="form.topicIds"
+            kind="topics"
+            label="学科领域"
+            placeholder="搜索中英文学科…"
+            :initial-labels="entityLabels"
+            @labels-change="mergeEntityLabels"
+          />
+
+          <EntityPicker
+            v-model="form.organizationIds"
+            kind="organizations"
+            :label="form.mode === 'scholar' ? '所属机构' : '机构'"
+            placeholder="搜索高校或科研院所…"
+            :initial-labels="entityLabels"
+            @labels-change="mergeEntityLabels"
+          />
+
+          <div class="flex gap-2 pt-2">
+            <button
+              v-if="activeFilterCount > 0"
+              type="button"
+              class="btn-secondary flex-1 justify-center"
+              @click="resetFilters"
+            >
+              清空
+            </button>
+            <button
+              type="button"
+              class="btn-primary flex-1 justify-center"
+              @click="filtersOpenMobile = false"
+            >
+              完成筛选
+            </button>
+          </div>
+        </div>
+      </SlideDrawer>
 
       <!-- Right Main Results Surface -->
       <div

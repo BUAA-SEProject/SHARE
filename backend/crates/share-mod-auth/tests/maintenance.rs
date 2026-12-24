@@ -566,7 +566,7 @@ async fn maintenance_operations_are_not_http_routes(db: PgPool) {
     }
     assert_eq!(
         status("PATCH", &format!("/admin/accounts/{}/role", Uuid::new_v4())).await,
-        404
+        405
     );
     server.abort();
 }

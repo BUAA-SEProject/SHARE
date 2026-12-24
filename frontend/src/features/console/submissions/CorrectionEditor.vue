@@ -46,6 +46,12 @@ const targetContext = ref<TargetContext | null>(null)
 const materials = ref(copyMaterials(props.draft?.materials))
 const workKeyword = ref('')
 const workMatches = ref<Schema['Resp_AchievementSummary'][]>([])
+const submitImmediately = ref(true)
+
+function bindingLabel(binding: (typeof bindings.value)[number], idx: number): string {
+  const enriched = binding as typeof binding & { scholar_name?: string }
+  return enriched.scholar_name || `我的学者门户 #${idx + 1}`
+}
 
 const correctionFields: Record<TargetType, Record<string, FieldRule>> = {
   achievement: {
@@ -183,7 +189,8 @@ function parseValue(value: string, rule: FieldRule): string | number | string[] 
   return rule.kind === 'url' ? text : value
 }
 
-async function save() {
+async function save(andSubmit = true) {
+  submitImmediately.value = andSubmit
   const record = await runWrite(async (key) => {
     const version = targetVersion.value
     if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
@@ -213,7 +220,7 @@ async function save() {
         evidence: row.evidence?.length ? row.evidence : evidence,
       }
     })
-    return expectData(
+    const savedDraft = expectData(
       await apiClient.POST('/corrections', {
         params: { header: { 'Idempotency-Key': key } },
         body: {
@@ -227,14 +234,27 @@ async function save() {
         },
       }),
     )
+    if (!andSubmit) return savedDraft
+    try {
+      return expectData(
+        await apiClient.POST('/corrections/{correction_id}/submit', {
+          params: {
+            path: { correction_id: savedDraft.id },
+            header: { 'Idempotency-Key': `${key}-submit`.slice(0, 128) },
+          },
+          body: { expected_version: savedDraft.version },
+        }),
+      )
+    } catch {
+      return savedDraft
+    }
   })
   if (record) emit('saved', record)
 }
 </script>
 
 <template>
-  <form class="console-form console-stack" @submit.prevent="save">
-    <h3>{{ draft ? '编辑更正草稿' : '新建信息更正' }}</h3>
+  <form class="console-form console-stack" @submit.prevent="save(true)">
     <div v-if="!bindings.length" class="console-warning console-section-heading" style="align-items: center">
       <span>提交更正需要先绑定本人学者门户，当前表单处于只读预览状态。</span>
       <RouterLink class="console-secondary" to="/console/claims/new">发起门户认领</RouterLink>
@@ -255,8 +275,8 @@ async function save() {
             选择已绑定门户
             <select v-model="targetId" class="field-select" required>
               <option value="" disabled>选择门户</option>
-              <option v-for="binding in bindings" :key="binding.id" :value="binding.scholar_id">
-                门户 {{ binding.scholar_id.slice(0, 8) }}…
+              <option v-for="(binding, idx) in bindings" :key="binding.id" :value="binding.scholar_id">
+                {{ bindingLabel(binding, idx) }}
               </option>
             </select>
           </label>
@@ -346,9 +366,12 @@ async function save() {
 
         <MaterialFields v-model="materials" />
         <p v-if="error" class="console-error" role="alert">{{ error }}</p>
-        <div class="border-t border-hairline pt-3">
+        <div class="flex flex-wrap items-center gap-2 border-t border-hairline pt-3">
           <button type="submit" class="btn-primary" :disabled="pending || loadingContext || !targetContext">
-            {{ pending ? '正在保存…' : '保存更正草稿' }}
+            {{ pending && submitImmediately ? '正在提交审核…' : '保存并提交审核' }}
+          </button>
+          <button type="button" class="btn-secondary" :disabled="pending || loadingContext || !targetContext" @click="save(false)">
+            {{ pending && !submitImmediately ? '正在保存…' : '仅存为草稿' }}
           </button>
         </div>
       </div>

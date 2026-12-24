@@ -296,7 +296,9 @@ enum Decision {
     },
     Create(NewEntity),
     RetainSeparate {
+        #[serde(default)]
         candidate_ids: Vec<Uuid>,
+        #[serde(default)]
         expected_versions: HashMap<Uuid, i64>,
     },
     Correct {
@@ -350,14 +352,16 @@ impl Resolve {
                 candidate_ids,
                 expected_versions,
             } => check(
-                (1..=100).contains(&candidate_ids.len())
-                    && candidate_ids.len() == expected_versions.len()
-                    && candidate_ids.iter().collect::<HashSet<_>>().len() == candidate_ids.len()
-                    && candidate_ids.iter().all(|id| {
-                        expected_versions
-                            .get(id)
-                            .is_some_and(|version| *version > 0)
-                    }),
+                (candidate_ids.len() <= 1 && expected_versions.is_empty())
+                    || (candidate_ids.len() <= 100
+                        && candidate_ids.len() == expected_versions.len()
+                        && candidate_ids.iter().collect::<HashSet<_>>().len()
+                            == candidate_ids.len()
+                        && candidate_ids.iter().all(|id| {
+                            expected_versions
+                                .get(id)
+                                .is_some_and(|version| *version > 0)
+                        })),
             ),
             Decision::Quarantine { source_record_ids }
             | Decision::OutOfScope { source_record_ids } => {
@@ -414,6 +418,29 @@ async fn link_person(
         },
     )
     .await?;
+    Ok(())
+}
+
+async fn exclude_candidate(
+    tx: &mut PgTx<'_>,
+    actor: i64,
+    case: &Value,
+    scholar: Uuid,
+    reason: &str,
+) -> Result<()> {
+    let contribution = uuid(&case["target_id"]).ok_or_else(|| invalid("缺少原始署名"))?;
+    let saved=sqlx::query("INSERT INTO disambiguation_exclusions
+        (pair_kind,primary_scholar_id,organization_id,raw_name,reason,decided_by,source_kind)
+        SELECT 'contribution_link',s.id,c.affiliation_org_id,c.raw_name,$3,$4,'human'
+        FROM contributions c JOIN scholars s ON s.public_id=$2
+        WHERE c.public_id=$1 AND c.status='unresolved' AND c.scholar_id IS NULL
+        ON CONFLICT (primary_scholar_id,organization_id,lower(btrim(raw_name)))
+        WHERE pair_kind='contribution_link' AND organization_id IS NOT NULL AND raw_name IS NOT NULL
+        DO UPDATE SET reason=excluded.reason,decided_by=excluded.decided_by,source_kind='human',evidence_hash=NULL")
+        .bind(contribution).bind(scholar).bind(reason).bind(actor).execute(&mut **tx).await.map_err(db)?;
+    if saved.rows_affected() != 1 {
+        return Err(conflict());
+    }
     Ok(())
 }
 
@@ -494,10 +521,38 @@ async fn execute(
         } => {
             if governance {
                 check(
-                    candidate_ids.len() == 1 && Some(candidate_ids[0]) == uuid(&case["target_id"]),
+                    candidate_ids.len() == 1
+                        && expected_versions.len() == 1
+                        && Some(candidate_ids[0]) == uuid(&case["target_id"]),
                 )?;
                 // 驳回建议只关闭案件，不改写期间可能已更新的目标。
                 return Ok(None);
+            }
+            if case["case_type"] == "identity_unknown" {
+                let rows = case["candidates"]
+                    .as_array()
+                    .ok_or_else(|| invalid("案件候选无效"))?;
+                if rows.is_empty() {
+                    check(candidate_ids.is_empty())?;
+                    return Ok(None);
+                }
+                if let [candidate] = rows.as_slice() {
+                    let id =
+                        uuid(&candidate["target_id"]).ok_or_else(|| invalid("候选标识无效"))?;
+                    check(candidate_ids.is_empty() || candidate_ids.as_slice() == [id])?;
+                    let kind = targets.get(&id).ok_or_else(|| invalid("候选类型无效"))?;
+                    let version = expected_versions
+                        .get(&id)
+                        .copied()
+                        .or_else(|| candidate["version"].as_i64());
+                    if let Some(version) = version {
+                        lock_target(tx, admin.actor, *kind, id, version).await?;
+                    }
+                    if case["target_type"] == "contribution" && *kind == Target::Scholar {
+                        exclude_candidate(tx, admin.actor, case, id, &input.reason).await?;
+                    }
+                    return Ok(None);
+                }
             }
             check(candidate_ids.len() >= 2 && candidate_ids.len() == targets.len())?;
             let mut ids = candidate_ids.clone();
@@ -689,14 +744,8 @@ mod tests {
     }
     #[test]
     fn strict_decisions() {
-        for name in [
-            "link",
-            "correct",
-            "create",
-            "retain_separate",
-            "quarantine",
-            "out_of_scope",
-        ] {
+        assert!(serde_json::from_value::<Decision>(json!({"decision":"retain_separate"})).is_ok());
+        for name in ["link", "correct", "create", "quarantine", "out_of_scope"] {
             assert!(serde_json::from_value::<Decision>(json!({"decision":name})).is_err());
         }
         let mut payload = json!({"decision":"link","target_type":"scholar","target_id":Uuid::new_v4(),"target_version":1});

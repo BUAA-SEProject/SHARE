@@ -52,7 +52,7 @@ pub fn mask_email(email: &str) -> String {
     format!("{masked}@{domain}")
 }
 
-async fn require_admin(
+pub(crate) async fn require_admin(
     conn: &mut PgConnection,
     actor: &VerifiedSession,
     lock_account: bool,
@@ -81,7 +81,7 @@ pub struct AccountPage {
 }
 
 // Both queries bind the same escaped pattern. The count deliberately ignores the cursor.
-const FILTER: &str = r"($1::text IS NULL OR status = $1) AND
+const FILTER: &str = r"($1::text IS NULL OR status = $1) AND ($3::bool IS NULL OR is_admin=$3) AND
     ($2::text IS NULL OR username_lower LIKE lower($2) ESCAPE E'\\'
                       OR lower(display_name) LIKE lower($2) ESCAPE E'\\')";
 
@@ -99,6 +99,7 @@ pub async fn list_accounts(
     require_admin(&mut tx, actor, false).await?;
     let AccountListParams {
         q,
+        role,
         status,
         page_size,
         cursor,
@@ -114,6 +115,7 @@ pub async fn list_accounts(
         AccountFilter::Active => "active",
         AccountFilter::Disabled => "disabled",
     });
+    let is_admin = role.map(|role| role == crate::admin_inputs::Role::Admin);
     let pattern = q
         .as_deref()
         .map(str::trim)
@@ -128,16 +130,24 @@ pub async fn list_accounts(
     let total = sqlx::query_scalar(&format!("SELECT count(*) FROM accounts WHERE {FILTER}"))
         .bind(status)
         .bind(pattern.as_deref())
+        .bind(is_admin)
         .fetch_one(&mut *tx)
         .await
         .map_err(storage_error)?;
     let rows = sqlx::query(&format!(
-        "SELECT {VIEW_COLUMNS} FROM accounts WHERE {FILTER}
-         AND ($3::timestamptz IS NULL OR created_at < $3 OR (created_at = $3 AND public_id > $4))
-         ORDER BY created_at DESC, public_id ASC LIMIT $5"
+        "WITH page AS MATERIALIZED (SELECT id,{VIEW_COLUMNS} FROM accounts WHERE {FILTER}
+         AND ($4::timestamptz IS NULL OR created_at < $4 OR (created_at = $4 AND public_id > $5))
+         ORDER BY created_at DESC, public_id ASC LIMIT $6)
+         SELECT page.*,coalesce(bindings.items,'[]'::jsonb) AS active_bindings
+         FROM page LEFT JOIN LATERAL (
+            SELECT jsonb_agg(jsonb_build_object('scholar_id',s.public_id,'scholar_name',s.name,
+                'publication_status',s.publication_status,'bound_at',b.created_at) ORDER BY b.created_at,b.id) AS items
+            FROM ownership_bindings b JOIN scholars s ON s.id=b.scholar_id
+            WHERE b.account_id=page.id AND b.status='active'
+         ) bindings ON true ORDER BY account_created_at DESC, account_public_id ASC"
     ))
     .bind(status)
-    .bind(pattern.as_deref())
+    .bind(pattern.as_deref()).bind(is_admin)
     .bind(cursor.map(|c| c.created_at))
     .bind(cursor.map(|c| c.id.0))
     .bind(i64::from(page_size) + 1)
@@ -148,8 +158,14 @@ pub async fn list_accounts(
     let items = rows
         .iter()
         .take(usize::from(page_size))
-        .map(|row| AccountView::from_row(row, Some(actor.account_public_id)))
-        .collect::<Result<Vec<_>, _>>()
+        .map(|row| {
+            use sqlx::Row;
+            let mut view = AccountView::from_row(row, Some(actor.account_public_id))?;
+            view.active_bindings =
+                Some(row.try_get::<sqlx::types::Json<_>, _>("active_bindings")?.0);
+            Ok(view)
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()
         .map_err(storage_error)?;
     let next_cursor = items.last().filter(|_| more).map(|last| {
         AccountCursor {

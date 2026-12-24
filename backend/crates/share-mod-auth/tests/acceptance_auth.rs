@@ -276,7 +276,8 @@ async fn ac02_disable_revokes_session_keeps_binding_and_restore_requires_relogin
     let admin = Session::login(&app, ADMIN, &FIXTURE.0).await;
     let old = Session::login(&app, MEMBER, &FIXTURE.0).await;
     let (binding, scholar) = binding::seed_binding(&db, owner, reviewer).await;
-    let expected = json!([{"id": binding, "scholar_id": scholar, "version": 3}]);
+    let expected =
+        json!([{"id": binding, "scholar_id": scholar, "scholar_name":"Scholar","version": 3}]);
     assert!(old.view(&app).await["active_bindings"] == expected);
 
     let disabled = send(&app, admin.status_change(target, 1, "disabled"))
@@ -550,7 +551,8 @@ async fn ac36_revoked_session_and_binding_rejected_by_get_session(db: PgPool) {
     let browser = Session::login(&app, MEMBER, &FIXTURE.0).await;
     let before = browser.view(&app).await;
     assert!(
-        before["active_bindings"] == json!([{"id": binding, "scholar_id": scholar, "version": 3}])
+        before["active_bindings"]
+            == json!([{"id": binding, "scholar_id": scholar, "scholar_name":"Scholar","version": 3}])
     );
     let change = sqlx::query(
         "UPDATE ownership_bindings SET status='revoked', revoked_at=now(), revoke_reason='released',

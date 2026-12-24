@@ -15,7 +15,12 @@
         "set_admin_role",
         "get_capabilities",
         "list_accounts",
-        "expire_pending_accounts"
+        "expire_pending_accounts",
+        "set_account_role",
+        "get_source",
+        "get_collection_task_records",
+        "lookup_collection_entities",
+        "estimate_collection_scope"
       ],
       "cases": [
         "AC01",
@@ -25,7 +30,8 @@
         "AC34",
         "AC36",
         "AC47",
-        "AC59"
+        "AC59",
+        "AC62"
       ]
     },
     "FR02": {
@@ -39,7 +45,9 @@
         "stop_collection_task",
         "resume_collection_task",
         "list_collection_tasks",
-        "upload_import_file"
+        "upload_import_file",
+        "lookup_collection_entities",
+        "ai_extract_awards"
       ],
       "cases": [
         "AC05",
@@ -59,7 +67,8 @@
         "resolve_review_case",
         "get_review_case",
         "upload_import_file",
-        "reject_candidate"
+        "reject_candidate",
+        "ai_extract_awards"
       ],
       "cases": [
         "AC06",
@@ -86,7 +95,16 @@
         "set_contribution_status",
         "submit_governance_issue",
         "save_organization",
-        "merge_organizations"
+        "merge_organizations",
+        "create_ai_governance_run",
+        "list_ai_governance_runs",
+        "get_ai_governance_run",
+        "list_ai_governance_run_items",
+        "cancel_ai_governance_run",
+        "retry_ai_governance_run",
+        "ai_list_scholar_candidates",
+        "ai_disambiguate_scholars",
+        "ai_dismiss_candidate"
       ],
       "cases": [
         "AC08",
@@ -97,7 +115,10 @@
         "AC44",
         "AC49",
         "AC53",
-        "AC58"
+        "AC58",
+        "AC63",
+        "AC64",
+        "AC65"
       ]
     },
     "FR05": {
@@ -137,7 +158,9 @@
     "FR07": {
       "operations": [
         "get_achievement",
-        "set_publication"
+        "set_publication",
+        "get_scholar_collaboration",
+        "find_direct_collaboration_path"
       ],
       "cases": [
         "AC12",
@@ -159,7 +182,8 @@
         "submit_privacy_request",
         "decide_privacy_request",
         "withdraw_privacy_request",
-        "get_privacy_request"
+        "get_privacy_request",
+        "list_admin_privacy_requests"
       ],
       "cases": [
         "AC09",
@@ -187,7 +211,8 @@
         "supplement_claim",
         "withdraw_claim",
         "list_notifications",
-        "get_capabilities"
+        "get_capabilities",
+        "get_scholar_binding_status"
       ],
       "cases": [
         "AC14",
@@ -205,7 +230,9 @@
         "list_claims",
         "record_manual_proof",
         "decide_claim",
-        "list_notifications"
+        "list_notifications",
+        "list_admin_inbox",
+        "get_correction_target"
       ],
       "cases": [
         "AC16",
@@ -213,7 +240,8 @@
         "AC18",
         "AC34",
         "AC42",
-        "AC57"
+        "AC57",
+        "AC61"
       ]
     },
     "FR11": {
@@ -231,7 +259,20 @@
         "list_submissions_and_corrections",
         "list_notifications",
         "submit_governance_issue",
-        "release_binding"
+        "release_binding",
+        "list_admin_inbox",
+        "create_ai_governance_run",
+        "list_ai_governance_runs",
+        "get_ai_governance_run",
+        "list_ai_governance_run_items",
+        "cancel_ai_governance_run",
+        "retry_ai_governance_run",
+        "get_scholar_portal",
+        "ai_list_scholar_candidates",
+        "ai_disambiguate_scholars",
+        "get_admin_entity_context",
+        "batch_link_contributions",
+        "ai_dismiss_candidate"
       ],
       "cases": [
         "AC19",
@@ -240,7 +281,10 @@
         "AC48",
         "AC49",
         "AC50",
-        "AC56"
+        "AC56",
+        "AC63",
+        "AC64",
+        "AC65"
       ]
     },
     "FR12": {
@@ -249,7 +293,9 @@
         "get_collaboration_graph",
         "search_organizations",
         "save_organization",
-        "merge_organizations"
+        "merge_organizations",
+        "get_admin_entity_context",
+        "get_admin_organization"
       ],
       "cases": [
         "AC12",
@@ -284,7 +330,9 @@
         "process_batch",
         "reclassify_records",
         "list_collection_tasks",
-        "get_reclassification_task"
+        "get_reclassification_task",
+        "get_admin_overview",
+        "get_collection_task_records"
       ],
       "cases": [
         "AC05",
@@ -310,7 +358,11 @@
         "list_dead_letters",
         "expire_pending_accounts",
         "decide_privacy_request",
-        "release_binding"
+        "release_binding",
+        "set_account_role",
+        "list_admin_inbox",
+        "get_audit_log",
+        "get_admin_overview"
       ],
       "cases": [
         "AC02",
@@ -321,7 +373,9 @@
         "AC39",
         "AC46",
         "AC56",
-        "AC60"
+        "AC60",
+        "AC61",
+        "AC62"
       ]
     },
     "FR16": {
@@ -358,7 +412,9 @@
         "decide_privacy_request",
         "release_binding",
         "withdraw_privacy_request",
-        "get_privacy_request"
+        "get_privacy_request",
+        "list_admin_inbox",
+        "list_admin_privacy_requests"
       ],
       "cases": [
         "AC20",
@@ -398,7 +454,12 @@
       "set_admin_role",
       "get_capabilities",
       "list_accounts",
-      "expire_pending_accounts"
+      "expire_pending_accounts",
+      "set_account_role",
+      "get_source",
+      "get_collection_task_records",
+      "lookup_collection_entities",
+      "estimate_collection_scope"
     ],
     "UC02": [
       "list_sources",
@@ -411,7 +472,8 @@
       "resume_collection_task",
       "process_batch",
       "list_collection_tasks",
-      "upload_import_file"
+      "upload_import_file",
+      "ai_extract_awards"
     ],
     "UC03": [
       "list_review_cases",
@@ -454,7 +516,8 @@
       "submit_privacy_request",
       "decide_privacy_request",
       "withdraw_privacy_request",
-      "get_privacy_request"
+      "get_privacy_request",
+      "list_admin_privacy_requests"
     ],
     "UC04": [
       "search_achievements",
@@ -463,7 +526,9 @@
       "search_organizations"
     ],
     "UC05": [
-      "get_achievement"
+      "get_achievement",
+      "get_scholar_collaboration",
+      "find_direct_collaboration_path"
     ],
     "UC06": [
       "create_scholar",
@@ -471,7 +536,8 @@
       "list_scholar_achievements",
       "submit_privacy_request",
       "withdraw_privacy_request",
-      "get_privacy_request"
+      "get_privacy_request",
+      "list_admin_privacy_requests"
     ],
     "UC07": [
       "create_claim",
@@ -485,14 +551,28 @@
       "supplement_claim",
       "withdraw_claim",
       "list_notifications",
-      "get_capabilities"
+      "get_capabilities",
+      "get_scholar_binding_status",
+      "get_correction_target"
     ],
     "UC08": [
       "get_claim",
       "list_claims",
       "record_manual_proof",
       "decide_claim",
-      "list_notifications"
+      "list_notifications",
+      "list_admin_inbox",
+      "create_ai_governance_run",
+      "list_ai_governance_runs",
+      "get_ai_governance_run",
+      "list_ai_governance_run_items",
+      "cancel_ai_governance_run",
+      "retry_ai_governance_run",
+      "ai_list_scholar_candidates",
+      "ai_disambiguate_scholars",
+      "get_admin_entity_context",
+      "batch_link_contributions",
+      "ai_dismiss_candidate"
     ],
     "UC09": [
       "edit_portal",
@@ -508,12 +588,16 @@
       "list_submissions_and_corrections",
       "list_notifications",
       "submit_governance_issue",
-      "release_binding"
+      "release_binding",
+      "get_scholar_portal",
+      "get_admin_entity_context",
+      "get_admin_organization"
     ],
     "UC10": [
       "get_statistics",
       "get_collaboration_graph",
-      "search_organizations"
+      "search_organizations",
+      "get_admin_overview"
     ],
     "UC11": [
       "get_collaboration_graph",
@@ -535,7 +619,12 @@
       "list_dead_letters",
       "expire_pending_accounts",
       "decide_privacy_request",
-      "release_binding"
+      "release_binding",
+      "set_account_role",
+      "list_admin_inbox",
+      "get_audit_log",
+      "get_admin_overview",
+      "get_collection_task_records"
     ]
   }
 }

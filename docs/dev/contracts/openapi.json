@@ -3,7 +3,7 @@
   "info": {
     "title": "SHARE 学术成果分享平台统一 API 契约",
     "version": "2.3.0",
-    "description": "基于基线 2.2（SRS/SPEC + DI01—DI32 + 97 项逻辑操作）与架构 1.4（ADR08）生成的唯一权威 HTTP 契约。统一采用公开小写 UUID 标识、PostgreSQL 服务端 Cookie 会话 + CSRF Token（由 login/get_session 返回 X-CSRF-Token 头与 csrf_token 字段）、24 小时 Idempotency-Key（16–128 可见 ASCII）与严格未知字段拒绝。"
+    "description": "基于基线 2.2（SRS/SPEC + DI01—DI32 + 124 项逻辑操作）与架构 1.4（ADR08）生成的唯一权威 HTTP 契约。统一采用公开小写 UUID 标识、PostgreSQL 服务端 Cookie 会话 + CSRF Token（由 login/get_session 返回 X-CSRF-Token 头与 csrf_token 字段）、24 小时 Idempotency-Key（16–128 可见 ASCII）与严格未知字段拒绝。"
   },
   "servers": [
     {
@@ -3098,6 +3098,12 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "active_bindings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountBinding"
+            }
           }
         },
         "x-share-fields": [
@@ -3165,6 +3171,12 @@
                 },
                 "version": {
                   "type": "integer"
+                },
+                "scholar_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               }
             }
@@ -4069,6 +4081,27 @@
                 "type": "null"
               }
             ]
+          },
+          "scholar_organization_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scholar_name": {
+            "type": "string"
+          },
+          "applicant_username": {
+            "type": "string"
+          },
+          "applicant_display_name": {
+            "type": "string"
+          },
+          "applicant_email_masked": {
+            "type": "string"
+          },
+          "verification_channel": {
+            "type": "string"
           }
         },
         "x-share-fields": [
@@ -4215,6 +4248,21 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "scholar_name": {
+            "type": "string"
+          },
+          "initiator_username": {
+            "type": "string"
+          },
+          "initiator_display_name": {
+            "type": "string"
+          },
+          "current_holder_username": {
+            "type": "string"
+          },
+          "current_holder_display_name": {
+            "type": "string"
           }
         },
         "x-share-fields": [
@@ -4306,6 +4354,24 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "target_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scholar_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "submitter_username": {
+            "type": "string"
+          },
+          "submitter_display_name": {
+            "type": "string"
           }
         },
         "x-share-fields": [
@@ -4396,6 +4462,24 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "target_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scholar_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "submitter_username": {
+            "type": "string"
+          },
+          "submitter_display_name": {
+            "type": "string"
           }
         },
         "x-share-fields": [
@@ -5384,6 +5468,18 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "recipient_display_name": {
+            "type": "string"
+          },
+          "recipient_email_masked": {
+            "type": "string"
+          },
+          "template_label": {
+            "type": "string"
+          },
+          "error_label": {
+            "type": "string"
           }
         },
         "x-share-fields": [
@@ -6789,6 +6885,27 @@
           "occurred_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "actor_display_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor_username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operation_label": {
+            "type": "string"
           }
         },
         "x-share-fields": [
@@ -7177,6 +7294,21 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "applicant_username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "applicant_display_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scholar_name": {
+            "type": "string"
           }
         },
         "x-share-fields": [
@@ -7715,12 +7847,15 @@
       },
       "Resp_AiScholarCandidatesResult": {
         "type": "object",
+        "additionalProperties": false,
         "required": [
           "ai_configured",
           "model",
+          "total",
+          "offset",
+          "limit",
           "items"
         ],
-        "additionalProperties": false,
         "properties": {
           "ai_configured": {
             "type": "boolean"
@@ -7730,6 +7865,15 @@
               "string",
               "null"
             ]
+          },
+          "total": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
           },
           "items": {
             "type": "array",
@@ -7740,71 +7884,14 @@
         }
       },
       "Resp_AiDisambiguateResult": {
-        "type": "object",
-        "required": [
-          "ai_configured",
-          "model",
-          "used_llm",
-          "notice",
-          "verdict",
-          "confidence",
-          "recommended_name",
-          "recommended_aliases",
-          "reasons",
-          "signals"
-        ],
-        "additionalProperties": false,
-        "properties": {
-          "ai_configured": {
-            "type": "boolean"
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AiDisambiguationResult"
           },
-          "model": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "used_llm": {
-            "type": "boolean"
-          },
-          "notice": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "verdict": {
-            "type": "string",
-            "enum": [
-              "likely_same",
-              "uncertain",
-              "different"
-            ]
-          },
-          "confidence": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 100
-          },
-          "recommended_name": {
-            "type": "string"
-          },
-          "recommended_aliases": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "reasons": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "signals": {
-            "$ref": "#/components/schemas/AiDisambiguationSignals"
+          {
+            "$ref": "#/components/schemas/AiBatchDisambiguationResult"
           }
-        }
+        ]
       },
       "Resp_CorrectionTargetContext": {
         "type": "object",
@@ -8036,6 +8123,13 @@
                 },
                 "value": {}
               }
+            }
+          },
+          "source_person_mapping_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
             }
           }
         }
@@ -8460,15 +8554,16 @@
       },
       "AiCandidateScholar": {
         "type": "object",
+        "additionalProperties": false,
         "required": [
           "id",
           "version",
           "name",
           "aliases",
           "work_count",
-          "sample_titles"
+          "sample_titles",
+          "match_reason"
         ],
-        "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string",
@@ -8493,25 +8588,27 @@
             "type": "array",
             "items": {
               "type": "string"
-            },
-            "maxItems": 3
+            }
+          },
+          "match_reason": {
+            "type": "string"
           }
         }
       },
       "AiUnlinkedContribution": {
         "type": "object",
+        "additionalProperties": false,
         "required": [
           "contribution_id",
           "version",
-          "raw_name",
-          "role_code",
           "achievement_id",
+          "achievement_version",
           "achievement_type",
           "achievement_title",
           "statistical_year",
-          "source_url"
+          "role_code",
+          "review_versions"
         ],
-        "additionalProperties": false,
         "properties": {
           "contribution_id": {
             "type": "string",
@@ -8520,15 +8617,12 @@
           "version": {
             "type": "integer"
           },
-          "raw_name": {
-            "type": "string"
-          },
-          "role_code": {
-            "type": "string"
-          },
           "achievement_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "achievement_version": {
+            "type": "integer"
           },
           "achievement_type": {
             "type": "string"
@@ -8542,81 +8636,133 @@
               "null"
             ]
           },
-          "source_url": {
-            "type": [
-              "string",
-              "null"
-            ]
+          "role_code": {
+            "type": "string"
+          },
+          "review_versions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
           }
         }
       },
       "AiScholarCandidate": {
-        "type": "object",
-        "required": [
-          "pair_kind",
-          "organization_id",
-          "organization_name",
-          "match_reason",
-          "rule_score",
-          "primary_scholar",
-          "secondary_scholar",
-          "unlinked_count",
-          "unlinked_contributions"
-        ],
-        "additionalProperties": false,
-        "properties": {
-          "pair_kind": {
-            "type": "string",
-            "enum": [
-              "scholar_merge",
-              "contribution_link"
-            ]
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "pair_kind",
+              "group_key",
+              "organization_id",
+              "organization_name",
+              "raw_name",
+              "contribution_count",
+              "work_type_counts",
+              "sample_works",
+              "contribution_ids",
+              "candidates"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "contribution_link"
+              },
+              "pair_kind": {
+                "type": "string",
+                "const": "contribution_link"
+              },
+              "group_key": {
+                "type": "string"
+              },
+              "organization_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "organization_name": {
+                "type": "string"
+              },
+              "raw_name": {
+                "type": "string"
+              },
+              "contribution_count": {
+                "type": "integer"
+              },
+              "work_type_counts": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              },
+              "sample_works": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AiUnlinkedContribution"
+                },
+                "maxItems": 50
+              },
+              "contribution_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 50
+              },
+              "candidates": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AiCandidateScholar"
+                }
+              }
+            }
           },
-          "organization_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "organization_name": {
-            "type": "string"
-          },
-          "match_reason": {
-            "type": "string",
-            "enum": [
-              "exact_name",
-              "exact_full",
-              "initial_match"
-            ]
-          },
-          "rule_score": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1
-          },
-          "primary_scholar": {
-            "$ref": "#/components/schemas/AiCandidateScholar"
-          },
-          "secondary_scholar": {
-            "anyOf": [
-              {
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "pair_kind",
+              "group_key",
+              "organization_id",
+              "organization_name",
+              "primary_scholar",
+              "secondary_scholar",
+              "match_reason"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "scholar_merge"
+              },
+              "pair_kind": {
+                "type": "string",
+                "const": "scholar_merge"
+              },
+              "group_key": {
+                "type": "string"
+              },
+              "organization_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "organization_name": {
+                "type": "string"
+              },
+              "primary_scholar": {
                 "$ref": "#/components/schemas/AiCandidateScholar"
               },
-              {
-                "type": "null"
+              "secondary_scholar": {
+                "$ref": "#/components/schemas/AiCandidateScholar"
+              },
+              "match_reason": {
+                "type": "string"
               }
-            ]
-          },
-          "unlinked_count": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "unlinked_contributions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AiUnlinkedContribution"
-            },
-            "maxItems": 50
+            }
           }
-        }
+        ]
       },
       "AiDisambiguationSignals": {
         "type": "object",
@@ -8834,6 +8980,1007 @@
             }
           }
         ]
+      },
+      "AccountBinding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scholar_id",
+          "scholar_name",
+          "publication_status",
+          "bound_at"
+        ],
+        "properties": {
+          "scholar_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scholar_name": {
+            "type": "string"
+          },
+          "publication_status": {
+            "type": "string"
+          },
+          "bound_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Resp_Claim": {
+        "$ref": "#/components/schemas/Resp_ClaimApplication"
+      },
+      "AdminInboxItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "version",
+          "title",
+          "subtitle",
+          "summary",
+          "applicant_name",
+          "applicant_username",
+          "target_id",
+          "target_type",
+          "target_name",
+          "created_at",
+          "self_submitted",
+          "status_label",
+          "allowed_actions",
+          "blocked_reason",
+          "detail"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "claim",
+              "submission",
+              "correction",
+              "privacy",
+              "dispute"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "subtitle": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "applicant_name": {
+            "type": "string"
+          },
+          "applicant_username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "target_type": {
+            "type": "string"
+          },
+          "target_name": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "self_submitted": {
+            "type": "boolean"
+          },
+          "status_label": {
+            "type": "string"
+          },
+          "allowed_actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "approve",
+                "request_supplement",
+                "reject",
+                "record_manual_proof",
+                "request_changes",
+                "dismiss",
+                "revoke"
+              ]
+            }
+          },
+          "blocked_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "proof": {
+                "type": "string"
+              },
+              "control_status": {
+                "type": "string"
+              },
+              "channel": {
+                "type": "string"
+              },
+              "verification_channel": {
+                "type": "string"
+              },
+              "email_masked": {
+                "type": "string"
+              },
+              "proof_expires_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "evidence_version": {
+                "type": "integer"
+              },
+              "materials": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "manual_reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "multi_portal_reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "achievement_type": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "year": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "spec": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "target_type": {
+                "type": "string"
+              },
+              "target_name": {
+                "type": "string"
+              },
+              "target_version": {
+                "type": "integer"
+              },
+              "patch": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "request_type": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "contact_verified": {
+                "type": "null"
+              },
+              "current_holder_name": {
+                "type": "string"
+              },
+              "binding_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "binding_version": {
+                "type": "integer"
+              },
+              "expected_binding_version": {
+                "type": "integer"
+              }
+            },
+            "description": "字段随事项类型变化，需回避的管理员仅收到空对象。"
+          }
+        }
+      },
+      "AdminInboxCounts": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "all",
+          "claim",
+          "submission",
+          "correction",
+          "privacy",
+          "dispute"
+        ],
+        "properties": {
+          "all": {
+            "type": "integer"
+          },
+          "claim": {
+            "type": "integer"
+          },
+          "submission": {
+            "type": "integer"
+          },
+          "correction": {
+            "type": "integer"
+          },
+          "privacy": {
+            "type": "integer"
+          },
+          "dispute": {
+            "type": "integer"
+          }
+        }
+      },
+      "Resp_AdminInbox": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "total",
+          "offset",
+          "limit",
+          "items",
+          "counts"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminInboxItem"
+            }
+          },
+          "counts": {
+            "$ref": "#/components/schemas/AdminInboxCounts"
+          }
+        }
+      },
+      "Resp_ScholarBindingStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scholar_id",
+          "has_active_binding",
+          "binding_id",
+          "binding_version",
+          "is_current_account_owner"
+        ],
+        "properties": {
+          "scholar_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "has_active_binding": {
+            "type": "boolean"
+          },
+          "binding_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "binding_version": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "is_current_account_owner": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Resp_AiGovernanceRun": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "public_id",
+          "organization_id",
+          "organization_name",
+          "error_message",
+          "created_at",
+          "updated_at",
+          "mode",
+          "status",
+          "scope_type",
+          "tasks",
+          "policy_version",
+          "min_confidence",
+          "max_items",
+          "trigger_source",
+          "operator_label",
+          "cancel_requested",
+          "current_phase",
+          "discovered_total",
+          "processed_total",
+          "applied_total",
+          "linked_contributions",
+          "merged_scholars",
+          "resolved_review_cases",
+          "dismissed_total",
+          "manual_remaining",
+          "failed_total",
+          "summary",
+          "started_at",
+          "finished_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "public_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "organization_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error_message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "dry_run",
+              "apply"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "completed_with_errors",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "scope_type": {
+            "type": "string",
+            "enum": [
+              "all_active_orgs",
+              "organization"
+            ]
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "contribution_link",
+                "scholar_merge",
+                "review_cases"
+              ]
+            },
+            "minItems": 1
+          },
+          "policy_version": {
+            "type": "string"
+          },
+          "min_confidence": {
+            "type": "number"
+          },
+          "max_items": {
+            "type": "integer"
+          },
+          "trigger_source": {
+            "type": "string",
+            "enum": [
+              "web",
+              "cli",
+              "system"
+            ]
+          },
+          "operator_label": {
+            "type": "string"
+          },
+          "cancel_requested": {
+            "type": "boolean"
+          },
+          "current_phase": {
+            "type": "string"
+          },
+          "discovered_total": {
+            "type": "integer"
+          },
+          "processed_total": {
+            "type": "integer"
+          },
+          "applied_total": {
+            "type": "integer"
+          },
+          "linked_contributions": {
+            "type": "integer"
+          },
+          "merged_scholars": {
+            "type": "integer"
+          },
+          "resolved_review_cases": {
+            "type": "integer"
+          },
+          "dismissed_total": {
+            "type": "integer"
+          },
+          "manual_remaining": {
+            "type": "integer"
+          },
+          "failed_total": {
+            "type": "integer"
+          },
+          "summary": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "AiCandidatePayload": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "organization_id",
+          "organization_name",
+          "raw_name",
+          "credits",
+          "candidates",
+          "pair",
+          "review"
+        ],
+        "properties": {
+          "organization_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organization_name": {
+            "type": "string"
+          },
+          "raw_name": {
+            "type": "string"
+          },
+          "credits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiUnlinkedContribution"
+            }
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiCandidateScholar"
+            }
+          },
+          "pair": {
+            "type": "boolean"
+          },
+          "review": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "version",
+              "case_type",
+              "target_type",
+              "target_public_id",
+              "quarantine_reason",
+              "submitted",
+              "source_record_ids",
+              "candidates",
+              "covered_by_group"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "version": {
+                "type": "integer"
+              },
+              "case_type": {
+                "type": "string"
+              },
+              "target_type": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "target_public_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "quarantine_reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "submitted": {
+                "type": "boolean"
+              },
+              "source_record_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "candidates": {},
+              "covered_by_group": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "Resp_AiGovernanceRunItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "public_id",
+          "organization_id",
+          "organization_name",
+          "error_message",
+          "created_at",
+          "updated_at",
+          "run_id",
+          "item_kind",
+          "item_key",
+          "display_label",
+          "target_public_id",
+          "candidate_payload",
+          "status",
+          "decision",
+          "confidence",
+          "used_llm",
+          "model_name",
+          "rationale",
+          "result_payload",
+          "attempts",
+          "lease_expires_at",
+          "candidates"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "public_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "organization_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error_message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "item_kind": {
+            "type": "string",
+            "enum": [
+              "contribution_group",
+              "scholar_pair",
+              "review_case"
+            ]
+          },
+          "item_key": {
+            "type": "string"
+          },
+          "display_label": {
+            "type": "string"
+          },
+          "target_public_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "candidate_payload": {
+            "$ref": "#/components/schemas/AiCandidatePayload"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "processing",
+              "applied",
+              "dry_run_ready",
+              "dismissed",
+              "manual_review",
+              "skipped",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "decision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confidence": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "used_llm": {
+            "type": "boolean"
+          },
+          "model_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rationale": {
+            "type": "string"
+          },
+          "result_payload": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "attempts": {
+            "type": "integer"
+          },
+          "lease_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "candidates": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/AiCandidateScholar"
+            }
+          }
+        }
+      },
+      "Resp_AiGovernanceRunPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "total",
+          "offset",
+          "limit",
+          "items"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Resp_AiGovernanceRun"
+            }
+          }
+        }
+      },
+      "Resp_AiGovernanceRunItemPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "total",
+          "offset",
+          "limit",
+          "items"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Resp_AiGovernanceRunItem"
+            }
+          }
+        }
+      },
+      "AiDisambiguationResult": {
+        "type": "object",
+        "required": [
+          "ai_configured",
+          "model",
+          "used_llm",
+          "notice",
+          "verdict",
+          "confidence",
+          "recommended_name",
+          "recommended_aliases",
+          "reasons",
+          "signals"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ai_configured": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "used_llm": {
+            "type": "boolean"
+          },
+          "notice": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "likely_same",
+              "uncertain",
+              "different"
+            ]
+          },
+          "confidence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "recommended_name": {
+            "type": "string"
+          },
+          "recommended_aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "signals": {
+            "$ref": "#/components/schemas/AiDisambiguationSignals"
+          }
+        }
+      },
+      "AiCandidateResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "primary_scholar_id",
+          "ai_configured",
+          "model",
+          "used_llm",
+          "notice",
+          "verdict",
+          "confidence",
+          "recommended_name",
+          "recommended_aliases",
+          "reasons",
+          "signals"
+        ],
+        "properties": {
+          "primary_scholar_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ai_configured": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "used_llm": {
+            "type": "boolean"
+          },
+          "notice": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "likely_same",
+              "uncertain",
+              "different"
+            ]
+          },
+          "confidence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "recommended_name": {
+            "type": "string"
+          },
+          "recommended_aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "signals": {
+            "$ref": "#/components/schemas/AiDisambiguationSignals"
+          }
+        }
+      },
+      "AiBatchDisambiguationResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "candidates",
+          "used_llm"
+        ],
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiCandidateResult"
+            },
+            "minItems": 1
+          },
+          "used_llm": {
+            "type": "boolean"
+          }
+        }
       }
     }
   },
@@ -9023,6 +10170,18 @@
             "schema": {
               "type": "string",
               "description": "See DI rules on its operation"
+            }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "admin",
+                "user"
+              ]
             }
           }
         ]
@@ -14335,16 +15494,14 @@
                   },
                   "display_name": {
                     "type": "string",
-                    "minLength": 1,
                     "maxLength": 80,
-                    "description": "See DI rules on its operation"
+                    "description": "省略或全为空白时使用用户名"
                   }
                 },
                 "required": [
                   "username",
                   "password",
-                  "email",
-                  "display_name"
+                  "email"
                 ]
               }
             }
@@ -14664,6 +15821,18 @@
             "schema": {
               "type": "string",
               "description": "See DI rules on its operation"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "mine",
+                "admin"
+              ]
             }
           }
         ]
@@ -17241,6 +18410,18 @@
               "type": "string",
               "description": "See DI rules on its operation"
             }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "mine",
+                "admin"
+              ]
+            }
           }
         ]
       }
@@ -18261,6 +19442,51 @@
             }
           }
         }
+      },
+      "get": {
+        "operationId": "get_scholar_portal",
+        "tags": [
+          "05-portal-claim"
+        ],
+        "summary": "读取本人绑定的学者门户",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scholar_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取本人绑定的学者门户",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_Scholar"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/search/achievements": {
@@ -19247,14 +20473,17 @@
             }
           },
           {
-            "name": "limit",
+            "name": "kind",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 30
+              "type": "string",
+              "enum": [
+                "all",
+                "contribution_link",
+                "scholar_merge"
+              ],
+              "default": "all"
             }
           },
           {
@@ -19264,9 +20493,41 @@
             "schema": {
               "type": "string",
               "enum": [
-                "scholar_merge",
-                "contribution_link"
-              ]
+                "all",
+                "contribution_link",
+                "scholar_merge"
+              ],
+              "default": "all",
+              "description": "kind 的别名，不能同时传入两者"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
             }
           }
         ],
@@ -19312,9 +20573,6 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "primary_scholar_id"
-                ],
                 "additionalProperties": false,
                 "properties": {
                   "primary_scholar_id": {
@@ -19341,8 +20599,86 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "candidate_scholar_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "uniqueItems": true
+                  },
+                  "organization_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
                   }
-                }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "primary_scholar_id"
+                    ],
+                    "properties": {
+                      "candidate_scholar_ids": {
+                        "maxItems": 0
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "candidate_scholar_ids"
+                    ],
+                    "properties": {
+                      "candidate_scholar_ids": {
+                        "minItems": 1
+                      }
+                    },
+                    "not": {
+                      "required": [
+                        "primary_scholar_id"
+                      ]
+                    }
+                  }
+                ],
+                "allOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "required": [
+                          "secondary_scholar_id"
+                        ],
+                        "properties": {
+                          "secondary_scholar_id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "contribution_ids": {
+                            "maxItems": 0
+                          },
+                          "candidate_scholar_ids": {
+                            "maxItems": 1
+                          }
+                        }
+                      },
+                      {
+                        "required": [
+                          "contribution_ids"
+                        ],
+                        "properties": {
+                          "secondary_scholar_id": {
+                            "type": "null"
+                          },
+                          "contribution_ids": {
+                            "minItems": 1
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
               }
             }
           }
@@ -19867,7 +21203,6 @@
                     "type": "object",
                     "required": [
                       "pair_kind",
-                      "primary_scholar_id",
                       "secondary_scholar_id"
                     ],
                     "additionalProperties": false,
@@ -19903,14 +21238,49 @@
                           "string",
                           "null"
                         ]
+                      },
+                      "candidate_scholar_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "uniqueItems": true,
+                        "maxItems": 1
                       }
-                    }
+                    },
+                    "oneOf": [
+                      {
+                        "required": [
+                          "primary_scholar_id"
+                        ],
+                        "properties": {
+                          "candidate_scholar_ids": {
+                            "maxItems": 0
+                          }
+                        }
+                      },
+                      {
+                        "required": [
+                          "candidate_scholar_ids"
+                        ],
+                        "properties": {
+                          "candidate_scholar_ids": {
+                            "minItems": 1
+                          }
+                        },
+                        "not": {
+                          "required": [
+                            "primary_scholar_id"
+                          ]
+                        }
+                      }
+                    ]
                   },
                   {
                     "type": "object",
                     "required": [
                       "pair_kind",
-                      "primary_scholar_id",
                       "organization_id",
                       "raw_name"
                     ],
@@ -19946,8 +21316,43 @@
                           "null"
                         ],
                         "format": "uuid"
+                      },
+                      "candidate_scholar_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "uniqueItems": true
                       }
-                    }
+                    },
+                    "oneOf": [
+                      {
+                        "required": [
+                          "primary_scholar_id"
+                        ],
+                        "properties": {
+                          "candidate_scholar_ids": {
+                            "maxItems": 0
+                          }
+                        }
+                      },
+                      {
+                        "required": [
+                          "candidate_scholar_ids"
+                        ],
+                        "properties": {
+                          "candidate_scholar_ids": {
+                            "minItems": 1
+                          }
+                        },
+                        "not": {
+                          "required": [
+                            "primary_scholar_id"
+                          ]
+                        }
+                      }
+                    ]
                   }
                 ]
               }
@@ -19982,6 +21387,706 @@
             "csrfHeader": []
           }
         ]
+      }
+    },
+    "/admin/accounts/{account_id}/role": {
+      "post": {
+        "operationId": "set_account_role",
+        "tags": [
+          "01-auth-sessions"
+        ],
+        "summary": "修改账号角色并撤销角色变更账号的会话",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "24小时幂等键（DI17：16–128个可见ASCII字符；作用域=操作者+操作+目标ID+键）",
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "pattern": "^[\\x21-\\x7E]{16,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "修改账号角色并撤销角色变更账号的会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_AccountView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "role",
+                  "expected_version",
+                  "reason"
+                ],
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "admin",
+                      "user"
+                    ]
+                  },
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000,
+                    "pattern": "\\S"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/ai/runs": {
+      "post": {
+        "operationId": "create_ai_governance_run",
+        "tags": [
+          "03-etl-pipeline"
+        ],
+        "summary": "创建并排队执行 AI 治理任务",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": "创建并排队执行 AI 治理任务",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_AiGovernanceRun"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "dry_run",
+                      "apply"
+                    ],
+                    "default": "dry_run"
+                  },
+                  "scope_type": {
+                    "type": "string",
+                    "enum": [
+                      "all_active_orgs",
+                      "organization"
+                    ]
+                  },
+                  "organization_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
+                  "tasks": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "contribution_link",
+                        "scholar_merge",
+                        "review_cases"
+                      ]
+                    },
+                    "minItems": 1,
+                    "default": [
+                      "contribution_link",
+                      "scholar_merge",
+                      "review_cases"
+                    ]
+                  },
+                  "min_confidence": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 1,
+                    "default": 0.9
+                  },
+                  "max_items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 20000,
+                    "default": 500
+                  }
+                },
+                "if": {
+                  "required": [
+                    "organization_id"
+                  ],
+                  "properties": {
+                    "organization_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "scope_type": {
+                      "const": "organization"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "scope_type": {
+                      "const": "all_active_orgs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "list_ai_governance_runs",
+        "tags": [
+          "03-etl-pipeline"
+        ],
+        "summary": "按创建时间倒序查询 AI 治理任务",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "按创建时间倒序查询 AI 治理任务",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_AiGovernanceRunPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/ai/runs/{run_id}": {
+      "get": {
+        "operationId": "get_ai_governance_run",
+        "tags": [
+          "03-etl-pipeline"
+        ],
+        "summary": "读取 AI 治理任务进度",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取 AI 治理任务进度",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_AiGovernanceRun"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/ai/runs/{run_id}/cancel": {
+      "post": {
+        "operationId": "cancel_ai_governance_run",
+        "tags": [
+          "03-etl-pipeline"
+        ],
+        "summary": "请求取消排队或执行中的任务",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求取消排队或执行中的任务",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_AiGovernanceRun"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/ai/runs/{run_id}/items": {
+      "get": {
+        "operationId": "list_ai_governance_run_items",
+        "tags": [
+          "03-etl-pipeline"
+        ],
+        "summary": "按状态和类型查询治理明细",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "processing",
+                "applied",
+                "dry_run_ready",
+                "dismissed",
+                "manual_review",
+                "skipped",
+                "failed",
+                "cancelled"
+              ]
+            }
+          },
+          {
+            "name": "item_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "contribution_group",
+                "scholar_pair",
+                "review_case"
+              ]
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "按状态和类型查询治理明细",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_AiGovernanceRunItemPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/ai/runs/{run_id}/retry": {
+      "post": {
+        "operationId": "retry_ai_governance_run",
+        "tags": [
+          "03-etl-pipeline"
+        ],
+        "summary": "将已结束任务的失败项重新排队",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "将已结束任务的失败项重新排队",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_AiGovernanceRun"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/audit-logs/{audit_id}": {
+      "get": {
+        "operationId": "get_audit_log",
+        "tags": [
+          "08-audit-ops"
+        ],
+        "summary": "读取单条审计日志",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "audit_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取单条审计日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_AuditEntry"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/inbox": {
+      "get": {
+        "operationId": "list_admin_inbox",
+        "tags": [
+          "08-audit-ops"
+        ],
+        "summary": "按关键词统计各类待办并返回所选类型的分页结果",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "claim",
+                "submission",
+                "correction",
+                "privacy",
+                "dispute"
+              ],
+              "default": "all"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "按关键词统计各类待办并返回所选类型的分页结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_AdminInbox"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/scholars/{scholar_id}/binding-status": {
+      "get": {
+        "operationId": "get_scholar_binding_status",
+        "tags": [
+          "05-portal-claim"
+        ],
+        "summary": "查询学者绑定状态及当前账号是否为持有人",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scholar_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查询学者绑定状态及当前账号是否为持有人",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_ScholarBindingStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },

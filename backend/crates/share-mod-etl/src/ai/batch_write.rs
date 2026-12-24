@@ -1,194 +1,327 @@
-use super::{candidates::Cluster, dismiss::Decision};
+//! 在持有任务和租约行锁的短事务内重读业务对象。
+use super::{
+    candidates::{Card, SCOPE},
+    dismiss,
+    worker::Plan,
+};
 use crate::scholar_tx::*;
 use serde_json::{Value, json};
-use share_core::AppError;
 use share_domain::outbox_events::{PRIORITY_NORMAL, PRIORITY_VISIBILITY_TIGHTEN, event_type};
 use share_storage::PgTx;
 use uuid::Uuid;
 
-pub(super) async fn link(
-    tx: &mut PgTx<'_>,
-    g: &Cluster,
-    winner: Option<Uuid>,
-    decision: Option<&Decision<'_>>,
-) -> Result<usize> {
-    let org: i64 =
-        sqlx::query_scalar("SELECT id FROM organizations WHERE public_id=$1 AND status='active'")
-            .bind(g.organization_id)
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(db)?;
-    // 重新读取整组，避免将模型使用的至多 50 个样本误作写入范围。
-    let rows:Vec<(Uuid,i64)>=sqlx::query_as(
-        "SELECT c.public_id,a.id FROM contributions c JOIN achievements a ON a.id=c.achievement_id
-        WHERE c.raw_name=$1 AND c.status='unresolved' AND c.scholar_id IS NULL
-          AND a.data_scope='real' AND a.publication_status='published' AND a.type IN ('patent','project','award')
-          AND (c.affiliation_org_id=$2 OR EXISTS (SELECT FROM achievement_organizations ao
-              WHERE ao.achievement_id=c.achievement_id AND ao.organization_id=$2))
-        ORDER BY a.id,c.id FOR UPDATE OF a,c")
-        .bind(&g.raw_name).bind(org).fetch_all(&mut **tx).await.map_err(db)?;
-    if rows.is_empty() {
-        return Ok(0);
+async fn lock_candidates(tx: &mut PgTx<'_>, card: &Card) -> Result<Vec<Value>> {
+    let ids: Vec<_> = card.candidates.iter().map(|s| s.id).collect();
+    let rows:Vec<Value>=sqlx::query_scalar(&format!("SELECT to_jsonb(s)||jsonb_build_object('owner',b.account_id,'works',
+        (SELECT count(DISTINCT achievement_id) FROM contributions WHERE scholar_id=s.id AND status='confirmed'))
+        FROM scholars s LEFT JOIN ownership_bindings b ON b.scholar_id=s.id AND b.status='active'
+        WHERE s.public_id=ANY($1) AND s.data_scope='real' AND s.publication_status IN ('published','candidate')
+        AND EXISTS(SELECT FROM contributions c JOIN achievements a ON a.id=c.achievement_id JOIN organizations o ON {SCOPE}
+            WHERE c.scholar_id=s.id AND c.status='confirmed' AND a.publication_status='published' AND a.data_scope='real'
+            AND o.public_id=$2 AND o.status='active')
+        ORDER BY s.id FOR UPDATE OF s")).bind(&ids).bind(card.organization_id).fetch_all(&mut **tx).await.map_err(db)?;
+    if rows.len() != ids.len()
+        || card.candidates.iter().any(|s| {
+            !rows
+                .iter()
+                .any(|r| r["public_id"] == json!(s.id) && r["version"] == s.version)
+        })
+    {
+        return Err(conflict());
     }
-    let normalized = normalize_name(&g.raw_name);
-    let existing = if let Some(id) = winner {
-        let row:Option<(i64,i64)>=sqlx::query_as(
-            "SELECT s.id,s.version FROM scholars s WHERE s.public_id=$1 AND s.data_scope='real'
-             AND s.publication_status='published' AND NOT EXISTS(
-                SELECT FROM disambiguation_exclusions e WHERE e.pair_kind='contribution_link'
-                AND e.primary_scholar_id=s.id AND e.organization_id=$2 AND lower(btrim(e.raw_name))=lower(btrim($3)))
-             FOR UPDATE")
-            .bind(id).bind(org).bind(&g.raw_name).fetch_optional(&mut **tx).await.map_err(db)?;
-        let Some((key, version)) = row else {
-            return Ok(0);
-        };
-        Some((key, id, version))
-    } else {
-        let exists:bool=sqlx::query_scalar(
-            "SELECT EXISTS(SELECT FROM scholars s JOIN contributions c ON c.scholar_id=s.id
-             LEFT JOIN achievement_organizations ao ON ao.achievement_id=c.achievement_id AND c.affiliation_org_id IS NULL
-             WHERE s.normalized_name=$1 AND s.data_scope='real' AND s.publication_status='published'
-             AND c.status='confirmed' AND COALESCE(c.affiliation_org_id,ao.organization_id)=$2)")
-            .bind(&normalized).bind(org).fetch_one(&mut **tx).await.map_err(db)?;
-        if exists {
-            return Ok(0);
-        }
-        None
-    };
-    let Some(decision) = decision else {
-        return Ok(rows.len());
-    };
-    let (key, id, before, op) = if let Some((key, id, version)) = existing {
-        update_linked_scholars(tx, &[id], Some(id), true, &g.raw_name).await?;
-        (key, id, version, "ai_auto_link_contributions")
-    } else {
-        let (key,id):(i64,Uuid)=sqlx::query_as(
-            "INSERT INTO scholars(name,normalized_name,data_scope,publication_status) VALUES($1,$2,'real','published') RETURNING id,public_id")
-            .bind(&g.raw_name).bind(&normalized).fetch_one(&mut **tx).await.map_err(db)?;
-        (key, id, 0, "ai_create_patent_scholar")
-    };
-    let (ids, works): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
-    sqlx::query("UPDATE contributions SET scholar_id=$1,status='confirmed',affiliation_org_id=COALESCE(affiliation_org_id,$2),
-        version=version+1,updated_at=now() WHERE public_id=ANY($3) AND status='unresolved' AND scholar_id IS NULL")
-        .bind(key).bind(org).bind(&ids).execute(&mut **tx).await.map_err(db)?;
-    close_link_reviews(tx, &ids, decision.actor, decision.reason).await?;
-    let changed: Vec<Uuid> = sqlx::query_scalar(
-        "UPDATE achievements SET version=version+1,updated_at=now()
-        WHERE id=ANY($1) RETURNING public_id",
-    )
-    .bind(works)
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(db)?;
-    emit(tx, Target::Scholar, id, PRIORITY_NORMAL, false).await?;
-    for work in changed {
-        emit(tx, Target::Achievement, work, PRIORITY_NORMAL, false).await?;
+    let excluded:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM disambiguation_exclusions e
+        JOIN scholars s ON s.id=e.primary_scholar_id LEFT JOIN scholars t ON t.id=e.secondary_scholar_id
+        LEFT JOIN organizations o ON e.organization_id=o.id
+        WHERE s.public_id=ANY($1) AND
+        (($2 AND e.pair_kind='scholar_merge' AND t.public_id=ANY($1))
+        OR (NOT $2 AND e.pair_kind='contribution_link' AND o.public_id=$3 AND lower(btrim(e.raw_name))=lower(btrim($4)))))")
+        .bind(ids).bind(card.pair).bind(card.organization_id).bind(&card.raw_name).fetch_one(&mut **tx).await.map_err(db)?;
+    if excluded {
+        return Err(conflict());
     }
-    decision
-        .audit(
-            tx,
-            op,
-            id,
-            Some((before, before + 1)),
-            json!({"organization_id":g.organization_id,
-        "raw_name":g.raw_name,"contribution_ids":ids}),
-        )
-        .await?;
-    Ok(ids.len())
+    Ok(rows)
 }
 
-pub(super) async fn merge(
-    tx: &mut PgTx<'_>,
-    a: (Uuid, i64),
-    b: (Uuid, i64),
-    decision: Option<&Decision<'_>>,
-) -> Result<bool> {
-    let rows: Vec<Value> = sqlx::query_scalar(
-        "SELECT to_jsonb(s) || jsonb_build_object('owner',b.account_id) FROM scholars s
-         LEFT JOIN ownership_bindings b ON b.scholar_id=s.id AND b.status='active'
-         WHERE s.data_scope='real' AND s.publication_status='published'
-         AND ((s.public_id=$1 AND s.version=$2) OR (s.public_id=$3 AND s.version=$4))
-         ORDER BY s.id FOR UPDATE OF s",
+async fn lock_credits(tx: &mut PgTx<'_>, card: &Card, winner: Option<i64>) -> Result<()> {
+    let ids: Vec<_> = card.credits.iter().map(|c| c.contribution_id).collect();
+    let reviews: Vec<(Uuid, i64)> = sqlx::query_as(
+        "SELECT public_id,version FROM review_cases
+        WHERE status='open' AND target_type='contribution' AND target_public_id=ANY($1)
+        ORDER BY id FOR UPDATE",
     )
-    .bind(a.0)
-    .bind(a.1)
-    .bind(b.0)
-    .bind(b.1)
+    .bind(&ids)
     .fetch_all(&mut **tx)
     .await
     .map_err(db)?;
-    if rows.len() != 2
-        || rows[0]["name"] != rows[1]["name"]
-        || rows[0]["biography"] != rows[1]["biography"]
-        || (!rows[0]["orcid"].is_null()
-            && !rows[1]["orcid"].is_null()
-            && rows[0]["orcid"] != rows[1]["orcid"])
+    let expected: std::collections::HashMap<_, _> = card
+        .credits
+        .iter()
+        .flat_map(|c| c.review_versions.iter().map(|(id, v)| (*id, *v)))
+        .collect();
+    if reviews.len() != expected.len() || reviews.iter().any(|(id, v)| expected.get(id) != Some(v))
     {
-        return Ok(false);
+        return Err(conflict());
     }
+    // 无署名单位的多机构成果保留人工判断。组内任一条已变化时放弃整组。
+    let rows:Vec<(Uuid,i64,i64,bool)>=sqlx::query_as(&format!("SELECT c.public_id,c.version,a.version,
+        (c.affiliation_org_id IS NULL AND EXISTS(SELECT FROM achievement_organizations ao
+            WHERE ao.achievement_id=c.achievement_id AND ao.organization_id<>o.id))
+        OR EXISTS(SELECT FROM review_cases r WHERE r.status='open' AND r.target_type='contribution'
+            AND r.target_public_id=c.public_id AND (r.submitter_account_id IS NOT NULL OR r.case_type<>'identity_unknown'))
+        OR EXISTS(SELECT FROM scholar_source_mappings m JOIN source_records r ON r.source_id=m.source_id
+            WHERE r.achievement_id=a.id AND m.external_author_key=c.source_author_key AND
+            (m.status<>'active' OR m.scholar_id IS DISTINCT FROM $5))
+        FROM contributions c JOIN achievements a ON a.id=c.achievement_id JOIN organizations o ON {SCOPE}
+        WHERE c.status='unresolved' AND c.scholar_id IS NULL AND lower(btrim(c.raw_name))=lower(btrim($1))
+          AND o.public_id=$2 AND o.status='active' AND a.data_scope='real' AND a.publication_status='published'
+          AND (($3 AND c.public_id=ANY($4)) OR (NOT $3 AND a.type IN ('patent','project','award')))
+        ORDER BY c.id DESC FOR UPDATE OF c,a"))
+        .bind(&card.raw_name).bind(card.organization_id).bind(card.review.is_some()).bind(ids).bind(winner)
+        .fetch_all(&mut **tx).await.map_err(db)?;
+    if rows.is_empty()
+        || rows.len() != card.credits.len()
+        || rows
+            .iter()
+            .zip(&card.credits)
+            .any(|((id, version, work, blocked), c)| {
+                *blocked
+                    || *id != c.contribution_id
+                    || *version != c.version
+                    || *work != c.achievement_version
+            })
+    {
+        return Err(conflict());
+    }
+    Ok(())
+}
+
+async fn resolve(
+    tx: &mut PgTx<'_>,
+    run: i64,
+    case: Option<Uuid>,
+    credits: &[Uuid],
+    action: &str,
+    reason: &str,
+) -> Result<u64> {
+    let changed=sqlx::query("UPDATE review_cases SET status='resolved',decision=$1,resolved_at=now(),
+        resolved_by_kind='system_ai',ai_run_id=$2,reviewer_account_id=NULL,reason=$3,version=version+1
+        WHERE status='open' AND severity IN ('S1','S2') AND submitter_account_id IS NULL AND case_type<>'governance'
+        AND (public_id=$4 OR (target_type='contribution' AND case_type='identity_unknown' AND target_public_id=ANY($5)))")
+        .bind(action).bind(run).bind(reason).bind(case).bind(credits).execute(&mut **tx).await.map_err(db)?;
+    Ok(changed.rows_affected())
+}
+
+async fn link(tx: &mut PgTx<'_>, card: &Card, id: Uuid, run: i64, plan: &Plan) -> Result<Value> {
+    update_linked_scholars(tx, &[id], Some(id), true, &card.raw_name).await?;
+    let ids: Vec<_> = card.credits.iter().map(|c| c.contribution_id).collect();
+    let works:Vec<i64>=sqlx::query_scalar(&format!("UPDATE contributions c SET scholar_id=s.id,status='confirmed',
+        affiliation_org_id=coalesce(c.affiliation_org_id,o.id),version=c.version+1,updated_at=now()
+        FROM organizations o,scholars s WHERE s.public_id=$1 AND o.public_id=$2 AND {SCOPE}
+        AND c.public_id=ANY($3) AND c.status='unresolved' AND c.scholar_id IS NULL RETURNING c.achievement_id"))
+        .bind(id).bind(card.organization_id).bind(&ids).fetch_all(&mut **tx).await.map_err(db)?;
+    if works.len() != ids.len() {
+        return Err(conflict());
+    }
+    let resolved = resolve(tx, run, None, &ids, "link", &plan.reason).await?;
+    let changed:Vec<(Uuid,i64,Value)>=sqlx::query_as("UPDATE achievements SET version=version+1,updated_at=now()
+        WHERE id=ANY($1) RETURNING public_id,version,jsonb_build_object('data_scope',data_scope,'achievement_type',type,
+        'statistical_year',statistical_year,'change_kind','contribution_link')")
+        .bind(works).fetch_all(&mut **tx).await.map_err(db)?;
+    // 非论文署名不会改变合作关系，学者资料只需刷新检索索引。
+    let (version,mut payload):(i64,Value)=sqlx::query_as("SELECT version,jsonb_build_object('data_scope',data_scope,
+        'claim_state',CASE WHEN EXISTS(SELECT FROM ownership_bindings WHERE scholar_id=s.id AND status='active')
+        THEN 'claimed' ELSE 'unclaimed' END,'change_kind','contribution_link') FROM scholars s WHERE public_id=$1")
+        .bind(id).fetch_one(&mut **tx).await.map_err(db)?;
+    let kinds: std::collections::BTreeSet<_> = card
+        .credits
+        .iter()
+        .map(|c| c.achievement_type.as_str())
+        .collect();
+    payload["achievement_type"] = json!(card.credits[0].achievement_type);
+    payload["achievement_types"] = json!(kinds);
+    publish_change(
+        tx,
+        Target::Scholar,
+        id,
+        version,
+        event_type::SCHOLAR_UPSERTED,
+        PRIORITY_NORMAL,
+        payload,
+    )
+    .await?;
+    for (work, version, payload) in changed {
+        publish_change(
+            tx,
+            Target::Achievement,
+            work,
+            version,
+            event_type::ACHIEVEMENT_UPSERTED,
+            PRIORITY_NORMAL,
+            payload,
+        )
+        .await?;
+    }
+    Ok(json!({"linked":ids.len(),"resolved":resolved,"scholar_id":id,"contribution_ids":ids}))
+}
+
+fn canonical(rows: &[Value]) -> Result<(usize, Value)> {
+    let rank = |r: &Value| {
+        let name = r["name"].as_str().unwrap_or_default();
+        let bilingual = name.chars().any(|c| c.is_ascii_alphabetic())
+            && name.chars().any(|c| matches!(c, '一'..='鿿'));
+        (
+            bilingual,
+            name.chars().count(),
+            r["works"].as_i64().unwrap_or_default(),
+        )
+    };
+    let preferred = usize::from(rank(&rows[1]) > rank(&rows[0]));
+    let i = rows
+        .iter()
+        .position(|r| !r["owner"].is_null())
+        .unwrap_or_else(|| {
+            if rows[preferred]["publication_status"] == "candidate"
+                && rows[1 - preferred]["publication_status"] == "published"
+            {
+                1 - preferred
+            } else {
+                preferred
+            }
+        });
+    let mut row = rows[i].clone();
+    row["name"] = rows[preferred]["name"].clone();
+    let other = &rows[1 - i];
+    for field in ["orcid", "biography"] {
+        let a = row[field].as_str().unwrap_or_default().trim();
+        let b = other[field].as_str().unwrap_or_default().trim();
+        if a.is_empty() || (field == "biography" && b.contains(a)) {
+            row[field] = other[field].clone();
+        } else if !b.is_empty() && a != b && !(field == "biography" && a.contains(b)) {
+            return Err(conflict());
+        }
+    }
+    if aliases(row["name"].as_str().ok_or_else(conflict)?, rows).len() > 20 {
+        return Err(conflict());
+    }
+    Ok((i, row))
+}
+
+async fn merge(tx: &mut PgTx<'_>, rows: &[Value], apply: bool) -> Result<Value> {
+    let (i, mut row) = canonical(rows)?;
     let keys = [
         rows[0]["id"].as_i64().ok_or_else(conflict)?,
         rows[1]["id"].as_i64().ok_or_else(conflict)?,
     ];
-    let excluded: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM disambiguation_exclusions WHERE pair_kind='scholar_merge'
-        AND secondary_scholar_id IS NOT NULL AND least(primary_scholar_id,secondary_scholar_id)=$1
-        AND greatest(primary_scholar_id,secondary_scholar_id)=$2)",
-    )
-    .bind(keys[0])
-    .bind(keys[1])
-    .fetch_one(&mut **tx)
-    .await
-    .map_err(db)?;
-    if excluded {
-        return Ok(false);
-    }
-    // 有认领绑定时保留已认领门户，双绑定和未决争议由治理模块拒绝。
-    if decision.is_some_and(|d| rows.iter().any(|r| r["owner"].as_i64() == Some(d.actor))) {
-        return Ok(false);
-    }
-    let (a, b) = if rows
-        .iter()
-        .any(|r| r["public_id"] == json!(b.0) && !r["owner"].is_null())
-    {
-        (b, a)
-    } else {
-        (a, b)
-    };
-    let i = usize::from(rows[0]["public_id"] != json!(a.0));
-    let mut row = rows[i].clone();
     let kept = keys[i];
-    if let Err(e) = check_ownership(tx, &keys, kept).await {
-        return match e {
-            AppError::Conflict { .. } => Ok(false),
-            _ => Err(e),
-        };
-    }
-    if aliases(row["name"].as_str().ok_or_else(conflict)?, &rows).len() > 20 {
-        return Ok(false);
-    }
-    let Some(decision) = decision else {
-        return Ok(true);
-    };
-    if row["orcid"].is_null() {
-        row["orcid"] = rows[1 - i]["orcid"].clone();
-    }
-    merge_people(tx, &mut row, kept, &keys, &rows).await?;
-    combine_contributions(tx, Target::Scholar, kept, &keys).await?;
-    persist_scholar(tx, a.0, &row).await?;
-    let payload = json!({"survivor_id":a.0,"absorbed_ids":[b.0]});
-    publish_change(
-        tx,
-        Target::Scholar,
-        a.0,
-        a.1 + 1,
-        event_type::SCHOLAR_MERGED,
-        PRIORITY_VISIBILITY_TIGHTEN,
-        payload.clone(),
-    )
-    .await?;
-    decision
-        .audit(tx, "merge_scholars", a.0, Some((a.1, a.1 + 1)), payload)
+    check_ownership(tx, &keys, kept).await?;
+    let id = serde_json::from_value(row["public_id"].clone()).map_err(|_| conflict())?;
+    let payload = json!({"survivor_id":id,"absorbed_ids":[rows[1-i]["public_id"]]});
+    if apply {
+        merge_people(tx, &mut row, kept, &keys, rows).await?;
+        combine_contributions(tx, Target::Scholar, kept, &keys).await?;
+        persist_scholar(tx, id, &row).await?;
+        publish_change(
+            tx,
+            Target::Scholar,
+            id,
+            row["version"].as_i64().ok_or_else(conflict)? + 1,
+            event_type::SCHOLAR_MERGED,
+            PRIORITY_VISIBILITY_TIGHTEN,
+            payload.clone(),
+        )
         .await?;
-    Ok(true)
+    }
+    Ok(json!({"merged":i32::from(apply),"survivor_id":id,"absorbed_ids":payload["absorbed_ids"]}))
+}
+
+pub(super) async fn execute(
+    tx: &mut PgTx<'_>,
+    run: i64,
+    card: &Card,
+    plan: &Plan,
+    apply: bool,
+) -> Result<Value> {
+    if (!plan.used_llm && plan.action != "resolve_case")
+        || (plan.action == "resolve_case" && card.review.is_none())
+    {
+        return Err(conflict());
+    }
+    sqlx::query("SELECT id FROM organizations WHERE public_id=$1 AND status='active' FOR SHARE")
+        .bind(card.organization_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(db)?
+        .ok_or_else(conflict)?;
+    if let Some(case) = &card.review {
+        case.lock(tx).await?;
+        if plan.action == "resolve_case" {
+            let action = case.verify(tx).await?;
+            if !apply {
+                return Ok(json!({}));
+            }
+            let count = resolve(tx, run, Some(case.id), &[], action, &plan.reason).await?;
+            return Ok(json!({"resolved":count,"case_id":case.id}));
+        }
+    }
+    let rows = lock_candidates(tx, card).await?;
+    if card.pair && plan.action == "merge" {
+        return merge(tx, &rows, apply).await;
+    }
+    if !card.pair {
+        let key = rows
+            .iter()
+            .find(|r| r["public_id"] == json!(plan.winner))
+            .and_then(|r| r["id"].as_i64());
+        if plan.action == "link" && key.is_none() {
+            return Err(conflict());
+        }
+        if let Some(key) = key {
+            check_ownership(tx, &[key], key).await?;
+        }
+        lock_credits(tx, card, key).await?;
+    }
+    if !apply {
+        return Ok(json!({}));
+    }
+    if plan.action == "dismiss" {
+        for s in &card.candidates {
+            let (other, org, name) = if card.pair {
+                (Some(card.candidates[1].id), None, None)
+            } else {
+                (
+                    None,
+                    Some(card.organization_id),
+                    Some(card.raw_name.as_str()),
+                )
+            };
+            dismiss::exclude(tx, s.id, other, org, name, &plan.reason, None).await?;
+            if card.pair {
+                break;
+            }
+        }
+        return Ok(json!({"dismissed":true}));
+    }
+    link(tx, card, plan.winner.ok_or_else(conflict)?, run, plan).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn keeps_owner_and_combines_names_but_blocks_conflicting_identity() {
+        let mut rows = [
+            json!({"name":"Xue Feng","aliases":["薛峰"],"works":2,"owner":1,"biography":""}),
+            json!({"name":"Feng Xue","aliases":["F. Xue"],"works":8,"biography":"学者简介","orcid":"A"}),
+        ];
+        let (i, row) = canonical(&rows).unwrap();
+        assert_eq!(i, 0);
+        assert_eq!(row["name"], "Feng Xue");
+        assert_eq!(row["biography"], "学者简介");
+        assert_eq!(aliases("Feng Xue", &rows), ["薛峰", "Xue Feng", "F. Xue"]);
+        rows[0]["orcid"] = json!("B");
+        assert!(canonical(&rows).is_err());
+        rows[0]["orcid"] = Value::Null;
+        rows[0]["biography"] = json!("另一位研究者");
+        assert!(canonical(&rows).is_err());
+    }
 }

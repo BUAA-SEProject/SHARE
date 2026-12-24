@@ -125,7 +125,7 @@
       ],
       [
         "待审核",
-        "expired_or_request_supplement",
+        "expired",
         "待补充"
       ],
       [
@@ -172,6 +172,36 @@
         "待补充",
         "manual_verified_complete_same_evidence_version",
         "待审核"
+      ],
+      [
+        "已提交",
+        "reject",
+        "已驳回"
+      ],
+      [
+        "已提交",
+        "request_supplement",
+        "待补充"
+      ],
+      [
+        "验证中",
+        "reject",
+        "已驳回"
+      ],
+      [
+        "验证中",
+        "request_supplement",
+        "待补充"
+      ],
+      [
+        "待补充",
+        "reject",
+        "已驳回"
+      ],
+      [
+        "待审核",
+        "request_supplement",
+        "待补充"
       ]
     ]
   },

@@ -13,7 +13,7 @@ withDefaults(
 <template>
   <div
     :class="[
-      'loading-bar-track pointer-events-none transition-opacity duration-150',
+      'loading-bar-track pointer-events-none overflow-hidden transition-opacity duration-150',
       active ? 'opacity-100' : 'opacity-0',
     ]"
     role="progressbar"

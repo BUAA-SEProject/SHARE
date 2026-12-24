@@ -42,6 +42,14 @@ SELECT jsonb_build_object(
         ) ORDER BY o.canonical_name, r.name, r.relation_id)
         FROM orgs r LEFT JOIN organizations o ON o.id = r.organization_id
     ), '[]'),
+    -- 与拆分接口 source_person_mapping_id 使用同一来源和外部作者键。
+    'source_person_mapping_ids', ARRAY(
+        SELECT substr(encode(sha256(convert_to('scholar_source_mapping:' || d.public_id::text || ':' ||
+                   m.external_author_key, 'UTF8')), 'hex'), 1, 32)::uuid
+        FROM scholar_source_mappings m JOIN data_sources d ON d.id=m.source_id
+        WHERE $1='scholar' AND m.scholar_id=e.id AND m.status='active'
+        ORDER BY m.source_id,m.external_author_key
+    ),
     'source_records', coalesce((
         SELECT jsonb_agg(jsonb_build_object(
             'id', r.public_id, 'version', r.content_version, 'source_name', d.name,

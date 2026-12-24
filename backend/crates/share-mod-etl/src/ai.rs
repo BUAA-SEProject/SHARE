@@ -12,6 +12,26 @@ mod batch_write;
 pub(crate) mod candidates;
 pub(crate) mod dismiss;
 pub(crate) mod profiles;
+mod reviews;
+pub(crate) mod runs;
+pub(crate) mod worker;
+
+fn selection(
+    primary: Option<uuid::Uuid>,
+    candidates: &[uuid::Uuid],
+) -> crate::scholar_tx::Result<Vec<uuid::Uuid>> {
+    let mut ids = candidates.to_vec();
+    if let Some(primary) = primary {
+        if !ids.is_empty() {
+            return Err(crate::scholar_tx::invalid("请选择单个学者或一组候选学者"));
+        }
+        ids.push(primary);
+    }
+    if ids.is_empty() || ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len() {
+        return Err(crate::scholar_tx::invalid("候选学者不能为空或重复"));
+    }
+    Ok(ids)
+}
 #[cfg(test)]
 mod tests;
 
@@ -241,6 +261,21 @@ fn name_match(a: &str, b: &str) -> Option<NameMatch> {
     let key = normalized_name(a);
     if !key.is_empty() && key == normalized_name(b) {
         return Some(("exact_name", 0.85));
+    }
+    if a.is_ascii() && b.is_ascii() {
+        let tokens = |name: &str| {
+            let mut parts = name
+                .split(|c: char| !c.is_ascii_alphabetic())
+                .filter(|s| !s.is_empty())
+                .map(str::to_ascii_lowercase)
+                .collect::<Vec<_>>();
+            parts.sort();
+            parts
+        };
+        let parts = tokens(a);
+        if parts.len() >= 2 && parts == tokens(b) {
+            return Some(("reversed_name", 0.85));
+        }
     }
     match_cross_lingual_name(a, b).or_else(|| match_cross_lingual_name(b, a))
 }

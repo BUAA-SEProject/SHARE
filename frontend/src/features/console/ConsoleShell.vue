@@ -1,27 +1,22 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import {
   Activity,
   Bell,
   Building2,
-  Database,
-  FileCheck2,
-  FileUp,
+  CheckSquare,
   Gauge,
-  GitMerge,
   Inbox,
   KeyRound,
   LayoutDashboard,
   LogOut,
-  MailWarning,
-  ScrollText,
   Sparkles,
   UserCheck,
   UserCircle2,
+  Users,
 } from '@lucide/vue'
-import { apiClient } from '../../api/client'
-import { expectData, mockEnabled, useRequest } from './console-api'
+import { mockEnabled, useRequest } from './console-api'
 import { useConsoleSession } from './session'
 import './console.css'
 
@@ -29,11 +24,10 @@ const state = useConsoleSession()
 const route = useRoute()
 const router = useRouter()
 const { pending, error, run } = useRequest()
-const unreadCount = ref(0)
 
-const inAdmin = computed(() => route.meta.consoleAccess === 'admin')
+const inAdmin = computed(() => route.meta.consoleAccess === 'admin' || route.path.startsWith('/console/admin'))
 const isPublicAuthRoute = computed(() =>
-  ['console-login', 'console-register', 'console-activate', 'console-reset-password'].includes(
+  ['console-login', 'console-register', 'console-activate', 'console-reset'].includes(
     String(route.name ?? ''),
   ),
 )
@@ -41,56 +35,18 @@ const isNotificationsTab = computed(
   () => route.name === 'console-submissions' && route.query.tab === 'notifications',
 )
 
-const adminGroups = [
-  {
-    title: '治理后台',
-    items: [
-      { path: 'overview', label: '运行总览', icon: Gauge },
-      { path: 'sources', label: '数据源', icon: Database },
-      { path: 'tasks', label: '采集任务', icon: Activity },
-      { path: 'import', label: '离线导入', icon: FileUp },
-    ],
-  },
-  {
-    title: '审核与治理',
-    items: [
-      { path: 'reviews', label: 'AI 消歧与复核', icon: Sparkles },
-      { path: 'claims', label: '认领审核', icon: UserCheck },
-      { path: 'changes', label: '变更与隐私', icon: FileCheck2 },
-      { path: 'governance', label: '高级实体工具', icon: GitMerge },
-      { path: 'organizations', label: '机构字典', icon: Building2 },
-    ],
-  },
-  {
-    title: '系统运维',
-    items: [
-      { path: 'audit', label: '审计日志', icon: ScrollText },
-      { path: 'dead-letters', label: '邮件死信', icon: MailWarning },
-    ],
-  },
+const adminNav = [
+  { path: '/console/admin/overview', label: '运行总览', icon: Gauge },
+  { path: '/console/admin/collection', label: '采集与导入', icon: Activity },
+  { path: '/console/admin/inbox', label: '统一审批', icon: CheckSquare },
+  { path: '/console/admin/ai-governance', label: 'AI 自动治理', icon: Sparkles },
+  { path: '/console/admin/users', label: '用户管理', icon: Users },
+  { path: '/console/admin/catalog', label: '机构与运维', icon: Building2 },
 ] as const
-
-async function loadUnreadCount() {
-  if (!state.session) {
-    unreadCount.value = 0
-    return
-  }
-  try {
-    const page = expectData(
-      await apiClient.GET('/notifications', {
-        params: { query: { unread_only: true, page_size: 1 } },
-      }),
-    )
-    unreadCount.value = page.total ?? 0
-  } catch {
-    // Non-blocking badge refresh
-  }
-}
 
 async function signOut() {
   await run(async () => {
     await state.signOut()
-    unreadCount.value = 0
     await router.replace({ name: 'console-login' })
   })
 }
@@ -98,14 +54,14 @@ async function signOut() {
 function refreshOnFocus() {
   if (state.session) {
     void state.refreshSession()
-    void loadUnreadCount()
+    void state.refreshUnreadCount()
   }
 }
 
 watch(
   () => state.session?.account.id,
   () => {
-    void loadUnreadCount()
+    void state.refreshUnreadCount()
   },
   { immediate: true },
 )
@@ -152,18 +108,75 @@ onUnmounted(() => window.removeEventListener('focus', refreshOnFocus))
         </div>
       </div>
 
-      <!-- Unified Single-Sidebar Authenticated Workspace (Zero Double-Header Stack) -->
+      <!-- Streamlined Single-Sidebar Authenticated Workspace (No 18-row menu wall!) -->
       <div
         v-else-if="state.session && !isPublicAuthRoute"
-        class="grid grid-cols-1 gap-6 lg:grid-cols-[220px_minmax(0,1fr)]"
+        class="grid grid-cols-1 gap-6 lg:grid-cols-[224px_minmax(0,1fr)]"
       >
         <aside class="lg:sticky lg:top-[68px] lg:self-start">
           <nav
             class="rounded-[var(--radius-md)] border border-hairline bg-surface p-2.5"
             aria-label="工作台导航"
           >
-            <!-- Personal Workspace Group -->
-            <div>
+            <!-- Clean Mode Switcher for Admin Accounts -->
+            <div
+              v-if="state.isAdmin"
+              class="mb-3 grid grid-cols-2 gap-1 rounded-[var(--radius-sm)] border border-hairline bg-subtle p-0.5"
+              role="tablist"
+              aria-label="切换工作区"
+            >
+              <RouterLink
+                to="/console"
+                :class="[
+                  'inline-flex h-7 items-center justify-center rounded-[4px] text-[12px] font-semibold no-underline transition-colors',
+                  !inAdmin
+                    ? 'bg-surface text-brand shadow-xs'
+                    : 'text-ink-secondary hover:text-ink',
+                ]"
+              >
+                个人工作台
+              </RouterLink>
+              <RouterLink
+                to="/console/admin/overview"
+                :class="[
+                  'inline-flex h-7 items-center justify-center rounded-[4px] text-[12px] font-semibold no-underline transition-colors',
+                  inAdmin
+                    ? 'bg-surface text-brand shadow-xs'
+                    : 'text-ink-secondary hover:text-ink',
+                ]"
+              >
+                管理后台
+              </RouterLink>
+            </div>
+
+            <!-- Admin 4-Workspace Navigation (only 6 concise items) -->
+            <div v-if="state.isAdmin && inAdmin">
+              <div class="flex items-center justify-between px-2.5 pb-1.5">
+                <span class="text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
+                  平台管理
+                </span>
+                <span v-if="mockEnabled" class="tag tag-warn px-1.5 py-0 text-[10px]">Mock</span>
+              </div>
+              <div class="flex flex-wrap gap-1 lg:flex-col">
+                <RouterLink
+                  v-for="item in adminNav"
+                  :key="item.path"
+                  :to="item.path"
+                  :class="[
+                    'flex items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] font-medium no-underline transition-colors',
+                    route.path === item.path
+                      ? 'bg-brand-soft font-semibold text-brand-ink'
+                      : 'text-ink-secondary hover:bg-subtle hover:text-ink',
+                  ]"
+                >
+                  <component :is="item.icon" class="h-4 w-4 shrink-0" />
+                  <span class="truncate">{{ item.label }}</span>
+                </RouterLink>
+              </div>
+            </div>
+
+            <!-- Personal Researcher Workspace Navigation (5 concise items) -->
+            <div v-else>
               <div class="flex items-center justify-between px-2.5 pb-1.5">
                 <span class="text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
                   个人工作台
@@ -174,27 +187,27 @@ onUnmounted(() => window.removeEventListener('focus', refreshOnFocus))
                 <RouterLink
                   :to="{ name: 'console-home' }"
                   :class="[
-                    'flex items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-[13px] font-medium no-underline transition-colors',
+                    'flex items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] font-medium no-underline transition-colors',
                     route.name === 'console-home'
                       ? 'bg-brand-soft font-semibold text-brand-ink'
                       : 'text-ink-secondary hover:bg-subtle hover:text-ink',
                   ]"
                 >
-                  <LayoutDashboard class="h-3.5 w-3.5 shrink-0" />
+                  <LayoutDashboard class="h-4 w-4 shrink-0" />
                   <span>概览</span>
                 </RouterLink>
 
                 <RouterLink
                   :to="{ name: 'console-portal' }"
                   :class="[
-                    'flex items-center justify-between gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-[13px] font-medium no-underline transition-colors',
+                    'flex items-center justify-between gap-2 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] font-medium no-underline transition-colors',
                     route.name === 'console-portal'
                       ? 'bg-brand-soft font-semibold text-brand-ink'
                       : 'text-ink-secondary hover:bg-subtle hover:text-ink',
                   ]"
                 >
                   <span class="flex items-center gap-2">
-                    <UserCircle2 class="h-3.5 w-3.5 shrink-0" />
+                    <UserCircle2 class="h-4 w-4 shrink-0" />
                     <span>我的门户</span>
                   </span>
                   <span
@@ -208,80 +221,51 @@ onUnmounted(() => window.removeEventListener('focus', refreshOnFocus))
                 <RouterLink
                   :to="{ name: 'console-claims' }"
                   :class="[
-                    'flex items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-[13px] font-medium no-underline transition-colors',
+                    'flex items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] font-medium no-underline transition-colors',
                     route.path.startsWith('/console/claims')
                       ? 'bg-brand-soft font-semibold text-brand-ink'
                       : 'text-ink-secondary hover:bg-subtle hover:text-ink',
                   ]"
                 >
-                  <UserCheck class="h-3.5 w-3.5 shrink-0" />
+                  <UserCheck class="h-4 w-4 shrink-0" />
                   <span>门户认领</span>
                 </RouterLink>
 
                 <RouterLink
                   :to="{ name: 'console-submissions' }"
                   :class="[
-                    'flex items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-[13px] font-medium no-underline transition-colors',
+                    'flex items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] font-medium no-underline transition-colors',
                     route.name === 'console-submissions' && !isNotificationsTab
                       ? 'bg-brand-soft font-semibold text-brand-ink'
                       : 'text-ink-secondary hover:bg-subtle hover:text-ink',
                   ]"
                 >
-                  <Inbox class="h-3.5 w-3.5 shrink-0" />
+                  <Inbox class="h-4 w-4 shrink-0" />
                   <span>补录与更正</span>
                 </RouterLink>
 
                 <RouterLink
                   :to="{ name: 'console-submissions', query: { tab: 'notifications' } }"
                   :class="[
-                    'flex items-center justify-between gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-[13px] font-medium no-underline transition-colors',
+                    'flex items-center justify-between gap-2 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] font-medium no-underline transition-colors',
                     isNotificationsTab
                       ? 'bg-brand-soft font-semibold text-brand-ink'
                       : 'text-ink-secondary hover:bg-subtle hover:text-ink',
                   ]"
                 >
                   <span class="flex items-center gap-2">
-                    <Bell class="h-3.5 w-3.5 shrink-0" />
+                    <Bell class="h-4 w-4 shrink-0" />
                     <span>站内通知</span>
                   </span>
                   <span
-                    v-if="unreadCount > 0"
+                    v-if="state.unreadCount > 0"
                     class="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-sem-danger px-1 font-mono text-[10.5px] font-semibold text-white tabular-nums"
                   >
-                    {{ unreadCount > 99 ? '99+' : unreadCount }}
+                    {{ state.unreadCount > 99 ? '99+' : state.unreadCount }}
                   </span>
                 </RouterLink>
               </div>
             </div>
-
-            <!-- Admin Groups (only for admin) -->
-            <template v-if="state.isAdmin">
-              <div
-                v-for="group in adminGroups"
-                :key="group.title"
-                class="mt-3 border-t border-hairline pt-3"
-              >
-                <div class="px-2.5 pb-1.5 text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
-                  {{ group.title }}
-                </div>
-                <div class="flex flex-wrap gap-1 lg:flex-col">
-                  <RouterLink
-                    v-for="item in group.items"
-                    :key="item.path"
-                    :to="`/console/admin/${item.path}`"
-                    :class="[
-                      'flex items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-[13px] font-medium no-underline transition-colors',
-                      route.path === `/console/admin/${item.path}`
-                        ? 'bg-brand-soft font-semibold text-brand-ink'
-                        : 'text-ink-secondary hover:bg-subtle hover:text-ink',
-                    ]"
-                  >
-                    <component :is="item.icon" class="h-3.5 w-3.5 shrink-0" />
-                    <span class="truncate">{{ item.label }}</span>
-                  </RouterLink>
-                </div>
-              </div>
-            </template>
 
             <!-- Compact Account Footer -->
             <div class="mt-3 border-t border-hairline pt-3">

@@ -34,13 +34,15 @@ impl RecordType {
 
     fn select(self) -> String {
         let (fields,joins)=match self {
-            Self::Submission=>("'scholar_id',s.public_id,'achievement_spec',r.achievement_payload->'achievement_spec',
+            Self::Submission=>("'scholar_id',s.public_id,'scholar_name',s.name,'target_title',r.achievement_payload#>>'{achievement_spec,title}','achievement_spec',r.achievement_payload->'achievement_spec',
                 'materials',r.achievement_payload->'materials','result_achievement_id',a.public_id",
                 "JOIN scholars s ON s.id=r.scholar_id LEFT JOIN achievements a ON a.id=r.created_achievement_id"),
             Self::Correction=>("'target_type',r.target_type,'target_id',r.target_public_id,'target_version',r.target_version,
-                'patch',r.patch,'materials',r.evidence", ""),
+                'target_title',coalesce(a.title,s.name),'scholar_name',s.name,'patch',r.patch,'materials',r.evidence",
+                "LEFT JOIN scholars s ON r.target_type='scholar' AND s.public_id=r.target_public_id
+                 LEFT JOIN achievements a ON r.target_type='achievement' AND a.public_id=r.target_public_id"),
         };
-        format!("SELECT jsonb_build_object('id',r.public_id,'submitter_id',u.public_id,'status',r.status,'version',r.version,
+        format!("SELECT jsonb_build_object('id',r.public_id,'submitter_id',u.public_id,'submitter_username',u.username,'submitter_display_name',u.display_name,'status',r.status,'version',r.version,
             'reason',r.review_comment,'created_at',r.created_at,'updated_at',r.updated_at,{fields}) AS record,
             r.submitter_account_id,r.status,r.id,r.public_id FROM {}s r JOIN accounts u ON u.id=r.submitter_account_id {joins}",self.name())
     }
@@ -93,6 +95,7 @@ pub async fn get_submission_or_correction(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListQuery {
+    scope: Option<String>,
     record_type: RecordType,
     status: Option<String>,
     cursor: Option<String>,
@@ -111,6 +114,13 @@ pub async fn list_submissions_and_corrections(
             "draft" | "submitted" | "needs_changes" | "approved" | "rejected" | "withdrawn"
         )
     ))?;
+    check(matches!(
+        query.scope.as_deref(),
+        None | Some("mine" | "admin")
+    ))?;
+    if query.scope.as_deref() == Some("admin") {
+        context.require_admin()?;
+    }
     check(query.page_size.is_none_or(|size| (1..=50).contains(&size)))?;
     let page = Page::new(query.page_size, query.cursor)?;
     let sql=format!("SELECT record,count(*) OVER () FROM ({}) requests WHERE ($1::text IS NULL OR status=$1) AND
@@ -122,7 +132,7 @@ pub async fn list_submissions_and_corrections(
         ORDER BY id DESC LIMIT $4 OFFSET $5",query.record_type.select());
     let rows = sqlx::query_as(&sql)
         .bind(query.status)
-        .bind(session.is_admin)
+        .bind(session.is_admin && query.scope.as_deref() != Some("mine"))
         .bind(session.account_db_id)
         .bind(page.size)
         .bind(page.offset)
@@ -485,7 +495,14 @@ async fn publish(
     if inserted.rows_affected() != 1 {
         return Err(conflict());
     }
-    emit(tx, Target::Scholar, scholar, share_domain::outbox_events::PRIORITY_NORMAL, false).await?;
+    emit(
+        tx,
+        Target::Scholar,
+        scholar,
+        share_domain::outbox_events::PRIORITY_NORMAL,
+        false,
+    )
+    .await?;
     Ok(achievement)
 }
 

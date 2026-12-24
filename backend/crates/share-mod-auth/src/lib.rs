@@ -73,6 +73,10 @@ pub fn router() -> Router<AppState> {
         .route("/auth/password/change", post(http::change_password))
         .route("/admin/accounts", get(http::list_accounts))
         .route(
+            "/admin/accounts/{account_id}/role",
+            post(http::set_account_role),
+        )
+        .route(
             "/admin/accounts/{account_id}/status",
             post(http::set_account_status),
         )

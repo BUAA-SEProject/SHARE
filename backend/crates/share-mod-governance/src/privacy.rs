@@ -215,7 +215,8 @@ impl RequestRow {
 
 async fn read(tx: &mut PgTx<'_>, id: Uuid, lock: bool) -> Result<RequestRow> {
     let mut sql="SELECT p.requester_account_id,u.public_id requester,s.public_id scholar,p.withdraw_token_hash,p.version,p.status,p.request_type,
-        jsonb_build_object('id',p.public_id,'scholar_id',s.public_id,'type',p.request_type,'status',p.status,'decision',p.decision,
+        jsonb_build_object('id',p.public_id,'scholar_name',s.name,
+        'applicant_username',u.username,'applicant_display_name',u.display_name,'scholar_id',s.public_id,'type',p.request_type,'status',p.status,'decision',p.decision,
         'reason',coalesce(p.review_comment,p.reason),'materials',CASE WHEN p.materials_purged_at IS NULL THEN p.materials ELSE '[]'::jsonb END,
         'version',p.version,'created_at',p.created_at) AS view FROM privacy_requests p JOIN scholars s ON s.id=p.scholar_id
         LEFT JOIN accounts u ON u.id=p.requester_account_id WHERE p.public_id=$1".to_owned();
@@ -316,14 +317,19 @@ pub async fn list_requests(
 ) -> Result<Json<Value>> {
     let actor = context.require_admin()?.account_db_id;
     let status = query.status.as_deref().unwrap_or("submitted");
-    check(matches!(status, "submitted" | "approved" | "rejected" | "withdrawn"))?;
+    check(matches!(
+        status,
+        "submitted" | "approved" | "rejected" | "withdrawn"
+    ))?;
     let size = query.page_size.unwrap_or(20);
     check((1..=50).contains(&size))?;
     let rows: Vec<(Value, i64)> = sqlx::query_as(
-        "SELECT jsonb_build_object('id',p.public_id,'version',p.version,'status',p.status,
+        "SELECT jsonb_build_object('id',p.public_id,'scholar_name',s.name,
+        'applicant_username',u.username,'applicant_display_name',u.display_name,'version',p.version,'status',p.status,
             'target_type','scholar','target_id',s.public_id,'request_kind',p.request_type,
             'created_at',p.created_at), count(*) OVER ()
          FROM privacy_requests p JOIN scholars s ON s.id=p.scholar_id
+         LEFT JOIN accounts u ON u.id=p.requester_account_id
          WHERE p.status=$1 AND p.requester_account_id IS DISTINCT FROM $2
            AND NOT EXISTS (SELECT FROM ownership_bindings b WHERE b.scholar_id=p.scholar_id
                            AND b.account_id=$2 AND b.status='active')

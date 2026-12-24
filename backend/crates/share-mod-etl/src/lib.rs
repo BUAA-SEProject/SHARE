@@ -13,6 +13,7 @@ mod affiliations;
 mod ai;
 mod ai_http;
 pub use ai::batch::run as batch_disambiguate;
+pub use ai::worker::run_ai_governance_worker_tick;
 pub mod award;
 pub mod batch;
 pub mod cie;
@@ -43,6 +44,8 @@ mod registration;
 mod scholar_http;
 pub mod scholar_input;
 mod scholar_store;
+// 共享事务文件也包含只供人工复核使用的函数。
+#[allow(dead_code)]
 #[path = "../../share-mod-governance/src/scholar_tx.rs"]
 mod scholar_tx;
 pub mod source;
@@ -56,7 +59,24 @@ pub fn router() -> Router<AppState> {
     use axum::routing::{get, post};
     Router::new()
         .route("/admin/collection/lookup", get(collection_http::lookup))
-        .route("/admin/collection/estimate", post(collection_http::estimate))
+        .route(
+            "/admin/collection/estimate",
+            post(collection_http::estimate),
+        )
+        .route(
+            "/admin/ai/runs",
+            get(ai_http::recent).post(ai_http::create_run),
+        )
+        .route("/admin/ai/runs/{run_id}", get(ai_http::detail))
+        .route("/admin/ai/runs/{run_id}/items", get(ai_http::items))
+        .route(
+            "/admin/ai/runs/{run_id}/cancel",
+            post(ai_http::change_run::<false>),
+        )
+        .route(
+            "/admin/ai/runs/{run_id}/retry",
+            post(ai_http::change_run::<true>),
+        )
         .route("/admin/ai/extract-awards", post(ai_http::extract_awards))
         .route(
             "/admin/ai/scholar-candidates",

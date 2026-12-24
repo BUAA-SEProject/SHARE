@@ -189,7 +189,11 @@ pub struct SupplementClaim {
         skip_serializing_if = "Option::is_none"
     )]
     pub email: Option<Email>,
-    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub multi_portal_reason: Option<String>,
 }
 
@@ -462,10 +466,30 @@ pub enum DisputeStatus {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListDisputes {
+    pub scope: Option<DisputeScope>,
     pub status: Option<DisputeStatus>,
     #[serde(default = "default_page_size")]
     pub page_size: u8,
     pub cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DisputeScope {
+    Mine,
+    Admin,
+}
+
+impl ListDisputes {
+    pub fn review(&self, admin: bool) -> Result<bool, AppError> {
+        match self.scope {
+            Some(DisputeScope::Mine) => Ok(false),
+            Some(DisputeScope::Admin) if !admin => {
+                Err(AppError::Forbidden("需要管理员权限".into()))
+            }
+            _ => Ok(admin),
+        }
+    }
 }
 
 impl Validate for ListDisputes {
@@ -478,6 +502,15 @@ impl Validate for ListDisputes {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn dispute_scope_does_not_elevate_user() {
+        let query = |body| serde_json::from_value::<ListDisputes>(body).unwrap();
+        assert!(!query(json!({"scope":"mine"})).review(true).unwrap());
+        assert!(query(json!({"scope":"admin"})).review(false).is_err());
+        assert!(query(json!({})).review(true).unwrap());
+        assert!(!query(json!({})).review(false).unwrap());
+    }
 
     #[test]
     fn claim_list_scope_is_explicit_and_strict() {
@@ -497,7 +530,11 @@ mod tests {
             "materials":[{"kind":"institution_page","url":"https://example.org","explanation":"公开主页"}],
             "multi_portal_reason":"两个研究方向"
         });
-        let parse = |body| serde_json::from_value::<SupplementClaim>(body).unwrap().validate();
+        let parse = |body| {
+            serde_json::from_value::<SupplementClaim>(body)
+                .unwrap()
+                .validate()
+        };
         assert!(parse(payload.clone()).is_ok());
         payload["multi_portal_reason"] = json!("   ");
         assert!(parse(payload).is_err());

@@ -8,7 +8,6 @@ import {
   Building2,
   Database,
   FileCheck2,
-  FileUp,
   MailWarning,
   Play,
   RefreshCw,
@@ -53,12 +52,12 @@ const actionItems = computed(() => {
   const q = data.value?.pending_queues
   if (!q) return []
   return [
-    { label: '待审门户认领', count: q.claims ?? 0, to: { name: 'console-admin-claims' }, icon: UserCheck, tone: 'brand' },
-    { label: '待审归属争议', count: q.disputes ?? 0, to: { name: 'console-admin-claims', query: { tab: 'disputes' } }, icon: AlertTriangle, tone: 'warn' },
-    { label: '待审补录与更正', count: q.changes ?? 0, to: { name: 'console-admin-changes' }, icon: FileCheck2, tone: 'brand' },
-    { label: '待审隐私异议', count: q.privacy ?? 0, to: { name: 'console-admin-changes', query: { tab: 'privacy' } }, icon: AlertTriangle, tone: 'danger' },
-    { label: 'AI 消歧与异常复核', count: q.reviews ?? 0, to: { name: 'console-admin-reviews', query: { tab: 'cases' } }, icon: Sparkles, tone: 'warn' },
-    { label: '邮件投递死信', count: q.dead_letters ?? 0, to: { name: 'console-admin-dead-letters' }, icon: MailWarning, tone: 'danger' },
+    { label: '待审门户认领', count: q.claims ?? 0, to: { path: '/console/admin/inbox', query: { kind: 'claim' } }, icon: UserCheck, tone: 'brand' },
+    { label: '待审归属争议', count: q.disputes ?? 0, to: { path: '/console/admin/inbox', query: { kind: 'dispute' } }, icon: AlertTriangle, tone: 'warn' },
+    { label: '待审补录与更正', count: q.changes ?? 0, to: { path: '/console/admin/inbox', query: { kind: 'submission' } }, icon: FileCheck2, tone: 'brand' },
+    { label: '待审隐私异议', count: q.privacy ?? 0, to: { path: '/console/admin/inbox', query: { kind: 'privacy' } }, icon: AlertTriangle, tone: 'danger' },
+    { label: 'AI 自动治理与复核', count: q.reviews ?? 0, to: { path: '/console/admin/ai-governance' }, icon: Sparkles, tone: 'warn' },
+    { label: '邮件投递死信', count: q.dead_letters ?? 0, to: { path: '/console/admin/catalog', query: { tab: 'dead-letters' } }, icon: MailWarning, tone: 'danger' },
   ]
 })
 
@@ -79,7 +78,7 @@ onMounted(load)
           <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': pending }" />
           <span>刷新</span>
         </button>
-        <RouterLink class="btn-primary btn-sm" :to="{ name: 'console-admin-tasks', query: { create: '1' } }">
+        <RouterLink class="btn-primary btn-sm" :to="{ path: '/console/admin/collection', query: { tab: 'tasks', create: '1' } }">
           <Play class="h-3.5 w-3.5" />
           <span>新建采集任务</span>
         </RouterLink>
@@ -112,7 +111,7 @@ onMounted(load)
         </RouterLink>
 
         <RouterLink
-          :to="{ name: 'console-admin-organizations' }"
+          :to="{ path: '/console/admin/catalog', query: { tab: 'organizations' } }"
           class="console-card group flex flex-col justify-between gap-2 no-underline transition-colors hover:border-brand/40"
         >
           <div class="flex items-center justify-between text-[12px] font-medium text-ink-muted">
@@ -128,7 +127,7 @@ onMounted(load)
         </RouterLink>
 
         <RouterLink
-          :to="{ name: 'console-admin-claims' }"
+          :to="{ path: '/console/admin/inbox' }"
           class="console-card group flex flex-col justify-between gap-2 no-underline transition-colors hover:border-brand/40"
         >
           <div class="flex items-center justify-between text-[12px] font-medium text-ink-muted">
@@ -147,7 +146,7 @@ onMounted(load)
         </RouterLink>
 
         <RouterLink
-          :to="{ name: 'console-admin-tasks' }"
+          :to="{ path: '/console/admin/collection', query: { tab: 'tasks' } }"
           class="console-card group flex flex-col justify-between gap-2 no-underline transition-colors hover:border-brand/40"
         >
           <div class="flex items-center justify-between text-[12px] font-medium text-ink-muted">
@@ -173,54 +172,54 @@ onMounted(load)
       <!-- Quick Workspace Entry Bar -->
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <RouterLink
-          :to="{ name: 'console-admin-tasks', query: { create: '1' } }"
+          :to="{ path: '/console/admin/collection', query: { tab: 'tasks', create: '1' } }"
           class="flex items-center gap-3 rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3 no-underline transition-colors hover:border-brand/40 hover:bg-brand-soft/20"
         >
           <span class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand">
             <Play class="h-4 w-4" />
           </span>
           <div class="min-w-0">
-            <div class="text-[13px] font-semibold text-ink">发起在线采集</div>
-            <div class="truncate text-[11.5px] text-ink-muted">全球高校、学科与关键词采集</div>
+            <div class="text-[13px] font-semibold text-ink">采集与离线导入</div>
+            <div class="truncate text-[11.5px] text-ink-muted">全球高校在线采集与文件导入</div>
           </div>
         </RouterLink>
 
         <RouterLink
-          :to="{ name: 'console-admin-import' }"
+          :to="{ path: '/console/admin/inbox' }"
           class="flex items-center gap-3 rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3 no-underline transition-colors hover:border-brand/40 hover:bg-brand-soft/20"
         >
           <span class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand">
-            <FileUp class="h-4 w-4" />
+            <UserCheck class="h-4 w-4" />
           </span>
           <div class="min-w-0">
-            <div class="text-[13px] font-semibold text-ink">文件导入 / AI 解析</div>
-            <div class="truncate text-[11.5px] text-ink-muted">JSONL 批量导入与公告提取</div>
+            <div class="text-[13px] font-semibold text-ink">统一审批收件箱</div>
+            <div class="truncate text-[11.5px] text-ink-muted">认领、补录、更正、隐私与争议</div>
           </div>
         </RouterLink>
 
         <RouterLink
-          :to="{ name: 'console-admin-reviews' }"
+          :to="{ path: '/console/admin/ai-governance' }"
           class="flex items-center gap-3 rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3 no-underline transition-colors hover:border-brand/40 hover:bg-brand-soft/20"
         >
           <span class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand">
             <Sparkles class="h-4 w-4" />
           </span>
           <div class="min-w-0">
-            <div class="text-[13px] font-semibold text-ink">AI 消歧与复核</div>
-            <div class="truncate text-[11.5px] text-ink-muted">专利/项目归属、同名学者去重与异常复核</div>
+            <div class="text-[13px] font-semibold text-ink">AI 自动治理</div>
+            <div class="truncate text-[11.5px] text-ink-muted">一键全自动归属消歧与疑难拍板</div>
           </div>
         </RouterLink>
 
         <RouterLink
-          :to="{ name: 'console-admin-organizations' }"
+          :to="{ path: '/console/admin/users' }"
           class="flex items-center gap-3 rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3 no-underline transition-colors hover:border-brand/40 hover:bg-brand-soft/20"
         >
           <span class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand">
             <Building2 class="h-4 w-4" />
           </span>
           <div class="min-w-0">
-            <div class="text-[13px] font-semibold text-ink">标准机构字典</div>
-            <div class="truncate text-[11.5px] text-ink-muted">维护高校别名、域名与来源映射</div>
+            <div class="text-[13px] font-semibold text-ink">用户与机构管理</div>
+            <div class="truncate text-[11.5px] text-ink-muted">账号权限、机构字典与运维日志</div>
           </div>
         </RouterLink>
       </div>
@@ -262,7 +261,7 @@ onMounted(load)
           <section class="console-card console-stack">
             <div class="console-section-heading">
               <h2>最近采集任务</h2>
-              <RouterLink class="text-[12.5px] font-medium" :to="{ name: 'console-admin-tasks' }">
+              <RouterLink class="text-[12.5px] font-medium" :to="{ path: '/console/admin/collection', query: { tab: 'tasks' } }">
                 查看全部 →
               </RouterLink>
             </div>
@@ -293,7 +292,7 @@ onMounted(load)
                     <td>
                       <RouterLink
                         class="btn-secondary btn-sm"
-                        :to="{ name: 'console-admin-tasks', query: { task_id: task.id } }"
+                        :to="{ path: '/console/admin/collection', query: { tab: 'tasks', task_id: task.id } }"
                       >
                         监控
                       </RouterLink>
@@ -311,7 +310,7 @@ onMounted(load)
           <section class="console-card console-stack">
             <div class="console-section-heading">
               <h2>数据源运行状态</h2>
-              <RouterLink class="text-[12.5px] font-medium" :to="{ name: 'console-admin-sources' }">
+              <RouterLink class="text-[12.5px] font-medium" :to="{ path: '/console/admin/collection', query: { tab: 'sources' } }">
                 管理来源 →
               </RouterLink>
             </div>
@@ -331,16 +330,16 @@ onMounted(load)
                 <div class="flex items-center gap-2 text-[12px] text-ink-muted">
                   <span>最近成功：{{ showDate(src.last_success_at) }}</span>
                   <RouterLink
-                    v-if="src.status === 'enabled' && (src.kind === 'api' || src.kind === 'html')"
+                    v-if="src.status === 'enabled' && src.kind === 'api'"
                     class="btn-secondary btn-sm"
-                    :to="{ name: 'console-admin-tasks', query: { source_id: src.id, create: '1' } }"
+                    :to="{ path: '/console/admin/collection', query: { tab: 'tasks', source_id: src.id, create: '1' } }"
                   >
                     采集
                   </RouterLink>
                   <RouterLink
                     v-else-if="src.status === 'enabled' && src.kind === 'file'"
                     class="btn-secondary btn-sm"
-                    :to="{ name: 'console-admin-import', query: { source_id: src.id } }"
+                    :to="{ path: '/console/admin/collection', query: { tab: 'import', source_id: src.id } }"
                   >
                     导入
                   </RouterLink>
