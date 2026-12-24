@@ -7,6 +7,7 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Loader2,
   RotateCcw,
   Search,
   SlidersHorizontal,
@@ -15,6 +16,7 @@ import {
 } from '@lucide/vue'
 import EntityPicker from './components/EntityPicker.vue'
 import EmptyState from '../../shared/ui/EmptyState.vue'
+import LoadingBar from '../../shared/ui/LoadingBar.vue'
 import { useScopeStore } from '../../shared/scope'
 import {
   defaultSearchForm,
@@ -794,14 +796,19 @@ onMounted(() => {
         <!-- Results Loaded -->
         <template v-else-if="currentResult">
           <!-- Clean Results Header: Count on Left, Sort + Page Size on Right -->
-          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
+          <div class="relative flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-[13.5px] text-ink-secondary tabular-nums">
                 共 <strong class="font-semibold text-ink">{{ formatNumber(currentResult.total) }}</strong>
                 {{ activeMode === 'achievement' ? '项成果' : '位学者' }}
               </span>
-              <span v-if="loading" class="text-[12px] text-brand" role="status">
-                更新中…
+              <span
+                v-if="loading"
+                class="inline-flex items-center gap-1 text-[12px] font-medium text-brand"
+                role="status"
+              >
+                <Loader2 class="h-3 w-3 animate-spin" />
+                <span>更新中…</span>
               </span>
             </div>
 
@@ -833,6 +840,11 @@ onMounted(() => {
                 </option>
               </select>
             </div>
+            <LoadingBar
+              :active="loading"
+              label="正在更新检索结果"
+              class="absolute inset-x-0 -bottom-[1px]"
+            />
           </div>
 
           <!-- Unified Active Filter Chips (types, years, topics, orgs, role) -->

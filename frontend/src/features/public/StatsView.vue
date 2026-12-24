@@ -6,12 +6,14 @@ import type { EChartsOption } from 'echarts'
 import {
   BarChart3,
   Building2,
+  Loader2,
   SlidersHorizontal,
   TrendingUp,
 } from '@lucide/vue'
 import EChartPanel from './components/EChartPanel.vue'
 import EntityPicker from './components/EntityPicker.vue'
 import EmptyState from '../../shared/ui/EmptyState.vue'
+import LoadingBar from '../../shared/ui/LoadingBar.vue'
 import { PublicApiError, getStatistics } from './public-api'
 import { isViewRebuildingError, userFacingError } from './public-errors'
 import {
@@ -522,7 +524,14 @@ onMounted(() => {
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-2.5">
         <h1 class="m-0 text-[19px] font-semibold tracking-tight text-ink">统计分析</h1>
-        <span v-if="loading" class="text-[12px] text-brand" role="status">更新中…</span>
+        <span
+          v-if="loading"
+          class="inline-flex items-center gap-1 text-[12px] font-medium text-brand"
+          role="status"
+        >
+          <Loader2 class="h-3 w-3 animate-spin" />
+          <span>更新中…</span>
+        </span>
       </div>
 
       <div
@@ -553,9 +562,14 @@ onMounted(() => {
 
     <!-- Reactive Filter Bar (auto-updates without manual button) -->
     <section
-      class="rounded-[var(--radius-md)] border border-hairline bg-surface p-3.5"
+      class="relative overflow-hidden rounded-[var(--radius-md)] border border-hairline bg-surface p-3.5"
       aria-label="统计筛选"
     >
+      <LoadingBar
+        :active="loading"
+        label="正在更新统计数据"
+        class="absolute inset-x-0 bottom-0"
+      />
       <div class="flex flex-wrap items-end gap-3">
         <div class="w-[136px] space-y-1">
           <label for="stats-type" class="block text-[12px] font-medium text-ink-secondary">
@@ -710,7 +724,17 @@ onMounted(() => {
         </div>
       </div>
 
-      <section class="rounded-[var(--radius-md)] border border-hairline bg-surface p-5">
+      <section
+        :class="[
+          'relative overflow-hidden rounded-[var(--radius-md)] border border-hairline bg-surface p-5 transition-opacity duration-150',
+          loading ? 'opacity-65' : 'opacity-100',
+        ]"
+      >
+        <LoadingBar
+          :active="loading"
+          label="正在更新统计图表"
+          class="absolute inset-x-0 top-0"
+        />
         <div class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2.5">
           <h2 class="m-0 text-[15px] font-semibold text-ink">
             {{ statisticLabelOf(result.statistic) }}

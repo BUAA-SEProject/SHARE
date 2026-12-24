@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useResizeObserver } from '@vueuse/core'
-import { Minus, Plus, RotateCcw } from '@lucide/vue'
+import { Loader2, Minus, Plus, RotateCcw } from '@lucide/vue'
 import * as echarts from 'echarts'
 import type { EChartsOption } from 'echarts'
+import LoadingBar from '../../../shared/ui/LoadingBar.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -124,12 +125,22 @@ onBeforeUnmount(() => {
       :aria-label="ariaLabel"
     />
 
+    <LoadingBar
+      :active="loading"
+      label="正在加载图表"
+      class="absolute inset-x-0 top-0 z-30"
+    />
+
     <div
       v-if="loading || empty"
       class="absolute inset-0 flex items-center justify-center bg-canvas/90 px-6 text-center text-[13.5px] text-ink-secondary"
       :role="loading ? 'status' : undefined"
     >
-      {{ loading ? '正在加载图表…' : emptyText }}
+      <span v-if="loading" class="inline-flex items-center gap-2 font-medium text-brand">
+        <Loader2 class="h-4 w-4 animate-spin" />
+        <span>正在加载图表…</span>
+      </span>
+      <template v-else>{{ emptyText }}</template>
     </div>
   </div>
 </template>

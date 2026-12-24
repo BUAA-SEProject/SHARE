@@ -14,6 +14,7 @@ import {
   Users,
 } from '@lucide/vue'
 import EmptyState from '../../shared/ui/EmptyState.vue'
+import LoadingBar from '../../shared/ui/LoadingBar.vue'
 import { useScopeStore } from '../../shared/scope'
 import { useConsoleSession } from '../console/session'
 import {
@@ -421,7 +422,12 @@ watch([scholarId, dataScope], () => void load(), { immediate: true })
             </section>
 
             <!-- Scholar Achievements Stream -->
-            <section class="rounded-[var(--radius-md)] border border-hairline bg-surface p-5">
+            <section class="relative overflow-hidden rounded-[var(--radius-md)] border border-hairline bg-surface p-5">
+              <LoadingBar
+                :active="achievementsLoading || achievementsLoadingMore"
+                label="正在加载学者成果"
+                class="absolute inset-x-0 top-0"
+              />
               <div class="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
                 <div class="flex items-baseline gap-2">
                   <h2 class="m-0 text-[15px] font-semibold text-ink">学术成果</h2>

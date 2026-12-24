@@ -15,6 +15,7 @@ import {
 import EChartPanel from './components/EChartPanel.vue'
 import EntityPicker from './components/EntityPicker.vue'
 import ScholarPicker from './components/ScholarPicker.vue'
+import LoadingBar from '../../shared/ui/LoadingBar.vue'
 import SlideDrawer from '../../shared/ui/SlideDrawer.vue'
 import {
   PublicApiError,
@@ -735,7 +736,12 @@ onMounted(() => {
 
     <!-- MODE 2: Two-Scholar Shortest Path -->
     <template v-else-if="activeMode === 'path'">
-      <div class="rounded-[var(--radius-md)] border border-hairline bg-surface p-5 space-y-4">
+      <div class="relative overflow-hidden rounded-[var(--radius-md)] border border-hairline bg-surface p-5 space-y-4">
+        <LoadingBar
+          :active="pathLoading"
+          label="正在计算合作路径"
+          class="absolute inset-x-0 top-0"
+        />
         <div class="grid grid-cols-1 items-end gap-3 md:grid-cols-[1fr_auto_1fr_auto]">
           <ScholarPicker v-model="fromSelection" scope="real" label="起点学者" placeholder="搜索学者姓名…" />
           <button type="button" class="btn-secondary h-[34px] px-2.5" title="互换" @click="swapPathEndpoints">
