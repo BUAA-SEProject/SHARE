@@ -2,7 +2,7 @@
 use super::{
     batch_write,
     candidates::{Card, Catalog},
-    profiles::evaluate_cluster,
+    profiles::{MultiDecision, MultiOutcome, evaluate_cluster, evaluate_multi_candidates},
     reviews, runs,
 };
 use crate::scholar_tx::{Result, conflict, db};
@@ -179,7 +179,7 @@ async fn claim(pool: &PgPool) -> Result<Option<(Run, Vec<Item>)>> {
     }
     let items=sqlx::query_as("WITH picked AS (SELECT id FROM ai_governance_items WHERE run_id=$1 AND status='pending'
         ORDER BY id LIMIT 6 FOR UPDATE SKIP LOCKED)
-        UPDATE ai_governance_items i SET status='processing',lease_owner=$2,lease_expires_at=now()+interval '120 seconds',
+        UPDATE ai_governance_items i SET status='processing',lease_owner=$2,lease_expires_at=now()+interval '180 seconds',
         attempts=attempts+1,updated_at=now() FROM picked WHERE i.id=picked.id RETURNING i.id,i.public_id,i.lease_owner,i.candidate_payload")
         .bind(run.id).bind(Uuid::new_v4().to_string()).fetch_all(&mut *tx).await.map_err(db)?;
     runs::progress(&mut tx, run.id).await?;
@@ -242,6 +242,18 @@ impl Plan {
             [] => ("dismiss", "所有候选均不匹配，保留独立记录"),
             _ => ("manual_review", "多位学者同时匹配"),
         };
+        let joined = reasons
+            .into_iter()
+            .take(2)
+            .map(|s| s.trim().trim_end_matches(['。', '；', ';']))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("；");
+        let full_reason = if joined.is_empty() {
+            format!("{reason}。")
+        } else {
+            format!("{reason}：{joined}。")
+        };
         Self {
             action,
             winner: if matches!(action, "merge" | "link") {
@@ -251,10 +263,30 @@ impl Plan {
             },
             confidence: Some(confidence),
             used_llm: true,
-            reason: format!("{reason}。{}", reasons.join("；"))
-                .chars()
-                .take(1000)
-                .collect(),
+            reason: full_reason.chars().take(300).collect(),
+        }
+    }
+
+    pub(super) fn from_multi(outcome: &MultiOutcome, min: f32) -> Self {
+        if !outcome.used_llm {
+            return Self::failed();
+        }
+        let Some(conf) = outcome.confidence else {
+            return Self::failed();
+        };
+        let (action, winner) = match outcome.decision {
+            MultiDecision::Match if conf >= min && outcome.winner.is_some() => {
+                ("link", outcome.winner)
+            }
+            MultiDecision::None if conf >= min => ("dismiss", None),
+            _ => ("manual_review", None),
+        };
+        Self {
+            action,
+            winner,
+            confidence: Some(conf),
+            used_llm: true,
+            reason: outcome.summary.chars().take(300).collect(),
         }
     }
 }
@@ -294,19 +326,19 @@ async fn evaluate(pool: &PgPool, card: &Card, min: f32) -> Result<Plan> {
         return Ok(Plan::new("skipped", "本机构没有可关联学者，保留未关联署名"));
     }
     let ids = card.sample_ids();
-    let secondary = card.pair.then(|| card.candidates[1].id);
-    let mut answers = vec![];
-    for candidate in &card.candidates {
-        let answer = evaluate_cluster(pool, candidate.id, secondary, &ids).await?;
+    if card.pair {
+        let secondary = Some(card.candidates[1].id);
+        let answer = evaluate_cluster(pool, card.candidates[0].id, secondary, &ids).await?;
         if answer["used_llm"] != true {
             return Ok(Plan::failed());
         }
-        answers.push((candidate.id, answer));
-        if card.pair {
-            break;
-        }
+        return Ok(Plan::score(&[(card.candidates[0].id, answer)], true, min));
     }
-    let mut plan = Plan::score(&answers, card.pair, min);
+
+    let cand_ids: Vec<Uuid> = card.candidates.iter().map(|c| c.id).collect();
+    let outcome =
+        evaluate_multi_candidates(pool, &card.organization_name, &cand_ids, &ids).await?;
+    let mut plan = Plan::from_multi(&outcome, min);
     // 单条复核单不能排除同一机构下其他同名署名的全部候选。
     if card.review.is_some() && plan.action == "dismiss" {
         plan.action = "skipped";
@@ -391,7 +423,7 @@ pub async fn run_ai_governance_worker_tick(state: &AppState) -> Result<usize> {
         let min = run.min_confidence;
         jobs.spawn(async move {
             let plan = match timeout(
-                Duration::from_secs(105),
+                Duration::from_secs(150),
                 evaluate(&pool, &item.candidate_payload, min),
             )
             .await
@@ -487,6 +519,68 @@ mod tests {
             )
             .action,
             "failed"
+        );
+    }
+
+    #[test]
+    fn multi_selection_maps_to_link_dismiss_manual_or_failed() {
+        use super::super::profiles::{MultiDecision, MultiSelection, validate_multi_selection};
+        let ids = [Uuid::from_u128(10), Uuid::from_u128(20)];
+        let good = validate_multi_selection(
+            MultiSelection {
+                decision: MultiDecision::Match,
+                matched_index: Some(2),
+                finalist_indices: vec![],
+                confidence: 95,
+                summary: "唯一匹配 [2] Zhiqiang Chen，均聚焦静态 CT 重建。；".into(),
+            },
+            &ids,
+        )
+        .unwrap();
+        let plan = Plan::from_multi(&good, 0.90);
+        assert_eq!(plan.action, "link");
+        assert_eq!(plan.winner, Some(ids[1]));
+        assert_eq!(plan.reason, "唯一匹配 [2] Zhiqiang Chen，均聚焦静态 CT 重建。");
+
+        let none_high = validate_multi_selection(
+            MultiSelection {
+                decision: MultiDecision::None,
+                matched_index: None,
+                finalist_indices: vec![],
+                confidence: 94,
+                summary: "待归属成果为 OLED 材料，全部同名候选均在电力与城市计算领域".into(),
+            },
+            &ids,
+        )
+        .unwrap();
+        assert_eq!(Plan::from_multi(&none_high, 0.90).action, "dismiss");
+        assert_eq!(Plan::from_multi(&none_high, 0.95).action, "manual_review");
+
+        assert!(
+            validate_multi_selection(
+                MultiSelection {
+                    decision: MultiDecision::Match,
+                    matched_index: Some(3),
+                    finalist_indices: vec![],
+                    confidence: 95,
+                    summary: "越界".into(),
+                },
+                &ids,
+            )
+            .is_none()
+        );
+        assert!(
+            validate_multi_selection(
+                MultiSelection {
+                    decision: MultiDecision::Uncertain,
+                    matched_index: None,
+                    finalist_indices: vec![1, 2],
+                    confidence: 105,
+                    summary: "越界分数".into(),
+                },
+                &ids,
+            )
+            .is_none()
         );
     }
 }

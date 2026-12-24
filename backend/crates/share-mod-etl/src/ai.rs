@@ -1,4 +1,5 @@
 //! 管理员草稿工具。模型只提供候选数据，发布资格由现有清洗器判定。
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use pinyin::ToPinyin;
@@ -67,13 +68,35 @@ fn completion_url(base: &str) -> Option<Url> {
 
 fn parse_content(content: &str) -> Option<Value> {
     let text = content.trim();
-    let text = if let Some(block) = text.strip_prefix("```") {
-        let block = block.strip_suffix("```")?.trim();
-        block.strip_prefix("json").unwrap_or(block).trim()
-    } else {
-        text
-    };
-    serde_json::from_str(text).ok()
+    if let Ok(value) = serde_json::from_str::<Value>(text)
+        && value.is_object()
+    {
+        return Some(value);
+    }
+    if let Some(block) = text.strip_prefix("```")
+        && let Some(block) = block.strip_suffix("```")
+    {
+        let body = block.trim();
+        let body = body
+            .strip_prefix("json")
+            .or_else(|| body.strip_prefix("JSON"))
+            .unwrap_or(body)
+            .trim();
+        if let Ok(value) = serde_json::from_str::<Value>(body)
+            && value.is_object()
+        {
+            return Some(value);
+        }
+    }
+    let start = text.find('{')?;
+    let end = text.rfind('}')?;
+    if end > start
+        && let Ok(value) = serde_json::from_str::<Value>(&text[start..=end])
+        && value.is_object()
+    {
+        return Some(value);
+    }
+    None
 }
 
 fn configured_model() -> Option<String> {
@@ -81,33 +104,116 @@ fn configured_model() -> Option<String> {
     Some(setting("AI_API_MODEL", "LLM_MODEL").unwrap_or_else(|| "deepseek-chat".into()))
 }
 
+fn shared_http_client() -> Option<&'static reqwest::Client> {
+    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(50))
+                .pool_max_idle_per_host(16)
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .ok()
+        })
+        .as_ref()
+}
+
+fn should_retry_status(status: reqwest::StatusCode) -> bool {
+    status == reqwest::StatusCode::REQUEST_TIMEOUT
+        || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+        || status.is_server_error()
+}
+
 async fn complete<T: DeserializeOwned>(model: &str, system: &str, data: Value) -> Option<T> {
     let base =
         setting("AI_API_URL", "LLM_API_BASE").unwrap_or_else(|| "https://api.deepseek.com".into());
     let url = completion_url(&base)?;
-    let body = json!({
-        "model":model, "temperature":0.1, "response_format":{"type":"json_object"},
-        "messages":[{"role":"system","content":system},{"role":"user","content":data.to_string()}]
-    });
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(45))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .ok()?;
-    let response = client
-        .post(url)
-        .bearer_auth(setting("AI_API_KEY", "LLM_API_KEY")?)
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(body.to_string())
-        .send()
-        .await
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
+    let api_key = setting("AI_API_KEY", "LLM_API_KEY")?;
+    let client = shared_http_client()?;
+    let payload = json!({
+        "model": model,
+        "temperature": 0.1,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": data.to_string()}
+        ]
+    })
+    .to_string();
+
+    const MAX_ATTEMPTS: usize = 3;
+    for attempt in 1..=MAX_ATTEMPTS {
+        let send_res = client
+            .post(url.clone())
+            .bearer_auth(&api_key)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(payload.clone())
+            .send()
+            .await;
+        match send_res {
+            Ok(response) => {
+                let status = response.status();
+                if !status.is_success() {
+                    tracing::warn!(
+                        model,
+                        attempt,
+                        status = status.as_u16(),
+                        "AI 模型接口返回非成功状态"
+                    );
+                    if attempt < MAX_ATTEMPTS && should_retry_status(status) {
+                        tokio::time::sleep(Duration::from_millis(1000 * attempt as u64)).await;
+                        continue;
+                    }
+                    return None;
+                }
+                let bytes = match response.bytes().await {
+                    Ok(b) => b,
+                    Err(err) => {
+                        tracing::warn!(model, attempt, error = %err, "读取 AI 响应正文失败");
+                        if attempt < MAX_ATTEMPTS {
+                            tokio::time::sleep(Duration::from_millis(1000 * attempt as u64)).await;
+                            continue;
+                        }
+                        return None;
+                    }
+                };
+                let parsed = serde_json::from_slice::<Value>(&bytes)
+                    .ok()
+                    .and_then(|reply| {
+                        reply["choices"][0]["message"]["content"]
+                            .as_str()
+                            .map(str::to_owned)
+                    })
+                    .and_then(|content| parse_content(&content))
+                    .and_then(|value| serde_json::from_value::<T>(value).ok());
+                if let Some(answer) = parsed {
+                    return Some(answer);
+                }
+                tracing::warn!(model, attempt, "AI 返回内容无法解析为预期 JSON 结构");
+                if attempt < MAX_ATTEMPTS {
+                    tokio::time::sleep(Duration::from_millis(800 * attempt as u64)).await;
+                    continue;
+                }
+                return None;
+            }
+            Err(err) => {
+                tracing::warn!(
+                    model,
+                    attempt,
+                    is_timeout = err.is_timeout(),
+                    is_connect = err.is_connect(),
+                    "AI 模型网络请求失败"
+                );
+                if attempt < MAX_ATTEMPTS {
+                    tokio::time::sleep(Duration::from_millis(1200 * attempt as u64)).await;
+                    continue;
+                }
+                return None;
+            }
+        }
     }
-    let reply: Value = serde_json::from_slice(&response.bytes().await.ok()?).ok()?;
-    let content = reply["choices"][0]["message"]["content"].as_str()?;
-    serde_json::from_value(parse_content(content)?).ok()
+    None
 }
 
 async fn draft<T: DeserializeOwned>(

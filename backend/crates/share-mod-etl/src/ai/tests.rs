@@ -51,6 +51,10 @@ fn builds_completion_url_and_decodes_fenced_json() {
         parse_content(" ```json\n{\"records\":[]}\n``` "),
         Some(json!({"records":[]}))
     );
+    assert_eq!(
+        parse_content("结论如下：{\"decision\":\"none\",\"confidence\":92} 完毕"),
+        Some(json!({"decision":"none","confidence":92}))
+    );
     assert!(parse_content("无结果").is_none());
 }
 
