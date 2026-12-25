@@ -31,6 +31,7 @@ enum WorksScope {
 #[serde(deny_unknown_fields)]
 struct AwardsScope {
     keyword: String,
+    max_records: Option<usize>,
 }
 
 fn scope(code: &str, stamp: &InputStamp) -> Result<Query, Failure> {
@@ -103,9 +104,11 @@ pub(crate) fn parse_scope(code: &str, params: &serde_json::Value) -> Result<Quer
             Ok(Query::Patents(query))
         }
         "nsf" => {
-            let AwardsScope { keyword } =
-                serde_json::from_value(params.clone()).map_err(|_| FetchError::InvalidWindow)?;
-            if keyword.trim().is_empty() {
+            let AwardsScope {
+                keyword,
+                max_records,
+            } = serde_json::from_value(params.clone()).map_err(|_| FetchError::InvalidWindow)?;
+            if keyword.trim().is_empty() || max_records == Some(0) {
                 return Err(FetchError::InvalidWindow);
             }
             Ok(Query::Awards(keyword))
@@ -205,20 +208,24 @@ fn edition(row: &SourceRecord) -> String {
     digest(&row.source_fields)
 }
 
-fn prepare(records: &[SourceRecord], cursor: Option<String>, basis: &str) -> Result<Page, Failure> {
+fn max_records(stamp: &InputStamp) -> Option<usize> {
+    usize::try_from(stamp.scope_params["max_records"].as_u64()?).ok()
+}
+
+fn capped_total(total: Option<u64>, limit: Option<usize>) -> Option<usize> {
+    let total = total?;
+    usize::try_from(limit.map_or(total, |n| total.min(n as u64))).ok()
+}
+
+fn prepare(records: &[SourceRecord], basis: &str) -> Result<Vec<PreparedSource>, Failure> {
     let at = Utc::now();
-    let rows = records
+    records
         .iter()
         .map(|row| {
             PreparedSource::from_record(row, &edition(row), basis, at)
                 .map_err(|_| Failure::Fetch(FetchError::InvalidResponse))
         })
-        .collect::<Result<_, _>>()?;
-    Ok(Page {
-        rows,
-        last: cursor.is_none(),
-        cursor,
-    })
+        .collect()
 }
 
 // 旧游标若停在页内，先按原页长校对摘要并读完该页。
@@ -239,11 +246,7 @@ fn work_page(
         return Err(Failure::Fetch(FetchError::InvalidResponse));
     }
     let len = page.records.len();
-    let limit = stamp
-        .scope_params
-        .get("max_records")
-        .and_then(|n| n.as_u64())
-        .map(|n| n as usize);
+    let limit = max_records(stamp);
     let remaining = limit.unwrap_or(usize::MAX).saturating_sub(pos.fetched);
     if remaining == 0 {
         return Err(Failure::InvalidCursor);
@@ -281,19 +284,38 @@ fn work_page(
     {
         p.fetched = pos.fetched + (end - pos.offset);
     }
-    prepare(
-        &page.records[pos.offset..end],
-        next.map(|p| encode(stamp, p)),
-        basis,
-    )
+    Ok(Page {
+        rows: prepare(&page.records[pos.offset..end], basis)?,
+        total_count: capped_total(page.total_count, limit),
+        last: next.is_none(),
+        cursor: next.map(|p| encode(stamp, p)),
+    })
 }
 
-fn nsf_page(stamp: &InputStamp, page: nsf::Page, basis: &str) -> Result<Page, Failure> {
-    prepare(
-        &page.records,
-        page.next_offset.map(|n| encode(stamp, n)),
-        basis,
-    )
+fn nsf_page(
+    stamp: &InputStamp,
+    offset: u32,
+    mut page: nsf::Page,
+    basis: &str,
+) -> Result<Page, Failure> {
+    let limit = max_records(stamp);
+    if let Some(limit) = limit {
+        // NSF 的偏移量从 1 开始，续跑时只扣除已读的记录。
+        let remaining = limit.saturating_sub((offset - 1) as usize);
+        if remaining == 0 {
+            return Err(Failure::InvalidCursor);
+        }
+        if page.records.len() >= remaining {
+            page.records.truncate(remaining);
+            page.next_offset = None;
+        }
+    }
+    Ok(Page {
+        rows: prepare(&page.records, basis)?,
+        total_count: capped_total(page.total_count, limit),
+        last: page.next_offset.is_none(),
+        cursor: page.next_offset.map(|n| encode(stamp, n)),
+    })
 }
 
 fn lens_position(stamp: &InputStamp, cursor: Option<&str>) -> Result<Position, Failure> {
@@ -335,6 +357,7 @@ async fn lens_page(
         return Err(Failure::InvalidCursor);
     }
     let size = stamp.batch_size as usize;
+    let total_count = capped_total(page.as_ref().and_then(|p| p.total_count), limit);
     let rows = if let Some(mut page) = page {
         if page
             .next_scroll_id
@@ -345,7 +368,7 @@ async fn lens_page(
         }
         pos.token = page.next_scroll_id;
         page.records.truncate(remaining);
-        let mut rows = prepare(&page.records, None, basis)?.rows;
+        let mut rows = prepare(&page.records, basis)?;
         for row in rows.drain(size.min(rows.len())..) {
             pos.pending.push(archive_row(raw, &row).await?);
         }
@@ -365,6 +388,7 @@ async fn lens_page(
     let last = rows.len() == remaining || (pos.pending.is_empty() && pos.token.is_none());
     Ok(Page {
         rows,
+        total_count,
         last,
         cursor: (!last).then(|| encode(stamp, pos)),
     })
@@ -457,7 +481,7 @@ pub(super) async fn read(
             .map_err(Failure::Fetch)?;
             adapter.clock.defer_rate_limits = true;
             let page = adapter.read_page(offset).await.map_err(Failure::Fetch)?;
-            nsf_page(stamp, page, &task.use_basis)
+            nsf_page(stamp, offset, page, &task.use_basis)
         }
     }
 }
@@ -587,12 +611,13 @@ mod structured_tests {
                 .map(|n| json!({"id":format!("https://openalex.org/G{n}"),"display_name":"项目"}))
                 .collect::<Vec<_>>();
             let bytes = serde_json::to_vec(
-                &json!({"meta":{"next_cursor":format!("after{start}")},"results":results}),
+                &json!({"meta":{"count":500,"next_cursor":format!("after{start}")},"results":results}),
             )
             .unwrap();
             openalex_awards::parse_page(&bytes, "*").unwrap()
         };
         let first = work_page(&stamp, Position::default(), page(1), "fixture").unwrap();
+        assert_eq!(first.total_count, Some(203));
         assert_eq!(first.rows.len(), 120);
         let pos = work_position(&stamp, first.cursor.as_deref()).unwrap();
         assert_eq!((pos.fetched, pos.offset), (120, 120));
@@ -635,7 +660,8 @@ mod structured_tests {
                     "application_number":"CN201310633348.X","invention_title":[{"text":"测试专利"}]
                 }
             })).collect::<Vec<_>>();
-            let bytes = serde_json::to_vec(&json!({"data":data,"scroll_id":token})).unwrap();
+            let bytes =
+                serde_json::to_vec(&json!({"data":data,"scroll_id":token,"total":6})).unwrap();
             lens::parse_page(&bytes, true).unwrap()
         };
         let raw = Archive::default();
@@ -649,6 +675,7 @@ mod structured_tests {
         )
         .await
         .unwrap();
+        assert_eq!(first.total_count, Some(4));
         assert_eq!(first.rows.len(), 2);
         let pos = lens_position(&stamp, first.cursor.as_deref()).unwrap();
         assert_eq!(pos.pending.len(), 1);

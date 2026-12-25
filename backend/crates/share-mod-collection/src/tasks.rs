@@ -31,6 +31,8 @@ pub(super) struct Create {
     pub data_scope: String,
     preview_id: Option<String>,
     pub mapping_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_total: Option<i64>,
 }
 pub(super) const SELECT:&str="SELECT t.*,s.public_id source_uuid,p.public_id parent_uuid,
  (SELECT jsonb_build_object('linked',count(DISTINCT a.id),'published',count(DISTINCT a.id) FILTER (WHERE a.publication_status='published'),'pending_review',count(DISTINCT a.id) FILTER (WHERE a.publication_status='pending_review')) FROM source_records r JOIN achievements a ON a.id=r.achievement_id WHERE r.task_id=t.id) publication_progress FROM collection_tasks t JOIN data_sources s ON s.id=t.source_id LEFT JOIN collection_tasks p ON p.id=t.parent_task_id";
@@ -47,6 +49,7 @@ pub(super) fn view(t: &PgRow) -> Value {
     let count = |k: &str| t.get::<i64, _>(k);
     let mut v = json!({"id":t.get::<Uuid,_>("public_id"),"source_id":t.get::<Uuid,_>("source_uuid"),"parent_id":t.get::<Option<Uuid>,_>("parent_uuid"),
  "status":STATES.iter().find(|(s,_)|*s==status).map(|(_,v)|v),"scope":t.get::<Value,_>("scope_params"),"batch_size":t.get::<i32,_>("batch_size"),"data_scope":t.get::<String,_>("data_scope"),
+ "estimated_total":t.get::<Option<i64>,_>("estimated_total"),
  "cursor":if t.get::<Option<Value>,_>("cursor_state").is_some(){"***"}else{""},
  "error":t.get::<Option<String>,_>("failure_code").map(|code|json!({"code":code,"message":t.get::<Option<String>,_>("failure_message"),"next_attempt_at":t.get::<DateTime<Utc>,_>("next_attempt_at")})),
  "created_at":t.get::<DateTime<Utc>,_>("created_at"),"ended_at":t.get::<Option<DateTime<Utc>>,_>("finished_at"),"publication_progress":t.get::<Value,_>("publication_progress")});
@@ -142,10 +145,20 @@ async fn one(tx: &mut PgTx<'_>, id: Uuid) -> Result<Value> {
             .map_err(db)?,
     ))
 }
+fn requested_total(v: &Create) -> Result<Option<i64>> {
+    ensure(v.estimated_total.is_none_or(|n| n >= 0))?;
+    let limit = v.scope["max_records"].as_i64().filter(|n| *n >= 0);
+    Ok(match (v.estimated_total, limit) {
+        (Some(total), Some(limit)) => Some(total.min(limit)),
+        (total, _) => total,
+    })
+}
+
 pub(super) async fn create(tx: &mut PgTx<'_>, a: &Admin, mut v: Create) -> Result<Value> {
     ensure(
         v.scope.is_object() && (1..=1000).contains(&v.batch_size) && valid(&v.mapping_version, 64),
     )?;
+    let estimated_total = requested_total(&v)?;
     data_scope(&v.data_scope)?;
     let s = sources::lock(tx, uuid(&v.source_id)?).await?;
     sources::ready(&s, &a.state.config)?;
@@ -186,10 +199,26 @@ pub(super) async fn create(tx: &mut PgTx<'_>, a: &Admin, mut v: Create) -> Resul
     } else {
         None
     };
-    let id:Uuid=sqlx::query_scalar("INSERT INTO collection_tasks(source_id,preview_id,data_scope,scope_params,mapping_version,batch_size,created_by,next_attempt_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,greatest(now(),(SELECT max(next_attempt_at) FROM collection_tasks
- WHERE source_id=$1 AND failure_code='SOURCE_RATE_LIMITED'))) RETURNING public_id")
- .bind(s.get::<i64,_>("id")).bind(pid).bind(v.data_scope).bind(v.scope).bind(v.mapping_version).bind(v.batch_size).bind(a.user.account_db_id).fetch_one(&mut **tx).await.map_err(db)?;
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO collection_tasks(source_id,preview_id,data_scope,scope_params,mapping_version,
+            batch_size,created_by,estimated_total,next_attempt_at)
+         VALUES($1,$2,$3,$4,$5,$6,$7,
+            COALESCE($8::bigint,(SELECT estimated_records FROM import_previews WHERE id=$2)),
+            greatest(now(),(SELECT max(next_attempt_at) FROM collection_tasks
+                WHERE source_id=$1 AND failure_code='SOURCE_RATE_LIMITED')))
+         RETURNING public_id",
+    )
+    .bind(s.get::<i64, _>("id"))
+    .bind(pid)
+    .bind(v.data_scope)
+    .bind(v.scope)
+    .bind(v.mapping_version)
+    .bind(v.batch_size)
+    .bind(a.user.account_db_id)
+    .bind(estimated_total)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db)?;
     one(tx, id).await
 }
 pub(super) async fn stop(tx: &mut PgTx<'_>, id: Uuid, v: Stop) -> Result<Value> {
@@ -256,13 +285,43 @@ pub(super) async fn child(tx: &mut PgTx<'_>, old: &PgRow, actor: i64) -> Result<
         old.get("cursor_state"),
         old.get::<Option<String>, _>("failure_code").as_deref() == Some("CURSOR_EXPIRED"),
     );
-    sqlx::query_scalar("INSERT INTO collection_tasks(source_id,parent_task_id,data_scope,scope_params,mapping_version,batch_size,created_by,cursor_state,next_attempt_at)
- SELECT source_id,id,data_scope,scope_params,mapping_version,batch_size,$2,$3,greatest(now(),next_attempt_at) FROM collection_tasks WHERE id=$1 RETURNING public_id")
- .bind(old.get::<i64,_>("id")).bind(actor).bind(cursor).fetch_one(&mut **tx).await.map_err(db)
+    sqlx::query_scalar(
+        "INSERT INTO collection_tasks(source_id,parent_task_id,data_scope,scope_params,mapping_version,
+            batch_size,created_by,cursor_state,next_attempt_at,estimated_total)
+         SELECT source_id,id,data_scope,scope_params,mapping_version,batch_size,$2,$3,
+            greatest(now(),next_attempt_at),
+            CASE WHEN estimated_total IS NOT NULL THEN greatest(0,estimated_total-processed_count) END
+         FROM collection_tasks WHERE id=$1 RETURNING public_id",
+    )
+    .bind(old.get::<i64, _>("id"))
+    .bind(actor)
+    .bind(cursor)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn estimated_total_is_optional_nonnegative_and_capped() {
+        let mut body = json!({
+            "source_id": Uuid::nil(), "scope":{"max_records":10}, "batch_size":5,
+            "data_scope":"real", "mapping_version":"v1"
+        });
+        let old: Create = serde_json::from_value(body.clone()).unwrap();
+        assert_eq!(requested_total(&old).unwrap(), None);
+        assert!(json!(old).get("estimated_total").is_none());
+        for (value, expected) in [(None, None), (Some(0), Some(0)), (Some(12), Some(10))] {
+            body["estimated_total"] = json!(value);
+            let request = serde_json::from_value(body.clone()).unwrap();
+            assert_eq!(requested_total(&request).unwrap(), expected);
+        }
+        body["estimated_total"] = json!(-1);
+        assert!(requested_total(&serde_json::from_value(body).unwrap()).is_err());
+    }
+
     #[test]
     fn quarantine_samples_only_expose_the_title_from_the_archive() {
         let row = json!({"source_record_key":"a","raw_object_key":"private",

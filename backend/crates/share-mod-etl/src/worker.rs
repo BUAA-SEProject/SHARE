@@ -32,6 +32,7 @@ struct Page {
     rows: Vec<PreparedSource>,
     cursor: Option<String>,
     last: bool,
+    pub total_count: Option<usize>,
 }
 
 trait RawStore {
@@ -404,6 +405,34 @@ impl Task {
     }
 }
 
+// 上游总数覆盖整条续跑链。当前任务的已处理量包含刚写入的批次，不能再从总数中扣除。
+pub(crate) async fn fill_estimated_total(
+    tx: &mut share_storage::PgTx<'_>,
+    task_id: i64,
+    total: usize,
+) -> Result<(), AppError> {
+    sqlx::query(
+        "WITH RECURSIVE ancestors AS (
+            SELECT p.id,p.parent_task_id,p.processed_count
+            FROM collection_tasks t JOIN collection_tasks p ON p.id=t.parent_task_id
+            WHERE t.id=$1
+            UNION
+            SELECT p.id,p.parent_task_id,p.processed_count
+            FROM ancestors a JOIN collection_tasks p ON p.id=a.parent_task_id
+         )
+         UPDATE collection_tasks
+         SET estimated_total=GREATEST(processed_count,
+             $2::bigint - (SELECT COALESCE(sum(processed_count),0) FROM ancestors))
+         WHERE id=$1 AND estimated_total IS NULL",
+    )
+    .bind(task_id)
+    .bind(i64::try_from(total).map_err(|_| storage_error())?)
+    .execute(&mut **tx)
+    .await
+    .map_err(|_| storage_error())?;
+    Ok(())
+}
+
 // 按来源最近一次提交的回执限速，切换任务或重启后仍然有效。
 async fn ready(conn: &mut PgConnection, source: i64, adapter: &str) -> Result<bool, AppError> {
     sqlx::query_scalar(
@@ -442,11 +471,18 @@ async fn run(
     }
     let seq = i32::try_from(task.seq).map_err(|_| storage_error())?;
     let input = match task.read(state, &mut conn, exec.task_id, raw).await {
-        Ok(page) => task.archive(raw, page, seq).await,
+        Ok(page) => {
+            let total = page.total_count;
+            task.archive(raw, page, seq)
+                .await
+                .map(|batch| (batch, total))
+        }
         Err(e) => Err(e),
     };
     match input {
-        Ok(batch) => batch::process_on(&mut conn, state, exec, batch, Some(&task.stamp)).await?,
+        Ok((batch, total)) => {
+            batch::process_on(&mut conn, state, exec, batch, Some(&task.stamp), total).await?
+        }
         Err(failure) => {
             batch::fail_on(
                 &mut conn,

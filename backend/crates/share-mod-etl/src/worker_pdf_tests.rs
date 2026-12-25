@@ -26,6 +26,7 @@ fn verified_pdf_resumes_without_losing_personal_awards_or_splitting_merged_cells
     let mut excluded = 0;
     for (page, expected) in [64, 64, 59].into_iter().enumerate() {
         let result = read(&pdf, cursor.as_deref(), 64, "fixture", at()).expect("verified edition");
+        assert_eq!(result.total_count, None);
         assert_eq!(result.rows.len(), expected);
         assert_eq!(result.last, page == 2);
         cursor = result.cursor;

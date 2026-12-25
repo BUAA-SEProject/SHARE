@@ -405,18 +405,45 @@ const { pending: creating, error: createError, runWrite: runCreate } = useMutati
 const changingTask = computed(() => writing.value || creating.value)
 let pendingCreation: { body: string; key: string; expiresAt: number } | undefined
 
-const taskMaxRecords = computed(() => {
-  const scope = task.value?.scope as Record<string, unknown> | undefined
+function taskEstimatedTotal(item: Task | null | undefined): number | null {
+  if (!item) return null
+  if (typeof item.estimated_total === 'number' && item.estimated_total > 0) {
+    return item.estimated_total
+  }
+  const scope = item.scope as Record<string, unknown> | undefined
   const val = scope && typeof scope.max_records === 'number' ? scope.max_records : null
   return val && val > 0 ? val : null
-})
+}
 
-const progressPercent = computed(() => {
-  if (!task.value) return 0
-  if (taskLabel(task.value.status) === '成功') return 100
-  if (taskMaxRecords.value) return Math.min(99, Math.round((task.value.processed_count / taskMaxRecords.value) * 100))
-  return 0
-})
+function taskProgressPercent(item: Task | null | undefined): number | null {
+  if (!item) return null
+  const label = taskLabel(item.status)
+  if (label === '成功') return 100
+  const total = taskEstimatedTotal(item)
+  if (!total) return null
+  return Math.min(99, Math.round((item.processed_count / total) * 100))
+}
+
+function taskEtaText(item: Task | null | undefined): string | null {
+  if (!item || !['待执行', '运行中', '重试'].includes(taskLabel(item.status))) return null
+  const total = taskEstimatedTotal(item)
+  if (!total || item.processed_count <= 0 || item.processed_count >= total) return null
+  const startMs = Date.parse(item.created_at)
+  const nowMs = Date.now()
+  if (!Number.isFinite(startMs) || nowMs <= startMs) return null
+  const rate = item.processed_count / Math.max(1, (nowMs - startMs) / 1000)
+  if (!Number.isFinite(rate) || rate <= 0) return null
+  const remSec = (total - item.processed_count) / rate
+  if (remSec < 60) return `约 ${Math.max(1, Math.ceil(remSec))} 秒`
+  if (remSec < 3600) return `约 ${Math.ceil(remSec / 60)} 分钟`
+  return `约 ${(remSec / 3600).toFixed(1)} 小时`
+}
+
+const taskTargetTotal = computed(() => taskEstimatedTotal(task.value))
+
+const progressPercent = computed(() => taskProgressPercent(task.value) ?? 0)
+
+const etaText = computed(() => taskEtaText(task.value))
 
 const throughputText = computed(() => {
   if (!task.value || !task.value.processed_count) return '—'
@@ -505,6 +532,7 @@ async function createTask() {
       batch_size: form.batchSize,
       data_scope: 'real' as const,
       mapping_version: source.mapping_version,
+      ...(estimateResult.value ? { estimated_total: estimateResult.value.effective_limit } : {}),
     }
     const signature = JSON.stringify(body)
     if (pendingCreation?.body !== signature || pendingCreation.expiresAt <= Date.now()) {
@@ -650,8 +678,8 @@ onUnmounted(() => window.clearInterval(timer))
             <tr>
               <th>数据来源与采集范围</th>
               <th>状态</th>
-              <th title="已处理 = 新增入库 + 重复跳过 + 拦截异常（源数据缺标题或必填字段）">
-                已处理 / 新增 / 去重 / 拦截异常
+              <th title="已处理 / 预计规模，以及新增、去重、质量拦截明细">
+                采集进度与明细
               </th>
               <th>创建时间</th>
               <th>操作</th>
@@ -681,15 +709,47 @@ onUnmounted(() => window.clearInterval(timer))
                 </div>
               </td>
               <td class="tabular-nums text-[12.5px]">
-                <strong>{{ item.processed_count.toLocaleString('zh-CN') }}</strong> /
-                <span class="text-brand font-medium">{{ item.new_count.toLocaleString('zh-CN') }}</span> /
-                <span>{{ item.duplicate_count.toLocaleString('zh-CN') }}</span> /
-                <span
-                  :class="item.quarantined_count > 0 ? 'text-sem-warn font-medium underline decoration-dotted cursor-help' : 'text-ink-muted'"
-                  :title="item.quarantined_count > 0 ? formatQuarantineTooltip(item) : undefined"
+                <div class="flex items-baseline justify-between gap-2">
+                  <div>
+                    <strong class="text-ink">{{ item.processed_count.toLocaleString('zh-CN') }}</strong>
+                    <span v-if="taskEstimatedTotal(item)" class="text-ink-muted">
+                      / {{ taskEstimatedTotal(item)!.toLocaleString('zh-CN') }}
+                    </span>
+                  </div>
+                  <span
+                    v-if="taskProgressPercent(item) !== null"
+                    class="text-[11.5px] font-semibold"
+                    :class="taskLabel(item.status) === '成功' ? 'text-sem-ok' : 'text-brand'"
+                  >
+                    {{ taskProgressPercent(item) }}%
+                  </span>
+                </div>
+                <div
+                  v-if="taskEstimatedTotal(item)"
+                  class="mt-1 h-1.5 w-40 max-w-full overflow-hidden rounded-full bg-subtle"
                 >
-                  {{ item.quarantined_count.toLocaleString('zh-CN') }}
-                </span>
+                  <div
+                    class="h-full rounded-full transition-all duration-300"
+                    :class="
+                      taskLabel(item.status) === '成功'
+                        ? 'bg-sem-ok'
+                        : ['待执行', '运行中', '重试'].includes(taskLabel(item.status))
+                          ? 'bg-brand'
+                          : 'bg-ink-muted/45'
+                    "
+                    :style="{ width: `${taskProgressPercent(item) ?? 0}%` }"
+                  />
+                </div>
+                <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-ink-muted">
+                  <span>新增 <strong class="font-medium text-brand">{{ item.new_count.toLocaleString('zh-CN') }}</strong></span>
+                  <span>去重 {{ item.duplicate_count.toLocaleString('zh-CN') }}</span>
+                  <span
+                    :class="item.quarantined_count > 0 ? 'text-sem-warn font-medium underline decoration-dotted cursor-help' : ''"
+                    :title="item.quarantined_count > 0 ? formatQuarantineTooltip(item) : undefined"
+                  >
+                    拦截 {{ item.quarantined_count.toLocaleString('zh-CN') }}
+                  </span>
+                </div>
                 <div
                   v-if="item.quarantined_count > 0"
                   class="mt-0.5 text-[11px] text-ink-muted"
@@ -1096,28 +1156,29 @@ onUnmounted(() => window.clearInterval(timer))
 
           <div class="flex flex-wrap justify-between gap-2 text-[12px] text-ink-secondary tabular-nums">
             <span>吞吐速率：<strong class="text-ink">{{ throughputText }}</strong></span>
+            <span v-if="etaText">预计剩余：<strong class="text-brand">{{ etaText }}</strong></span>
             <span>游标检查点：<strong class="text-ink">{{ task.cursor ? '已持久化' : '初始/已完成' }}</strong></span>
             <span>创建时间：<strong class="text-ink">{{ showDate(task.created_at) }}</strong></span>
           </div>
 
           <!-- Progress Bar -->
-          <div v-if="taskMaxRecords || taskLabel(task.status) === '成功' || canStop" class="space-y-1.5">
+          <div v-if="taskTargetTotal || taskLabel(task.status) === '成功' || canStop" class="space-y-1.5">
             <div class="flex items-center justify-between text-[12px] text-ink-secondary tabular-nums">
               <span>
                 已处理 <strong class="text-ink">{{ task.processed_count.toLocaleString('zh-CN') }}</strong>
-                <template v-if="taskMaxRecords"> / {{ taskMaxRecords.toLocaleString('zh-CN') }} 条</template>
+                <template v-if="taskTargetTotal"> / 预计 {{ taskTargetTotal.toLocaleString('zh-CN') }} 条</template>
                 <template v-else> 条</template>
               </span>
-              <span v-if="taskMaxRecords || taskLabel(task.status) === '成功'" class="font-semibold text-brand">
+              <span v-if="taskTargetTotal || taskLabel(task.status) === '成功'" class="font-semibold text-brand">
                 {{ progressPercent }}%
               </span>
-              <span v-else class="text-brand">流式拉取中…</span>
+              <span v-else class="text-brand">获取首批规模中…</span>
             </div>
             <div class="h-2 w-full overflow-hidden rounded-full bg-subtle">
               <div
                 class="h-full rounded-full bg-brand transition-all duration-300"
-                :class="{ 'animate-pulse': canStop && !taskMaxRecords }"
-                :style="{ width: taskMaxRecords || taskLabel(task.status) === '成功' ? `${progressPercent}%` : '45%' }"
+                :class="{ 'animate-pulse': canStop && !taskTargetTotal }"
+                :style="{ width: taskTargetTotal || taskLabel(task.status) === '成功' ? `${progressPercent}%` : '18%' }"
               />
             </div>
           </div>

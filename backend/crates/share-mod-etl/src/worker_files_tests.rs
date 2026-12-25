@@ -23,6 +23,7 @@ fn upload_replays_cursor_without_losing_bad_rows_or_borrowing_another_file() {
     let input = format!("bad\n{first}\r\n{other}\n{first}");
     let read = |bytes: &[u8], cursor: Option<&str>| upload(bytes, Real, cursor, 2, "test", at());
     let first_page = read(input.as_bytes(), None).unwrap();
+    assert_eq!(first_page.total_count, Some(4));
     assert!(!first_page.last);
     assert_eq!(first_page.rows.len(), 2);
     assert_eq!(

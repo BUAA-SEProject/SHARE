@@ -63,6 +63,7 @@ pub(super) fn read(
     let last = end == records.len();
     Ok(Page {
         rows,
+        total_count: None,
         cursor: (!last).then(|| format!("{prefix}{end}")),
         last,
     })

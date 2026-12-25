@@ -97,6 +97,7 @@ fn a_hundred_works_survive_subpages_before_the_opaque_token_advances() {
         let position = work_position(&stamp, cursor.as_deref()).unwrap();
         assert!(position.token.is_none());
         let page = work_page(&stamp, position, works(100, Some("a+/=&")), "fixture").unwrap();
+        assert_eq!(page.total_count, None);
         assert_eq!(page.rows.len(), size);
         for item in page.rows {
             assert_eq!(item.quality(), Quality::Normalized);
@@ -190,6 +191,16 @@ fn damaged_foreign_or_rebound_cursors_do_not_default_to_the_first_page() {
 }
 
 #[test]
+fn nsf_string_total_respects_record_limit() {
+    let stamp = input(json!({"keyword":"data","max_records":1}), 2);
+    assert!(scope("nsf", &stamp).is_ok());
+    let data = br#"{"response":{"award":[{"id":"1","title":"A"},{"id":"2","title":"B"}],"metadata":{"offset":1,"rpp":2,"totalCount":"7"}}}"#;
+    let page = nsf_page(&stamp, 1, nsf::parse_page(data, 1, 2).unwrap(), "fixture").unwrap();
+    assert_eq!(page.total_count, Some(1));
+    assert!(page.last && page.rows.len() == 1);
+}
+
+#[test]
 fn nsf_advances_from_one_and_persists_the_source_edition() {
     let stamp = input(json!({"keyword":"data"}), 1);
     assert_eq!(nsf_offset(&stamp, None).unwrap(), 1);
@@ -200,14 +211,27 @@ fn nsf_advances_from_one_and_persists_the_source_edition() {
         }}))
         .unwrap()
     };
-    let first = nsf_page(&stamp, nsf::parse_page(&data(1), 1, 1).unwrap(), "fixture").unwrap();
+    let first = nsf_page(
+        &stamp,
+        1,
+        nsf::parse_page(&data(1), 1, 1).unwrap(),
+        "fixture",
+    )
+    .unwrap();
+    assert_eq!(first.total_count, Some(2));
     assert!(!first.last && first.rows.len() == 1);
     let raw: Value = serde_json::from_slice(&first.rows[0].private_bytes()).unwrap();
     assert!(
         raw["source_version"].as_str().unwrap().len() == 64 && raw["payload"]["source"] == "nsf"
     );
     assert_eq!(nsf_offset(&stamp, first.cursor.as_deref()).unwrap(), 2);
-    let final_page = nsf_page(&stamp, nsf::parse_page(&data(2), 2, 1).unwrap(), "fixture").unwrap();
+    let final_page = nsf_page(
+        &stamp,
+        2,
+        nsf::parse_page(&data(2), 2, 1).unwrap(),
+        "fixture",
+    )
+    .unwrap();
     assert!(final_page.last && final_page.cursor.is_none() && final_page.rows.len() == 1);
 }
 

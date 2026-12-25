@@ -107,6 +107,7 @@ fn page(rows: Vec<PreparedSource>, prefix: &str, start: usize, total: usize) -> 
     let last = next == total;
     Page {
         rows,
+        total_count: Some(total),
         cursor: (!last).then(|| format!("{prefix}{next}")),
         last,
     }

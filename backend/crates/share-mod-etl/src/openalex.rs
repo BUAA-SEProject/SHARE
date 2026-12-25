@@ -25,6 +25,7 @@ pub enum Window {
 pub struct Page {
     pub records: Vec<SourceRecord>,
     pub next_cursor: Option<String>,
+    pub total_count: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -135,6 +136,7 @@ pub(crate) fn parse_results(
     Ok(Page {
         records,
         next_cursor,
+        total_count: response.meta.get("count").and_then(Value::as_u64),
     })
 }
 

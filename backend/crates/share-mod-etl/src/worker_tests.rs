@@ -335,12 +335,13 @@ async fn consumed_preview_reads_full_original_and_resume_follows_its_parent() {
     let raw = upload(&state).await;
     assert_eq!(tick_with(&state, &raw).await.unwrap(), 1);
     assert_eq!(progress(&state).await, ("running".into(), 2, 1, 2));
-    let counts: (i64, i64) =
-        sqlx::query_as("SELECT new_count,quarantined_count FROM pg_temp.collection_tasks")
-            .fetch_one(&state.pool)
-            .await
-            .unwrap();
-    assert_eq!(counts, (1, 1));
+    let counts: (i64, i64, i64) = sqlx::query_as(
+        "SELECT new_count,quarantined_count,estimated_total FROM pg_temp.collection_tasks",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    assert_eq!(counts, (1, 1, 3));
     run_sql(&state,"UPDATE pg_temp.collection_tasks SET status='stopped',finished_at=now(),lease_token=NULL,lease_until=NULL;
         INSERT INTO pg_temp.collection_tasks (source_id,parent_task_id,data_scope,mapping_version,created_by,
          batch_size,status,lease_token,lease_until,cursor_state)
@@ -348,6 +349,13 @@ async fn consumed_preview_reads_full_original_and_resume_follows_its_parent() {
         FROM pg_temp.collection_tasks").await;
     assert_eq!(tick_with(&state, &raw).await.unwrap(), 1);
     assert_eq!(progress(&state).await, ("succeeded".into(), 1, 2, 2));
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT estimated_total FROM pg_temp.collection_tasks WHERE parent_task_id IS NOT NULL",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining, 1);
     let seq: (i32, i32) = sqlx::query_as(
         "SELECT max(batch_seq),sum(duplicate_count)::int FROM pg_temp.collection_batch_receipts",
     )
@@ -410,13 +418,14 @@ async fn stale_input_after_download_cannot_commit_or_fail_a_new_execution() {
         .read(&state, &mut conn, exec.task_id, &raw)
         .await
         .unwrap();
+    let total = page.total_count;
     let input = task.archive(&raw, page, 1).await.unwrap();
     sqlx::query("UPDATE pg_temp.data_sources SET version=version+1")
         .execute(&mut *conn)
         .await
         .unwrap();
     assert!(matches!(
-        batch::process_on(&mut conn, &state, exec, input, Some(&task.stamp)).await,
+        batch::process_on(&mut conn, &state, exec, input, Some(&task.stamp), total).await,
         Err(AppError::Conflict {
             code: "STOPPED_OR_STALE_EXECUTION",
             ..

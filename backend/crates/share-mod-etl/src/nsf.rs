@@ -14,6 +14,7 @@ const ENDPOINT: &str = "https://api.nsf.gov/services/v1/awards.json";
 pub struct Page {
     pub records: Vec<SourceRecord>,
     pub next_offset: Option<u32>,
+    pub total_count: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -34,7 +35,7 @@ struct Awards {
 struct Metadata {
     offset: u32,
     rpp: u32,
-    total_count: u32,
+    total_count: Value,
 }
 
 fn award_record(fields: Map<String, Value>) -> Result<SourceRecord, FetchError> {
@@ -104,14 +105,22 @@ pub fn parse_page(bytes: &[u8], offset: u32, rpp: u32) -> Result<Page, FetchErro
     }
     // Never advance past a missing row, even when the upstream total
     // changes between requests. Zero matches are valid on the first page.
-    let remaining = metadata
+    let total = metadata
         .total_count
-        .checked_sub(offset - 1)
+        .as_u64()
+        .or_else(|| metadata.total_count.as_str()?.parse::<u64>().ok())
         .ok_or(FetchError::InvalidResponse)?;
-    if (remaining == 0 && offset != 1) || award.len() != remaining.min(rpp) as usize {
+    let remaining = total
+        .checked_sub(u64::from(offset - 1))
+        .ok_or(FetchError::InvalidResponse)?;
+    if (remaining == 0 && offset != 1) || award.len() != remaining.min(u64::from(rpp)) as usize {
         return Err(FetchError::InvalidResponse);
     }
-    let next_offset = (remaining > rpp).then(|| offset + rpp);
+    let next_offset = if remaining > u64::from(rpp) {
+        Some(offset.checked_add(rpp).ok_or(FetchError::InvalidResponse)?)
+    } else {
+        None
+    };
     let records = award
         .into_iter()
         .map(award_record)
@@ -119,6 +128,7 @@ pub fn parse_page(bytes: &[u8], offset: u32, rpp: u32) -> Result<Page, FetchErro
     Ok(Page {
         records,
         next_offset,
+        total_count: Some(total),
     })
 }
 

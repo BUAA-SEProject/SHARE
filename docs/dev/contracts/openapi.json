@@ -3387,6 +3387,10 @@
           "processed_count": {
             "type": "integer"
           },
+          "estimated_total": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
           "new_count": {
             "type": "integer"
           },
@@ -11370,6 +11374,10 @@
                     "type": "object",
                     "additionalProperties": true,
                     "description": "source-specific query, allowed years or registered document URL/file; no arbitrary domains"
+                  },
+                  "estimated_total": {
+                    "type": ["integer", "null"],
+                    "minimum": 0
                   },
                   "batch_size": {
                     "type": "integer",

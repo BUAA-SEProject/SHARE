@@ -123,6 +123,7 @@ pub struct LensPatents {
 pub struct Page {
     pub records: Vec<SourceRecord>,
     pub next_scroll_id: Option<String>,
+    pub total_count: Option<u64>,
 }
 
 impl LensPatents {
@@ -173,6 +174,7 @@ fn scroll_response(
         Err(FetchError::Rejected(204)) => Ok(Page {
             records: vec![],
             next_scroll_id: None,
+            total_count: None,
         }),
         result => parse_page(&result?, granted_only),
     }
@@ -182,14 +184,19 @@ fn scroll_response(
 struct Response {
     data: Vec<Value>,
     scroll_id: Option<String>,
+    #[serde(default)]
+    total: Value,
 }
 
 pub fn parse_page(bytes: &[u8], granted_only: bool) -> Result<Page, FetchError> {
     if bytes.len() > MAX_PAGE_BYTES {
         return Err(FetchError::InvalidResponse);
     }
-    let Response { data, scroll_id } =
-        serde_json::from_slice(bytes).map_err(|_| FetchError::InvalidResponse)?;
+    let Response {
+        data,
+        scroll_id,
+        total,
+    } = serde_json::from_slice(bytes).map_err(|_| FetchError::InvalidResponse)?;
     if data.len() > PAGE_SIZE {
         return Err(FetchError::InvalidResponse);
     }
@@ -201,6 +208,7 @@ pub fn parse_page(bytes: &[u8], granted_only: bool) -> Result<Page, FetchError> 
     Ok(Page {
         records,
         next_scroll_id,
+        total_count: total.as_u64(),
     })
 }
 

@@ -3085,6 +3085,7 @@ export interface components {
             batch_size: number;
             data_scope: string;
             processed_count: number;
+            estimated_total?: number | null;
             new_count: number;
             updated_count: number;
             duplicate_count: number;
@@ -5139,6 +5140,7 @@ export interface operations {
                     scope: {
                         [key: string]: unknown;
                     };
+                    estimated_total?: number | null;
                     /** @description See DI rules on its operation */
                     batch_size: number;
                     /**

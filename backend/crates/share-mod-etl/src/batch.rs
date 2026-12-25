@@ -104,6 +104,7 @@ pub(crate) struct InputStamp {
 #[derive(sqlx::FromRow)]
 struct ActiveTask {
     id: i64,
+    estimated_total: Option<i64>,
     #[sqlx(flatten)]
     stamp: InputStamp,
     version: i64,
@@ -118,7 +119,7 @@ async fn active(
     expected: Option<&InputStamp>,
 ) -> Result<ActiveTask, AppError> {
     let mut sql = String::from(
-        "SELECT t.id,t.source_id,d.version AS source_version,t.data_scope,t.scope_params,
+        "SELECT t.id,t.estimated_total,t.source_id,d.version AS source_version,t.data_scope,t.scope_params,
         t.mapping_version,d.mapping_version AS source_mapping,t.parent_task_id,
         t.preview_id,t.cursor_state,t.batch_size,t.version,t.lease_until FROM collection_tasks t
          JOIN data_sources d ON d.id=t.source_id
@@ -239,6 +240,7 @@ async fn apply(
     exec: Execution,
     batch: Batch,
     expected: Option<&InputStamp>,
+    total_count: Option<usize>,
 ) -> Result<BatchResult, AppError> {
     let seq = batch.batch_seq;
     if let Some(saved) = receipt::lock_and_replay(tx, exec, seq).await? {
@@ -285,6 +287,11 @@ async fn apply(
     let saved = receipt::save(tx, exec, seq, task.id, &progress).await?;
     let owner = &state.tx_services.collection_task;
     owner.commit_batch_progress(tx, progress).await?;
+    if task.estimated_total.is_none()
+        && let Some(total) = total_count
+    {
+        crate::worker::fill_estimated_total(tx, task.id, total).await?;
+    }
     if batch.last {
         task.check_progress(tx, exec).await?;
         owner
@@ -426,7 +433,7 @@ pub async fn process_batch(
     batch: Batch,
 ) -> Result<BatchResult, AppError> {
     let mut conn = state.pool.acquire().await.map_err(|_| storage_error())?;
-    process_on(&mut conn, state, execution, batch, None).await
+    process_on(&mut conn, state, execution, batch, None, None).await
 }
 
 // The polling worker holds a source advisory lock on this connection.
@@ -437,10 +444,11 @@ pub(crate) async fn process_on(
     execution: Execution,
     batch: Batch,
     expected: Option<&InputStamp>,
+    total_count: Option<usize>,
 ) -> Result<BatchResult, AppError> {
     let seq = batch.batch_seq;
     let mut tx = conn.begin().await.map_err(|_| storage_error())?;
-    let error = match apply(&mut tx, state, execution, batch, expected).await {
+    let error = match apply(&mut tx, state, execution, batch, expected, total_count).await {
         Ok(saved) => match tx.commit().await {
             Ok(()) => return Ok(saved),
             Err(_) => storage_error(),

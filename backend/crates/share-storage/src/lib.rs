@@ -309,6 +309,9 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
                 include_str!("../../../../infra/postgres/migrations/0007_ai_governance_v4.sql"),
                 include_str!("../../../../infra/postgres/migrations/0008_ai_cost_precision.sql"),
                 include_str!("../../../../infra/postgres/migrations/0009_ai_governance_v5.sql"),
+                include_str!(
+                    "../../../../infra/postgres/migrations/0010_collection_estimated_total.sql"
+                ),
             ] {
                 sqlx::raw_sql(migration_sql).execute(&mut *conn).await?;
             }
@@ -348,6 +351,23 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
             if !v5_ready {
                 sqlx::raw_sql(include_str!(
                     "../../../../infra/postgres/migrations/0009_ai_governance_v5.sql"
+                ))
+                .execute(&mut *conn)
+                .await?;
+            }
+            let estimated_total_ready: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = current_schema()
+                      AND table_name = 'collection_tasks'
+                      AND column_name = 'estimated_total'
+                )",
+            )
+            .fetch_one(&mut *conn)
+            .await?;
+            if !estimated_total_ready {
+                sqlx::raw_sql(include_str!(
+                    "../../../../infra/postgres/migrations/0010_collection_estimated_total.sql"
                 ))
                 .execute(&mut *conn)
                 .await?;
