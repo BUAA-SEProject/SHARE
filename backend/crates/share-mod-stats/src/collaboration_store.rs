@@ -367,7 +367,7 @@ fn db_error(error: sqlx::Error) -> AppError {
 /// 一次局部查询使用同一个只读快照，保证路径、证据与统计版本一致。
 pub(crate) struct LocalGraph {
     tx: sqlx::Transaction<'static, sqlx::Postgres>,
-    pub version: i64,
+    version: i64,
     years: (Option<i16>, Option<i16>),
     topics: Option<Vec<Uuid>>,
     organizations: Option<Vec<i64>>,

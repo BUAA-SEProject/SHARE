@@ -35,6 +35,7 @@ use crate::{
 const MAX_DISPLAY_NODES: usize = 200;
 const MAX_DISPLAY_EDGES: usize = 800;
 const SNAPSHOT_LIFETIME: TimeDelta = TimeDelta::minutes(10);
+const OVERVIEW_CACHE_TTL: TimeDelta = TimeDelta::minutes(3);
 const OVERVIEW_CAPACITY: usize = 64;
 /// Memory for issued snapshots. Beyond it the oldest ones expire early.
 const SNAPSHOT_CAPACITY: usize = 256 * 1024 * 1024;
@@ -90,12 +91,12 @@ struct OverviewQuery {
 #[derive(PartialEq, Eq)]
 struct OverviewKey {
     query: OverviewQuery,
-    graph_version: i64,
     visibility_version: i64,
 }
 
 struct CachedOverview {
     snapshot_id: i64,
+    cached_at: DateTime<Utc>,
     body: Bytes,
 }
 
@@ -125,13 +126,13 @@ async fn collaboration_overview(
     let (mut graph, visibility) = graph.visibility(&state.pool, None).await?;
     let slot = snapshots.overview_slot(OverviewKey {
         query: q,
-        graph_version: graph.version,
         visibility_version: visibility.version,
     })?;
-    // 同一版本和筛选条件只计算一次，其他查询无需等待。
+    // 同一可见性版本和筛选条件在短期缓存内只计算一次，其他查询无需等待；可见性收紧已在上方立即拦截。
     let mut cached = slot.lock().await;
     let headers = [(header::CONTENT_TYPE, "application/json")];
     if let Some(entry) = cached.as_ref()
+        && entry.cached_at + OVERVIEW_CACHE_TTL > Utc::now()
         && snapshots.is_live(entry.snapshot_id)?
     {
         let body = entry.body.clone();
@@ -170,6 +171,7 @@ async fn collaboration_overview(
     let body = Bytes::from(serde_json::to_vec(&response).map_err(|_| snapshot_error())?);
     *cached = Some(CachedOverview {
         snapshot_id: snapshot.version,
+        cached_at: Utc::now(),
         body: body.clone(),
     });
     Ok((headers, body))
@@ -858,28 +860,27 @@ mod tests {
     #[test]
     fn overview_slots_separate_versions_and_evict_in_order() {
         let snapshots = Snapshots::default();
-        let slot = |graph_version, visibility_version| {
+        let slot = |year_from, visibility_version| {
             snapshots
                 .overview_slot(OverviewKey {
-                    query: serde_json::from_value(json!({"year_from": 2020})).unwrap(),
-                    graph_version,
+                    query: serde_json::from_value(json!({"year_from": year_from})).unwrap(),
                     visibility_version,
                 })
                 .unwrap()
         };
-        let first = slot(1, 0);
-        assert!(Arc::ptr_eq(&first, &slot(1, 0)));
-        let tightened = slot(1, 1);
+        let first = slot(2020, 0);
+        assert!(Arc::ptr_eq(&first, &slot(2020, 0)));
+        let tightened = slot(2020, 1);
         assert!(!Arc::ptr_eq(&first, &tightened));
-        for version in 2..=OVERVIEW_CAPACITY as i64 {
-            assert!(!Arc::ptr_eq(&first, &slot(version, 0)));
+        for offset in 1..OVERVIEW_CAPACITY as i16 {
+            assert!(!Arc::ptr_eq(&first, &slot(2020 + offset, 0)));
         }
         assert_eq!(
             snapshots.store().unwrap().overviews.len(),
             OVERVIEW_CAPACITY
         );
-        assert!(Arc::ptr_eq(&tightened, &slot(1, 1)));
-        assert!(!Arc::ptr_eq(&first, &slot(1, 0)));
+        assert!(Arc::ptr_eq(&tightened, &slot(2020, 1)));
+        assert!(!Arc::ptr_eq(&first, &slot(2020, 0)));
     }
 
     #[test]
