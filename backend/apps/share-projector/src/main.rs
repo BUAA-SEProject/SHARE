@@ -4,7 +4,7 @@
 //! 传入 `--once` 可执行单轮 tick 后退出（便于集成测试）。
 
 use share_core::{AppState, tx_handoffs::TxServices};
-use share_storage::{AppConfig, connect_pg_pool, ensure_initial_schema};
+use share_storage::{AppConfig, connect_pg_pool, ensure_initial_schema, run_housekeeping_tick};
 use std::time::Duration;
 use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
@@ -110,6 +110,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let poll = Duration::from_millis(poll_ms);
     let workers = [
         tokio::spawn(team_atlas_worker(state.clone(), stop.clone())),
+        tokio::spawn(housekeeping_worker(state.pool.clone(), stop.clone())),
         tokio::spawn(worker(
             state.clone(),
             stop.clone(),
@@ -175,6 +176,34 @@ async fn team_atlas_worker(state: AppState, mut stop: watch::Receiver<bool>) {
             result = share_mod_stats::refresh_team_atlases(&state) => {
                 if let Err(err) = result {
                     tracing::error!(error = %err, "团队星图刷新失败");
+                }
+            }
+        }
+        delay = Duration::from_secs(interval);
+    }
+}
+
+async fn housekeeping_worker(pool: sqlx::PgPool, mut stop: watch::Receiver<bool>) {
+    let interval = std::env::var("HOUSEKEEPING_INTERVAL_SECS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .filter(|&secs| secs > 0)
+        .unwrap_or(900);
+    let mut delay = Duration::from_secs(60);
+    while !*stop.borrow() {
+        tokio::select! {
+            _ = stop.changed() => return,
+            _ = tokio::time::sleep(delay) => {}
+        }
+        tokio::select! {
+            _ = stop.changed() => return,
+            result = run_housekeeping_tick(&pool) => {
+                match result {
+                    Ok(removed) if removed > 0 => {
+                        tracing::info!(removed, "housekeeping pruned expired rows");
+                    }
+                    Ok(_) => {}
+                    Err(err) => tracing::error!(error = %err, "housekeeping tick failed"),
                 }
             }
         }

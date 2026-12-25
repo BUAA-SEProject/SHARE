@@ -377,7 +377,7 @@ async fn lens_page(
         let mut rows = Vec::new();
         for (key, len) in pos.pending.drain(..size.min(pos.pending.len())) {
             let bytes = raw.get(&key, len).await?;
-            if key != format!("etl/envelopes/{}.json", sha256_hex(&bytes)) {
+            if !super::is_valid_envelope_key(&key, &bytes) {
                 return Err(Failure::Integrity);
             }
             rows.push(PreparedSource::parse(&bytes).map_err(|_| Failure::Integrity)?);

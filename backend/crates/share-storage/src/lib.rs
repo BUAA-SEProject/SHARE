@@ -272,6 +272,8 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
     );
     const PERF_BOOST_INDEXES: &str =
         include_str!("../../../../infra/postgres/migrations/0013_perf_boost_indexes.sql");
+    const WAVE0_HOUSEKEEPING: &str =
+        include_str!("../../../../infra/postgres/migrations/0014_wave0_autovacuum_and_housekeeping.sql");
     let mut conn = pool.acquire().await?;
     sqlx::query("SELECT pg_advisory_lock(7391002)")
         .execute(&mut *conn)
@@ -322,6 +324,7 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
                 OVERVIEW_INDEXES,
                 TEAM_ATLAS,
                 PERF_BOOST_INDEXES,
+                WAVE0_HOUSEKEEPING,
             ] {
                 sqlx::raw_sql(migration_sql).execute(&mut *conn).await?;
             }
@@ -422,6 +425,20 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
             .await?;
             if !perf_boost_ready {
                 sqlx::raw_sql(PERF_BOOST_INDEXES).execute(&mut *conn).await?;
+            }
+            let wave0_ready: bool = sqlx::query_scalar(
+                "SELECT count(*) = 4 FROM pg_indexes
+                 WHERE schemaname = current_schema() AND indexname IN (
+                     'ix_idempotency_expires_at',
+                     'ix_outbox_deliveries_succeeded_processed',
+                     'ix_outbox_events_normal_created',
+                     'ix_stat_summary_meta_event_generated'
+                 )",
+            )
+            .fetch_one(&mut *conn)
+            .await?;
+            if !wave0_ready {
+                sqlx::raw_sql(WAVE0_HOUSEKEEPING).execute(&mut *conn).await?;
             }
         }
         Ok(())
@@ -930,4 +947,66 @@ pub async fn lookup_active_session(
         idle_expires_at: r.get("idle_expires_at"),
         absolute_expires_at: r.get("absolute_expires_at"),
     }))
+}
+
+/// 定期小批清理过期会话、令牌、幂等占位、历史已完成 Outbox 投递与事件回执，防止无界表持续膨胀。
+/// 永不删除 `priority = 1` 下架事件，确保 `visibility_version` 单调不回退。
+pub async fn run_housekeeping_tick(pool: &PgPool) -> Result<usize, StorageError> {
+    const BATCH: i64 = 5_000;
+    let mut removed = 0usize;
+    let statements = [
+        "WITH victim AS (
+            SELECT id FROM sessions
+            WHERE idle_expires_at < now() - INTERVAL '1 day'
+               OR absolute_expires_at < now() - INTERVAL '1 day'
+               OR (revoked_at IS NOT NULL AND revoked_at < now() - INTERVAL '7 days')
+            LIMIT $1
+         ) DELETE FROM sessions WHERE id IN (SELECT id FROM victim)",
+        "WITH victim AS (
+            SELECT id FROM auth_tokens
+            WHERE expires_at < now() - INTERVAL '7 days'
+            LIMIT $1
+         ) DELETE FROM auth_tokens WHERE id IN (SELECT id FROM victim)",
+        "WITH victim AS (
+            SELECT id FROM orcid_oauth_states
+            WHERE expires_at < now() - INTERVAL '1 day'
+            LIMIT $1
+         ) DELETE FROM orcid_oauth_states WHERE id IN (SELECT id FROM victim)",
+        "WITH victim AS (
+            SELECT id FROM claim_email_challenges
+            WHERE expires_at < now() - INTERVAL '7 days'
+            LIMIT $1
+         ) DELETE FROM claim_email_challenges WHERE id IN (SELECT id FROM victim)",
+        "WITH victim AS (
+            SELECT id FROM idempotency_records
+            WHERE expires_at < now()
+            LIMIT $1
+         ) DELETE FROM idempotency_records WHERE id IN (SELECT id FROM victim)",
+        "WITH victim AS (
+            SELECT id FROM outbox_consumer_deliveries
+            WHERE status = 'succeeded' AND processed_at < now() - INTERVAL '3 days'
+            LIMIT $1
+         ) DELETE FROM outbox_consumer_deliveries WHERE id IN (SELECT id FROM victim)",
+        "WITH victim AS (
+            SELECT e.id FROM outbox_events e
+            WHERE e.priority > 1
+              AND e.created_at < now() - INTERVAL '7 days'
+              AND NOT EXISTS (
+                  SELECT 1 FROM outbox_consumer_deliveries d
+                  WHERE d.outbox_event_id = e.id AND d.status <> 'succeeded'
+              )
+            LIMIT $1
+         ) DELETE FROM outbox_events WHERE id IN (SELECT id FROM victim)",
+        "WITH victim AS (
+            SELECT summary_key FROM stat_summary_meta
+            WHERE summary_key LIKE 'stats:event:%'
+              AND generated_at < now() - INTERVAL '7 days'
+            LIMIT $1
+         ) DELETE FROM stat_summary_meta WHERE summary_key IN (SELECT summary_key FROM victim)",
+    ];
+    for sql in statements {
+        let done = sqlx::query(sql).bind(BATCH).execute(pool).await?;
+        removed += done.rows_affected() as usize;
+    }
+    Ok(removed)
 }

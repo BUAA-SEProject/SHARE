@@ -264,6 +264,7 @@ pub async fn request_id_and_no_store_middleware(mut req: Request, next: Next) ->
         .map(str::to_string)
         .unwrap_or_else(|| Uuid::new_v4().to_string());
 
+    let started = std::time::Instant::now();
     let method = req.method().clone();
     let path = req.uri().path().to_string();
     let peer_ip = req
@@ -297,13 +298,27 @@ pub async fn request_id_and_no_store_middleware(mut req: Request, next: Next) ->
     resp.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
 
-    tracing::info!(
-        request_id = %req_id,
-        method = %method,
-        path = %path,
-        status = %resp.status().as_u16(),
-        "http_request_completed"
-    );
+    let latency_ms = started.elapsed().as_millis() as u64;
+    let status = resp.status().as_u16();
+    if latency_ms >= 1000 {
+        tracing::warn!(
+            request_id = %req_id,
+            method = %method,
+            path = %path,
+            status,
+            latency_ms,
+            "http_request_slow"
+        );
+    } else {
+        tracing::info!(
+            request_id = %req_id,
+            method = %method,
+            path = %path,
+            status,
+            latency_ms,
+            "http_request_completed"
+        );
+    }
     resp
 }
 

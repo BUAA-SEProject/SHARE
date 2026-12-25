@@ -47,7 +47,8 @@ impl RawStore for Memory {
         Ok(self.input.clone())
     }
     async fn put(&self, key: &str, body: Vec<u8>) -> Result<(), Failure> {
-        assert!(key == format!("etl/envelopes/{}.json", sha256_hex(&body)));
+        assert_eq!(key, envelope_key(&body));
+        assert!(is_valid_envelope_key(key, &body));
         assert!(PreparedSource::parse(&body).is_ok());
         let n = self.puts.fetch_add(1, Ordering::Relaxed) + 1;
         if self.fail_at == Some(n) {
@@ -88,10 +89,11 @@ async fn archive_limits_parallel_writes_and_keeps_input_order() {
     assert_eq!(store.peak.load(Ordering::Relaxed), 16);
     assert_eq!(keys.len(), rows.len());
     for (key, row) in keys.iter().zip(&rows) {
-        assert_eq!(
-            key,
-            &format!("etl/envelopes/{}.json", sha256_hex(&row.private_bytes()))
-        );
+        let raw_bytes = row.private_bytes();
+        assert_eq!(key, &envelope_key(&raw_bytes));
+        assert!(is_valid_envelope_key(key, &raw_bytes));
+        let legacy = format!("etl/envelopes/{}.json", sha256_hex(&raw_bytes));
+        assert!(is_valid_envelope_key(&legacy, &raw_bytes));
     }
     let failing = Memory {
         fail_at: Some(17),

@@ -5,6 +5,56 @@ services:
     image: postgres:17-alpine
     restart: unless-stopped
     shm_size: 1g
+    mem_limit: ${PG_MEM_LIMIT:-5g}
+    cpus: ${PG_CPUS:-3.0}
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.max=10000
+      - -c
+      - pg_stat_statements.track=top
+      - -c
+      - log_min_duration_statement=200
+      - -c
+      - max_connections=${PG_MAX_CONNECTIONS:-150}
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-1GB}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-4GB}
+      - -c
+      - work_mem=32MB
+      - -c
+      - maintenance_work_mem=512MB
+      - -c
+      - wal_buffers=64MB
+      - -c
+      - max_wal_size=8GB
+      - -c
+      - min_wal_size=1GB
+      - -c
+      - checkpoint_timeout=15min
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
+      - -c
+      - autovacuum_max_workers=4
+      - -c
+      - autovacuum_naptime=15s
+      - -c
+      - autovacuum_vacuum_cost_limit=2000
+      - -c
+      - autovacuum_vacuum_cost_delay=2ms
+      - -c
+      - autovacuum_vacuum_scale_factor=0.05
+      - -c
+      - autovacuum_analyze_scale_factor=0.02
+      - -c
+      - idle_in_transaction_session_timeout=60000
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-share}
       POSTGRES_USER: ${POSTGRES_USER:-share_dev}
@@ -29,9 +79,19 @@ services:
   opensearch:
     image: opensearchproject/opensearch:2.18.0
     restart: unless-stopped
+    mem_limit: ${OS_MEM_LIMIT:-3500m}
+    cpus: ${OS_CPUS:-2.0}
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
     environment:
       discovery.type: single-node
       DISABLE_SECURITY_PLUGIN: "true"
+      bootstrap.memory_lock: "true"
       OPENSEARCH_JAVA_OPTS: "${OPENSEARCH_JAVA_OPTS:--Xms1g -Xmx1g}"
     ports:
       - "${OPENSEARCH_PORT:-9200}:9200"
@@ -46,6 +106,8 @@ services:
   rustfs:
     image: rustfs/rustfs:latest
     restart: unless-stopped
+    mem_limit: ${RUSTFS_MEM_LIMIT:-1536m}
+    cpus: ${RUSTFS_CPUS:-1.0}
     environment:
       RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:-share_rustfs_dev}
       RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:-share_rustfs_dev_only}
@@ -69,6 +131,8 @@ services:
   mailpit:
     image: axllent/mailpit:latest
     restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.5
     ports:
       - "${SMTP_PORT:-1025}:1025"
       - "${MAILPIT_UI_PORT:-8025}:8025"

@@ -234,12 +234,25 @@ fn cursor_value(stamp: &InputStamp, seq: i64) -> Result<Option<&str>, Failure> {
     Err(Failure::InvalidCursor)
 }
 
+/// 按内容哈希两级前缀分桶（256×256），避免 RustFS/对象存储单目录膨胀至数十万子目录。
+pub(super) fn envelope_key(bytes: &[u8]) -> String {
+    let digest = sha256_hex(bytes);
+    format!("etl/envelopes/{}/{}/{}.json", &digest[..2], &digest[2..4], digest)
+}
+
+/// 兼容校验新分桶路径与历史扁平路径 `etl/envelopes/<sha256>.json`。
+pub(super) fn is_valid_envelope_key(key: &str, bytes: &[u8]) -> bool {
+    let digest = sha256_hex(bytes);
+    key == format!("etl/envelopes/{}/{}/{}.json", &digest[..2], &digest[2..4], digest)
+        || key == format!("etl/envelopes/{digest}.json")
+}
+
 async fn archive_row(
     raw: &impl RawStore,
     row: &PreparedSource,
 ) -> Result<(String, usize), Failure> {
     let bytes = row.private_bytes();
-    let key = format!("etl/envelopes/{}.json", sha256_hex(&bytes));
+    let key = envelope_key(&bytes);
     let size = bytes.len();
     raw.put(&key, bytes).await?;
     Ok((key, size))
