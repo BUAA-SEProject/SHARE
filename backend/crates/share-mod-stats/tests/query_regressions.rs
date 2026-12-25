@@ -1535,3 +1535,103 @@ async fn atlas_counts_merged_affiliations_once_and_prunes_below_threshold() {
         assert_eq!(counts().await.unwrap(), (0, 0));
     }).await;
 }
+
+#[tokio::test]
+async fn urgent_takedown_wakes_immediately_for_hidden_and_coalesces_fresh_merges() {
+    with_scratch_database(|pool| async move {
+        use outbox_events::{event_type, object_kind};
+        assert!(!share_mod_stats::has_urgent_takedown_pending(&pool).await.unwrap());
+
+        // 新鲜的 SCHOLAR_MERGED（<5s）允许短暂合批，不立刻打断合并窗口。
+        publish(
+            &pool,
+            "SELECT 1",
+            object_kind::SCHOLAR,
+            event_type::SCHOLAR_MERGED,
+            id(1),
+            json!({"data_scope": "real", "survivor_id": id(1), "absorbed_ids": [id(2)]}),
+        )
+        .await;
+        assert!(!share_mod_stats::has_urgent_takedown_pending(&pool).await.unwrap());
+
+        // 超过 5 秒的 SCHOLAR_MERGED 必须立即唤醒重建（远优于 60s SLA）。
+        sqlx::query("UPDATE outbox_events SET created_at = clock_timestamp() - interval '6 seconds'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(share_mod_stats::has_urgent_takedown_pending(&pool).await.unwrap());
+
+        // 标记该合并事件已处理后，真正的下架事件（ACHIEVEMENT_HIDDEN）必须 0 秒立即唤醒。
+        sqlx::query("UPDATE outbox_consumer_deliveries SET status = 'succeeded'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(!share_mod_stats::has_urgent_takedown_pending(&pool).await.unwrap());
+
+        publish(
+            &pool,
+            "SELECT 1",
+            object_kind::ACHIEVEMENT,
+            event_type::ACHIEVEMENT_HIDDEN,
+            id(0x101),
+            json!({"data_scope": "real"}),
+        )
+        .await;
+        assert!(share_mod_stats::has_urgent_takedown_pending(&pool).await.unwrap());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn stats_projector_commits_under_concurrent_scholar_no_key_update() {
+    with_scratch_database(|pool| async move {
+        use outbox_events::{event_type, object_kind};
+        sqlx::raw_sql(
+            "INSERT INTO scholars (public_id, name, normalized_name, publication_status)
+             VALUES ('00000000-0000-0000-0000-000000000001', 's1', 's1', 'published'),
+                    ('00000000-0000-0000-0000-000000000002', 's2', 's2', 'published');
+             INSERT INTO achievements (public_id, type, title, normalized_title, statistical_year, publication_status)
+             VALUES ('00000000-0000-0000-0000-000000000101', 'paper', 'p1', 'p1', 2024, 'published');
+             INSERT INTO contributions (achievement_id, scholar_id, raw_name, role_code, status)
+             VALUES (1, 1, 's1', 'author', 'confirmed'), (1, 2, 's2', 'author', 'confirmed');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let state = AppState::new(pool.clone(), AppConfig::from_env().unwrap());
+        share_mod_stats::run_projector_tick(&state).await.unwrap();
+
+        publish(
+            &pool,
+            "UPDATE scholars SET version = version + 1 WHERE id = 1",
+            object_kind::SCHOLAR,
+            event_type::SCHOLAR_MERGED,
+            id(1),
+            json!({"data_scope": "real", "survivor_id": id(1), "absorbed_ids": [id(2)]}),
+        )
+        .await;
+
+        // 模拟 AI 治理事务正在持有目标学者的 FOR NO KEY UPDATE 锁（且随后提交更新）：
+        // stats_projector 在 READ COMMITTED 下插入 coauthor_edge_evidences（外键 FOR KEY SHARE）既不阻塞也不报 40001。
+        let mut writer = pool.begin().await.unwrap();
+        sqlx::query("SELECT id, version FROM scholars WHERE id = 1 FOR NO KEY UPDATE")
+            .fetch_one(&mut *writer)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE scholars SET version = version + 1, updated_at = now() WHERE id = 1")
+            .execute(&mut *writer)
+            .await
+            .unwrap();
+
+        let processed = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            share_mod_stats::run_projector_tick(&state),
+        )
+        .await
+        .expect("stats_projector must not block on FOR NO KEY UPDATE")
+        .expect("stats_projector must not abort with 40001 under concurrent scholar update");
+        assert_eq!(processed, 1);
+        writer.commit().await.unwrap();
+    })
+    .await;
+}

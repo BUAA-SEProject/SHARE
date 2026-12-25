@@ -96,7 +96,7 @@ async fn credits(
        FROM contributions x
        JOIN achievements a ON a.id=x.achievement_id WHERE x.public_id=ANY($1)
        AND a.publication_status IN ('published','pending_review') AND x.status='unresolved' AND x.scholar_id IS NULL
-       ORDER BY x.id FOR UPDATE OF x,a").bind(members.iter().map(|r|r.0).collect::<Vec<_>>()).bind(target).bind(orgs).fetch_all(&mut **tx).await.map_err(db)?;
+       ORDER BY x.id FOR NO KEY UPDATE OF x,a").bind(members.iter().map(|r|r.0).collect::<Vec<_>>()).bind(target).bind(orgs).fetch_all(&mut **tx).await.map_err(db)?;
     if rows.is_empty()
         || !rows
             .iter()
@@ -283,7 +283,7 @@ async fn people(tx: &mut PgTx<'_>, ids: &[Uuid]) -> Result<Vec<Value>> {
     let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(s)||jsonb_build_object(
  'observed',ARRAY(SELECT DISTINCT evidence->0->>'orcid' FROM contributions WHERE scholar_id=s.id AND status='confirmed' AND evidence->0->>'orcid' IS NOT NULL),
  'bound',EXISTS(SELECT FROM ownership_bindings WHERE scholar_id=s.id AND status='active'))
- FROM scholars s WHERE s.public_id=ANY($1) AND publication_status IN ('published','candidate') ORDER BY s.id FOR UPDATE")
+ FROM scholars s WHERE s.public_id=ANY($1) AND publication_status IN ('published','candidate') ORDER BY s.id FOR NO KEY UPDATE")
  .bind(ids).fetch_all(&mut **tx).await.map_err(db)?;
     if rows.len() != ids.len()
         || rows.is_empty()

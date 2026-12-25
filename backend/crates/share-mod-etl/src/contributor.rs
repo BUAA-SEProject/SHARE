@@ -742,7 +742,7 @@ pub(crate) async fn save_with_ctx(
             sqlx::query_scalar(
                 "SELECT publication_status='published' FROM achievements
              WHERE id=$1 AND type=$2 AND data_scope=$3
-               AND publication_status IN ('pending_review','published') FOR UPDATE",
+               AND publication_status IN ('pending_review','published') FOR NO KEY UPDATE",
             )
             .bind(work)
             .bind(kind)

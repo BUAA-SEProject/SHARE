@@ -11,14 +11,19 @@ use sqlx::{PgConnection, PgPool};
 const REBUILD_TARGET: Duration = Duration::from_secs(60);
 
 /// 统计进程在合并普通更新前检查下架投递。
+/// 内容/学者隐藏类下架立即唤醒（0s 延迟）；高频 AI 合并事件允许 5 秒内合批，
+/// 仍远低于 DI21/AC33 的 60 秒下架重建上限，同时避免高并发合并风暴反复全量重算合著证据。
 pub async fn has_urgent_takedown_pending(pool: &PgPool) -> Result<bool, AppError> {
     sqlx::query_scalar(
         "SELECT EXISTS(SELECT FROM outbox_consumer_deliveries d
          JOIN outbox_events e ON e.id=d.outbox_event_id
-         WHERE d.consumer_name=$1 AND d.status='pending' AND e.priority=$2)",
+         WHERE d.consumer_name=$1 AND d.status='pending' AND e.priority=$2
+           AND (e.event_type=ANY($3::text[])
+                OR e.created_at <= clock_timestamp() - interval '5 seconds'))",
     )
     .bind(OutboxConsumer::StatsProjector.as_str())
     .bind(PRIORITY_VISIBILITY_TIGHTEN)
+    .bind([event_type::ACHIEVEMENT_HIDDEN, event_type::SCHOLAR_HIDDEN])
     .fetch_one(pool)
     .await
     .map_err(internal)
@@ -204,11 +209,12 @@ impl Impact {
 }
 
 // Commit refreshed projections and shared delivery acknowledgements together.
+// 使用 READ COMMITTED + 单工人咨询锁 + 显式 delivery_ids 回执：
+// 1. 本轮领取的所有事件均已在 projector_pending.sql 前提交，后续单语句 CTE 快照必然可见；
+// 2. 并发新写入产生的新 outbox 行不在本轮 delivery_ids 中，将于下一轮处理；
+// 3. 避免 REPEATABLE READ 下 coauthor_edge_evidences 外键 FOR KEY SHARE 遭遇并发学者/成果更新时触发 40001 活锁回滚。
 async fn refresh(pool: &PgPool) -> Result<usize, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-        .execute(&mut *tx)
-        .await?;
     let worker: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(30707, 1)")
         .fetch_one(&mut *tx)
         .await?;

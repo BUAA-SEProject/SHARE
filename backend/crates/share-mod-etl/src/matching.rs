@@ -116,7 +116,7 @@ pub(super) async fn strong(
            keywords,type_details AS details,COALESCE(a.id=$1,false) AS same_key
          FROM achievements a JOIN hits ON a.id=hits.id
          WHERE a.data_scope=$2 AND publication_status<>'merged'
-         ORDER BY a.id FOR UPDATE OF a",
+         ORDER BY a.id FOR NO KEY UPDATE OF a",
     )
     .bind(prior.flatten())
     .bind(scope)

@@ -664,7 +664,7 @@ async fn save(
     if !lock_works.is_empty() {
         lock_works.sort_unstable();
         lock_works.dedup();
-        sqlx::query("SELECT id FROM achievements WHERE id=ANY($1) ORDER BY id FOR UPDATE")
+        sqlx::query("SELECT id FROM achievements WHERE id=ANY($1) ORDER BY id FOR NO KEY UPDATE")
             .bind(&lock_works)
             .execute(&mut **tx)
             .await
@@ -739,19 +739,29 @@ async fn save(
     Ok((delta, (scholar_buckets, credit_buckets)))
 }
 
-async fn lock_snapshot(tx: &mut PgTx<'_>, people: &[Scholar], policy: &Policy) -> Result<bool> {
+async fn lock_snapshot(
+    tx: &mut PgTx<'_>,
+    people: &[Scholar],
+    policy: &Policy,
+    mutates_scholars: bool,
+) -> Result<bool> {
     let enabled:bool=sqlx::query_scalar("SELECT auto_enabled AND auto_merge_min_confidence=$1 AND auto_link_min_confidence=$2 FROM ai_governance_policy WHERE id=1 FOR SHARE")
  .bind(policy.auto_merge_min_confidence).bind(policy.auto_link_min_confidence).fetch_one(&mut **tx).await.map_err(db)?;
     if !enabled {
         return Ok(false);
     }
     let ids: Vec<_> = people.iter().map(|s| s.id).collect();
-    let versions: Vec<(i64, i64)> =
-        sqlx::query_as("SELECT id,version FROM scholars WHERE id=ANY($1) ORDER BY id FOR UPDATE")
-            .bind(ids)
-            .fetch_all(&mut **tx)
-            .await
-            .map_err(db)?;
+    // 使用 FOR NO KEY UPDATE（写入）或 FOR SHARE（仅核对版本），永不阻塞外键 FOR KEY SHARE（如合著投影、并行论文入库）。
+    let sql = if mutates_scholars {
+        "SELECT id,version FROM scholars WHERE id=ANY($1) ORDER BY id FOR NO KEY UPDATE"
+    } else {
+        "SELECT id,version FROM scholars WHERE id=ANY($1) ORDER BY id FOR SHARE"
+    };
+    let versions: Vec<(i64, i64)> = sqlx::query_as(sql)
+        .bind(ids)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(db)?;
     Ok(versions
         .into_iter()
         .eq(people.iter().map(|s| (s.id, s.version))))
@@ -781,7 +791,9 @@ async fn commit_plan_once(
     .map_err(db)?;
     let mut delta = apply::RunDelta::default();
     let mut pending_buckets = (Vec::new(), Vec::new());
-    if current.is_some() && lock_snapshot(&mut tx, &block.people, policy).await? {
+    let mutates_scholars = plan.pairs.iter().any(|p| p.review.is_none())
+        || plan.links.iter().any(|l| l.target.is_some());
+    if current.is_some() && lock_snapshot(&mut tx, &block.people, policy, mutates_scholars).await? {
         let (d, mut buckets) = save(&mut tx, block, plan, run_id).await?;
         delta = d;
         // 排除当前正在结算的桶自身，避免事务外入队时自标脏重跑。
@@ -1118,7 +1130,7 @@ async fn global(online: &Online, policy: &Policy) -> Result<usize> {
             };
             let mut tx = pool.begin().await.map_err(db)?;
             let mut delta = apply::RunDelta::default();
-            if lock_snapshot(&mut tx, &people, policy).await? {
+            if lock_snapshot(&mut tx, &people, policy, run_id.is_some()).await? {
                 delta = save_pairs(
                     &mut tx,
                     &people,
