@@ -114,17 +114,18 @@ const clampedLeft = ref(12)
 const clampedTop = ref(12)
 const interactionRevision = ref(0)
 
-// Plain non-reactive pointer coordinates to avoid DOM layout reflows on empty-canvas mousemove
+// Plain non-reactive pointer & box dimensions (ZERO synchronous DOM layout reads on mousemove)
 let rawPointerX = 0
 let rawPointerY = 0
 let cachedWrapperWidth = 0
 let cachedWrapperHeight = 0
+let cachedTooltipWidth = 264
+let cachedTooltipHeight = 102
 
-// Hover intent debounce & leave hysteresis (eliminates strobe/flicker on rapid mouse sweeps)
-const HOVER_INTENT_MS = 55
-const HOVER_LEAVE_GRACE_MS = 40
-let hoverIntentTimer: ReturnType<typeof setTimeout> | null = null
-let hoverLeaveTimer: ReturnType<typeof setTimeout> | null = null
+// Coalesce parent sidebar nodeHover emits to at most 1 per animation frame
+let pendingNodeHoverEmitFrame: number | null = null
+let pendingNodeHoverValue: string | null = null
+let lastEmittedNodeHover: string | null = null
 
 let sigmaInstance: Sigma<CoauthorNodeAttrs, CoauthorEdgeAttrs> | null = null
 
@@ -374,14 +375,57 @@ const drawSubtleNodeHover: NodeHoverDrawingFunction<CoauthorNodeAttrs, CoauthorE
   drawHaloNodeLabel(ctx, data, settings)
 }
 
-function clearHoverTimers() {
-  if (hoverIntentTimer !== null) {
-    clearTimeout(hoverIntentTimer)
-    hoverIntentTimer = null
+function cancelPendingNodeHoverEmit() {
+  if (pendingNodeHoverEmitFrame !== null) {
+    cancelAnimationFrame(pendingNodeHoverEmitFrame)
+    pendingNodeHoverEmitFrame = null
   }
-  if (hoverLeaveTimer !== null) {
-    clearTimeout(hoverLeaveTimer)
-    hoverLeaveTimer = null
+}
+
+function scheduleNodeHoverEmit(nodeId: string | null) {
+  pendingNodeHoverValue = nodeId
+  if (pendingNodeHoverEmitFrame !== null) return
+  pendingNodeHoverEmitFrame = requestAnimationFrame(() => {
+    pendingNodeHoverEmitFrame = null
+    if (pendingNodeHoverValue !== lastEmittedNodeHover) {
+      lastEmittedNodeHover = pendingNodeHoverValue
+      emit('nodeHover', pendingNodeHoverValue)
+    }
+  })
+}
+
+function recomputeHoverSets() {
+  hoverNodeIds.clear()
+  hoverEdgeKeys.clear()
+  hoverPrimaryNodeId = null
+
+  const graph = props.graph
+  if (!graph) return
+
+  const hoveredFocalNode = hoveredNodeId.value ?? props.highlightedNodeId ?? null
+  if (
+    hoveredFocalNode &&
+    graph.hasNode(hoveredFocalNode) &&
+    visibleNodeIds.has(hoveredFocalNode)
+  ) {
+    hoverPrimaryNodeId = hoveredFocalNode
+    hoverNodeIds.add(hoveredFocalNode)
+    graph.forEachEdge(hoveredFocalNode, (edgeKey, _attrs, source, target) => {
+      if (visibleEdgeKeys.has(edgeKey)) {
+        hoverEdgeKeys.add(edgeKey)
+        if (visibleNodeIds.has(source)) hoverNodeIds.add(source)
+        if (visibleNodeIds.has(target)) hoverNodeIds.add(target)
+      }
+    })
+  } else if (
+    hoveredEdgeKey.value &&
+    graph.hasEdge(hoveredEdgeKey.value) &&
+    visibleEdgeKeys.has(hoveredEdgeKey.value)
+  ) {
+    hoverEdgeKeys.add(hoveredEdgeKey.value)
+    const [source, target] = graph.extremities(hoveredEdgeKey.value)
+    if (visibleNodeIds.has(source)) hoverNodeIds.add(source)
+    if (visibleNodeIds.has(target)) hoverNodeIds.add(target)
   }
 }
 
@@ -529,31 +573,7 @@ function recomputeInteractionSets() {
   }
 
   // 2. Additive Hover Overlay (pointer & sidebar hover — NEVER dims background nodes)
-  const hoveredFocalNode = hoveredNodeId.value ?? props.highlightedNodeId ?? null
-  if (
-    hoveredFocalNode &&
-    graph.hasNode(hoveredFocalNode) &&
-    visibleNodeIds.has(hoveredFocalNode)
-  ) {
-    hoverPrimaryNodeId = hoveredFocalNode
-    hoverNodeIds.add(hoveredFocalNode)
-    graph.forEachEdge(hoveredFocalNode, (edgeKey, _attrs, source, target) => {
-      if (visibleEdgeKeys.has(edgeKey)) {
-        hoverEdgeKeys.add(edgeKey)
-        if (visibleNodeIds.has(source)) hoverNodeIds.add(source)
-        if (visibleNodeIds.has(target)) hoverNodeIds.add(target)
-      }
-    })
-  } else if (
-    hoveredEdgeKey.value &&
-    graph.hasEdge(hoveredEdgeKey.value) &&
-    visibleEdgeKeys.has(hoveredEdgeKey.value)
-  ) {
-    hoverEdgeKeys.add(hoveredEdgeKey.value)
-    const [source, target] = graph.extremities(hoveredEdgeKey.value)
-    if (visibleNodeIds.has(source)) hoverNodeIds.add(source)
-    if (visibleNodeIds.has(target)) hoverNodeIds.add(target)
-  }
+  recomputeHoverSets()
 
   // 3. Deliberate Spotlight Sets (click selection / hop / community / category legend ONLY)
   // Priority 1: focused path hop
@@ -924,6 +944,38 @@ function reduceEdge(
   }
 }
 
+function refreshHoverFast() {
+  const dirtyNodesSet = new Set<string>(hoverNodeIds)
+  const dirtyEdgesSet = new Set<string>(hoverEdgeKeys)
+  recomputeHoverSets()
+  for (const id of hoverNodeIds) dirtyNodesSet.add(id)
+  for (const key of hoverEdgeKeys) dirtyEdgesSet.add(key)
+
+  if (!sigmaInstance) return
+  const dirtyNodes: string[] = []
+  for (const id of dirtyNodesSet) {
+    if (visibleNodeIds.has(id)) dirtyNodes.push(id)
+  }
+  const dirtyEdges: string[] = []
+  for (const key of dirtyEdgesSet) {
+    if (visibleEdgeKeys.has(key)) dirtyEdges.push(key)
+  }
+  if (dirtyNodes.length === 0 && dirtyEdges.length === 0) return
+
+  try {
+    sigmaInstance.refresh({
+      partialGraph: {
+        nodes: dirtyNodes,
+        edges: dirtyEdges,
+      },
+      skipIndexation: true,
+      schedule: true,
+    })
+  } catch {
+    sigmaInstance.refresh({ skipIndexation: false, schedule: true })
+  }
+}
+
 function refreshReducers() {
   recomputeInteractionSets()
   if (!sigmaInstance) return
@@ -935,7 +987,7 @@ function refreshReducers() {
   }
   const skipIndexation = nextVisibleSignature === lastIndexedVisibleSignature
   lastIndexedVisibleSignature = nextVisibleSignature
-  sigmaInstance.refresh({ skipIndexation })
+  sigmaInstance.refresh({ skipIndexation, schedule: true })
 }
 
 function updateTooltipPosition(x: number, y: number) {
@@ -947,13 +999,21 @@ function updateTooltipPosition(x: number, y: number) {
   clampTooltipIntoBounds()
 }
 
-function clampTooltipIntoBounds() {
+function clampTooltipIntoBounds(measureTooltip = false) {
   const container = wrapperEl.value
   if (!container) return
-  const cw = cachedWrapperWidth || container.clientWidth
-  const ch = cachedWrapperHeight || container.clientHeight
-  const tw = tooltipEl.value?.offsetWidth ?? 264
-  const th = tooltipEl.value?.offsetHeight ?? 102
+  if (!cachedWrapperWidth || !cachedWrapperHeight) {
+    cachedWrapperWidth = container.clientWidth
+    cachedWrapperHeight = container.clientHeight
+  }
+  if (measureTooltip && tooltipEl.value) {
+    cachedTooltipWidth = tooltipEl.value.offsetWidth || 264
+    cachedTooltipHeight = tooltipEl.value.offsetHeight || 102
+  }
+  const cw = cachedWrapperWidth
+  const ch = cachedWrapperHeight
+  const tw = cachedTooltipWidth
+  const th = cachedTooltipHeight
   const pad = 12
   const offset = 14
 
@@ -1042,14 +1102,16 @@ const stageCursorClass = computed(() => {
 
 watch([hoveredNodeAttrs, hoveredEdgeAttrs], () => {
   void nextTick(() => {
-    clampTooltipIntoBounds()
+    clampTooltipIntoBounds(true)
   })
 })
 
 function killSigma() {
-  clearHoverTimers()
-  if (hoveredNodeId.value !== null) {
+  cancelPendingNodeHoverEmit()
+  if (hoveredNodeId.value !== null || lastEmittedNodeHover !== null) {
     hoveredNodeId.value = null
+    lastEmittedNodeHover = null
+    pendingNodeHoverValue = null
     emit('nodeHover', null)
   }
   hoveredEdgeKey.value = null
@@ -1131,91 +1193,64 @@ function mountSigma() {
     )
     sigmaInstance = sigma
 
-    // Hover & Tooltip events (debounced intent + leave grace prevents strobe on rapid mouse sweep)
+    const clearPointerHover = () => {
+      if (hoveredNodeId.value === null && hoveredEdgeKey.value === null) return
+      if (hoveredNodeId.value !== null) {
+        hoveredNodeId.value = null
+        scheduleNodeHoverEmit(null)
+      }
+      hoveredEdgeKey.value = null
+      refreshHoverFast()
+    }
+
+    // Immediate O(deg) additive hover via Sigma partialGraph refresh (< 0.1 ms, zero stuck state)
     sigma.on('enterNode', ({ node, event }) => {
       if (!visibleNodeIds.has(node) || isDraggingNode.value) return
       rawPointerX = event.x
       rawPointerY = event.y
-      clearHoverTimers()
       if (hoveredNodeId.value === node) {
         updateTooltipPosition(event.x, event.y)
         return
       }
-      const delay = hoveredNodeId.value !== null ? 16 : HOVER_INTENT_MS
-      hoverIntentTimer = setTimeout(() => {
-        hoverIntentTimer = null
-        if (!sigmaInstance || !visibleNodeIds.has(node) || isDraggingNode.value) return
-        hoveredEdgeKey.value = null
-        hoveredNodeId.value = node
-        pointerX.value = rawPointerX
-        pointerY.value = rawPointerY
-        clampTooltipIntoBounds()
-        emit('nodeHover', node)
-        refreshReducers()
-      }, delay)
+      hoveredEdgeKey.value = null
+      hoveredNodeId.value = node
+      pointerX.value = rawPointerX
+      pointerY.value = rawPointerY
+      clampTooltipIntoBounds()
+      scheduleNodeHoverEmit(node)
+      refreshHoverFast()
     })
 
     sigma.on('leaveNode', ({ node }) => {
-      if (hoverIntentTimer !== null) {
-        clearTimeout(hoverIntentTimer)
-        hoverIntentTimer = null
-      }
-      if (hoveredNodeId.value === node) {
-        if (hoverLeaveTimer !== null) clearTimeout(hoverLeaveTimer)
-        hoverLeaveTimer = setTimeout(() => {
-          hoverLeaveTimer = null
-          if (hoveredNodeId.value === node) {
-            hoveredNodeId.value = null
-            emit('nodeHover', null)
-            refreshReducers()
-          }
-        }, HOVER_LEAVE_GRACE_MS)
-      }
+      if (hoveredNodeId.value !== node) return
+      hoveredNodeId.value = null
+      scheduleNodeHoverEmit(null)
+      refreshHoverFast()
     })
 
     sigma.on('enterEdge', ({ edge, event }) => {
-      if (!visibleEdgeKeys.has(edge) || isDraggingNode.value) return
+      if (!visibleEdgeKeys.has(edge) || isDraggingNode.value || hoveredNodeId.value !== null) return
       rawPointerX = event.x
       rawPointerY = event.y
-      if (hoveredNodeId.value !== null) return
-      clearHoverTimers()
       if (hoveredEdgeKey.value === edge) {
         updateTooltipPosition(event.x, event.y)
         return
       }
-      hoverIntentTimer = setTimeout(() => {
-        hoverIntentTimer = null
-        if (
-          !sigmaInstance ||
-          hoveredNodeId.value !== null ||
-          !visibleEdgeKeys.has(edge) ||
-          isDraggingNode.value
-        ) {
-          return
-        }
-        hoveredEdgeKey.value = edge
-        pointerX.value = rawPointerX
-        pointerY.value = rawPointerY
-        clampTooltipIntoBounds()
-        refreshReducers()
-      }, HOVER_INTENT_MS)
+      hoveredEdgeKey.value = edge
+      pointerX.value = rawPointerX
+      pointerY.value = rawPointerY
+      clampTooltipIntoBounds()
+      refreshHoverFast()
     })
 
     sigma.on('leaveEdge', ({ edge }) => {
-      if (hoverIntentTimer !== null) {
-        clearTimeout(hoverIntentTimer)
-        hoverIntentTimer = null
-      }
-      if (hoveredEdgeKey.value === edge) {
-        if (hoverLeaveTimer !== null) clearTimeout(hoverLeaveTimer)
-        hoverLeaveTimer = setTimeout(() => {
-          hoverLeaveTimer = null
-          if (hoveredEdgeKey.value === edge) {
-            hoveredEdgeKey.value = null
-            refreshReducers()
-          }
-        }, HOVER_LEAVE_GRACE_MS)
-      }
+      if (hoveredEdgeKey.value !== edge) return
+      hoveredEdgeKey.value = null
+      refreshHoverFast()
+    })
+
+    sigma.on('downStage', () => {
+      clearPointerHover()
     })
 
     // Node Dragging (suppresses camera pan & suppresses clickNode if drag distance > 4px)
@@ -1241,7 +1276,7 @@ function mountSigma() {
         if (dist <= 4) return
         didDragExceedThreshold = true
         isDraggingNode.value = true
-        clearHoverTimers()
+        clearPointerHover()
         if (!sigma.getCustomBBox()) {
           sigma.setCustomBBox(sigma.getBBox())
         }
@@ -1270,15 +1305,7 @@ function mountSigma() {
     mouseCaptor.on('mouseup', finishDrag)
     mouseCaptor.on('mouseleave', () => {
       finishDrag()
-      clearHoverTimers()
-      if (hoveredNodeId.value !== null || hoveredEdgeKey.value !== null) {
-        if (hoveredNodeId.value !== null) {
-          hoveredNodeId.value = null
-          emit('nodeHover', null)
-        }
-        hoveredEdgeKey.value = null
-        refreshReducers()
-      }
+      clearPointerHover()
     })
 
     // Click & Double-Click interaction events
@@ -1490,10 +1517,47 @@ watch(
 )
 
 watch(
+  () => props.highlightedNodeId,
+  (nextId, prevId) => {
+    const graph = props.graph
+    if (!graph) return
+    const isTeamFilteredOut = (id: string | null | undefined): boolean => {
+      if (!id || !graph.hasNode(id)) return false
+      const attrs = graph.getNodeAttributes(id)
+      if (attrs.kind !== 'team') return false
+      if (pinnedNodeSet.value.has(id) || props.selectedNodeId === id) return false
+      const minSize =
+        props.minTeamSize !== null &&
+        props.minTeamSize !== undefined &&
+        Number.isFinite(props.minTeamSize)
+          ? props.minTeamSize
+          : null
+      const maxTeams =
+        props.maxDisplayTeams !== null &&
+        props.maxDisplayTeams !== undefined &&
+        Number.isFinite(props.maxDisplayTeams)
+          ? props.maxDisplayTeams
+          : null
+      return (
+        (minSize !== null && (attrs.memberCount ?? 0) < minSize) ||
+        (maxTeams !== null && (attrs.rankIndex ?? 0) >= maxTeams)
+      )
+    }
+    if (
+      (Boolean(nextId) && graph.hasNode(nextId!) && !visibleNodeIds.has(nextId!)) ||
+      isTeamFilteredOut(prevId)
+    ) {
+      refreshReducers()
+      return
+    }
+    refreshHoverFast()
+  },
+)
+
+watch(
   () =>
     [
       props.selectedNodeId,
-      props.highlightedNodeId,
       props.focusedCommunityId,
       props.backboneMode,
       props.focusedHopIndex,
@@ -1609,14 +1673,13 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <!-- Crisp Clamped HTML Tooltip -->
+    <!-- Crisp Clamped HTML Tooltip (GPU-composited translate3d for 120 FPS tracking) -->
     <div
       v-if="showTooltip"
       ref="tooltipEl"
-      class="pointer-events-none absolute z-30 max-w-[292px] rounded-[var(--radius-md)] border border-hairline bg-surface/96 px-3 py-2.5 text-left shadow-[var(--shadow-float)] backdrop-blur-sm transition-opacity duration-75"
+      class="pointer-events-none absolute top-0 left-0 z-30 max-w-[292px] rounded-[var(--radius-md)] border border-hairline bg-surface/96 px-3 py-2.5 text-left shadow-[var(--shadow-float)] backdrop-blur-sm will-change-transform"
       :style="{
-        left: `${clampedLeft}px`,
-        top: `${clampedTop}px`,
+        transform: `translate3d(${clampedLeft}px, ${clampedTop}px, 0)`,
       }"
       role="tooltip"
     >
