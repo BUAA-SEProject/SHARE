@@ -320,7 +320,7 @@ pub(crate) async fn recheck_graph(pool: &PgPool, graph: &GraphData) -> Result<Gr
     .fetch_all(&mut *tx).await.map_err(db_error)?.into_iter().collect();
     let visibility_version = sqlx::query_scalar(
         "SELECT COALESCE(max(id), 0) FROM outbox_events
-         WHERE priority = $1 AND object_kind IN ('achievement', 'scholar')
+         WHERE priority = 1 AND priority = $1 AND object_kind IN ('achievement', 'scholar')
            AND event_type <> 'SCHOLAR_MERGED'",
     )
     .bind(PRIORITY_VISIBILITY_TIGHTEN)

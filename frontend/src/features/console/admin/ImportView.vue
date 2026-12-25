@@ -166,6 +166,7 @@ onMounted(async () => {
     sourceId.value = fileSources.value[0].id
   }
   timer = window.setInterval(() => {
+    if (document.hidden) return
     now.value = Date.now()
   }, 1000)
 })

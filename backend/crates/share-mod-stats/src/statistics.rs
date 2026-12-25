@@ -243,13 +243,17 @@ impl StatisticsService {
 
 async fn generation(pool: &PgPool, scope: &str) -> Result<Option<Generation>, AppError> {
     sqlx::query_as(
-        "SELECT data_version, generated_at FROM stat_summary_meta
+        "WITH unfinished AS MATERIALIZED (
+             SELECT outbox_event_id FROM outbox_consumer_deliveries
+             WHERE consumer_name = 'stats_projector' AND consumer_name = $2
+               AND status <> 'succeeded'
+         )
+         SELECT data_version, generated_at FROM stat_summary_meta
          WHERE summary_key = 'stats:' || $1 AND status = 'ready'
            AND EXTRACT(YEAR FROM cutoff_at) = EXTRACT(YEAR FROM CURRENT_DATE)
            AND NOT EXISTS (
-               SELECT 1 FROM outbox_consumer_deliveries d JOIN outbox_events e ON e.id = d.outbox_event_id
-               WHERE d.consumer_name = $2 AND d.status <> 'succeeded'
-                 AND e.object_kind <> 'scholar'
+               SELECT 1 FROM unfinished d JOIN outbox_events e ON e.id = d.outbox_event_id
+               WHERE e.object_kind <> 'scholar'
                  AND COALESCE(e.payload->>'change_kind', '') NOT IN ('contribution_link','identity_undo')
            )",
     )

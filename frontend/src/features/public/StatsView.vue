@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDebounceFn } from '@vueuse/core'
-import type { EChartsOption } from 'echarts'
+import type { EChartsCoreOption as EChartsOption } from 'echarts/core'
 import {
   BarChart3,
   Building2,
@@ -494,17 +494,22 @@ function statisticLabelOf(statistic: string): string {
   return statisticLabels[statistic as StatisticsName] ?? statistic
 }
 
+let activeStatsController: AbortController | null = null
+
 async function fetchStatistics(query: StatisticsQuery) {
+  activeStatsController?.abort()
+  const controller = new AbortController()
+  activeStatsController = controller
   const sequence = ++requestSequence
   loading.value = true
   error.value = null
   lastQuery.value = query
   try {
-    const response = await getStatistics(query)
+    const response = await getStatistics(query, controller.signal)
     if (sequence !== requestSequence) return
     result.value = response
   } catch (cause) {
-    if (sequence !== requestSequence) return
+    if (controller.signal.aborted || sequence !== requestSequence) return
     result.value = null
     error.value =
       cause instanceof PublicApiError ? cause : new PublicApiError(userFacingError(cause))
@@ -512,6 +517,10 @@ async function fetchStatistics(query: StatisticsQuery) {
     if (sequence === requestSequence) loading.value = false
   }
 }
+
+onBeforeUnmount(() => {
+  activeStatsController?.abort()
+})
 
 async function applyFilters() {
   form.dataScope = 'real'

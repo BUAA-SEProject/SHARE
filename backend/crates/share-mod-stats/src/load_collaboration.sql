@@ -71,10 +71,14 @@ WITH RECURSIVE selected_topics(id, system, system_version) AS (
       ON b.paper_id = a.paper_id AND a.internal_id < b.internal_id
     GROUP BY 1, 2
     LIMIT $7
+), unfinished_stats AS MATERIALIZED (
+    SELECT outbox_event_id FROM outbox_consumer_deliveries
+    WHERE consumer_name = 'stats_projector' AND consumer_name = $9
+      AND status <> 'succeeded'
 ), changed AS MATERIALIZED (
     -- Visibility changes the projector has not applied, with both sides of merges and splits.
     SELECT DISTINCT e.object_kind AS kind, ids.id::uuid AS public_id
-    FROM outbox_consumer_deliveries d JOIN outbox_events e ON e.id = d.outbox_event_id
+    FROM unfinished_stats d JOIN outbox_events e ON e.id = d.outbox_event_id
     CROSS JOIN LATERAL (
         SELECT e.object_public_id::text AS id
         UNION ALL
@@ -83,7 +87,7 @@ WITH RECURSIVE selected_topics(id, system, system_version) AS (
                           '$.original_id[*]', '$.replacement_ids[*]']::jsonpath[]) keys(path),
              jsonb_path_query(e.payload, keys.path) value
     ) ids
-    WHERE d.consumer_name = $9 AND d.status <> 'succeeded' AND e.priority = $8
+    WHERE e.priority = 1 AND e.priority = $8
       AND e.object_kind IN ('achievement', 'scholar')
       AND e.event_type <> 'SCHOLAR_MERGED'
       AND NOT EXISTS (
@@ -142,6 +146,6 @@ SELECT
           ))
     ) AS rebuilding,
     (SELECT COALESCE(max(id), 0) FROM outbox_events
-     WHERE priority = $8 AND object_kind IN ('achievement', 'scholar') AND event_type <> 'SCHOLAR_MERGED') AS visibility_version,
+     WHERE priority = 1 AND priority = $8 AND object_kind IN ('achievement', 'scholar') AND event_type <> 'SCHOLAR_MERGED') AS visibility_version,
     CURRENT_TIMESTAMP AS cutoff_at
 FROM visible_papers vp

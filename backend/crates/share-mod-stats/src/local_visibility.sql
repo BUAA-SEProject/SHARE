@@ -1,8 +1,12 @@
 -- $5 为空时检查概览，否则首个编号是中心，其余是已选合作者。
-WITH changed AS MATERIALIZED (
+WITH unfinished_stats AS MATERIALIZED (
+    SELECT outbox_event_id FROM outbox_consumer_deliveries
+    WHERE consumer_name = 'stats_projector' AND consumer_name = $7
+      AND status <> 'succeeded'
+), changed AS MATERIALIZED (
     -- 同时检查合并、拆分前后的对象，忽略已有投影回执的投递。
     SELECT DISTINCT e.object_kind AS kind, ids.id::uuid AS public_id
-    FROM outbox_consumer_deliveries d JOIN outbox_events e ON e.id = d.outbox_event_id
+    FROM unfinished_stats d JOIN outbox_events e ON e.id = d.outbox_event_id
     CROSS JOIN LATERAL (
         SELECT e.object_public_id::text AS id
         UNION ALL
@@ -11,7 +15,7 @@ WITH changed AS MATERIALIZED (
                           '$.original_id[*]', '$.replacement_ids[*]']::jsonpath[]) keys(path),
              jsonb_path_query(e.payload, keys.path) value
     ) ids
-    WHERE d.consumer_name = $7 AND d.status <> 'succeeded' AND e.priority = $6
+    WHERE e.priority = 1 AND e.priority = $6
       AND e.object_kind IN ('achievement', 'scholar')
       AND e.event_type <> 'SCHOLAR_MERGED'
       AND NOT EXISTS (
@@ -69,4 +73,4 @@ SELECT EXISTS (
             AND (changed_scholar IS NULL OR bool_or(is_partner AND id = changed_scholar)))
 ) AS rebuilding, CURRENT_TIMESTAMP AS cutoff_at,
 (SELECT COALESCE(max(id), 0) FROM outbox_events
- WHERE priority = $6 AND object_kind IN ('achievement', 'scholar') AND event_type <> 'SCHOLAR_MERGED') AS visibility_version
+ WHERE priority = 1 AND priority = $6 AND object_kind IN ('achievement', 'scholar') AND event_type <> 'SCHOLAR_MERGED') AS visibility_version

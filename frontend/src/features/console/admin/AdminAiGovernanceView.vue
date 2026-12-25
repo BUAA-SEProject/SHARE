@@ -477,6 +477,7 @@ let pollTimer: number | null = null
 onMounted(() => {
   void Promise.all([loadOverview(), loadCases(), loadDecisions()])
   pollTimer = window.setInterval(() => {
+    if (document.hidden) return
     const c = overview.value?.cases
     if (c && (c.unassessed > 0 || (c.dirty_buckets ?? 0) > 0)) {
       void loadOverview()

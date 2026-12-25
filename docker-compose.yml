@@ -55,6 +55,8 @@ services:
       - autovacuum_analyze_scale_factor=0.02
       - -c
       - idle_in_transaction_session_timeout=60000
+      - -c
+      - jit=off
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-share}
       POSTGRES_USER: ${POSTGRES_USER:-share_dev}

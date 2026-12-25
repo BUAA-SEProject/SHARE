@@ -61,26 +61,36 @@ async function expectData<T>(call: () => Promise<OpenApiResult<T>>): Promise<T> 
   }
 }
 
-export async function searchAchievements(query: SearchQuery): Promise<AchievementSearchResult> {
+export async function searchAchievements(
+  query: SearchQuery,
+  signal?: AbortSignal,
+): Promise<AchievementSearchResult> {
   if (mockEnabled) return (await loadMocks()).mockSearchAchievements(query)
   return expectData(() =>
-    apiClient.POST('/search/achievements', { body: { search_query: query } }),
+    apiClient.POST('/search/achievements', { body: { search_query: query }, signal }),
   )
 }
 
-export async function searchScholars(query: SearchQuery): Promise<ScholarSearchResult> {
+export async function searchScholars(
+  query: SearchQuery,
+  signal?: AbortSignal,
+): Promise<ScholarSearchResult> {
   if (mockEnabled) return (await loadMocks()).mockSearchScholars(query)
-  return expectData(() => apiClient.POST('/search/scholars', { body: { search_query: query } }))
+  return expectData(() =>
+    apiClient.POST('/search/scholars', { body: { search_query: query }, signal }),
+  )
 }
 
 export async function getAchievement(
   achievementId: string,
   dataScope: DataScope,
+  signal?: AbortSignal,
 ): Promise<AchievementDetailResponse> {
   if (mockEnabled) return (await loadMocks()).mockGetAchievement(achievementId, dataScope)
   return expectData(() =>
     apiClient.GET('/achievements/{achievement_id}', {
       params: { path: { achievement_id: achievementId }, query: { data_scope: dataScope } },
+      signal,
     }),
   )
 }
@@ -88,11 +98,13 @@ export async function getAchievement(
 export async function getScholar(
   scholarId: string,
   dataScope: DataScope,
+  signal?: AbortSignal,
 ): Promise<ScholarDetailResponse> {
   if (mockEnabled) return (await loadMocks()).mockGetScholar(scholarId, dataScope)
   return expectData(() =>
     apiClient.GET('/scholars/{scholar_id}', {
       params: { path: { scholar_id: scholarId }, query: { data_scope: dataScope } },
+      signal,
     }),
   )
 }
@@ -100,20 +112,25 @@ export async function getScholar(
 export async function searchScholarAchievements(
   scholarId: string,
   query: SearchQuery,
+  signal?: AbortSignal,
 ): Promise<AchievementSearchResult> {
   if (mockEnabled) return (await loadMocks()).mockSearchScholarAchievements(scholarId, query)
   return expectData(() =>
     apiClient.POST('/scholars/{scholar_id}/achievements/search', {
       params: { path: { scholar_id: scholarId } },
       body: { search_query: query },
+      signal,
     }),
   )
 }
 
-export async function getStatistics(query: StatisticsQuery): Promise<StatisticsResult> {
+export async function getStatistics(
+  query: StatisticsQuery,
+  signal?: AbortSignal,
+): Promise<StatisticsResult> {
   if (mockEnabled) return (await loadMocks()).mockGetStatistics(query)
   return expectData(() =>
-    apiClient.POST('/statistics/query', { body: { statistics_query: query } }),
+    apiClient.POST('/statistics/query', { body: { statistics_query: query }, signal }),
   )
 }
 
@@ -152,6 +169,7 @@ export async function getScholarCollaboration(
     org_id?: string
     limit?: number
   },
+  signal?: AbortSignal,
 ): Promise<ScholarCollaborationGraph> {
   if (mockEnabled) return (await loadMocks()).mockGetScholarCollaboration(scholarId, params)
   return expectData(() =>
@@ -160,6 +178,7 @@ export async function getScholarCollaboration(
         path: { scholar_id: scholarId },
         query: params,
       },
+      signal,
     }),
   )
 }
@@ -564,16 +583,24 @@ export function loadPopularOrganizations(topN = 8): Promise<OrganizationOption[]
   return pending
 }
 
-const featuredScholarsInFlight = new Map<number, Promise<ScholarSelection[]>>()
+const FEATURED_SCHOLARS_TTL_MS = 30_000
+const featuredScholarsCache = new Map<
+  number,
+  { expiresAt: number; data?: ScholarSelection[]; pending?: Promise<ScholarSelection[]> }
+>()
 
 /**
  * 读取合著工作台推荐学者列表；
- * 仅合并并发在途请求，不跨页面长时缓存公开学者身份，确保隐藏学者即时不可见（DI21）。
+ * 合并并发在途请求并做 30s 短缓存（严格在 DI21 ≤60s 下架窗口内），避免重复触发学者空浏览查询。
  */
 export function loadFeaturedScholars(limit = 6): Promise<ScholarSelection[]> {
-  const existing = featuredScholarsInFlight.get(limit)
-  if (existing) {
-    return existing
+  const now = Date.now()
+  const existing = featuredScholarsCache.get(limit)
+  if (existing?.data && existing.expiresAt > now) {
+    return Promise.resolve(existing.data)
+  }
+  if (existing?.pending) {
+    return existing.pending
   }
 
   const pageSize = Math.max(8, limit)
@@ -584,13 +611,21 @@ export function loadFeaturedScholars(limit = 6): Promise<ScholarSelection[]> {
     data_scope: 'real',
     sort: 'time',
   })
-    .then((res) => res.results.slice(0, limit).map((s) => ({ id: s.id, name: s.name })))
-    .finally(() => {
-      if (featuredScholarsInFlight.get(limit) === pending) {
-        featuredScholarsInFlight.delete(limit)
+    .then((res) => {
+      const data = res.results.slice(0, limit).map((s) => ({ id: s.id, name: s.name }))
+      featuredScholarsCache.set(limit, {
+        expiresAt: Date.now() + FEATURED_SCHOLARS_TTL_MS,
+        data,
+      })
+      return data
+    })
+    .catch((err) => {
+      if (featuredScholarsCache.get(limit)?.pending === pending) {
+        featuredScholarsCache.delete(limit)
       }
+      throw err
     })
 
-  featuredScholarsInFlight.set(limit, pending)
+  featuredScholarsCache.set(limit, { expiresAt: 0, pending })
   return pending
 }

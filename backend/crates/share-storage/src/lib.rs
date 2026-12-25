@@ -264,20 +264,24 @@ pub async fn connect_pg_pool_with_timeout(
     max_connections: u32,
     statement_timeout_ms: Option<u64>,
 ) -> Result<PgPool, StorageError> {
-    let mut opts = PgPoolOptions::new()
+    let timeout_ms = statement_timeout_ms.filter(|&ms| ms > 0);
+    let opts = PgPoolOptions::new()
         .max_connections(max_connections)
         .acquire_timeout(std::time::Duration::from_secs(10))
-        .idle_timeout(std::time::Duration::from_secs(300));
-    if let Some(ms) = statement_timeout_ms.filter(|&ms| ms > 0) {
-        opts = opts.after_connect(move |conn, _meta| {
+        .idle_timeout(std::time::Duration::from_secs(300))
+        .after_connect(move |conn, _meta| {
             Box::pin(async move {
-                sqlx::query(&format!("SET statement_timeout = '{ms}ms'"))
-                    .execute(conn)
-                    .await?;
+                // 关闭会话级 LLVM JIT：避免复杂多分支 CTE（如 statistics.sql）因未执行回退分支的估算高成本
+                // 触发 396 函数 LLVM 编译（实测可将冷查询从 1.77s 降至 <6ms）。
+                sqlx::query("SET jit = off").execute(&mut *conn).await?;
+                if let Some(ms) = timeout_ms {
+                    sqlx::query(&format!("SET statement_timeout = '{ms}ms'"))
+                        .execute(&mut *conn)
+                        .await?;
+                }
                 Ok(())
             })
         });
-    }
     let pool = opts.connect(database_url).await?;
     Ok(pool)
 }

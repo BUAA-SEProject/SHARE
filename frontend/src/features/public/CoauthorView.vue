@@ -30,9 +30,7 @@ import {
   MINOR_CLUSTER_COLOR,
   SAME_ORG_COLOR,
   applyEgoColorMode,
-  buildEgoGraph,
   buildPathGraph,
-  buildTeamDetailGraph,
   buildTeamSuperGraph,
   canonicalEdgeKey,
   type ChordMode,
@@ -50,6 +48,10 @@ import {
   type TeamLegendItem,
   type TeamSuperGraphResult,
 } from './coauthor/graph-pipeline'
+import {
+  buildEgoGraphAsync,
+  buildTeamDetailGraphAsync,
+} from './coauthor/graph-worker-client'
 import {
   PublicApiError,
   clearCollaborationTeamsCache,
@@ -1095,11 +1097,13 @@ async function openTeamDetail(
     )
     if (seq !== teamDetailReqSeq || isUnmounted || activeTeamId.value !== teamId) return null
     teamDetailResponse.value = res
-    teamDetailGraphResult.value = buildTeamDetailGraph({
+    const builtDetail = await buildTeamDetailGraphAsync({
       teamTitle: res.team.title,
       nodes: res.nodes,
       edges: res.edges,
     })
+    if (seq !== teamDetailReqSeq || isUnmounted || activeTeamId.value !== teamId) return null
+    teamDetailGraphResult.value = builtDetail
     graphAttrRevision.value += 1
     return res
   } catch (err) {
@@ -1149,15 +1153,18 @@ function exitTeamDetail() {
   }
 }
 
+let egoLayoutSeq = 0
+
 function rebuildEgoGraphFromResponse() {
   const res = egoResponse.value
+  const seq = ++egoLayoutSeq
   if (!res) {
     egoGraphInstance.value = null
     egoCommunities.value = []
     egoStats.value = null
     return
   }
-  const built = buildEgoGraph({
+  const input = {
     center: {
       id: res.center_scholar.scholar_id,
       name: res.center_scholar.name,
@@ -1173,11 +1180,14 @@ function rebuildEgoGraphFromResponse() {
     edges: res.edges,
     layoutMode: egoLayoutMode.value,
     colorMode: egoColorMode.value,
+  }
+  void buildEgoGraphAsync(input).then((built) => {
+    if (seq !== egoLayoutSeq || isUnmounted) return
+    egoGraphInstance.value = built.graph
+    egoCommunities.value = built.communities
+    egoStats.value = built.stats
+    graphAttrRevision.value += 1
   })
-  egoGraphInstance.value = built.graph
-  egoCommunities.value = built.communities
-  egoStats.value = built.stats
-  graphAttrRevision.value += 1
 }
 
 async function loadScholarNetwork(

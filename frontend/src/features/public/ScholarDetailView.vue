@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   ArrowLeft,
@@ -67,6 +67,8 @@ const achievementsNextCursor = ref<string | null>(null)
 const activeType = ref<AchievementType | ''>('')
 let scholarRequest = 0
 let achievementRequest = 0
+let scholarAbortController: AbortController | null = null
+let achievementAbortController: AbortController | null = null
 
 function resolveScope(value: unknown): DataScope {
   if (value === 'simulated' || value === 'mixed' || value === 'real') return value
@@ -168,14 +170,15 @@ async function loadTopics() {
   }
 }
 
-async function loadCollaboratorsPreview(id: string, sequence: number) {
+async function loadCollaboratorsPreview(id: string, sequence: number, signal?: AbortSignal) {
   try {
-    const res = await getScholarCollaboration(id, { limit: 21 })
-    if (sequence !== scholarRequest) return
-    collaboratorHasMore.value = res.collaborators.length > 20
-    collaboratorCount.value = Math.min(res.collaborators.length, 20)
+    const res = await getScholarCollaboration(id, { limit: 12 }, signal)
+    if (signal?.aborted || sequence !== scholarRequest) return
+    collaboratorHasMore.value = res.collaborators.length > 10
+    collaboratorCount.value = Math.min(res.collaborators.length, 10)
     topCollaborators.value = res.collaborators.slice(0, 6)
   } catch {
+    if (signal?.aborted) return
     if (sequence === scholarRequest) {
       topCollaborators.value = []
       collaboratorCount.value = 0
@@ -184,9 +187,14 @@ async function loadCollaboratorsPreview(id: string, sequence: number) {
   }
 }
 
-async function loadAchievements(reset: boolean) {
+async function loadAchievements(reset: boolean, externalSignal?: AbortSignal) {
   if (!scholarId.value) return
   if (!reset && !achievementsNextCursor.value) return
+  if (!externalSignal) {
+    achievementAbortController?.abort()
+    achievementAbortController = new AbortController()
+  }
+  const signal = externalSignal ?? achievementAbortController?.signal
   const sequence = ++achievementRequest
   if (reset) {
     achievementsLoading.value = true
@@ -208,8 +216,8 @@ async function loadAchievements(reset: boolean) {
   if (activeType.value) query.types = [activeType.value]
   if (!reset && achievementsNextCursor.value) query.cursor = achievementsNextCursor.value
   try {
-    const page = await searchScholarAchievements(scholarId.value, query)
-    if (sequence !== achievementRequest) return
+    const page = await searchScholarAchievements(scholarId.value, query, signal)
+    if (signal?.aborted || sequence !== achievementRequest) return
     achievements.value = reset ? page.results : [...achievements.value, ...page.results]
     achievementsTotal.value = page.total
     if (activeType.value === '') {
@@ -217,7 +225,7 @@ async function loadAchievements(reset: boolean) {
     }
     achievementsNextCursor.value = page.next_cursor
   } catch (cause) {
-    if (sequence !== achievementRequest) return
+    if (signal?.aborted || sequence !== achievementRequest) return
     achievementsError.value =
       cause instanceof PublicApiError ? cause : new PublicApiError(userFacingError(cause))
   } finally {
@@ -229,7 +237,12 @@ async function loadAchievements(reset: boolean) {
 }
 
 async function load() {
+  scholarAbortController?.abort()
+  achievementAbortController?.abort()
+  const controller = new AbortController()
+  scholarAbortController = controller
   const sequence = ++scholarRequest
+  const currentId = scholarId.value
   loading.value = true
   error.value = null
   response.value = null
@@ -244,16 +257,20 @@ async function load() {
   collaboratorCount.value = 0
   collaboratorHasMore.value = false
   try {
-    const next = await getScholar(scholarId.value, dataScope.value)
-    if (sequence !== scholarRequest) return
+    // 并行拉取学者详情、领域目录、Top 合作者预览与首屏成果，彻底消除串行瀑布。
+    void loadTopics()
+    const collabPromise = loadCollaboratorsPreview(currentId, sequence, controller.signal)
+    const worksPromise = loadAchievements(true, controller.signal)
+    const next = await getScholar(currentId, dataScope.value, controller.signal)
+    if (controller.signal.aborted || sequence !== scholarRequest) return
     response.value = next
     if (next.kind === 'detail' && next.scholar) {
-      void loadTopics()
-      void loadCollaboratorsPreview(next.scholar.id, sequence)
-      await loadAchievements(true)
+      await Promise.allSettled([collabPromise, worksPromise])
+    } else {
+      controller.abort()
     }
   } catch (cause) {
-    if (sequence !== scholarRequest) return
+    if (controller.signal.aborted || sequence !== scholarRequest) return
     response.value = null
     error.value =
       cause instanceof PublicApiError ? cause : new PublicApiError(userFacingError(cause))
@@ -273,6 +290,11 @@ function retryAchievements() {
 }
 
 watch([scholarId, dataScope], () => void load(), { immediate: true })
+
+onBeforeUnmount(() => {
+  scholarAbortController?.abort()
+  achievementAbortController?.abort()
+})
 </script>
 
 <template>

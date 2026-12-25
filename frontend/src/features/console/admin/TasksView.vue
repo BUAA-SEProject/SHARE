@@ -619,7 +619,7 @@ onMounted(async () => {
     if (monitorDrawerOpen.value && task.value && canStop.value) {
       void openTask(task.value.id, false, true)
     }
-  }, 1500)
+  }, 3000)
 })
 onUnmounted(() => window.clearInterval(timer))
 </script>

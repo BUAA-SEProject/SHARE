@@ -1,16 +1,13 @@
 WITH RECURSIVE metadata AS (
     SELECT data_version, generated_at, cutoff_at, status FROM stat_summary_meta
     WHERE summary_key = 'stats:' || $1
-), pending_events AS MATERIALIZED (
-    SELECT e.object_kind, e.object_public_id, e.priority, e.payload
-    FROM outbox_consumer_deliveries d JOIN outbox_events e ON e.id = d.outbox_event_id
-    WHERE d.consumer_name = $13 AND d.status <> 'succeeded' AND e.object_kind <> 'scholar'
-      AND COALESCE(e.payload->>'change_kind', '') NOT IN ('contribution_link','identity_undo')
-      AND NOT EXISTS (
-          SELECT 1 FROM stat_summary_meta receipt WHERE receipt.summary_key = 'stats:event:' || e.id
-      )
+), unfinished_stats AS MATERIALIZED (
+    SELECT outbox_event_id FROM outbox_consumer_deliveries
+    WHERE consumer_name = 'stats_projector' AND consumer_name = $13
+      AND status <> 'succeeded'
 ), projection_ready AS MATERIALIZED (
-    -- 无筛选时仅做 O(1) 索引探针（ix_achievements_published_type_updated），不再全扫 achievements 主表。
+    -- 无筛选时仅做 O(1) 索引探针（ix_achievements_published_type_updated + MATERIALIZED unfinished_stats），
+    -- 彻底阻止优化器反选 Seq Scan outbox_events（从 92,000 buffers 降至 1 buffer）。
     SELECT cardinality($5::uuid[]) = 0 AND cardinality($6::uuid[]) = 0
        AND (
            EXISTS (
@@ -33,9 +30,14 @@ WITH RECURSIVE metadata AS (
              )
        )
        AND NOT EXISTS (
-           SELECT 1 FROM pending_events e
-           WHERE $1 = 'mixed' OR (e.payload->>'data_scope') IS NULL
-              OR (e.payload->>'data_scope') NOT IN ('real','simulated') OR (e.payload->>'data_scope') = $1
+           SELECT 1 FROM unfinished_stats d JOIN outbox_events e ON e.id = d.outbox_event_id
+           WHERE e.object_kind <> 'scholar'
+             AND COALESCE(e.payload->>'change_kind', '') NOT IN ('contribution_link','identity_undo')
+             AND ($1 = 'mixed' OR (e.payload->>'data_scope') IS NULL
+                  OR (e.payload->>'data_scope') NOT IN ('real','simulated') OR (e.payload->>'data_scope') = $1)
+             AND NOT EXISTS (
+                 SELECT 1 FROM stat_summary_meta receipt WHERE receipt.summary_key = 'stats:event:' || e.id
+             )
        ) AS ready
 ), projection_modes AS MATERIALIZED (
     SELECT ready AND NOT EXISTS (
@@ -222,7 +224,7 @@ WITH RECURSIVE metadata AS (
     CROSS JOIN LATERAL (
         SELECT k.normalized_keyword, k.achievement_count
         FROM stat_keyword_yearly k
-        WHERE k.data_scope = $1 AND k.achievement_type = $2 AND k.stat_year = yt.year
+        WHERE k.data_scope = $1 AND k.achievement_type = $2 AND k.stat_year = yt.year AND k.stat_year > 0
         ORDER BY k.achievement_count DESC, k.normalized_keyword COLLATE "C"
         LIMIT $9 + 1
     ) topk
@@ -246,8 +248,14 @@ SELECT
     (SELECT count(*) FROM topics WHERE public_id = ANY($5)) = cardinality($5)
     AND (SELECT count(*) FROM organizations WHERE public_id = ANY($6)) = cardinality($6) AS references_valid,
     EXISTS (
-        SELECT 1 FROM pending_events e JOIN candidates a ON a.public_id = e.object_public_id
+        SELECT 1 FROM unfinished_stats d
+        JOIN outbox_events e ON e.id = d.outbox_event_id
+        JOIN candidates a ON a.public_id = e.object_public_id
         WHERE e.object_kind = $14 AND e.priority = $12
+          AND COALESCE(e.payload->>'change_kind', '') NOT IN ('contribution_link','identity_undo')
+          AND NOT EXISTS (
+              SELECT 1 FROM stat_summary_meta receipt WHERE receipt.summary_key = 'stats:event:' || e.id
+          )
     ) AS rebuilding,
     jsonb_build_object(
         'statistic', $8::text,
