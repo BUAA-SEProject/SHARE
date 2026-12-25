@@ -9,6 +9,7 @@ import {
   ExternalLink,
   RefreshCw,
   RotateCcw,
+  Scale,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -183,6 +184,48 @@ function visibleCandidates(item: AiGovernanceCase) {
 
 const casesPage = computed(() => Math.floor(casesOffset.value / casesLimit) + 1)
 const casesPageCount = computed(() => Math.max(1, Math.ceil(casesTotal.value / casesLimit)))
+const casesJumpPage = ref('')
+const casesSectionRef = ref<HTMLElement | null>(null)
+
+function buildPageItems(current: number, total: number): Array<number | 'ellipsis'> {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, idx) => idx + 1)
+  }
+  const pages = new Set<number>([1, total, current])
+  if (current <= 4) {
+    for (let p = 2; p <= 5; p += 1) pages.add(p)
+  } else if (current >= total - 3) {
+    for (let p = total - 4; p <= total - 1; p += 1) pages.add(p)
+  } else {
+    pages.add(current - 1)
+    pages.add(current + 1)
+  }
+  const sorted = [...pages].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b)
+  const out: Array<number | 'ellipsis'> = []
+  for (let i = 0; i < sorted.length; i += 1) {
+    const p = sorted[i]!
+    const prev = sorted[i - 1]
+    if (prev !== undefined && p - prev > 1) out.push('ellipsis')
+    out.push(p)
+  }
+  return out
+}
+
+const casesPageItems = computed(() => buildPageItems(casesPage.value, casesPageCount.value))
+
+function goToCasesPage(page: number) {
+  const target = Math.min(casesPageCount.value, Math.max(1, Math.floor(page)))
+  casesOffset.value = (target - 1) * casesLimit
+  void loadCases()
+  casesSectionRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+function submitCasesJump() {
+  const parsed = Number.parseInt(casesJumpPage.value, 10)
+  if (!Number.isFinite(parsed)) return
+  casesJumpPage.value = ''
+  goToCasesPage(parsed)
+}
 
 async function loadCases() {
   casesLoading.value = true
@@ -251,22 +294,35 @@ watch([caseState, caseKind], () => {
 const decisions = ref<AiGovernanceDecisionItem[]>([])
 const decisionsTotal = ref(0)
 const decisionsOffset = ref(0)
-const decisionsLimit = 15
+const decisionsLimit = ref(20)
 const decisionsLoading = ref(false)
 const decisionsError = ref('')
 const decisionSort = ref<'confidence_asc' | 'newest'>('confidence_asc')
 const decisionSource = ref<'' | 'ai' | 'rule' | 'human' | 'scholar_self'>('')
 const decisionKind = ref<'' | 'link_contributions' | 'merge_scholar' | 'keep_separate' | 'undo'>('')
 const hideUndone = ref(true)
+const decisionSearch = ref('')
+const appliedDecisionSearch = ref('')
+const decisionsJumpPage = ref('')
+const decisionsSectionRef = ref<HTMLElement | null>(null)
 
 const undoConfirmId = ref<string | null>(null)
 const undoAddExclusion = ref(true)
 const undoingId = ref<string | null>(null)
 const undoConflictById = reactive<Record<string, string>>({})
 
-const decisionsPage = computed(() => Math.floor(decisionsOffset.value / decisionsLimit) + 1)
+const decisionsPage = computed(() => Math.floor(decisionsOffset.value / decisionsLimit.value) + 1)
 const decisionsPageCount = computed(() =>
-  Math.max(1, Math.ceil(decisionsTotal.value / decisionsLimit)),
+  Math.max(1, Math.ceil(decisionsTotal.value / decisionsLimit.value)),
+)
+const decisionsPageItems = computed(() =>
+  buildPageItems(decisionsPage.value, decisionsPageCount.value),
+)
+const decisionsRangeStart = computed(() =>
+  decisionsTotal.value === 0 ? 0 : decisionsOffset.value + 1,
+)
+const decisionsRangeEnd = computed(() =>
+  Math.min(decisionsTotal.value, decisionsOffset.value + decisions.value.length),
 )
 
 const waitingReasonLabels: Record<string, string> = {
@@ -319,9 +375,26 @@ async function loadDecisions() {
       decided_by_kind: decisionSource.value || undefined,
       decision_kind: decisionKind.value || undefined,
       undone: hideUndone.value ? false : undefined,
-      limit: decisionsLimit,
+      q: appliedDecisionSearch.value || undefined,
+      limit: decisionsLimit.value,
       offset: decisionsOffset.value,
     })
+    if (res.total > 0 && decisionsOffset.value >= res.total) {
+      const lastPage = Math.max(1, Math.ceil(res.total / decisionsLimit.value))
+      decisionsOffset.value = (lastPage - 1) * decisionsLimit.value
+      const clamped = await listAiGovernanceDecisions({
+        sort: decisionSort.value,
+        decided_by_kind: decisionSource.value || undefined,
+        decision_kind: decisionKind.value || undefined,
+        undone: hideUndone.value ? false : undefined,
+        q: appliedDecisionSearch.value || undefined,
+        limit: decisionsLimit.value,
+        offset: decisionsOffset.value,
+      })
+      decisions.value = clamped.items
+      decisionsTotal.value = clamped.total
+      return
+    }
     decisions.value = res.items
     decisionsTotal.value = res.total
   } catch (err) {
@@ -329,6 +402,35 @@ async function loadDecisions() {
   } finally {
     decisionsLoading.value = false
   }
+}
+
+function submitDecisionSearch() {
+  appliedDecisionSearch.value = decisionSearch.value.trim()
+  decisionsOffset.value = 0
+  void loadDecisions()
+}
+
+function clearDecisionSearch() {
+  decisionSearch.value = ''
+  appliedDecisionSearch.value = ''
+  decisionsOffset.value = 0
+  void loadDecisions()
+}
+
+function goToDecisionsPage(page: number, scroll = true) {
+  const target = Math.min(decisionsPageCount.value, Math.max(1, Math.floor(page)))
+  decisionsOffset.value = (target - 1) * decisionsLimit.value
+  void loadDecisions()
+  if (scroll) {
+    decisionsSectionRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+}
+
+function submitDecisionsJump() {
+  const parsed = Number.parseInt(decisionsJumpPage.value, 10)
+  if (!Number.isFinite(parsed)) return
+  decisionsJumpPage.value = ''
+  goToDecisionsPage(parsed)
 }
 
 function openUndoConfirm(item: AiGovernanceDecisionItem) {
@@ -365,7 +467,7 @@ async function executeUndo(item: AiGovernanceDecisionItem) {
   }
 }
 
-watch([decisionSort, decisionSource, decisionKind, hideUndone], () => {
+watch([decisionSort, decisionSource, decisionKind, hideUndone, decisionsLimit], () => {
   decisionsOffset.value = 0
   void loadDecisions()
 })
@@ -378,8 +480,10 @@ onMounted(() => {
     const c = overview.value?.cases
     if (c && (c.unassessed > 0 || (c.dirty_buckets ?? 0) > 0)) {
       void loadOverview()
-      if (activeTab.value === 'cases') void loadCases()
-      if (activeTab.value === 'decisions') void loadDecisions()
+      if (activeTab.value === 'cases' && !casesLoading.value) void loadCases()
+      if (activeTab.value === 'decisions' && !decisionsLoading.value && !undoConfirmId.value) {
+        void loadDecisions()
+      }
     }
   }, 10_000)
 })
@@ -504,6 +608,7 @@ onUnmounted(() => {
         ]"
         @click="activeTab = 'cases'"
       >
+        <Scale class="h-3.5 w-3.5" />
         <span>例外裁决</span>
         <span
           v-if="(overview?.cases.needs_human_review ?? 0) > 0"
@@ -728,7 +833,7 @@ onUnmounted(() => {
     </section>
 
     <!-- ===== TAB 2: EXCEPTION CASES QUEUE ===== -->
-    <section v-else-if="activeTab === 'cases'" class="space-y-4">
+    <section v-else-if="activeTab === 'cases'" ref="casesSectionRef" class="space-y-4">
       <div class="flex flex-wrap items-center gap-2.5">
         <select v-model="caseState" class="input !w-auto min-w-[140px] h-9 text-[13px]">
           <option value="needs_human_review">待人工例外</option>
@@ -959,6 +1064,9 @@ onUnmounted(() => {
                       <span v-if="cand.organization_name" class="text-[12px] text-ink-muted">
                         {{ cand.organization_name }}
                       </span>
+                      <span v-if="cand.orcid" class="font-mono text-[11px] text-ink-muted">
+                        ORCID {{ cand.orcid }}
+                      </span>
                     </div>
                     <div class="flex items-center gap-1.5">
                       <span
@@ -1055,51 +1163,120 @@ onUnmounted(() => {
       <!-- Pagination -->
       <div
         v-if="casesTotal > casesLimit"
-        class="flex items-center justify-between pt-2 text-[12.5px] text-ink-muted"
+        class="flex flex-wrap items-center justify-between gap-3 pt-2 text-[12.5px] text-ink-muted"
       >
-        <span class="tabular-nums">第 {{ casesPage }} / {{ casesPageCount }} 页</span>
-        <div class="flex items-center gap-2">
+        <span class="tabular-nums">
+          第 {{ casesPage }} / {{ casesPageCount }} 页 · 共 {{ formatNumber(casesTotal) }} 条
+        </span>
+        <div class="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             class="btn-secondary btn-sm"
-            :disabled="casesOffset <= 0"
-            @click="
-              () => {
-                casesOffset = Math.max(0, casesOffset - casesLimit)
-                void loadCases()
-              }
-            "
+            :disabled="casesLoading || casesPage <= 1"
+            @click="goToCasesPage(1)"
+          >
+            首页
+          </button>
+          <button
+            type="button"
+            class="btn-secondary btn-sm"
+            :disabled="casesLoading || casesPage <= 1"
+            @click="goToCasesPage(casesPage - 1)"
           >
             <ChevronLeft class="h-3.5 w-3.5" />
             <span>上一页</span>
           </button>
+          <template v-for="(entry, idx) in casesPageItems" :key="`case-pg-${idx}-${entry}`">
+            <span v-if="entry === 'ellipsis'" class="px-1 text-ink-muted">…</span>
+            <button
+              v-else
+              type="button"
+              :class="[
+                'btn-sm min-w-[32px] justify-center tabular-nums',
+                entry === casesPage ? 'btn-primary' : 'btn-secondary',
+              ]"
+              :disabled="casesLoading"
+              @click="goToCasesPage(entry)"
+            >
+              {{ entry }}
+            </button>
+          </template>
           <button
             type="button"
             class="btn-secondary btn-sm"
-            :disabled="casesOffset + casesLimit >= casesTotal"
-            @click="
-              () => {
-                casesOffset += casesLimit
-                void loadCases()
-              }
-            "
+            :disabled="casesLoading || casesPage >= casesPageCount"
+            @click="goToCasesPage(casesPage + 1)"
           >
             <span>下一页</span>
             <ChevronRight class="h-3.5 w-3.5" />
           </button>
+          <button
+            type="button"
+            class="btn-secondary btn-sm"
+            :disabled="casesLoading || casesPage >= casesPageCount"
+            @click="goToCasesPage(casesPageCount)"
+          >
+            末页
+          </button>
+          <form class="ml-1 inline-flex items-center gap-1.5" @submit.prevent="submitCasesJump">
+            <span>跳至</span>
+            <input
+              v-model="casesJumpPage"
+              type="number"
+              min="1"
+              :max="casesPageCount"
+              placeholder="页码"
+              class="input h-8 w-16 px-2 text-center text-[12px] tabular-nums"
+            />
+            <button type="submit" class="btn-secondary btn-sm" :disabled="casesLoading">跳转</button>
+          </form>
         </div>
       </div>
     </section>
 
     <!-- ===== TAB 3: DECISIONS SPOT-CHECK & UNDO ===== -->
-    <section v-else class="space-y-4">
+    <section v-else ref="decisionsSectionRef" class="space-y-4">
       <div class="flex flex-wrap items-center gap-2.5">
-        <select v-model="decisionSort" class="input !w-auto min-w-[200px] h-9 text-[13px]">
+        <form
+          class="flex min-w-[220px] flex-1 items-center gap-2 sm:max-w-sm"
+          @submit.prevent="submitDecisionSearch"
+        >
+          <div class="relative flex-1">
+            <Search
+              class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"
+            />
+            <input
+              v-model="decisionSearch"
+              type="search"
+              placeholder="搜索学者姓名、判定理由或模型…"
+              class="input h-9 w-full pl-8 text-[13px]"
+              @search="
+                () => {
+                  if (!decisionSearch.trim() && appliedDecisionSearch) clearDecisionSearch()
+                }
+              "
+            />
+          </div>
+          <button type="submit" class="btn-secondary btn-sm h-9" :disabled="decisionsLoading">
+            搜索
+          </button>
+          <button
+            v-if="decisionSearch || appliedDecisionSearch"
+            type="button"
+            class="btn-ghost btn-sm h-9"
+            :disabled="decisionsLoading"
+            @click="clearDecisionSearch"
+          >
+            清空
+          </button>
+        </form>
+
+        <select v-model="decisionSort" class="input !w-auto min-w-[190px] h-9 text-[13px]">
           <option value="confidence_asc">置信度从低到高（优先抽检）</option>
           <option value="newest">最新优先</option>
         </select>
 
-        <select v-model="decisionSource" class="input !w-auto min-w-[120px] h-9 text-[13px]">
+        <select v-model="decisionSource" class="input !w-auto min-w-[115px] h-9 text-[13px]">
           <option value="">全部来源</option>
           <option value="ai">AI 裁决</option>
           <option value="rule">确定性规则</option>
@@ -1107,7 +1284,7 @@ onUnmounted(() => {
           <option value="scholar_self">学者自认领</option>
         </select>
 
-        <select v-model="decisionKind" class="input !w-auto min-w-[120px] h-9 text-[13px]">
+        <select v-model="decisionKind" class="input !w-auto min-w-[115px] h-9 text-[13px]">
           <option value="">全部动作</option>
           <option value="link_contributions">成果归属</option>
           <option value="merge_scholar">学者合并</option>
@@ -1115,14 +1292,62 @@ onUnmounted(() => {
           <option value="undo">撤销记录</option>
         </select>
 
+        <select
+          v-model.number="decisionsLimit"
+          aria-label="每页显示条数"
+          class="input !w-auto min-w-[96px] h-9 text-[13px]"
+        >
+          <option :value="15">15 条/页</option>
+          <option :value="20">20 条/页</option>
+          <option :value="50">50 条/页</option>
+          <option :value="100">100 条/页</option>
+        </select>
+
         <label class="inline-flex cursor-pointer items-center gap-1.5 text-[12.5px] text-ink-secondary">
           <input v-model="hideUndone" type="checkbox" class="h-3.5 w-3.5 accent-brand" />
           <span>隐藏已撤销</span>
         </label>
+      </div>
 
-        <span class="ml-auto text-[12.5px] text-ink-muted tabular-nums">
-          共 {{ formatNumber(decisionsTotal) }} 条
-        </span>
+      <!-- Compact Top Status & Quick Pager -->
+      <div class="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-ink-muted">
+        <div class="flex flex-wrap items-center gap-2 tabular-nums">
+          <span>共 {{ formatNumber(decisionsTotal) }} 条</span>
+          <span v-if="decisionsTotal > 0">
+            · 当前显示第 {{ formatNumber(decisionsRangeStart) }}–{{ formatNumber(decisionsRangeEnd) }} 条
+          </span>
+          <span
+            v-if="appliedDecisionSearch"
+            class="rounded bg-brand/10 px-2 py-0.5 text-[11.5px] text-brand"
+          >
+            关键词：{{ appliedDecisionSearch }}
+          </span>
+          <span v-if="decisionsLoading" class="text-[11.5px] text-brand">加载中…</span>
+        </div>
+
+        <div v-if="decisionsPageCount > 1" class="flex items-center gap-1.5">
+          <button
+            type="button"
+            class="btn-secondary btn-sm"
+            :disabled="decisionsLoading || decisionsPage <= 1"
+            @click="goToDecisionsPage(decisionsPage - 1, false)"
+          >
+            <ChevronLeft class="h-3.5 w-3.5" />
+            <span>上一页</span>
+          </button>
+          <span class="px-1.5 tabular-nums">
+            {{ decisionsPage }} / {{ decisionsPageCount }}
+          </span>
+          <button
+            type="button"
+            class="btn-secondary btn-sm"
+            :disabled="decisionsLoading || decisionsPage >= decisionsPageCount"
+            @click="goToDecisionsPage(decisionsPage + 1, false)"
+          >
+            <span>下一页</span>
+            <ChevronRight class="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
 
       <p
@@ -1287,38 +1512,75 @@ onUnmounted(() => {
       <!-- Pagination -->
       <div
         v-if="decisionsTotal > decisionsLimit"
-        class="flex items-center justify-between pt-2 text-[12.5px] text-ink-muted"
+        class="flex flex-wrap items-center justify-between gap-3 pt-2 text-[12.5px] text-ink-muted"
       >
-        <span class="tabular-nums">第 {{ decisionsPage }} / {{ decisionsPageCount }} 页</span>
-        <div class="flex items-center gap-2">
+        <span class="tabular-nums">
+          第 {{ decisionsPage }} / {{ decisionsPageCount }} 页 · 共 {{ formatNumber(decisionsTotal) }} 条
+        </span>
+        <div class="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             class="btn-secondary btn-sm"
-            :disabled="decisionsOffset <= 0"
-            @click="
-              () => {
-                decisionsOffset = Math.max(0, decisionsOffset - decisionsLimit)
-                void loadDecisions()
-              }
-            "
+            :disabled="decisionsLoading || decisionsPage <= 1"
+            @click="goToDecisionsPage(1)"
+          >
+            首页
+          </button>
+          <button
+            type="button"
+            class="btn-secondary btn-sm"
+            :disabled="decisionsLoading || decisionsPage <= 1"
+            @click="goToDecisionsPage(decisionsPage - 1)"
           >
             <ChevronLeft class="h-3.5 w-3.5" />
             <span>上一页</span>
           </button>
+          <template v-for="(entry, idx) in decisionsPageItems" :key="`dec-pg-${idx}-${entry}`">
+            <span v-if="entry === 'ellipsis'" class="px-1 text-ink-muted">…</span>
+            <button
+              v-else
+              type="button"
+              :class="[
+                'btn-sm min-w-[32px] justify-center tabular-nums',
+                entry === decisionsPage ? 'btn-primary' : 'btn-secondary',
+              ]"
+              :disabled="decisionsLoading"
+              @click="goToDecisionsPage(entry)"
+            >
+              {{ entry }}
+            </button>
+          </template>
           <button
             type="button"
             class="btn-secondary btn-sm"
-            :disabled="decisionsOffset + decisionsLimit >= decisionsTotal"
-            @click="
-              () => {
-                decisionsOffset += decisionsLimit
-                void loadDecisions()
-              }
-            "
+            :disabled="decisionsLoading || decisionsPage >= decisionsPageCount"
+            @click="goToDecisionsPage(decisionsPage + 1)"
           >
             <span>下一页</span>
             <ChevronRight class="h-3.5 w-3.5" />
           </button>
+          <button
+            type="button"
+            class="btn-secondary btn-sm"
+            :disabled="decisionsLoading || decisionsPage >= decisionsPageCount"
+            @click="goToDecisionsPage(decisionsPageCount)"
+          >
+            末页
+          </button>
+          <form class="ml-1 inline-flex items-center gap-1.5" @submit.prevent="submitDecisionsJump">
+            <span>跳至</span>
+            <input
+              v-model="decisionsJumpPage"
+              type="number"
+              min="1"
+              :max="decisionsPageCount"
+              placeholder="页码"
+              class="input h-8 w-16 px-2 text-center text-[12px] tabular-nums"
+            />
+            <button type="submit" class="btn-secondary btn-sm" :disabled="decisionsLoading">
+              跳转
+            </button>
+          </form>
         </div>
       </div>
     </section>

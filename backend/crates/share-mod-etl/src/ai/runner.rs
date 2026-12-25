@@ -433,6 +433,31 @@ async fn load(pool: &PgPool, b: &Bucket) -> Result<Block> {
         .iter()
         .flat_map(|c| c.mapped.iter().copied())
         .collect();
+    let credit_orcids: Vec<String> = credits
+        .iter()
+        .filter_map(|c| c.orcid.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if !credit_orcids.is_empty() {
+        let scopes: Vec<String> = credits
+            .iter()
+            .map(|c| c.scope.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let by_orcid: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM scholars
+             WHERE data_scope=ANY($1) AND orcid=ANY($2)
+               AND publication_status IN ('candidate','published')",
+        )
+        .bind(&scopes)
+        .bind(&credit_orcids)
+        .fetch_all(pool)
+        .await
+        .map_err(db)?;
+        ids.extend(by_orcid);
+    }
     let pattern = b
         .name_key
         .strip_prefix("initial:")
@@ -884,20 +909,26 @@ async fn commit_plan_once(
     run_id: Option<i64>,
 ) -> Result<(apply::RunDelta, PendingBuckets)> {
     let mut tx = pool.begin().await.map_err(db)?;
-    let current = sqlx::query(
-        "SELECT id FROM governance_dirty_buckets WHERE id=$1 AND lease_owner=$2 AND evidence_version=$3 AND lease_until>clock_timestamp() FOR UPDATE",
-    )
-    .bind(b.id)
-    .bind(&b.lease_owner)
-    .bind(b.evidence_version)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(db)?;
     let mut delta = apply::RunDelta::default();
     let mut pending_buckets = (Vec::new(), Vec::new());
     let mutates_scholars = plan.pairs.iter().any(|p| p.review.is_none())
         || plan.links.iter().any(|l| l.target.is_some());
-    if current.is_some() && lock_snapshot(&mut tx, &block.people, policy, mutates_scholars).await? {
+    // 统一全局锁序为 scholars -> governance_dirty_buckets，避免与采集/单条唤醒事务形成 AB/BA 死锁。
+    let snapshot_ok = lock_snapshot(&mut tx, &block.people, policy, mutates_scholars).await?;
+    let current = if snapshot_ok {
+        sqlx::query(
+            "SELECT id FROM governance_dirty_buckets WHERE id=$1 AND lease_owner=$2 AND evidence_version=$3 AND lease_until>clock_timestamp() FOR UPDATE",
+        )
+        .bind(b.id)
+        .bind(&b.lease_owner)
+        .bind(b.evidence_version)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?
+    } else {
+        None
+    };
+    if current.is_some() {
         let (d, mut buckets) = save(&mut tx, block, plan, run_id).await?;
         delta = d;
         // 排除当前正在结算的桶自身，避免事务外入队时自标脏重跑。

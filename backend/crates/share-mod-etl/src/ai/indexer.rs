@@ -86,6 +86,24 @@ pub(crate) async fn enqueue_many_pool(
         .rows_affected())
 }
 
+pub(crate) async fn enqueue_many_conn(
+    conn: &mut sqlx::PgConnection,
+    rows: &[(Option<i64>, String)],
+    reason: &str,
+) -> sqlx::Result<u64> {
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    let (orgs, names): (Vec<_>, Vec<_>) = rows.iter().cloned().unzip();
+    Ok(sqlx::query(&queue_sql(true))
+        .bind(orgs)
+        .bind(names)
+        .bind(reason)
+        .execute(&mut *conn)
+        .await?
+        .rows_affected())
+}
+
 fn key(name: &str) -> (String, &'static str) {
     let parsed = parse_name(name);
     (
@@ -284,7 +302,10 @@ pub(crate) async fn wake_linked_work(
     Ok(())
 }
 
-pub(crate) async fn wake_works(tx: &mut PgTx<'_>, works: &[i64]) -> sqlx::Result<Vec<i64>> {
+pub(crate) async fn wake_works_collect(
+    tx: &mut PgTx<'_>,
+    works: &[i64],
+) -> sqlx::Result<(Vec<i64>, Vec<(Option<i64>, String)>, &'static str)> {
     let people: Vec<i64> = sqlx::query_scalar(
         "SELECT DISTINCT scholar_id FROM contributions WHERE achievement_id=ANY($1) AND status='confirmed'",
     )
@@ -305,9 +326,14 @@ pub(crate) async fn wake_works(tx: &mut PgTx<'_>, works: &[i64]) -> sqlx::Result
         "scholar"
     };
     buckets.extend(credit_buckets);
+    buckets.sort_unstable();
+    buckets.dedup();
+    Ok((people, buckets, reason))
+}
+
+pub(crate) async fn wake_works(tx: &mut PgTx<'_>, works: &[i64]) -> sqlx::Result<Vec<i64>> {
+    let (people, buckets, reason) = wake_works_collect(tx, works).await?;
     if !buckets.is_empty() {
-        buckets.sort_unstable();
-        buckets.dedup();
         queue(tx, &buckets, reason, true).await?;
     }
     Ok(people)

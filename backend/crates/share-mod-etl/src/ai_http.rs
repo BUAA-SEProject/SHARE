@@ -404,6 +404,7 @@ pub(crate) struct Stream {
     decided_by_kind: Option<String>,
     decision_kind: Option<String>,
     undone: Option<bool>,
+    q: Option<String>,
     limit: Option<i64>,
     offset: Option<i64>,
 }
@@ -421,39 +422,149 @@ pub(crate) async fn stream(
         Some("newest") => "d.id DESC",
         _ => return Err(invalid_input("排序参数无效")),
     };
-    let total: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM governance_decisions d
-         WHERE ($1::text IS NULL OR decided_by_kind=$1) AND ($2::text IS NULL OR decision_kind=$2)
-           AND ($3::bool IS NULL OR (undone_by_decision_id IS NOT NULL)=$3)",
-    )
-    .bind(&q.decided_by_kind)
-    .bind(&q.decision_kind)
-    .bind(q.undone)
-    .fetch_one(&s.pool)
-    .await
-    .map_err(db)?;
-    let items:Vec<Value>=sqlx::query_scalar(&format!("WITH page AS MATERIALIZED (SELECT * FROM governance_decisions d
-        WHERE ($1::text IS NULL OR decided_by_kind=$1) AND ($2::text IS NULL OR decision_kind=$2)
-        AND ($3::bool IS NULL OR (undone_by_decision_id IS NOT NULL)=$3) ORDER BY {order} LIMIT $4 OFFSET $5)
-      SELECT jsonb_build_object('id',d.public_id,'case_id',g.public_id,'display_label',COALESCE(NULLIF(g.display_label,''),d.summary_payload->>'display_label',''),
-        'target_scholar_id',ts.public_id,'target_scholar_name',ts.name,
-        'decision_kind',d.decision_kind,'decided_by_kind',d.decided_by_kind,
-        'actor',a.display_name,'actor_id',a.public_id,'model',d.model_name,'prompt_tokens',d.prompt_tokens,'completion_tokens',d.completion_tokens,
-        'confidence',d.confidence,'rationale',d.rationale,'created_at',d.created_at,'undone',d.undone_by_decision_id IS NOT NULL,
-        'target_summary',d.summary_payload-'last_contribution_id','projection_status',CASE WHEN EXISTS(
-          SELECT FROM governance_decision_effects e
-          LEFT JOIN achievements work ON e.target_kind='contribution' AND work.id=(e.after_snapshot->>'achievement_id')::bigint
-          JOIN outbox_events o ON (e.target_kind='scholar' AND o.object_kind='scholar' AND o.object_public_id=e.target_public_id AND o.object_version=e.after_version)
-              OR (o.object_kind='achievement' AND o.object_public_id=work.public_id AND o.created_at=d.created_at)
-          JOIN outbox_consumer_deliveries cd ON cd.outbox_event_id=o.id
-          WHERE e.decision_id=d.id AND cd.consumer_name IN ('search_projector','stats_projector') AND cd.status<>'succeeded')
-          THEN 'syncing' ELSE 'synced' END)
-        FROM page d LEFT JOIN accounts a ON a.id=d.actor_account_id LEFT JOIN governance_cases g ON g.id=d.case_id
-        LEFT JOIN scholars ts ON ts.public_id = COALESCE(
-          NULLIF(d.summary_payload->>'survivor_id','')::uuid,
-          NULLIF(d.summary_payload->>'scholar_id','')::uuid
-        ) ORDER BY {order}"))
-        .bind(q.decided_by_kind).bind(q.decision_kind).bind(q.undone).bind(limit).bind(offset).fetch_all(&s.pool).await.map_err(db)?;
+    let pattern = q
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(|v| {
+            format!(
+                "%{}%",
+                v.replace('\\', "\\\\")
+                    .replace('%', "\\%")
+                    .replace('_', "\\_")
+            )
+        });
+    let total: i64 = if let Some(ref pat) = pattern {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM governance_decisions d
+             LEFT JOIN governance_cases g ON g.id=d.case_id
+             LEFT JOIN scholars ts ON ts.public_id = COALESCE(
+               NULLIF(d.summary_payload->>'survivor_id','')::uuid,
+               NULLIF(d.summary_payload->>'scholar_id','')::uuid
+             )
+             WHERE ($1::text IS NULL OR d.decided_by_kind=$1)
+               AND ($2::text IS NULL OR d.decision_kind=$2)
+               AND ($3::bool IS NULL OR (d.undone_by_decision_id IS NOT NULL)=$3)
+               AND (
+                 COALESCE(g.display_label,'') ILIKE $4 ESCAPE '\\'
+                 OR COALESCE(d.summary_payload->>'display_label','') ILIKE $4 ESCAPE '\\'
+                 OR COALESCE(d.summary_payload->>'name','') ILIKE $4 ESCAPE '\\'
+                 OR COALESCE(ts.name,'') ILIKE $4 ESCAPE '\\'
+                 OR d.rationale ILIKE $4 ESCAPE '\\'
+                 OR COALESCE(d.model_name,'') ILIKE $4 ESCAPE '\\'
+               )",
+        )
+        .bind(&q.decided_by_kind)
+        .bind(&q.decision_kind)
+        .bind(q.undone)
+        .bind(pat)
+        .fetch_one(&s.pool)
+        .await
+        .map_err(db)?
+    } else {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM governance_decisions d
+             WHERE ($1::text IS NULL OR d.decided_by_kind=$1)
+               AND ($2::text IS NULL OR d.decision_kind=$2)
+               AND ($3::bool IS NULL OR (d.undone_by_decision_id IS NOT NULL)=$3)",
+        )
+        .bind(&q.decided_by_kind)
+        .bind(&q.decision_kind)
+        .bind(q.undone)
+        .fetch_one(&s.pool)
+        .await
+        .map_err(db)?
+    };
+    let page_sql = if pattern.is_some() {
+        format!(
+            "WITH page AS MATERIALIZED (
+                SELECT d.*, g.public_id AS case_public_id, g.display_label AS case_display_label,
+                       ts.public_id AS target_scholar_public_id, ts.name AS target_scholar_name
+                FROM governance_decisions d
+                LEFT JOIN governance_cases g ON g.id=d.case_id
+                LEFT JOIN scholars ts ON ts.public_id = COALESCE(
+                  NULLIF(d.summary_payload->>'survivor_id','')::uuid,
+                  NULLIF(d.summary_payload->>'scholar_id','')::uuid
+                )
+                WHERE ($1::text IS NULL OR d.decided_by_kind=$1)
+                  AND ($2::text IS NULL OR d.decision_kind=$2)
+                  AND ($3::bool IS NULL OR (d.undone_by_decision_id IS NOT NULL)=$3)
+                  AND (
+                    COALESCE(g.display_label,'') ILIKE $4 ESCAPE '\\'
+                    OR COALESCE(d.summary_payload->>'display_label','') ILIKE $4 ESCAPE '\\'
+                    OR COALESCE(d.summary_payload->>'name','') ILIKE $4 ESCAPE '\\'
+                    OR COALESCE(ts.name,'') ILIKE $4 ESCAPE '\\'
+                    OR d.rationale ILIKE $4 ESCAPE '\\'
+                    OR COALESCE(d.model_name,'') ILIKE $4 ESCAPE '\\'
+                  )
+                ORDER BY {order} LIMIT $5 OFFSET $6
+             ), pending_outbox AS MATERIALIZED (
+                SELECT DISTINCT o.object_kind, o.object_public_id, o.object_version, o.created_at
+                FROM outbox_consumer_deliveries cd
+                JOIN outbox_events o ON o.id=cd.outbox_event_id
+                WHERE cd.consumer_name IN ('search_projector','stats_projector')
+                  AND cd.status<>'succeeded'
+             )
+             SELECT jsonb_build_object('id',d.public_id,'case_id',d.case_public_id,'display_label',COALESCE(NULLIF(d.case_display_label,''),d.summary_payload->>'display_label',''),
+               'target_scholar_id',d.target_scholar_public_id,'target_scholar_name',d.target_scholar_name,
+               'decision_kind',d.decision_kind,'decided_by_kind',d.decided_by_kind,
+               'actor',a.display_name,'actor_id',a.public_id,'model',d.model_name,'prompt_tokens',d.prompt_tokens,'completion_tokens',d.completion_tokens,
+               'confidence',d.confidence,'rationale',d.rationale,'created_at',d.created_at,'undone',d.undone_by_decision_id IS NOT NULL,
+               'target_summary',d.summary_payload-'last_contribution_id','projection_status',CASE WHEN EXISTS(
+                 SELECT FROM governance_decision_effects e
+                 LEFT JOIN achievements work ON e.target_kind='contribution' AND work.id=(e.after_snapshot->>'achievement_id')::bigint
+                 JOIN pending_outbox o ON (e.target_kind='scholar' AND o.object_kind='scholar' AND o.object_public_id=e.target_public_id AND o.object_version=e.after_version)
+                     OR (o.object_kind='achievement' AND o.object_public_id=work.public_id AND o.created_at=d.created_at)
+                 WHERE e.decision_id=d.id)
+                 THEN 'syncing' ELSE 'synced' END)
+             FROM page d LEFT JOIN accounts a ON a.id=d.actor_account_id
+             ORDER BY {order}"
+        )
+    } else {
+        format!(
+            "WITH page AS MATERIALIZED (
+                SELECT * FROM governance_decisions d
+                WHERE ($1::text IS NULL OR d.decided_by_kind=$1)
+                  AND ($2::text IS NULL OR d.decision_kind=$2)
+                  AND ($3::bool IS NULL OR (d.undone_by_decision_id IS NOT NULL)=$3)
+                ORDER BY {order} LIMIT $5 OFFSET $6
+             ), pending_outbox AS MATERIALIZED (
+                SELECT DISTINCT o.object_kind, o.object_public_id, o.object_version, o.created_at
+                FROM outbox_consumer_deliveries cd
+                JOIN outbox_events o ON o.id=cd.outbox_event_id
+                WHERE cd.consumer_name IN ('search_projector','stats_projector')
+                  AND cd.status<>'succeeded'
+             )
+             SELECT jsonb_build_object('id',d.public_id,'case_id',g.public_id,'display_label',COALESCE(NULLIF(g.display_label,''),d.summary_payload->>'display_label',''),
+               'target_scholar_id',ts.public_id,'target_scholar_name',ts.name,
+               'decision_kind',d.decision_kind,'decided_by_kind',d.decided_by_kind,
+               'actor',a.display_name,'actor_id',a.public_id,'model',d.model_name,'prompt_tokens',d.prompt_tokens,'completion_tokens',d.completion_tokens,
+               'confidence',d.confidence,'rationale',d.rationale,'created_at',d.created_at,'undone',d.undone_by_decision_id IS NOT NULL,
+               'target_summary',d.summary_payload-'last_contribution_id','projection_status',CASE WHEN EXISTS(
+                 SELECT FROM governance_decision_effects e
+                 LEFT JOIN achievements work ON e.target_kind='contribution' AND work.id=(e.after_snapshot->>'achievement_id')::bigint
+                 JOIN pending_outbox o ON (e.target_kind='scholar' AND o.object_kind='scholar' AND o.object_public_id=e.target_public_id AND o.object_version=e.after_version)
+                     OR (o.object_kind='achievement' AND o.object_public_id=work.public_id AND o.created_at=d.created_at)
+                 WHERE e.decision_id=d.id)
+                 THEN 'syncing' ELSE 'synced' END)
+             FROM page d LEFT JOIN accounts a ON a.id=d.actor_account_id LEFT JOIN governance_cases g ON g.id=d.case_id
+             LEFT JOIN scholars ts ON ts.public_id = COALESCE(
+               NULLIF(d.summary_payload->>'survivor_id','')::uuid,
+               NULLIF(d.summary_payload->>'scholar_id','')::uuid
+             ) ORDER BY {order}"
+        )
+    };
+    let items: Vec<Value> = sqlx::query_scalar(&page_sql)
+        .bind(q.decided_by_kind)
+        .bind(q.decision_kind)
+        .bind(q.undone)
+        .bind(pattern)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&s.pool)
+        .await
+        .map_err(db)?;
     ok(json!({"items":items,"total":total,"limit":limit,"offset":offset}))
 }
 

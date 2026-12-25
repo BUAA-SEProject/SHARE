@@ -1771,13 +1771,76 @@ impl Block {
             ));
         }
         ranked.sort_by(|(a, x), (b, y)| y.score.total_cmp(&x.score).then(a.id.cmp(&b.id)));
-        out.scores = ranked.iter().map(|(_, s)| s.clone()).collect();
         if first.blocked
             || first.mapped.len() > 1
             || ranked.is_empty() && !first.mapped.is_empty()
         {
             out.review.get_or_insert(Review::Mapping);
         }
+        // 例外人工裁决（如 identity_guardrail / mapping_or_occupation）仍须展示同 ORCID /
+        // 同机构同名替代候选及冲突映射学者，避免人工审核界面显示“暂无候选学者”。
+        if out.review.is_some() {
+            let group_han = group.iter().find_map(|c| pure_han_name(&c.name));
+            let mut extras = vec![];
+            for s in people {
+                if ranked.iter().any(|(r, _)| r.id == s.id)
+                    || s.scope != first.scope
+                    || !s.active()
+                    || group.iter().any(|c| c.excluded.contains(&s.id))
+                {
+                    continue;
+                }
+                let is_mapped = first.mapped.contains(&s.id);
+                let is_orcid_match = first
+                    .orcid
+                    .as_ref()
+                    .is_some_and(|o| s.orcids().contains(o));
+                let name_conflicts = group.iter().any(|c| s.conflicts(&c.name));
+                let is_same_org_name = !first.orgs.is_disjoint(&s.orgs)
+                    && (s.keys.contains(&self.key)
+                        || (self.key.starts_with("initial:")
+                            && names_orcid_compatible(&first.name, &s.name)))
+                    && !name_conflicts
+                    && !accepted.conflicts_target(s, group_han.as_deref(), first.orcid.as_deref());
+                if !(is_mapped || is_orcid_match || is_same_org_name) {
+                    continue;
+                }
+                let confirmed = team.confirmed.intersection(&s.team.confirmed).count();
+                let raw: Vec<_> = team.raw.intersection(&s.team.raw).cloned().collect();
+                let sampled = scholar_samples
+                    .get(&s.id)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                let (similarity, local) = similarities(&works, sampled, v);
+                let score = confirmed as f32 * 2. + raw.len() as f32 + similarity.max(local);
+                let compat_rank = if is_orcid_match && !name_conflicts {
+                    0u8
+                } else if is_same_org_name {
+                    1u8
+                } else {
+                    2u8
+                };
+                extras.push((
+                    compat_rank,
+                    s,
+                    Score {
+                        id: s.public_id,
+                        score,
+                        similarity,
+                        local,
+                        confirmed,
+                        coauthor_overlap: raw,
+                    },
+                ));
+            }
+            extras.sort_by(|(ra, a, x), (rb, b, y)| {
+                ra.cmp(rb)
+                    .then(y.score.total_cmp(&x.score))
+                    .then(a.id.cmp(&b.id))
+            });
+            ranked.extend(extras.into_iter().map(|(_, s, sc)| (s, sc)));
+        }
+        out.scores = ranked.iter().map(|(_, s)| s.clone()).collect();
         if out.review.is_some() || ranked.is_empty() {
             return AttrPrep::Done(out);
         }

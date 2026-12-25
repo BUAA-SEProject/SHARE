@@ -527,6 +527,7 @@ export async function listAiGovernanceDecisions(params: {
   decided_by_kind?: string
   decision_kind?: string
   undone?: boolean
+  q?: string
   limit?: number
   offset?: number
 }): Promise<AiGovernanceDecisionsPage> {
@@ -535,6 +536,7 @@ export async function listAiGovernanceDecisions(params: {
   if (params.decided_by_kind) qs.set('decided_by_kind', params.decided_by_kind)
   if (params.decision_kind) qs.set('decision_kind', params.decision_kind)
   if (params.undone !== undefined) qs.set('undone', String(params.undone))
+  if (params.q?.trim()) qs.set('q', params.q.trim())
   qs.set('limit', String(params.limit ?? 20))
   if (params.offset) qs.set('offset', String(params.offset))
   return requestJson<AiGovernanceDecisionsPage>(`/admin/ai/governance/decisions?${qs.toString()}`)

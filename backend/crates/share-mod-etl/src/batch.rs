@@ -241,10 +241,10 @@ async fn apply(
     batch: Batch,
     expected: Option<&InputStamp>,
     total_count: Option<usize>,
-) -> Result<BatchResult, AppError> {
+) -> Result<(BatchResult, Vec<(Option<i64>, String)>, &'static str), AppError> {
     let seq = batch.batch_seq;
     if let Some(saved) = receipt::lock_and_replay(tx, exec, seq).await? {
-        return Ok(saved);
+        return Ok((saved, Vec::new(), "contribution"));
     }
     let n = batch.source_envelopes.len();
     let input = active(tx, exec, seq, false, expected).await?;
@@ -276,13 +276,16 @@ async fn apply(
         .await
         .map_err(|_| storage_error())?;
     counts.add_outbox_events(published)?;
-    if !wake_works.is_empty() {
+    let (pending_buckets, bucket_reason) = if !wake_works.is_empty() {
         wake_works.sort_unstable();
         wake_works.dedup();
-        crate::ai::indexer::wake_works(tx, &wake_works)
+        let (_, buckets, reason) = crate::ai::indexer::wake_works_collect(tx, &wake_works)
             .await
             .map_err(|_| storage_error())?;
-    }
+        (buckets, reason)
+    } else {
+        (Vec::new(), "contribution")
+    };
     let progress = counts.progress(exec, batch.cursor);
     // 直接调用 process_batch 时也要核对预取所依据的来源和任务参数。
     let task = active(tx, exec, seq, true, Some(&input.stamp)).await?;
@@ -322,7 +325,7 @@ async fn apply(
     } else {
         task.check_progress(tx, exec).await?;
     }
-    Ok(saved)
+    Ok((saved, pending_buckets, bucket_reason))
 }
 
 /// A failed transaction has released its lock. A competing worker may have
@@ -451,17 +454,40 @@ pub(crate) async fn process_on(
 ) -> Result<BatchResult, AppError> {
     let seq = batch.batch_seq;
     let mut tx = conn.begin().await.map_err(|_| storage_error())?;
-    let error = match apply(&mut tx, state, execution, batch, expected, total_count).await {
-        Ok(saved) => match tx.commit().await {
-            Ok(()) => return Ok(saved),
-            Err(_) => storage_error(),
-        },
-        Err(err) => {
-            tx.rollback().await.map_err(|_| storage_error())?;
-            err
+    let (saved, pending_buckets, bucket_reason) =
+        match apply(&mut tx, state, execution, batch, expected, total_count).await {
+            Ok(outcome) => match tx.commit().await {
+                Ok(()) => outcome,
+                Err(_) => {
+                    return report_failure(conn, state, expected, execution, seq, storage_error())
+                        .await;
+                }
+            },
+            Err(err) => {
+                tx.rollback().await.map_err(|_| storage_error())?;
+                return report_failure(conn, state, expected, execution, seq, err).await;
+            }
+        };
+    // 事务提交释放全部 scholars 行锁后再按序唤醒治理脏桶，彻底消除与并行 AI 治理的 AB/BA 死锁。
+    if !pending_buckets.is_empty() {
+        let mut attempt = 0u8;
+        while let Err(err) =
+            crate::ai::indexer::enqueue_many_conn(conn, &pending_buckets, bucket_reason).await
+        {
+            attempt += 1;
+            if attempt >= 3 {
+                tracing::warn!(
+                    batch_seq = seq,
+                    buckets = pending_buckets.len(),
+                    error = %err,
+                    "批次已提交但事务外唤醒治理脏桶失败，待下次巡检补齐"
+                );
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50 * u64::from(attempt))).await;
         }
-    };
-    report_failure(conn, state, expected, execution, seq, error).await
+    }
+    Ok(saved)
 }
 #[path = "batch_events.rs"]
 mod events;

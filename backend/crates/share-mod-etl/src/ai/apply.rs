@@ -695,11 +695,16 @@ pub(crate) async fn decide_case_tx(
             } else {
                 &ids[..]
             };
-            let rows = people(tx, selected).await?;
-            let keys: Vec<_> = rows.iter().map(|r| r["id"].as_i64().unwrap()).collect();
-            if !c.pair() {
-                credits(tx, &members, keys[0], &orgs).await?;
-            }
+            let keys: Vec<i64> = if selected.is_empty() && !c.pair() {
+                vec![]
+            } else {
+                let rows = people(tx, selected).await?;
+                let keys: Vec<_> = rows.iter().map(|r| r["id"].as_i64().unwrap()).collect();
+                if !c.pair() {
+                    credits(tx, &members, keys[0], &orgs).await?;
+                }
+                keys
+            };
             let (decision, public) = d
                 .record(
                     tx,
@@ -712,7 +717,9 @@ pub(crate) async fn decide_case_tx(
                     None,
                 )
                 .await?;
-            exclude(tx, c, decision, &keys, actor, reason).await?;
+            if !keys.is_empty() {
+                exclude(tx, c, decision, &keys, actor, reason).await?;
+            }
             if !c.pair() && target.is_some() {
                 state = "awaiting_evidence";
                 indexer::enqueue_dirty_bucket(tx, c.organization_id, &c.name_key, "reject")

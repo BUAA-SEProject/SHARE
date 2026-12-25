@@ -2414,3 +2414,52 @@ async fn db_apply_link_succeeds_on_multi_orcid_merged_scholar_and_rejects_third_
     );
     tx.rollback().await.unwrap();
 }
+
+#[tokio::test]
+async fn identity_guardrail_populates_orcid_and_mapped_candidates_for_human_review() {
+    let mut b = block();
+    b.org = None;
+    b.key = parse_name("Linfeng Zhang").canonical_key;
+    let mut mapped_conflict = scholar(1, "Linfeng Zhang");
+    mapped_conflict.orcid = Some("0000-0003-4773-2279".into());
+    mapped_conflict.orgs.clear();
+    let mut orcid_match = scholar(2, "Zhang, Linfeng");
+    orcid_match.orcid = Some("0000-0002-8470-5846".into());
+    orcid_match.orgs.clear();
+    b.people = vec![mapped_conflict.clone(), orcid_match.clone()];
+
+    b.credits = vec![Credit {
+        id: 10,
+        work: 2,
+        name: "Linfeng Zhang".into(),
+        orcid: Some("0000-0002-8470-5846".into()),
+        mapped: [1].into(),
+        ..Default::default()
+    }];
+
+    let p = b.solve(&Probe::default(), &settings()).await.unwrap();
+    assert_eq!(p.links.len(), 1);
+    let link = &p.links[0];
+    assert_eq!(link.review, Some(Review::Identity));
+    assert_eq!(link.target, None, "身份护栏拦截仍不可自动归属");
+    let score_ids: Vec<Uuid> = link.scores.iter().map(|s| s.id).collect();
+    assert_eq!(
+        score_ids,
+        vec![orcid_match.public_id, mapped_conflict.public_id],
+        "同 ORCID 兼容候选须排在冲突映射学者之前，且二者都须呈现给管理员"
+    );
+
+    // 即使只有冲突映射学者（无同 ORCID 候选），也须将其呈现在候选列表中，而非显示 0 候选。
+    b.people = vec![mapped_conflict.clone()];
+    let p_only_mapped = b.solve(&Probe::default(), &settings()).await.unwrap();
+    assert_eq!(p_only_mapped.links[0].review, Some(Review::Identity));
+    assert_eq!(p_only_mapped.links[0].target, None);
+    assert_eq!(
+        p_only_mapped.links[0]
+            .scores
+            .iter()
+            .map(|s| s.id)
+            .collect::<Vec<_>>(),
+        vec![mapped_conflict.public_id]
+    );
+}
