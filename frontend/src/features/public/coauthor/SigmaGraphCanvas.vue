@@ -5,7 +5,11 @@ import { AlertTriangle, Loader2, Minus, Plus, RotateCcw } from '@lucide/vue'
 import Sigma from 'sigma'
 import { NodeBorderProgram } from '@sigma/node-border'
 import type Graph from 'graphology'
-import type { NodeLabelDrawingFunction, NodeProgramType } from 'sigma/rendering'
+import type {
+  NodeHoverDrawingFunction,
+  NodeLabelDrawingFunction,
+  NodeProgramType,
+} from 'sigma/rendering'
 import type { Settings } from 'sigma/settings'
 import type { EdgeDisplayData, NodeDisplayData } from 'sigma/types'
 import LoadingBar from '../../../shared/ui/LoadingBar.vue'
@@ -110,6 +114,18 @@ const clampedLeft = ref(12)
 const clampedTop = ref(12)
 const interactionRevision = ref(0)
 
+// Plain non-reactive pointer coordinates to avoid DOM layout reflows on empty-canvas mousemove
+let rawPointerX = 0
+let rawPointerY = 0
+let cachedWrapperWidth = 0
+let cachedWrapperHeight = 0
+
+// Hover intent debounce & leave hysteresis (eliminates strobe/flicker on rapid mouse sweeps)
+const HOVER_INTENT_MS = 55
+const HOVER_LEAVE_GRACE_MS = 40
+let hoverIntentTimer: ReturnType<typeof setTimeout> | null = null
+let hoverLeaveTimer: ReturnType<typeof setTimeout> | null = null
+
 let sigmaInstance: Sigma<CoauthorNodeAttrs, CoauthorEdgeAttrs> | null = null
 
 // Drag state (prevents false clickNode/clickStage when drag distance > 4px)
@@ -123,17 +139,23 @@ type ActiveFocusKind = 'none' | 'node' | 'edge' | 'hop' | 'community' | 'categor
 // Precomputed O(1) lookup sets for WebGL reducers (ZERO graph.neighbors() calls per frame)
 const visibleEdgeKeys = new Set<string>()
 const visibleNodeIds = new Set<string>()
+// Deliberate spotlight sets (selected node / category / community / hop — dims unrelated nodes)
 const activeNodeIds = new Set<string>()
 const activeEdgeKeys = new Set<string>()
+// Additive hover sets (pointer & sidebar hover — NEVER dims background, eliminating full-screen strobe)
+const hoverNodeIds = new Set<string>()
+const hoverEdgeKeys = new Set<string>()
 let hasActiveFocus = false
 let activeFocusKind: ActiveFocusKind = 'none'
 let focalPrimaryNodeId: string | null = null
+let hoverPrimaryNodeId: string | null = null
 let clampedNodeScale = 1
 let visibleBridgeScholarCount = 0
 let visibleTeamCount = 0
 let autoDensityScale = 1
 let isTeamSuperGraph = false
 let lastIndexedVisibleSignature = ''
+let lastLabelSignature = ''
 
 const pinnedNodeSet = computed<ReadonlySet<string>>(() => new Set(props.pinnedNodeIds ?? []))
 
@@ -332,14 +354,48 @@ const drawHaloNodeLabel: NodeLabelDrawingFunction<CoauthorNodeAttrs, CoauthorEdg
   ctx.fillText(data.label, x, y)
 }
 
+/**
+ * Calm hover renderer: draws a crisp soft halo ring + haloed label instead of
+ * Sigma v3's jarring bright white drop-shadow hover rectangle.
+ */
+const drawSubtleNodeHover: NodeHoverDrawingFunction<CoauthorNodeAttrs, CoauthorEdgeAttrs> = (
+  ctx,
+  data,
+  settings,
+) => {
+  ctx.save()
+  ctx.beginPath()
+  ctx.arc(data.x, data.y, data.size + 3.5, 0, Math.PI * 2)
+  ctx.strokeStyle = 'rgba(15, 81, 66, 0.24)'
+  ctx.lineWidth = 2.5
+  ctx.stroke()
+  ctx.restore()
+
+  drawHaloNodeLabel(ctx, data, settings)
+}
+
+function clearHoverTimers() {
+  if (hoverIntentTimer !== null) {
+    clearTimeout(hoverIntentTimer)
+    hoverIntentTimer = null
+  }
+  if (hoverLeaveTimer !== null) {
+    clearTimeout(hoverLeaveTimer)
+    hoverLeaveTimer = null
+  }
+}
+
 function recomputeInteractionSets() {
   visibleEdgeKeys.clear()
   visibleNodeIds.clear()
   activeNodeIds.clear()
   activeEdgeKeys.clear()
+  hoverNodeIds.clear()
+  hoverEdgeKeys.clear()
   hasActiveFocus = false
   activeFocusKind = 'none'
   focalPrimaryNodeId = null
+  hoverPrimaryNodeId = null
   clampedNodeScale = clampNodeScaleValue(props.nodeScale)
   visibleBridgeScholarCount = 0
   visibleTeamCount = 0
@@ -472,51 +528,35 @@ function recomputeInteractionSets() {
     hoveredEdgeKey.value = null
   }
 
-  // 2. Precompute active focus sets in O(deg) / O(V + E) once per state transition
+  // 2. Additive Hover Overlay (pointer & sidebar hover — NEVER dims background nodes)
   const hoveredFocalNode = hoveredNodeId.value ?? props.highlightedNodeId ?? null
-
-  // Priority 1a: active pointer / sidebar node hover
   if (
     hoveredFocalNode &&
     graph.hasNode(hoveredFocalNode) &&
     visibleNodeIds.has(hoveredFocalNode)
   ) {
-    focalPrimaryNodeId = hoveredFocalNode
-    activeNodeIds.add(hoveredFocalNode)
+    hoverPrimaryNodeId = hoveredFocalNode
+    hoverNodeIds.add(hoveredFocalNode)
     graph.forEachEdge(hoveredFocalNode, (edgeKey, _attrs, source, target) => {
       if (visibleEdgeKeys.has(edgeKey)) {
-        activeEdgeKeys.add(edgeKey)
-        if (visibleNodeIds.has(source)) activeNodeIds.add(source)
-        if (visibleNodeIds.has(target)) activeNodeIds.add(target)
+        hoverEdgeKeys.add(edgeKey)
+        if (visibleNodeIds.has(source)) hoverNodeIds.add(source)
+        if (visibleNodeIds.has(target)) hoverNodeIds.add(target)
       }
     })
-    hasActiveFocus = activeNodeIds.size > 0 || activeEdgeKeys.size > 0
-    if (hasActiveFocus) {
-      activeFocusKind = 'node'
-      interactionRevision.value += 1
-      return
-    }
-  }
-
-  // Priority 1b: active pointer edge hover
-  if (
+  } else if (
     hoveredEdgeKey.value &&
     graph.hasEdge(hoveredEdgeKey.value) &&
     visibleEdgeKeys.has(hoveredEdgeKey.value)
   ) {
-    activeEdgeKeys.add(hoveredEdgeKey.value)
+    hoverEdgeKeys.add(hoveredEdgeKey.value)
     const [source, target] = graph.extremities(hoveredEdgeKey.value)
-    if (visibleNodeIds.has(source)) activeNodeIds.add(source)
-    if (visibleNodeIds.has(target)) activeNodeIds.add(target)
-    hasActiveFocus = activeNodeIds.size > 0 || activeEdgeKeys.size > 0
-    if (hasActiveFocus) {
-      activeFocusKind = 'edge'
-      interactionRevision.value += 1
-      return
-    }
+    if (visibleNodeIds.has(source)) hoverNodeIds.add(source)
+    if (visibleNodeIds.has(target)) hoverNodeIds.add(target)
   }
 
-  // Priority 2: focused path hop
+  // 3. Deliberate Spotlight Sets (click selection / hop / community / category legend ONLY)
+  // Priority 1: focused path hop
   if (props.focusedHopIndex !== null && props.focusedHopIndex !== undefined) {
     graph.forEachEdge((edgeKey, attrs, source, target) => {
       if (attrs.hopIndex === props.focusedHopIndex && visibleEdgeKeys.has(edgeKey)) {
@@ -533,7 +573,7 @@ function recomputeInteractionSets() {
     }
   }
 
-  // Priority 3: selected node
+  // Priority 2: selected node (deliberate click)
   if (
     props.selectedNodeId &&
     graph.hasNode(props.selectedNodeId) &&
@@ -556,7 +596,7 @@ function recomputeInteractionSets() {
     }
   }
 
-  // Priority 4: focused community
+  // Priority 3: focused community
   if (props.focusedCommunityId !== null && props.focusedCommunityId !== undefined) {
     graph.forEachNode((nodeId, attrs) => {
       if (attrs.communityId === props.focusedCommunityId && visibleNodeIds.has(nodeId)) {
@@ -580,7 +620,7 @@ function recomputeInteractionSets() {
     }
   }
 
-  // Priority 5: active category legend filter (topic / org / bridge / sub-community)
+  // Priority 4: active category legend filter (topic / org / bridge / sub-community)
   if (props.activeCategoryKey) {
     const targetKey = props.activeCategoryKey
     graph.forEachNode((nodeId, attrs) => {
@@ -636,7 +676,8 @@ function reduceNode(
   const isPinned = pinned.has(node)
   const isSelected = props.selectedNodeId === node
   const isPointerOrSidebarFocal =
-    hoveredNodeId.value === node || props.highlightedNodeId === node
+    hoverPrimaryNodeId === node || hoveredNodeId.value === node || props.highlightedNodeId === node
+  const isHoverNeighbor = !isPointerOrSidebarFocal && hoverNodeIds.has(node)
   const bridgeEmphasis = Boolean(props.highlightBridges) && !isTeam
 
   let displayColor = baseColor
@@ -686,7 +727,20 @@ function reduceNode(
         borderSize: Math.max(displayBorderSize ?? 0.16, 0.22),
         highlighted: true,
         forceLabel: true,
-        zIndex: 30,
+        zIndex: 32,
+      }
+    }
+    if (isHoverNeighbor) {
+      return {
+        ...data,
+        label: conciseLabel,
+        color: baseColor,
+        size: isTeam ? Math.max(displaySize, 2.8) : displaySize,
+        borderColor: '#1d5e4e',
+        borderSize: Math.max(displayBorderSize ?? 0.12, 0.18),
+        highlighted: false,
+        forceLabel: hoverNodeIds.size <= 8 ? true : displayForceLabel,
+        zIndex: 22,
       }
     }
     return {
@@ -701,8 +755,22 @@ function reduceNode(
     }
   }
 
+  if (isPointerOrSidebarFocal) {
+    return {
+      ...data,
+      label: fullLabel,
+      color: baseColor,
+      size: focalProminentSize,
+      borderColor: '#0b3f33',
+      borderSize: Math.max(displayBorderSize ?? 0.16, 0.22),
+      highlighted: true,
+      forceLabel: true,
+      zIndex: 32,
+    }
+  }
+
   if (activeNodeIds.has(node)) {
-    const isPrimary = isSelected || isPointerOrSidebarFocal || focalPrimaryNodeId === node
+    const isPrimary = isSelected || focalPrimaryNodeId === node
     if (activeFocusKind === 'category' || activeFocusKind === 'community') {
       return {
         ...data,
@@ -761,6 +829,35 @@ function reduceEdge(
     }
   }
 
+  const isHoveredEdge = hoverEdgeKeys.has(edge)
+  const isDirectHover = hoveredEdgeKey.value === edge
+
+  if (isHoveredEdge) {
+    if (data.isTeamEdge) {
+      const teamNorm = Math.min(1, Math.max(0, (data.size - 0.35) / 1.5))
+      const baseSpotlightWidth = 1.6 + teamNorm * (2.6 - 1.6)
+      return {
+        ...data,
+        color: '#0f5142',
+        size: Number(
+          (isDirectHover
+            ? Math.min(3.0, baseSpotlightWidth * 1.12)
+            : baseSpotlightWidth
+          ).toFixed(2),
+        ),
+        forceLabel: Boolean(data.label),
+        zIndex: 28,
+      }
+    }
+    return {
+      ...data,
+      color: isDirectHover || data.kind === 'path' ? '#0f5142' : '#1f6a57',
+      size: Math.max(1.65, data.size * (isDirectHover ? 1.38 : 1.2)),
+      forceLabel: Boolean(data.label),
+      zIndex: 28,
+    }
+  }
+
   if (!hasActiveFocus) {
     return data
   }
@@ -786,27 +883,21 @@ function reduceEdge(
         zIndex: 16,
       }
     }
-    const isDirectHover = hoveredEdgeKey.value === edge
     if (data.isTeamEdge) {
-      const teamNorm = Math.min(1, Math.max(0, (data.size - 0.35) / 1.1))
+      const teamNorm = Math.min(1, Math.max(0, (data.size - 0.35) / 1.5))
       const baseSpotlightWidth = 1.6 + teamNorm * (2.8 - 1.6)
       return {
         ...data,
         color: '#0f5142',
-        size: Number(
-          (isDirectHover
-            ? Math.min(3.0, baseSpotlightWidth * 1.1)
-            : baseSpotlightWidth
-          ).toFixed(2),
-        ),
+        size: Number(baseSpotlightWidth.toFixed(2)),
         forceLabel: Boolean(data.label),
         zIndex: 25,
       }
     }
     return {
       ...data,
-      color: isDirectHover || data.kind === 'path' ? '#0f5142' : '#266b59',
-      size: Math.max(1.75, data.size * (isDirectHover ? 1.4 : 1.22)),
+      color: data.kind === 'path' ? '#0f5142' : '#266b59',
+      size: Math.max(1.75, data.size * 1.22),
       forceLabel: Boolean(data.label),
       zIndex: 25,
     }
@@ -836,14 +927,21 @@ function reduceEdge(
 function refreshReducers() {
   recomputeInteractionSets()
   if (!sigmaInstance) return
-  applyLabelDensitySettings(sigmaInstance)
   const nextVisibleSignature = `${visibleNodeIds.size}:${visibleTeamCount}:${clampedNodeScale}`
+  const nextLabelSignature = `${props.labelDensityMode ?? 'balanced'}:${nextVisibleSignature}`
+  if (nextLabelSignature !== lastLabelSignature) {
+    lastLabelSignature = nextLabelSignature
+    applyLabelDensitySettings(sigmaInstance)
+  }
   const skipIndexation = nextVisibleSignature === lastIndexedVisibleSignature
   lastIndexedVisibleSignature = nextVisibleSignature
   sigmaInstance.refresh({ skipIndexation })
 }
 
 function updateTooltipPosition(x: number, y: number) {
+  rawPointerX = x
+  rawPointerY = y
+  if (!showTooltip.value) return
   pointerX.value = x
   pointerY.value = y
   clampTooltipIntoBounds()
@@ -852,8 +950,8 @@ function updateTooltipPosition(x: number, y: number) {
 function clampTooltipIntoBounds() {
   const container = wrapperEl.value
   if (!container) return
-  const cw = container.clientWidth
-  const ch = container.clientHeight
+  const cw = cachedWrapperWidth || container.clientWidth
+  const ch = cachedWrapperHeight || container.clientHeight
   const tw = tooltipEl.value?.offsetWidth ?? 264
   const th = tooltipEl.value?.offsetHeight ?? 102
   const pad = 12
@@ -949,6 +1047,7 @@ watch([hoveredNodeAttrs, hoveredEdgeAttrs], () => {
 })
 
 function killSigma() {
+  clearHoverTimers()
   if (hoveredNodeId.value !== null) {
     hoveredNodeId.value = null
     emit('nodeHover', null)
@@ -958,6 +1057,7 @@ function killSigma() {
   dragStartViewportPos = null
   didDragExceedThreshold = false
   isDraggingNode.value = false
+  lastLabelSignature = ''
 
   if (sigmaInstance) {
     sigmaInstance.kill()
@@ -988,6 +1088,7 @@ function mountSigma() {
     autoDensityScale,
   )
   lastIndexedVisibleSignature = `${visibleNodeIds.size}:${visibleTeamCount}:${clampedNodeScale}`
+  lastLabelSignature = `${props.labelDensityMode ?? 'balanced'}:${lastIndexedVisibleSignature}`
 
   const settings: Partial<Settings<CoauthorNodeAttrs, CoauthorEdgeAttrs>> = {
     defaultNodeType: 'border',
@@ -1001,6 +1102,7 @@ function mountSigma() {
     renderLabels: true,
     renderEdgeLabels: props.renderEdgeLabels,
     defaultDrawNodeLabel: drawHaloNodeLabel,
+    defaultDrawNodeHover: drawSubtleNodeHover,
     labelFont: LABEL_FONT,
     labelSize: 12,
     labelWeight: '500',
@@ -1029,34 +1131,90 @@ function mountSigma() {
     )
     sigmaInstance = sigma
 
-    // Hover & Tooltip events
+    // Hover & Tooltip events (debounced intent + leave grace prevents strobe on rapid mouse sweep)
     sigma.on('enterNode', ({ node, event }) => {
-      if (!visibleNodeIds.has(node)) return
-      hoveredNodeId.value = node
-      updateTooltipPosition(event.x, event.y)
-      emit('nodeHover', node)
-      refreshReducers()
+      if (!visibleNodeIds.has(node) || isDraggingNode.value) return
+      rawPointerX = event.x
+      rawPointerY = event.y
+      clearHoverTimers()
+      if (hoveredNodeId.value === node) {
+        updateTooltipPosition(event.x, event.y)
+        return
+      }
+      const delay = hoveredNodeId.value !== null ? 16 : HOVER_INTENT_MS
+      hoverIntentTimer = setTimeout(() => {
+        hoverIntentTimer = null
+        if (!sigmaInstance || !visibleNodeIds.has(node) || isDraggingNode.value) return
+        hoveredEdgeKey.value = null
+        hoveredNodeId.value = node
+        pointerX.value = rawPointerX
+        pointerY.value = rawPointerY
+        clampTooltipIntoBounds()
+        emit('nodeHover', node)
+        refreshReducers()
+      }, delay)
     })
 
     sigma.on('leaveNode', ({ node }) => {
+      if (hoverIntentTimer !== null) {
+        clearTimeout(hoverIntentTimer)
+        hoverIntentTimer = null
+      }
       if (hoveredNodeId.value === node) {
-        hoveredNodeId.value = null
-        emit('nodeHover', null)
-        refreshReducers()
+        if (hoverLeaveTimer !== null) clearTimeout(hoverLeaveTimer)
+        hoverLeaveTimer = setTimeout(() => {
+          hoverLeaveTimer = null
+          if (hoveredNodeId.value === node) {
+            hoveredNodeId.value = null
+            emit('nodeHover', null)
+            refreshReducers()
+          }
+        }, HOVER_LEAVE_GRACE_MS)
       }
     })
 
     sigma.on('enterEdge', ({ edge, event }) => {
-      if (!visibleEdgeKeys.has(edge)) return
-      hoveredEdgeKey.value = edge
-      updateTooltipPosition(event.x, event.y)
-      refreshReducers()
+      if (!visibleEdgeKeys.has(edge) || isDraggingNode.value) return
+      rawPointerX = event.x
+      rawPointerY = event.y
+      if (hoveredNodeId.value !== null) return
+      clearHoverTimers()
+      if (hoveredEdgeKey.value === edge) {
+        updateTooltipPosition(event.x, event.y)
+        return
+      }
+      hoverIntentTimer = setTimeout(() => {
+        hoverIntentTimer = null
+        if (
+          !sigmaInstance ||
+          hoveredNodeId.value !== null ||
+          !visibleEdgeKeys.has(edge) ||
+          isDraggingNode.value
+        ) {
+          return
+        }
+        hoveredEdgeKey.value = edge
+        pointerX.value = rawPointerX
+        pointerY.value = rawPointerY
+        clampTooltipIntoBounds()
+        refreshReducers()
+      }, HOVER_INTENT_MS)
     })
 
     sigma.on('leaveEdge', ({ edge }) => {
+      if (hoverIntentTimer !== null) {
+        clearTimeout(hoverIntentTimer)
+        hoverIntentTimer = null
+      }
       if (hoveredEdgeKey.value === edge) {
-        hoveredEdgeKey.value = null
-        refreshReducers()
+        if (hoverLeaveTimer !== null) clearTimeout(hoverLeaveTimer)
+        hoverLeaveTimer = setTimeout(() => {
+          hoverLeaveTimer = null
+          if (hoveredEdgeKey.value === edge) {
+            hoveredEdgeKey.value = null
+            refreshReducers()
+          }
+        }, HOVER_LEAVE_GRACE_MS)
       }
     })
 
@@ -1083,6 +1241,7 @@ function mountSigma() {
         if (dist <= 4) return
         didDragExceedThreshold = true
         isDraggingNode.value = true
+        clearHoverTimers()
         if (!sigma.getCustomBBox()) {
           sigma.setCustomBBox(sigma.getBBox())
         }
@@ -1111,6 +1270,7 @@ function mountSigma() {
     mouseCaptor.on('mouseup', finishDrag)
     mouseCaptor.on('mouseleave', () => {
       finishDrag()
+      clearHoverTimers()
       if (hoveredNodeId.value !== null || hoveredEdgeKey.value !== null) {
         if (hoveredNodeId.value !== null) {
           hoveredNodeId.value = null
@@ -1291,7 +1451,12 @@ defineExpose({
   fitVisible,
 })
 
-useResizeObserver(stageEl, () => {
+useResizeObserver(stageEl, (entries) => {
+  const rect = entries[0]?.contentRect
+  if (rect) {
+    cachedWrapperWidth = rect.width
+    cachedWrapperHeight = rect.height
+  }
   sigmaInstance?.resize()
 })
 
@@ -1317,6 +1482,7 @@ watch(
 watch(
   () => props.labelDensityMode,
   () => {
+    lastLabelSignature = ''
     if (sigmaInstance) {
       applyLabelDensitySettings(sigmaInstance)
     }
