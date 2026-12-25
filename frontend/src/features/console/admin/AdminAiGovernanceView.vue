@@ -123,7 +123,7 @@ async function handleSavePolicy() {
       auto_merge_min_confidence: Number(policyForm.auto_merge_min_confidence),
       daily_token_limit: Math.max(10_000, Math.round(Number(policyForm.daily_token_limit))),
       daily_cost_limit_fen: Math.max(100, Math.round(Number(policyForm.daily_cost_limit_yuan) * 100)),
-      max_concurrency: Math.min(16, Math.max(1, Math.round(Number(policyForm.max_concurrency)))),
+      max_concurrency: Math.min(48, Math.max(1, Math.round(Number(policyForm.max_concurrency)))),
     })
     policyDirty.value = false
     bannerNotice.value = '治理策略已生效'
@@ -818,7 +818,7 @@ onUnmounted(() => {
               v-model.number="policyForm.max_concurrency"
               type="number"
               min="1"
-              max="16"
+              max="48"
               class="input mt-1 w-full tabular-nums"
             />
           </label>

@@ -31,10 +31,10 @@ impl Policy {
             || !(0.0..=1.0).contains(&self.auto_merge_min_confidence)
             || self.daily_token_limit < 0
             || self.daily_cost_limit_fen < 0
-            || self.max_concurrency < 1
+            || !(1..=48).contains(&self.max_concurrency)
         {
             return Err(invalid(
-                "置信度须在 0 到 1 之间，预算不能为负，并发数须为正数",
+                "置信度须在 0 到 1 之间，预算不能为负，并发数须在 1 到 48 之间",
             ));
         }
         sqlx::query("UPDATE ai_governance_policy SET auto_enabled=$1,auto_link_min_confidence=$2,
