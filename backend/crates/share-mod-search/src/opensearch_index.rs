@@ -810,8 +810,7 @@ impl OpenSearchIndex {
                 "achievement_count": {"type":"integer"},
                 "source_affiliation_and_years": {"type": "keyword", "index": false, "doc_values": false},
                 "confirmed_works": {"type": "nested", "properties": {
-                    "title": {"type": "text", "analyzer": "share_cjk"},
-                    "organization_ids": {"type": "keyword"}
+                    "title": {"type": "keyword", "index": false, "doc_values": false}
                 }}
             })
         };
@@ -1616,7 +1615,7 @@ mod tests {
             (
                 "share_scholars",
                 json!({"confirmed_works":{"type":"nested","properties":{
-                "title":{"type":"text"},"organization_ids":{"type":"keyword"}}}}),
+                "title":{"type":"keyword","index":false,"doc_values":false}}}}),
             ),
         ] {
             let id = Uuid::new_v4();

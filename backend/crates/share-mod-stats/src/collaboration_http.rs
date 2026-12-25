@@ -38,8 +38,8 @@ use crate::{
 
 const MAX_DISPLAY_NODES: usize = 200;
 const MAX_DISPLAY_EDGES: usize = 800;
-const SNAPSHOT_LIFETIME: TimeDelta = TimeDelta::minutes(10);
-const OVERVIEW_CACHE_TTL: TimeDelta = TimeDelta::minutes(3);
+const SNAPSHOT_LIFETIME: TimeDelta = TimeDelta::minutes(12);
+const OVERVIEW_CACHE_TTL: TimeDelta = TimeDelta::minutes(10);
 const OVERVIEW_CAPACITY: usize = 64;
 /// Memory for issued snapshots. Beyond it the oldest ones expire early.
 const SNAPSHOT_CAPACITY: usize = 256 * 1024 * 1024;

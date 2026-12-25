@@ -113,8 +113,21 @@ fn page(rows: Vec<PreparedSource>, prefix: &str, start: usize, total: usize) -> 
     }
 }
 
+#[cfg(test)]
 pub(super) fn upload(
     bytes: &[u8],
+    scope: DataScope,
+    cursor: Option<&str>,
+    batch_size: usize,
+    basis: &str,
+    at: DateTime<Utc>,
+) -> Result<Page, Failure> {
+    upload_with_hash(bytes, &sha256_hex(bytes), scope, cursor, batch_size, basis, at)
+}
+
+pub(super) fn upload_with_hash(
+    bytes: &[u8],
+    verified_sha256: &str,
     scope: DataScope,
     cursor: Option<&str>,
     batch_size: usize,
@@ -132,7 +145,7 @@ pub(super) fn upload(
     if bytes.len() > 20 * 1024 * 1024 {
         return Err(Failure::Limit);
     }
-    request.bounded("", &sha256_hex(bytes), envelope::upload(bytes, scope))
+    request.bounded("", verified_sha256, envelope::upload(bytes, scope))
 }
 
 pub(super) fn dataset(

@@ -301,6 +301,8 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
         include_str!("../../../../infra/postgres/migrations/0015_wave1_perf_core.sql");
     const WAVE2_SCALE_CLEANUP: &str =
         include_str!("../../../../infra/postgres/migrations/0016_wave2_scale_and_cleanup.sql");
+    const WAVE3_PERF_POLISH: &str =
+        include_str!("../../../../infra/postgres/migrations/0017_wave3_perf_polish.sql");
     let mut conn = pool.acquire().await?;
     sqlx::query("SELECT pg_advisory_lock(7391002)")
         .execute(&mut *conn)
@@ -354,6 +356,7 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
                 WAVE0_HOUSEKEEPING,
                 WAVE1_PERF_CORE,
                 WAVE2_SCALE_CLEANUP,
+                WAVE3_PERF_POLISH,
             ] {
                 sqlx::raw_sql(migration_sql).execute(&mut *conn).await?;
             }
@@ -506,6 +509,18 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
             .await?;
             if !wave2_ready {
                 sqlx::raw_sql(WAVE2_SCALE_CLEANUP).execute(&mut *conn).await?;
+            }
+            let wave3_ready: bool = sqlx::query_scalar(
+                "SELECT count(*) = 2 FROM pg_indexes
+                 WHERE schemaname = current_schema() AND indexname IN (
+                     'ix_achievements_published_scope_type_year',
+                     'ix_scholars_published_real_id'
+                 )",
+            )
+            .fetch_one(&mut *conn)
+            .await?;
+            if !wave3_ready {
+                sqlx::raw_sql(WAVE3_PERF_POLISH).execute(&mut *conn).await?;
             }
         }
         Ok(())

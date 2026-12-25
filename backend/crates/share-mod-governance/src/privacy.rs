@@ -12,7 +12,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use share_core::{
-    AppError, AppState, ClientIp, RequestContext, extract_idempotency_key,
+    AppError, AppState, ClientIp, RequestContext, extract_idempotency_key, resolve_client_ip,
     tx_handoffs::NotificationEnqueueInput, verify_csrf_header,
 };
 use share_domain::{AccountId, AuditResult, ScholarId, outbox_events::PRIORITY_VISIBILITY_TIGHTEN};
@@ -27,17 +27,26 @@ use uuid::Uuid;
 static GUEST_PRIVACY_WINDOW: LazyLock<Mutex<HashMap<String, VecDeque<Instant>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn check_guest_privacy_rate_limit(headers: &HeaderMap, client_ip: Option<std::net::IpAddr>) -> Result<()> {
-    let key = headers
-        .get("x-real-ip")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| client_ip.map(|ip| ip.to_canonical().to_string()));
-    let Some(key) = key else {
-        return Ok(());
-    };
+fn check_guest_privacy_rate_limit(
+    headers: &HeaderMap,
+    client_ip: Option<std::net::IpAddr>,
+    trust_proxy_headers: bool,
+) -> Result<()> {
+    let resolved = resolve_client_ip(headers, client_ip, trust_proxy_headers).or_else(|| {
+        if trust_proxy_headers {
+            headers
+                .get("x-real-ip")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .and_then(|s| s.parse::<std::net::IpAddr>().ok())
+        } else {
+            None
+        }
+    });
+    // 遵循 DI02 fail-closed 原则：缺失来源 IP 时统一落入共享兜底桶，不可跳过限流。
+    let key = resolved
+        .map(|ip| ip.to_canonical().to_string())
+        .unwrap_or_else(|| "unknown".to_string());
     const MAX_PER_MINUTE: usize = 10;
     let window = Duration::from_secs(60);
     let now = Instant::now();
@@ -312,7 +321,11 @@ pub async fn submit_privacy_request(
 ) -> Reply {
     let operation = "submit_privacy_request";
     if context.session.is_none() {
-        check_guest_privacy_rate_limit(&headers, client_ip.and_then(|Extension(ip)| ip.0))?;
+        check_guest_privacy_rate_limit(
+            &headers,
+            client_ip.and_then(|Extension(ip)| ip.0),
+            state.config.trust_proxy_headers,
+        )?;
     }
     let contact = contact_email(&input.contact_email)?;
     let actor = Actor::new(&context, &headers, &contact, &body)?;
@@ -513,5 +526,31 @@ mod tests {
         ] {
             assert!(contact_email(bad).is_err());
         }
+    }
+
+    #[test]
+    fn guest_privacy_rate_limit_ignores_spoofed_headers_and_fails_closed() {
+        let mut headers = HeaderMap::new();
+        let peer: std::net::IpAddr = "198.51.100.42".parse().unwrap();
+        // When trust_proxy_headers is false, rotating X-Real-IP must NOT bypass peer IP bucket.
+        for i in 0..10 {
+            headers.insert("x-real-ip", format!("203.0.113.{i}").parse().unwrap());
+            assert!(check_guest_privacy_rate_limit(&headers, Some(peer), false).is_ok());
+        }
+        headers.insert("x-real-ip", "203.0.113.99".parse().unwrap());
+        assert!(matches!(
+            check_guest_privacy_rate_limit(&headers, Some(peer), false),
+            Err(AppError::RateLimited { .. })
+        ));
+
+        // Missing IP must fail closed into the shared "unknown" bucket instead of bypassing.
+        let empty = HeaderMap::new();
+        for _ in 0..10 {
+            assert!(check_guest_privacy_rate_limit(&empty, None, false).is_ok());
+        }
+        assert!(matches!(
+            check_guest_privacy_rate_limit(&empty, None, false),
+            Err(AppError::RateLimited { .. })
+        ));
     }
 }

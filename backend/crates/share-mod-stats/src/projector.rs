@@ -16,11 +16,18 @@ const REBUILD_TARGET: Duration = Duration::from_secs(60);
 /// 仍远低于 DI21/AC33 的 60 秒下架重建上限，同时避免高并发合并风暴反复全量重算合著证据。
 pub async fn has_urgent_takedown_pending(pool: &PgPool) -> Result<bool, AppError> {
     sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM outbox_consumer_deliveries d
-         JOIN outbox_events e ON e.id=d.outbox_event_id
-         WHERE d.consumer_name=$1 AND d.status='pending' AND e.priority=$2
-           AND (e.event_type=ANY($3::text[])
-                OR e.created_at <= clock_timestamp() - interval '5 seconds'))",
+        "WITH unfinished_stats AS MATERIALIZED (
+             SELECT outbox_event_id FROM outbox_consumer_deliveries
+             WHERE consumer_name = 'stats_projector' AND consumer_name = $1
+               AND status <> 'succeeded' AND status = 'pending'
+         )
+         SELECT EXISTS (
+             SELECT 1 FROM unfinished_stats d
+             JOIN outbox_events e ON e.id = d.outbox_event_id
+             WHERE e.priority = 1 AND e.priority = $2
+               AND (e.event_type = ANY($3::text[])
+                    OR e.created_at <= clock_timestamp() - interval '5 seconds')
+         )",
     )
     .bind(OutboxConsumer::StatsProjector.as_str())
     .bind(PRIORITY_VISIBILITY_TIGHTEN)
@@ -84,14 +91,19 @@ struct Backlog {
 impl Backlog {
     async fn load(pool: &PgPool) -> Result<Self, sqlx::Error> {
         sqlx::query_as(
-            "SELECT count(*) FILTER (WHERE e.priority = $2) AS takedowns,
-                    EXTRACT(EPOCH FROM clock_timestamp() - min(e.created_at) FILTER (WHERE e.priority = $2))::float8
+            "WITH unfinished_stats AS MATERIALIZED (
+                 SELECT outbox_event_id FROM outbox_consumer_deliveries
+                 WHERE consumer_name = 'stats_projector' AND consumer_name = $1
+                   AND status <> 'succeeded'
+             )
+             SELECT count(*) FILTER (WHERE e.priority = 1 AND e.priority = $2) AS takedowns,
+                    EXTRACT(EPOCH FROM clock_timestamp() - min(e.created_at) FILTER (WHERE e.priority = 1 AND e.priority = $2))::float8
                         AS oldest_takedown_seconds
-             FROM outbox_consumer_deliveries d JOIN outbox_events e ON e.id = d.outbox_event_id
-             WHERE d.consumer_name = $1 AND d.status <> 'succeeded'
-               AND NOT EXISTS (
-                   SELECT 1 FROM stat_summary_meta receipt WHERE receipt.summary_key = 'stats:event:' || e.id
-               )",
+             FROM unfinished_stats d
+             JOIN outbox_events e ON e.id = d.outbox_event_id
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM stat_summary_meta receipt WHERE receipt.summary_key = 'stats:event:' || e.id
+             )",
         )
         .bind(OutboxConsumer::StatsProjector.as_str())
         .bind(PRIORITY_VISIBILITY_TIGHTEN)
@@ -465,7 +477,7 @@ async fn rebuild(
                                SELECT 1 FROM patent_publication_versions pv
                                WHERE pv.achievement_id = a.id AND pv.is_grant AND pv.published_on IS NOT NULL
                            ))
-                           AND NOT (a.type = ANY($2) AND COALESCE(a.statistical_year, 0) = ANY($3))
+                           AND NOT (a.type = ANY($2) AND (a.statistical_year = ANY($3) OR (0 = ANY($3) AND a.statistical_year IS NULL)))
                      ) <> COALESCE((
                          SELECT sum(yt.year_total)::bigint FROM stat_yearly_totals yt
                          WHERE yt.data_scope = ANY($1)
@@ -482,6 +494,13 @@ async fn rebuild(
                 }
             }
         }
+        // 为统计重建分配足够聚合内存并关闭 Memoize，防止 unnest(keywords) 触发 200MB 零命中缓存与 323MB 溢盘。
+        sqlx::query("SET LOCAL work_mem = '64MB'")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("SET LOCAL enable_memoize = off")
+            .execute(&mut *tx)
+            .await?;
         if use_full {
             for delete in [
                 "DELETE FROM stat_yearly_totals WHERE data_scope = ANY($1)",

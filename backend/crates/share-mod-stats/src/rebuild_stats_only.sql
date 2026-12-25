@@ -84,9 +84,14 @@ WITH RECURSIVE eligible AS MATERIALIZED (
     SELECT data_scope, COALESCE(statistical_year, 0) AS year, type, count(*) AS total
     FROM eligible GROUP BY data_scope, COALESCE(statistical_year, 0), type
 ), distinct_keywords AS (
-    SELECT DISTINCT a.id, a.data_scope, COALESCE(a.statistical_year, 0) AS year, a.type, btrim(word) AS keyword
-    FROM eligible a CROSS JOIN LATERAL unnest(a.keywords) words(word)
-    WHERE char_length(btrim(word)) BETWEEN 1 AND 100
+    -- 按单篇成果局部去重后再聚合词频，彻底消除百万级全局 (id, keyword) 哈希/外排溢盘。
+    SELECT a.data_scope, COALESCE(a.statistical_year, 0) AS year, a.type, k.keyword
+    FROM eligible a
+    CROSS JOIN LATERAL (
+        SELECT DISTINCT btrim(word) AS keyword
+        FROM unnest(a.keywords) words(word)
+        WHERE char_length(btrim(word)) BETWEEN 1 AND 100
+    ) k
 )
 INSERT INTO stat_keyword_yearly
     (data_scope, stat_year, achievement_type, normalized_keyword, achievement_count, year_total, data_version)

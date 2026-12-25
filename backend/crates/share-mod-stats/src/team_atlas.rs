@@ -72,12 +72,15 @@ pub async fn refresh_team_atlases(state: &AppState) -> Result<usize, AppError> {
              SELECT id, public_id FROM organizations WHERE status='active'
              UNION ALL
              SELECT o.id, r.public_id FROM organizations o JOIN roots r ON o.merged_into_id=r.id
+         ), published_scholars AS MATERIALIZED (
+             SELECT id FROM scholars WHERE data_scope='real' AND publication_status='published'
+         ), real_papers AS MATERIALIZED (
+             SELECT id FROM achievements WHERE type='paper' AND data_scope='real' AND publication_status='published'
          )
          SELECT o.public_id FROM roots o
          JOIN contributions c ON c.affiliation_org_id=o.id AND c.role_code='author' AND c.status='confirmed'
-         JOIN scholars s ON s.id=c.scholar_id AND s.data_scope='real' AND s.publication_status='published'
-         JOIN achievements a ON a.id=c.achievement_id AND a.type='paper'
-            AND a.data_scope='real' AND a.publication_status='published'
+         JOIN published_scholars s ON s.id=c.scholar_id
+         JOIN real_papers a ON a.id=c.achievement_id
          GROUP BY o.public_id HAVING count(DISTINCT s.id) >= 10000 ORDER BY o.public_id",
     )
     .fetch_all(pool)

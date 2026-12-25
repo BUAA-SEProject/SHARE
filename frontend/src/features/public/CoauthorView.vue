@@ -1100,7 +1100,11 @@ async function openTeamDetail(
     const builtDetail = await buildTeamDetailGraphAsync({
       teamTitle: res.team.title,
       nodes: res.nodes,
-      edges: res.edges,
+      edges: res.edges.map((e) => ({
+      source_id: e.source_id,
+      target_id: e.target_id,
+      weight: e.weight,
+    })),
     })
     if (seq !== teamDetailReqSeq || isUnmounted || activeTeamId.value !== teamId) return null
     teamDetailGraphResult.value = builtDetail
@@ -1177,7 +1181,11 @@ function rebuildEgoGraphFromResponse() {
       collaboration_count: c.collaboration_count,
       latest_year: c.latest_year,
     })),
-    edges: res.edges,
+    edges: res.edges.map((e) => ({
+      source_id: e.source_id,
+      target_id: e.target_id,
+      weight: e.weight,
+    })),
     layoutMode: egoLayoutMode.value,
     colorMode: egoColorMode.value,
   }

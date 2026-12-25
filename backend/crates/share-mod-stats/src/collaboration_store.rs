@@ -598,9 +598,9 @@ impl LocalGraph {
     }
 
     pub async fn overview_seeds(&mut self) -> Result<OverviewSeeds, AppError> {
-        // 全站查询需在内存中按论文去重，再按学者汇总。只在缓存未命中时调整。
+        // 全站查询需在内存中按论文去重，再按学者汇总；96MB 可避免 48MB 外部归并溢盘。
         if self.organizations.is_none() {
-            sqlx::query("SET LOCAL work_mem = '32MB'")
+            sqlx::query("SET LOCAL work_mem = '96MB'")
                 .execute(&mut *self.tx)
                 .await
                 .map_err(db_error)?;

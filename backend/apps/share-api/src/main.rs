@@ -31,6 +31,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = build_app(build_app_state(pool, config));
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr, "share-api listening");
+    // 异步预热默认团队星图与合作概览缓存，消除重启后首个用户的冷构建毛刺。
+    let warmup_app = app.clone();
+    tokio::spawn(async move {
+        use tower::ServiceExt;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        for path in [
+            "/api/v1/collaboration/teams",
+            "/api/v1/collaboration/overview",
+        ] {
+            if let Ok(req) = axum::http::Request::builder()
+                .method("GET")
+                .uri(path)
+                .body(axum::body::Body::empty())
+            {
+                let started = std::time::Instant::now();
+                match warmup_app.clone().oneshot(req).await {
+                    Ok(resp) => tracing::info!(
+                        path,
+                        status = resp.status().as_u16(),
+                        latency_ms = started.elapsed().as_millis() as u64,
+                        "startup_cache_warmup_completed"
+                    ),
+                    Err(err) => tracing::warn!(path, error = %err, "startup_cache_warmup_failed"),
+                }
+            }
+        }
+    });
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),

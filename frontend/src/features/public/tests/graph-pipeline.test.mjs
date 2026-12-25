@@ -28,6 +28,10 @@ import {
   mockGetScholarCollaboration,
 } from '../mocks/index.ts'
 import { mockScholarIds } from '../mocks/data.ts'
+import {
+  toPlainEgoInput,
+  toPlainTeamDetailInput,
+} from '../coauthor/graph-worker-client.ts'
 
 function countConnectedComponents(nodeIds, edgeKeys) {
   const adj = new Map(nodeIds.map((id) => [id, []]))
@@ -1334,4 +1338,48 @@ test('buildEgoGraph：中心边与合作者互连弦边 inBackbone 标记（稀�
   dnFlags1.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
   dnFlags2.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
   assert.deepEqual(dnFlags1, dnFlags2)
+})
+
+test('graph-worker-client：剥离 Vue Proxy 代理，避免 Worker.postMessage 抛 DataCloneError', () => {
+  const wrapProxy = (val) => {
+    if (val && typeof val === 'object') {
+      if (Array.isArray(val)) return new Proxy(val.map(wrapProxy), {})
+      const copy = {}
+      for (const [k, v] of Object.entries(val)) copy[k] = wrapProxy(v)
+      return new Proxy(copy, {})
+    }
+    return val
+  }
+
+  const proxiedEgo = wrapProxy({
+    center: { id: 'c0', name: '中心', affiliation: '大学A' },
+    collaborators: [
+      { id: 'c1', name: '甲', affiliation: '大学A', collaboration_count: 3, latest_year: 2024 },
+    ],
+    edges: [{ source_id: 'c0', target_id: 'c1', weight: 3 }],
+    layoutMode: 'cluster',
+    colorMode: 'org',
+  })
+  assert.throws(() => structuredClone(proxiedEgo), /could not be cloned|DataCloneError/)
+  const plainEgo = toPlainEgoInput(proxiedEgo)
+  assert.deepEqual(structuredClone(plainEgo), plainEgo)
+
+  const proxiedTeam = wrapProxy({
+    teamTitle: '测试团队',
+    nodes: [
+      {
+        id: 'n1',
+        name: '学者1',
+        affiliation: '大学A',
+        degree: 2,
+        paper_count: 5,
+        is_leader: true,
+        bridge_teams: [{ team_id: 't2', title: '团队2', weight: 1 }],
+      },
+    ],
+    edges: [{ source_id: 'n1', target_id: 'n2', weight: 2 }],
+  })
+  assert.throws(() => structuredClone(proxiedTeam), /could not be cloned|DataCloneError/)
+  const plainTeam = toPlainTeamDetailInput(proxiedTeam)
+  assert.deepEqual(structuredClone(plainTeam), plainTeam)
 })

@@ -37,6 +37,13 @@ struct Page {
 
 trait RawStore {
     async fn get(&self, key: &str, size: usize) -> Result<Vec<u8>, Failure>;
+    async fn get_shared(
+        &self,
+        key: &str,
+        size: usize,
+    ) -> Result<std::sync::Arc<Vec<u8>>, Failure> {
+        self.get(key, size).await.map(std::sync::Arc::new)
+    }
     async fn put(&self, key: &str, body: Vec<u8>) -> Result<(), Failure>;
 }
 
@@ -373,7 +380,7 @@ impl Task {
         if is_pdf && (scope != DataScope::Real || self.registration.adapter() != "cie_award") {
             return Err(Failure::Scope);
         }
-        let bytes = raw.get(&upload.object_key, len).await?;
+        let bytes = raw.get_shared(&upload.object_key, len).await?;
         tokio::task::spawn_blocking(move || {
             if bytes.len() != len || sha256_hex(&bytes) != upload.sha256 {
                 return Err(Failure::Integrity);
@@ -381,7 +388,15 @@ impl Task {
             if is_pdf {
                 pdf::read(&bytes, cursor.as_deref(), size, &basis, at)
             } else if upload.declared_format == "jsonl" {
-                files::upload(&bytes, scope, cursor.as_deref(), size, &basis, at)
+                files::upload_with_hash(
+                    &bytes,
+                    &upload.sha256,
+                    scope,
+                    cursor.as_deref(),
+                    size,
+                    &basis,
+                    at,
+                )
             } else {
                 Err(Failure::Unrecognized)
             }

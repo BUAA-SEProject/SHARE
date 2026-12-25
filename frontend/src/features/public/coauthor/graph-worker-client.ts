@@ -14,7 +14,7 @@ import {
   type TeamDetailGraphStats,
   type TeamDetailPipelineInput,
   type TeamLegendItem,
-} from './graph-pipeline'
+} from './graph-pipeline.ts'
 
 type WorkerResponse =
   | {
@@ -91,15 +91,77 @@ function hydrateGraph(
   return graph
 }
 
+export function toPlainEgoInput(input: EgoPipelineInput): EgoPipelineInput {
+  return {
+    center: {
+      id: input.center.id,
+      name: input.center.name,
+      affiliation: input.center.affiliation ?? null,
+    },
+    collaborators: input.collaborators.map((c) => ({
+      id: c.id,
+      name: c.name,
+      affiliation: c.affiliation ?? null,
+      collaboration_count: c.collaboration_count,
+      latest_year: c.latest_year ?? null,
+    })),
+    edges: input.edges.map((e) => ({
+      source_id: e.source_id,
+      target_id: e.target_id,
+      weight: e.weight,
+    })),
+    layoutMode: input.layoutMode,
+    colorMode: input.colorMode,
+  }
+}
+
+export function toPlainTeamDetailInput(input: TeamDetailPipelineInput): TeamDetailPipelineInput {
+  return {
+    teamTitle: input.teamTitle,
+    nodes: input.nodes.map((n) => ({
+      id: n.id,
+      name: n.name,
+      affiliation: n.affiliation ?? null,
+      degree: n.degree,
+      paper_count: n.paper_count,
+      is_leader: n.is_leader,
+      bridge_teams: (n.bridge_teams ?? []).map((b) => ({
+        team_id: b.team_id,
+        title: b.title,
+        weight: b.weight,
+      })),
+    })),
+    edges: input.edges.map((e) => ({
+      source_id: e.source_id,
+      target_id: e.target_id,
+      weight: e.weight,
+    })),
+  }
+}
+
+function dispatchToWorker(
+  worker: Worker,
+  id: number,
+  message: { id: number; kind: 'ego'; input: EgoPipelineInput } | { id: number; kind: 'teamDetail'; input: TeamDetailPipelineInput },
+): Promise<WorkerResponse> {
+  return new Promise<WorkerResponse>((resolve, reject) => {
+    pending.set(id, { resolve, reject })
+    try {
+      worker.postMessage(message)
+    } catch (err) {
+      pending.delete(id)
+      reject(err)
+    }
+  })
+}
+
 export async function buildEgoGraphAsync(input: EgoPipelineInput): Promise<EgoGraphResult> {
+  const plain = toPlainEgoInput(input)
   const worker = getWorker()
-  if (!worker) return buildEgoGraph(input)
+  if (!worker) return buildEgoGraph(plain)
   const id = ++nextReqId
   try {
-    const res = await new Promise<WorkerResponse>((resolve, reject) => {
-      pending.set(id, { resolve, reject })
-      worker.postMessage({ id, kind: 'ego', input })
-    })
+    const res = await dispatchToWorker(worker, id, { id, kind: 'ego', input: plain })
     if (res.ok && res.kind === 'ego') {
       return {
         graph: hydrateGraph(res.graphData),
@@ -110,20 +172,18 @@ export async function buildEgoGraphAsync(input: EgoPipelineInput): Promise<EgoGr
   } catch {
     // Graceful fallback to synchronous layout if worker cannot run
   }
-  return buildEgoGraph(input)
+  return buildEgoGraph(plain)
 }
 
 export async function buildTeamDetailGraphAsync(
   input: TeamDetailPipelineInput,
 ): Promise<TeamDetailGraphResult> {
+  const plain = toPlainTeamDetailInput(input)
   const worker = getWorker()
-  if (!worker) return buildTeamDetailGraph(input)
+  if (!worker) return buildTeamDetailGraph(plain)
   const id = ++nextReqId
   try {
-    const res = await new Promise<WorkerResponse>((resolve, reject) => {
-      pending.set(id, { resolve, reject })
-      worker.postMessage({ id, kind: 'teamDetail', input })
-    })
+    const res = await dispatchToWorker(worker, id, { id, kind: 'teamDetail', input: plain })
     if (res.ok && res.kind === 'teamDetail') {
       return {
         graph: hydrateGraph(res.graphData),
@@ -135,5 +195,5 @@ export async function buildTeamDetailGraphAsync(
   } catch {
     // Graceful fallback to synchronous layout if worker cannot run
   }
-  return buildTeamDetailGraph(input)
+  return buildTeamDetailGraph(plain)
 }

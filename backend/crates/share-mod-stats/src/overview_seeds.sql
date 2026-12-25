@@ -24,11 +24,13 @@ WITH papers AS MATERIALIZED (
         SELECT DISTINCT achievement_id FROM authors WHERE scholar_id = s.scholar_id
     ) c
     WHERE $4::bigint[] IS NOT NULL
+), published_scholars AS MATERIALIZED (
+    SELECT id FROM scholars
+    WHERE publication_status = 'published' AND data_scope = 'real'
 ), teams AS MATERIALIZED (
     SELECT m.achievement_id, array_agg(DISTINCT s.id) AS ids
     FROM members m JOIN papers p ON p.id = m.achievement_id
-    JOIN scholars s ON s.id = m.scholar_id
-    WHERE s.publication_status = 'published' AND s.data_scope = 'real'
+    JOIN published_scholars s ON s.id = m.scholar_id
     GROUP BY m.achievement_id
 ), eligible AS MATERIALIZED (
     SELECT scholar_id, count(*) AS paper_count, count(*) FILTER (WHERE shared) AS activity

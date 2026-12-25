@@ -9,11 +9,11 @@ use sha2::Sha256;
 use share_storage::{AppConfig, sha256_hex};
 use std::{
     collections::VecDeque,
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 
-type UploadCache = Mutex<VecDeque<(String, usize, Vec<u8>)>>;
+type UploadCache = Mutex<VecDeque<(String, usize, Arc<Vec<u8>>)>>;
 
 /// 缓存最近 2 份离线上传原始文件（单份上限 20 MiB），避免多批离线导入每批重复从 RustFS 下载 20 MiB。
 static UPLOAD_CACHE: OnceLock<UploadCache> = OnceLock::new();
@@ -188,6 +188,9 @@ impl S3Archive {
 
 impl RawStore for Archive {
     async fn get(&self, key: &str, size: usize) -> Result<Vec<u8>, Failure> {
+        self.get_shared(key, size).await.map(|b| (*b).clone())
+    }
+    async fn get_shared(&self, key: &str, size: usize) -> Result<Arc<Vec<u8>>, Failure> {
         if !(1..=20 * 1024 * 1024).contains(&size) {
             return Err(Failure::Limit);
         }
@@ -196,7 +199,7 @@ impl RawStore for Archive {
             && let Ok(cache) = upload_cache().lock()
             && let Some((_, _, bytes)) = cache.iter().find(|(k, sz, _)| k == key && *sz == size)
         {
-            return Ok(bytes.clone());
+            return Ok(Arc::clone(bytes));
         }
         let mut response = self.request(Method::GET, key, vec![]).await?;
         if response.content_length().is_some_and(|n| n != size as u64) {
@@ -212,14 +215,15 @@ impl RawStore for Archive {
         if body.len() != size {
             return Err(Failure::Integrity);
         }
+        let shared = Arc::new(body);
         if cacheable && let Ok(mut cache) = upload_cache().lock() {
             cache.retain(|(k, _, _)| k != key);
             if cache.len() >= 2 {
                 cache.pop_back();
             }
-            cache.push_front((key.to_owned(), size, body.clone()));
+            cache.push_front((key.to_owned(), size, Arc::clone(&shared)));
         }
-        Ok(body)
+        Ok(shared)
     }
     async fn put(&self, key: &str, body: Vec<u8>) -> Result<(), Failure> {
         self.request(Method::PUT, key, body).await?;
