@@ -3128,11 +3128,11 @@ export function buildTeamSuperGraph(input: TeamSuperGraphPipelineInput): TeamSup
     if (e.inBackbone) backboneEdges += 1
     const normWeight = edgeScaler(e.weight)
     const size = e.inBackbone
-      ? Math.round((0.55 + normWeight * (1.45 - 0.55)) * 100) / 100
-      : Math.round((0.35 + normWeight * (0.75 - 0.35)) * 100) / 100
+      ? Math.round((0.85 + normWeight * (1.85 - 0.85)) * 100) / 100
+      : Math.round((0.45 + normWeight * (0.9 - 0.45)) * 100) / 100
     graph.addUndirectedEdgeWithKey(e.key, e.sourceId, e.targetId, {
       size,
-      color: e.inBackbone ? 'rgba(74, 108, 99, 0.22)' : 'rgba(148, 163, 158, 0.08)',
+      color: e.inBackbone ? 'rgba(56, 98, 88, 0.4)' : 'rgba(130, 146, 141, 0.14)',
       zIndex: e.inBackbone ? 2 : 1,
       sourceId: e.sourceId,
       targetId: e.targetId,

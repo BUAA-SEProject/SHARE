@@ -643,10 +643,7 @@ function reduceNode(
   let displayBorderColor = data.borderColor
   let displayBorderSize = data.borderSize
   let displaySize = scaledSize
-  let displayForceLabel =
-    isTeam && props.labelDensityMode === 'sparse'
-      ? (data.rankIndex ?? 99) < 5
-      : data.forceLabel
+  let displayForceLabel = isTeam ? false : data.forceLabel
   let displayZIndex = data.zIndex ?? 4
 
   if (bridgeEmphasis) {
