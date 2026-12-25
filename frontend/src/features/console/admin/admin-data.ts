@@ -1,4 +1,4 @@
-import { ref, shallowRef } from 'vue'
+import { onBeforeUnmount, ref, shallowRef } from 'vue'
 import { useRequest } from '../console-api'
 import type { components } from '../../../api/generated/schema'
 
@@ -32,22 +32,46 @@ export function localDateInput(value: number): string {
 type ResultPage<Item> = { items: Item[]; next_cursor: string | null; total: number }
 
 export function useAdminPage<Item, Filters = undefined>(
-  fetchPage: (cursor: string | undefined, filters: Filters) => Promise<ResultPage<Item>>,
+  fetchPage: (
+    cursor: string | undefined,
+    filters: Filters,
+    signal: AbortSignal,
+  ) => Promise<ResultPage<Item>>,
 ) {
   const { pending, error, run } = useRequest()
   const rows = shallowRef<Item[]>([])
   const nextCursor = ref<string | null>(null)
   const total = ref(0)
   let filters: Filters
+  let controller: AbortController | null = null
+  let reqSeq = 0
 
   async function load(nextFilters: Filters, cursor?: string) {
-    const result = await run(() => fetchPage(cursor, nextFilters))
-    if (!result) return
+    controller?.abort()
+    const nextController = new AbortController()
+    controller = nextController
+    const seq = ++reqSeq
+    pending.value = false
+    const result = await run(async () => {
+      try {
+        return await fetchPage(cursor, nextFilters, nextController.signal)
+      } catch (cause) {
+        if (nextController.signal.aborted) {
+          return undefined as unknown as ResultPage<Item>
+        }
+        throw cause
+      }
+    })
+    if (!result || seq !== reqSeq || nextController.signal.aborted) return
     filters = nextFilters
     rows.value = cursor ? [...rows.value, ...result.items] : result.items
     nextCursor.value = result.next_cursor
     if (!cursor) total.value = result.total
   }
+
+  onBeforeUnmount(() => {
+    controller?.abort()
+  })
 
   function reload(newFilters: Filters) {
     return load(newFilters)

@@ -1,6 +1,25 @@
-WITH papers AS MATERIALIZED (
+WITH excluded_scholars AS MATERIALIZED (
+    SELECT id FROM scholars
+    WHERE ($1::smallint IS NULL AND $2::smallint IS NULL AND $3::uuid[] IS NULL AND $4::bigint[] IS NULL)
+      AND NOT (publication_status = 'published' AND data_scope = 'real')
+), excluded_papers AS MATERIALIZED (
+    SELECT id FROM achievements
+    WHERE ($1::smallint IS NULL AND $2::smallint IS NULL AND $3::uuid[] IS NULL AND $4::bigint[] IS NULL)
+      AND NOT (type = 'paper' AND publication_status = 'published' AND data_scope = 'real')
+), unfiltered_dedup AS (
+    -- 无筛选时沿 ix_contributions_paper_author_confirmed (achievement_id, scholar_id) 保序流式去重，
+    -- 配合非公开/非真实小集哈希反过滤，彻底消除 48 MB 外部归并排序与 28 万行 array_agg/unnest。
+    SELECT DISTINCT ON (c.achievement_id, c.scholar_id) c.achievement_id, c.scholar_id
+    FROM contributions c
+    WHERE ($1::smallint IS NULL AND $2::smallint IS NULL AND $3::uuid[] IS NULL AND $4::bigint[] IS NULL)
+      AND c.role_code = 'author' AND c.status = 'confirmed'
+      AND c.scholar_id NOT IN (SELECT id FROM excluded_scholars)
+      AND c.achievement_id NOT IN (SELECT id FROM excluded_papers)
+    ORDER BY c.achievement_id, c.scholar_id
+), papers AS MATERIALIZED (
     SELECT a.id FROM achievements a
-    WHERE a.type = 'paper' AND a.publication_status = 'published' AND a.data_scope = 'real'
+    WHERE ($1::smallint IS NOT NULL OR $2::smallint IS NOT NULL OR $3::uuid[] IS NOT NULL OR $4::bigint[] IS NOT NULL)
+      AND a.type = 'paper' AND a.publication_status = 'published' AND a.data_scope = 'real'
       AND ($1::smallint IS NULL OR a.statistical_year >= $1)
       AND ($2::smallint IS NULL OR a.statistical_year <= $2)
       AND ($3::uuid[] IS NULL OR EXISTS (
@@ -14,9 +33,11 @@ WITH papers AS MATERIALIZED (
     -- 先从指定机构的署名确定人选，年份和领域也必须在该次署名上成立。
     SELECT DISTINCT c.scholar_id
     FROM authors c JOIN papers p ON p.id = c.achievement_id
-    WHERE c.affiliation_org_id = ANY($4::bigint[])
+    WHERE $4::bigint[] IS NOT NULL AND c.affiliation_org_id = ANY($4::bigint[])
 ), members AS (
-    SELECT c.achievement_id, c.scholar_id FROM authors c WHERE $4::bigint[] IS NULL
+    SELECT c.achievement_id, c.scholar_id FROM authors c
+    WHERE ($1::smallint IS NOT NULL OR $2::smallint IS NOT NULL OR $3::uuid[] IS NOT NULL)
+      AND $4::bigint[] IS NULL
     UNION ALL
     -- 入选后统计学者在所有机构的论文。
     SELECT c.achievement_id, s.scholar_id FROM org_scholars s
@@ -26,17 +47,28 @@ WITH papers AS MATERIALIZED (
     WHERE $4::bigint[] IS NOT NULL
 ), published_scholars AS MATERIALIZED (
     SELECT id FROM scholars
-    WHERE publication_status = 'published' AND data_scope = 'real'
-), teams AS MATERIALIZED (
-    SELECT m.achievement_id, array_agg(DISTINCT s.id) AS ids
-    FROM members m JOIN papers p ON p.id = m.achievement_id
+    WHERE ($1::smallint IS NOT NULL OR $2::smallint IS NOT NULL OR $3::uuid[] IS NOT NULL OR $4::bigint[] IS NOT NULL)
+      AND publication_status = 'published' AND data_scope = 'real'
+), filtered_dedup AS MATERIALIZED (
+    SELECT DISTINCT m.achievement_id, s.id AS scholar_id
+    FROM members m
+    JOIN papers p ON p.id = m.achievement_id
     JOIN published_scholars s ON s.id = m.scholar_id
-    GROUP BY m.achievement_id
 ), eligible AS MATERIALIZED (
     SELECT scholar_id, count(*) AS paper_count, count(*) FILTER (WHERE shared) AS activity
-    FROM (SELECT unnest(ids) AS scholar_id, cardinality(ids) > 1 AS shared FROM teams) t
+    FROM (
+        SELECT scholar_id, count(*) OVER (PARTITION BY achievement_id) > 1 AS shared
+        FROM unfiltered_dedup
+    ) u
     GROUP BY scholar_id
-), seeds AS (
+    UNION ALL
+    SELECT scholar_id, count(*) AS paper_count, count(*) FILTER (WHERE shared) AS activity
+    FROM (
+        SELECT scholar_id, count(*) OVER (PARTITION BY achievement_id) > 1 AS shared
+        FROM filtered_dedup
+    ) f
+    GROUP BY scholar_id
+), seeds AS MATERIALIZED (
     SELECT t.scholar_id, s.public_id, t.activity
     FROM (
         SELECT scholar_id, activity
@@ -48,17 +80,28 @@ WITH papers AS MATERIALIZED (
     JOIN scholars s ON s.id = t.scholar_id
     ORDER BY t.activity DESC, s.public_id LIMIT $5
 ), seed_teams AS (
-    -- 只展开种子参与的论文，重复署名不增加合著次数。
-    SELECT seed.scholar_id AS seed_id, seed.public_id AS seed, seed.activity,
-           unnest(t.ids) AS partner_id
+    -- 只展开 12 位种子参与的论文，重复署名不增加合著次数。
+    SELECT DISTINCT seed.scholar_id AS seed_id, seed.public_id AS seed, seed.activity,
+           own.achievement_id, other.scholar_id AS partner_id
     FROM seeds seed
-    CROSS JOIN LATERAL (
-        SELECT DISTINCT achievement_id FROM authors WHERE scholar_id = seed.scholar_id
-    ) c
-    JOIN teams t ON t.achievement_id = c.achievement_id
+    JOIN contributions own
+      ON own.scholar_id = seed.scholar_id AND own.role_code = 'author' AND own.status = 'confirmed'
+    JOIN contributions other
+      ON other.achievement_id = own.achievement_id AND other.role_code = 'author'
+     AND other.status = 'confirmed' AND other.scholar_id <> seed.scholar_id
+    WHERE ($1::smallint IS NULL AND $2::smallint IS NULL AND $3::uuid[] IS NULL AND $4::bigint[] IS NULL)
+      AND own.achievement_id NOT IN (SELECT id FROM excluded_papers)
+      AND other.scholar_id NOT IN (SELECT id FROM excluded_scholars)
+    UNION ALL
+    SELECT seed.scholar_id AS seed_id, seed.public_id AS seed, seed.activity,
+           own.achievement_id, other.scholar_id AS partner_id
+    FROM seeds seed
+    JOIN filtered_dedup own ON own.scholar_id = seed.scholar_id
+    JOIN filtered_dedup other
+      ON other.achievement_id = own.achievement_id AND other.scholar_id <> seed.scholar_id
 ), weights AS (
     SELECT seed_id, seed, activity, partner_id, count(*) AS weight
-    FROM seed_teams WHERE partner_id <> seed_id
+    FROM seed_teams
     GROUP BY seed_id, seed, activity, partner_id
 ), ranked_partners AS MATERIALIZED (
     SELECT seed_id, seed, activity, partner_id,

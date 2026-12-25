@@ -21,7 +21,7 @@ mod seed;
 mod simulated;
 
 pub(crate) use seed::generate_seed;
-pub(crate) use simulated::generate_demo;
+pub(crate) use simulated::{generate_cr02, generate_demo};
 
 const ARCHIVE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -158,7 +158,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let output = match command.as_deref().and_then(OsStr::to_str) {
         Some("--generate-seed") => generate_seed(&root)?,
         Some("--generate-demo") => generate_demo(&root)?,
-        Some("--generate-cr02") => simulated::generate_cr02(&root)?,
+        Some("--generate-cr02") => generate_cr02(&root)?,
         _ => return Err(USAGE.into()),
     };
     println!("Generated {}", output.display());

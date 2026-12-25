@@ -150,7 +150,17 @@ async fn collaboration_overview(
         graph.finish().await?;
         return Ok((headers, body));
     }
-    let seeds = graph.overview_seeds().await?;
+    let seeds = if q.year_from.is_none() && q.year_to.is_none() && q.topic_id.is_none() {
+        match graph
+            .atlas_overview_seeds(&atlas_key(q.org_id), visibility.version)
+            .await?
+        {
+            Some(precomputed) => precomputed,
+            None => graph.overview_seeds().await?,
+        }
+    } else {
+        graph.overview_seeds().await?
+    };
     let (mut ids, required) = overview_selection(&seeds.candidates);
     let mut edges = graph.induced_edges(&ids).await?;
     let degree = cap_overview_edges(&mut edges, &required);

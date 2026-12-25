@@ -394,7 +394,7 @@ pub(crate) struct Partner {
     pub paper_ids: Vec<i64>,
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(sqlx::FromRow, Serialize, Deserialize)]
 pub(crate) struct OverviewSeeds {
     pub eligible_scholar_count: i64,
     #[sqlx(json)]

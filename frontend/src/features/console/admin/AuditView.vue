@@ -70,7 +70,7 @@ const form = reactive<Interval>({
 const hideSystemTicks = ref(true)
 const selectedEntry = ref<AuditEntry | null>(null)
 
-const page = useAdminPage<AuditEntry, Interval>(async (cursor, filters) => {
+const page = useAdminPage<AuditEntry, Interval>(async (cursor, filters, signal) => {
   const start = new Date(filters.start)
   const end = new Date(filters.end)
   const duration = end.getTime() - start.getTime()
@@ -90,6 +90,7 @@ const page = useAdminPage<AuditEntry, Interval>(async (cursor, filters) => {
           action: filters.action || undefined,
         },
       },
+      signal,
     }),
   )
 })

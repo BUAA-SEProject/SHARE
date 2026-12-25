@@ -303,6 +303,8 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
         include_str!("../../../../infra/postgres/migrations/0016_wave2_scale_and_cleanup.sql");
     const WAVE3_PERF_POLISH: &str =
         include_str!("../../../../infra/postgres/migrations/0017_wave3_perf_polish.sql");
+    const WAVE3_ROUND2_PERF: &str =
+        include_str!("../../../../infra/postgres/migrations/0018_wave3_round2_perf.sql");
     let mut conn = pool.acquire().await?;
     sqlx::query("SELECT pg_advisory_lock(7391002)")
         .execute(&mut *conn)
@@ -357,6 +359,7 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
                 WAVE1_PERF_CORE,
                 WAVE2_SCALE_CLEANUP,
                 WAVE3_PERF_POLISH,
+                WAVE3_ROUND2_PERF,
             ] {
                 sqlx::raw_sql(migration_sql).execute(&mut *conn).await?;
             }
@@ -521,6 +524,29 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
             .await?;
             if !wave3_ready {
                 sqlx::raw_sql(WAVE3_PERF_POLISH).execute(&mut *conn).await?;
+            }
+            let wave3_r2_ready: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                        SELECT 1 FROM information_schema.columns
+                        WHERE table_schema = current_schema()
+                          AND table_name = 'coauthor_team_atlas'
+                          AND column_name = 'overview_seeds'
+                    )
+                    AND (SELECT count(*) = 7 FROM pg_indexes
+                         WHERE schemaname = current_schema() AND indexname IN (
+                             'ix_scholars_non_public_real_id',
+                             'ix_achievements_non_public_real_paper_id',
+                             'ix_claim_apps_pending_created',
+                             'ix_submissions_submitted_created',
+                             'ix_corrections_submitted_created',
+                             'ix_privacy_requests_submitted_created',
+                             'ix_ownership_disputes_open_created'
+                         ))",
+            )
+            .fetch_one(&mut *conn)
+            .await?;
+            if !wave3_r2_ready {
+                sqlx::raw_sql(WAVE3_ROUND2_PERF).execute(&mut *conn).await?;
             }
         }
         Ok(())

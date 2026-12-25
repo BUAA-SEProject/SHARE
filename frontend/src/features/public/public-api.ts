@@ -183,29 +183,36 @@ export async function getScholarCollaboration(
   )
 }
 
-export async function findDirectCollaborationPath(body: {
-  from_scholar_id: string
-  to_scholar_id: string
-  year_from?: number | null
-  year_to?: number | null
-  topic_id?: string | null
-  org_id?: string | null
-  max_hops?: number | null
-}): Promise<DirectCollaborationPath> {
+export async function findDirectCollaborationPath(
+  body: {
+    from_scholar_id: string
+    to_scholar_id: string
+    year_from?: number | null
+    year_to?: number | null
+    topic_id?: string | null
+    org_id?: string | null
+    max_hops?: number | null
+  },
+  signal?: AbortSignal,
+): Promise<DirectCollaborationPath> {
   if (mockEnabled) return (await loadMocks()).mockFindDirectCollaborationPath(body)
   return expectData(() =>
     apiClient.POST('/collaboration/path-direct', {
       body,
+      signal,
     }),
   )
 }
 
-export async function getCollaborationOverview(params?: {
-  org_id?: string
-  topic_id?: string
-  year_from?: number
-  year_to?: number
-}): Promise<CollaborationOverview> {
+export async function getCollaborationOverview(
+  params?: {
+    org_id?: string
+    topic_id?: string
+    year_from?: number
+    year_to?: number
+  },
+  signal?: AbortSignal,
+): Promise<CollaborationOverview> {
   if (mockEnabled) {
     const mocks = (await loadMocks()) as {
       mockGetCollaborationOverview?: (query?: {
@@ -222,6 +229,7 @@ export async function getCollaborationOverview(params?: {
   return expectData(() =>
     apiClient.GET('/collaboration/overview', {
       params: { query: params },
+      signal,
     }),
   )
 }
@@ -278,7 +286,7 @@ function canonicalTeamsCacheKey(params?: CollaborationTeamsQueryParams): string 
 
 export function fetchCollaborationTeams(
   params?: CollaborationTeamsQueryParams,
-  options?: { force?: boolean },
+  options?: { force?: boolean; signal?: AbortSignal },
 ): Promise<CollaborationTeams> {
   const cleanQuery: CollaborationTeamsQueryParams = {}
   if (params?.org_id) cleanQuery.org_id = params.org_id
@@ -308,6 +316,7 @@ export function fetchCollaborationTeams(
       : await expectData(() =>
           apiClient.GET('/collaboration/teams', {
             params: { query: cleanQuery },
+            signal: options?.signal,
           }),
         )
     collaborationTeamsCache.set(key, {
@@ -334,7 +343,7 @@ export function fetchCollaborationTeams(
 export function fetchCollaborationTeamDetail(
   teamId: string,
   params: { data_version: number; limit?: number },
-  options?: { force?: boolean },
+  options?: { force?: boolean; signal?: AbortSignal },
 ): Promise<CollaborationTeamDetail> {
   const cleanQuery: { data_version: number; limit?: number } = {
     data_version: params.data_version,
@@ -362,6 +371,7 @@ export function fetchCollaborationTeamDetail(
               path: { team_id: teamId },
               query: cleanQuery,
             },
+            signal: options?.signal,
           }),
         )
     collaborationTeamDetailCache.set(key, {

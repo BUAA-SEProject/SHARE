@@ -3,7 +3,7 @@ import { ConsoleApiError } from '../console-http'
 
 async function requestJson<T>(
   path: string,
-  options?: { method?: string; body?: unknown; idempotent?: boolean },
+  options?: { method?: string; body?: unknown; idempotent?: boolean; signal?: AbortSignal },
 ): Promise<T> {
   const method = (options?.method ?? 'GET').toUpperCase()
   const headers = new Headers({ Accept: 'application/json' })
@@ -22,6 +22,7 @@ async function requestJson<T>(
     credentials: 'include',
     headers,
     body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
+    signal: options?.signal,
   })
   const nextCsrf = resp.headers.get('X-CSRF-Token')
   if (nextCsrf) setCsrfToken(nextCsrf)
@@ -138,18 +139,21 @@ export interface InboxPage {
   }
 }
 
-export async function fetchAdminInbox(params: {
-  kind?: InboxKind
-  q?: string
-  offset?: number
-  limit?: number
-}): Promise<InboxPage> {
+export async function fetchAdminInbox(
+  params: {
+    kind?: InboxKind
+    q?: string
+    offset?: number
+    limit?: number
+  },
+  signal?: AbortSignal,
+): Promise<InboxPage> {
   const qs = new URLSearchParams()
   if (params.kind && params.kind !== 'all') qs.set('kind', params.kind)
   if (params.q?.trim()) qs.set('q', params.q.trim())
   if (params.offset) qs.set('offset', String(params.offset))
   qs.set('limit', String(params.limit ?? 20))
-  return requestJson<InboxPage>(`/admin/inbox?${qs.toString()}`)
+  return requestJson<InboxPage>(`/admin/inbox?${qs.toString()}`, { signal })
 }
 
 export interface AiGovernanceRun {

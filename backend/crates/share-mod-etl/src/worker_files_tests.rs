@@ -370,3 +370,63 @@ fn pipeline_generated_demo_normalizes_all_four_kinds_and_links_authors() {
     }
     assert_eq!(reached.len(), coauthors.len());
 }
+
+#[test]
+#[ignore = "1M-row CR02 benchmark; run explicitly with --release -- --ignored --nocapture"]
+fn benchmark_1m_cr02_first_load_index_and_lease_safety() {
+    use std::time::Instant;
+    let root = Generated::new();
+    let t_gen = Instant::now();
+    let dir = generator::generate_cr02(&root.0.join("data/generated")).unwrap();
+    let gen_secs = t_gen.elapsed().as_secs_f64();
+    let file_bytes = fs::metadata(dir.join("records.jsonl")).unwrap().len();
+
+    let t_first = Instant::now();
+    let first = dataset_at(
+        &root.0,
+        "cr02-simulated-v1",
+        Simulated,
+        None,
+        500,
+        "bench",
+        at(),
+    )
+    .unwrap();
+    let first_secs = t_first.elapsed().as_secs_f64();
+    assert_eq!(first.total_count, Some(1_000_000));
+    assert_eq!(first.rows.len(), 500);
+    assert!(!first.last);
+
+    // Warm offset-cache page reads (10 batches = 5,000 rows)
+    let t_warm = Instant::now();
+    let mut cursor = first.cursor;
+    for _ in 0..10 {
+        let page = dataset_at(
+            &root.0,
+            "cr02-simulated-v1",
+            Simulated,
+            cursor.as_deref(),
+            500,
+            "bench",
+            at(),
+        )
+        .unwrap();
+        assert_eq!(page.rows.len(), 500);
+        cursor = page.cursor;
+    }
+    let warm_ms = t_warm.elapsed().as_secs_f64() * 1000.0;
+    println!(
+        "CR02_1M_BENCH file_mb={:.1} gen_secs={:.2} first_load_index_secs={:.2} (lease_limit=300s) throughput_mb_s={:.1} warm_10pages_ms={:.2} per_page_ms={:.2}",
+        file_bytes as f64 / (1024.0 * 1024.0),
+        gen_secs,
+        first_secs,
+        (file_bytes as f64 / (1024.0 * 1024.0)) / first_secs.max(0.001),
+        warm_ms,
+        warm_ms / 10.0,
+    );
+    // Must stay far below the 5-minute (300s) collection_tasks lease!
+    assert!(
+        first_secs < 60.0,
+        "1M first-load indexing took {first_secs:.2}s, risking 300s lease expiry"
+    );
+}

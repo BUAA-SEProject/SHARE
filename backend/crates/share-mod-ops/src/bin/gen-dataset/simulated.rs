@@ -19,7 +19,7 @@ const DEMO: [(&str, usize); 4] = [
     ("award", 200),
 ];
 
-pub(super) fn generate_cr02(root: &Path) -> io::Result<PathBuf> {
+pub(crate) fn generate_cr02(root: &Path) -> io::Result<PathBuf> {
     write_dataset(
         root,
         "cr02-simulated-v1",

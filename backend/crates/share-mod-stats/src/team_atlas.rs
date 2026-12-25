@@ -7,7 +7,7 @@ use sqlx::{PgPool, types::Json};
 use uuid::Uuid;
 
 use crate::{
-    collaboration_store::{LocalGraph, cluster_permit, db_error},
+    collaboration_store::{LocalGraph, OverviewSeeds, cluster_permit, db_error},
     team_clustering::{Clusters, MAX_TEAMS, TeamAtlasPayload, TeamGranularity},
 };
 
@@ -62,30 +62,140 @@ impl LocalGraph {
         .await
         .map_err(db_error)
     }
+
+    pub async fn atlas_overview_seeds(
+        &mut self,
+        key: &str,
+        visibility: i64,
+    ) -> Result<Option<OverviewSeeds>, AppError> {
+        let raw: Option<Json<OverviewSeeds>> = sqlx::query_scalar(
+            "SELECT overview_seeds FROM coauthor_team_atlas
+             WHERE atlas_key=$1 AND visibility_ver=$2 AND overview_seeds IS NOT NULL",
+        )
+        .bind(key)
+        .bind(visibility)
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(db_error)?;
+        Ok(raw.map(|j| j.0))
+    }
+}
+
+/// 分两阶段发现 ≥10,000 名公开真实论文学者的超大机构：
+/// 1. 先按 `ix_contributions_org_confirmed` 做 O(10k) 行数粗筛（~45ms），直接淘汰绝大多数小机构；
+/// 2. 仅对候选机构并行做按 `scholar_id` 保序 `OFFSET 9999 LIMIT 1` 早停精确判定（单条 <60ms）。
+async fn find_large_orgs(pool: &PgPool) -> Result<Vec<Uuid>, AppError> {
+    let candidates: Vec<(Uuid, Vec<i64>)> = sqlx::query_as(
+        "WITH RECURSIVE roots AS (
+             SELECT id, public_id FROM organizations WHERE status = 'active'
+             UNION ALL
+             SELECT o.id, r.public_id FROM organizations o JOIN roots r ON o.merged_into_id = r.id
+         ), org_groups AS (
+             SELECT public_id, array_agg(id) AS ids, count(*) AS cnt FROM roots GROUP BY public_id
+         )
+         SELECT g.public_id, g.ids
+         FROM org_groups g
+         WHERE CASE WHEN g.cnt = 1 THEN
+             EXISTS (
+                 SELECT 1 FROM contributions c
+                 WHERE c.affiliation_org_id = g.ids[1]
+                   AND c.role_code = 'author' AND c.status = 'confirmed'
+                 OFFSET 9999 LIMIT 1
+             )
+         ELSE
+             EXISTS (
+                 SELECT 1 FROM contributions c
+                 WHERE c.affiliation_org_id = ANY(g.ids)
+                   AND c.role_code = 'author' AND c.status = 'confirmed'
+                 OFFSET 9999 LIMIT 1
+             )
+         END
+         ORDER BY g.public_id",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_error)?;
+
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
+    let mut set = tokio::task::JoinSet::new();
+    for (public_id, ids) in candidates {
+        let pool = pool.clone();
+        let sem = sem.clone();
+        set.spawn(async move {
+            let _permit = sem
+                .acquire_owned()
+                .await
+                .map_err(|e| AppError::Internal(e.to_string()))?;
+            let qualifies: bool = if ids.len() == 1 {
+                sqlx::query_scalar(
+                    "WITH excluded_scholars AS MATERIALIZED (
+                         SELECT id FROM scholars
+                         WHERE NOT (data_scope = 'real' AND publication_status = 'published')
+                     ), excluded_papers AS MATERIALIZED (
+                         SELECT id FROM achievements
+                         WHERE NOT (type = 'paper' AND data_scope = 'real' AND publication_status = 'published')
+                     )
+                     SELECT EXISTS (
+                         SELECT 1 FROM (
+                             SELECT DISTINCT c.scholar_id
+                             FROM contributions c
+                             WHERE c.affiliation_org_id = $1
+                               AND c.role_code = 'author' AND c.status = 'confirmed'
+                               AND c.scholar_id NOT IN (SELECT id FROM excluded_scholars)
+                               AND c.achievement_id NOT IN (SELECT id FROM excluded_papers)
+                             ORDER BY c.scholar_id
+                             OFFSET 9999 LIMIT 1
+                         ) exact_hit
+                     )",
+                )
+                .bind(ids[0])
+                .fetch_one(&pool)
+                .await
+                .map_err(db_error)?
+            } else {
+                sqlx::query_scalar(
+                    "WITH excluded_scholars AS MATERIALIZED (
+                         SELECT id FROM scholars
+                         WHERE NOT (data_scope = 'real' AND publication_status = 'published')
+                     ), excluded_papers AS MATERIALIZED (
+                         SELECT id FROM achievements
+                         WHERE NOT (type = 'paper' AND data_scope = 'real' AND publication_status = 'published')
+                     )
+                     SELECT (
+                         SELECT count(DISTINCT c.scholar_id)
+                         FROM contributions c
+                         WHERE c.affiliation_org_id = ANY($1::bigint[])
+                           AND c.role_code = 'author' AND c.status = 'confirmed'
+                           AND c.scholar_id NOT IN (SELECT id FROM excluded_scholars)
+                           AND c.achievement_id NOT IN (SELECT id FROM excluded_papers)
+                     ) >= 10000",
+                )
+                .bind(&ids)
+                .fetch_one(&pool)
+                .await
+                .map_err(db_error)?
+            };
+            Ok::<Option<Uuid>, AppError>(qualifies.then_some(public_id))
+        });
+    }
+    let mut orgs = Vec::new();
+    while let Some(joined) = set.join_next().await {
+        let item = joined.map_err(|e| AppError::Internal(e.to_string()))??;
+        if let Some(id) = item {
+            orgs.push(id);
+        }
+    }
+    orgs.sort_unstable();
+    Ok(orgs)
 }
 
 /// 按切片独立提交。统计投影可以在构建期间继续推进版本。
 pub async fn refresh_team_atlases(state: &AppState) -> Result<usize, AppError> {
     let pool = &state.pool;
-    let orgs: Vec<Uuid> = sqlx::query_scalar(
-        "WITH RECURSIVE roots AS (
-             SELECT id, public_id FROM organizations WHERE status='active'
-             UNION ALL
-             SELECT o.id, r.public_id FROM organizations o JOIN roots r ON o.merged_into_id=r.id
-         ), published_scholars AS MATERIALIZED (
-             SELECT id FROM scholars WHERE data_scope='real' AND publication_status='published'
-         ), real_papers AS MATERIALIZED (
-             SELECT id FROM achievements WHERE type='paper' AND data_scope='real' AND publication_status='published'
-         )
-         SELECT o.public_id FROM roots o
-         JOIN contributions c ON c.affiliation_org_id=o.id AND c.role_code='author' AND c.status='confirmed'
-         JOIN published_scholars s ON s.id=c.scholar_id
-         JOIN real_papers a ON a.id=c.achievement_id
-         GROUP BY o.public_id HAVING count(DISTINCT s.id) >= 10000 ORDER BY o.public_id",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(db_error)?;
+    let orgs = find_large_orgs(pool).await?;
     let keys: Vec<_> = orgs.iter().map(|&id| atlas_key(Some(id))).collect();
     let mut tx = pool.begin().await.map_err(db_error)?;
     sqlx::query("DELETE FROM coauthor_team_atlas WHERE atlas_key LIKE 'org:%' AND atlas_key <> ALL($1::text[])")
@@ -116,25 +226,45 @@ async fn refresh_single_slice(
     let permit = cluster_permit().await;
     let graph = LocalGraph::open(pool, (None, None), None, org).await?;
     let (mut graph, visibility) = graph.visibility(pool, None).await?;
-    let current: Option<(i64, i64, bool)> = sqlx::query_as(
-        "SELECT graph_version, visibility_ver, core_payload IS NOT NULL
+    let current: Option<(i64, i64, bool, bool)> = sqlx::query_as(
+        "SELECT graph_version, visibility_ver, core_payload IS NOT NULL, overview_seeds IS NOT NULL
          FROM coauthor_team_atlas WHERE atlas_key=$1",
     )
     .bind(key)
     .fetch_optional(&mut *graph.tx)
     .await
     .map_err(db_error)?;
-    if current.is_some_and(|v| {
-        v.2 && v.1 == visibility.version && (v.0, v.1) >= (graph.version, visibility.version)
-    }) {
+    if let Some((cur_graph, cur_vis, has_core, has_overview)) = current
+        && has_core
+        && cur_vis == visibility.version
+        && (cur_graph, cur_vis) >= (graph.version, visibility.version)
+    {
+        if has_overview {
+            graph.finish().await?;
+            return Ok(false);
+        }
+        // 星图主载荷已是最新版本，仅补齐预计算 overview_seeds，免去重复 50 万学者聚类。
+        let seeds = graph.overview_seeds().await?;
         graph.finish().await?;
-        return Ok(false);
+        let rows = sqlx::query(
+            "UPDATE coauthor_team_atlas SET overview_seeds = $3
+             WHERE atlas_key = $1 AND visibility_ver = $2 AND overview_seeds IS NULL",
+        )
+        .bind(key)
+        .bind(visibility.version)
+        .bind(Json(&seeds))
+        .execute(pool)
+        .await
+        .map_err(db_error)?
+        .rows_affected();
+        return Ok(rows > 0);
     }
     let version = graph.version;
+    let seeds = graph.overview_seeds().await?;
     let clusters = graph
         .cluster_teams(TeamGranularity::Standard, permit)
         .await?;
-    save(pool, key, version, visibility.version, clusters).await
+    save(pool, key, version, visibility.version, clusters, seeds).await
 }
 
 fn build_core_payload(full: &TeamAtlasPayload) -> TeamAtlasPayload {
@@ -163,17 +293,20 @@ async fn save(
     version: i64,
     visibility: i64,
     clusters: Clusters,
+    seeds: OverviewSeeds,
 ) -> Result<bool, AppError> {
     let core = build_core_payload(&clusters.payload);
     let mut tx = pool.begin().await.map_err(db_error)?;
     let result = sqlx::query(
-        "INSERT INTO coauthor_team_atlas(atlas_key,graph_version,visibility_ver,eligible_scholars,total_teams,payload,core_payload)
-         VALUES ($1,$2,$3,$4,$5,$6,$6) ON CONFLICT(atlas_key) DO UPDATE SET
+        "INSERT INTO coauthor_team_atlas(atlas_key,graph_version,visibility_ver,eligible_scholars,total_teams,payload,core_payload,overview_seeds)
+         VALUES ($1,$2,$3,$4,$5,$6,$6,$7) ON CONFLICT(atlas_key) DO UPDATE SET
          graph_version=excluded.graph_version,visibility_ver=excluded.visibility_ver,
          eligible_scholars=excluded.eligible_scholars,total_teams=excluded.total_teams,
-         payload=excluded.payload,core_payload=excluded.core_payload,generated_at=excluded.generated_at
+         payload=excluded.payload,core_payload=excluded.core_payload,
+         overview_seeds=excluded.overview_seeds,generated_at=excluded.generated_at
          WHERE (coauthor_team_atlas.graph_version, coauthor_team_atlas.visibility_ver) < (excluded.graph_version, excluded.visibility_ver)
-            OR coauthor_team_atlas.core_payload IS NULL",
+            OR coauthor_team_atlas.core_payload IS NULL
+            OR coauthor_team_atlas.overview_seeds IS NULL",
     )
     .bind(key)
     .bind(version)
@@ -181,6 +314,7 @@ async fn save(
     .bind(clusters.eligible)
     .bind(clusters.payload.teams.len() as i32)
     .bind(Json(&core))
+    .bind(Json(&seeds))
     .execute(&mut *tx)
     .await
     .map_err(db_error)?;

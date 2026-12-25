@@ -180,6 +180,10 @@ let egoLimitDebounceTimer: ReturnType<typeof setTimeout> | null = null
 let teamDetailLimitDebounceTimer: ReturnType<typeof setTimeout> | null = null
 let pathContextLimitDebounceTimer: ReturnType<typeof setTimeout> | null = null
 let pathHopsDebounceTimer: ReturnType<typeof setTimeout> | null = null
+let teamsAbortController: AbortController | null = null
+let teamSearchAbortController: AbortController | null = null
+let egoAbortController: AbortController | null = null
+let pathAbortController: AbortController | null = null
 let pendingHopsRequery = false
 
 // Cache keys & in-flight deduplication trackers
@@ -905,6 +909,9 @@ async function loadTeamsSuperGraph(options?: {
 }): Promise<CollaborationTeams | null> {
   void ensurePopularOrgs()
   const seq = ++teamsReqSeq
+  teamsAbortController?.abort()
+  const controller = new AbortController()
+  teamsAbortController = controller
   teamsLoading.value = true
   teamsError.value = null
   const baseKey = teamsBaseKey.value
@@ -919,7 +926,7 @@ async function loadTeamsSuperGraph(options?: {
         granularity: teamGranularity.value,
         max_teams: 2000,
       },
-      { force: options?.force },
+      { force: options?.force, signal: controller.signal },
     )
     if (seq !== teamsReqSeq || isUnmounted || teamsBaseKey.value !== baseKey) return null
     lastTeamsBaseKey = baseKey
@@ -973,6 +980,9 @@ async function runBackendTeamSearch(
   }
 
   const seq = ++teamSearchReqSeq
+  teamSearchAbortController?.abort()
+  const controller = new AbortController()
+  teamSearchAbortController = controller
   const capturedBaseKey = teamsBaseKey.value
   teamSearchLoading.value = true
   try {
@@ -986,7 +996,7 @@ async function runBackendTeamSearch(
         max_teams: 2000,
         q,
       },
-      { force: options?.force },
+      { force: options?.force, signal: controller.signal },
     )
     if (
       seq !== teamSearchReqSeq ||
@@ -1212,17 +1222,24 @@ async function loadScholarNetwork(
   }
 
   const seq = ++egoReqSeq
+  egoAbortController?.abort()
+  const controller = new AbortController()
+  egoAbortController = controller
   egoLoading.value = true
   egoError.value = null
   const promise = (async (): Promise<ScholarCollaborationGraph | null> => {
     try {
-      const res = await getScholarCollaboration(targetId, {
-        year_from: scope.yearFrom ?? undefined,
-        year_to: scope.yearTo ?? undefined,
-        topic_id: scope.topicId ?? undefined,
-        org_id: scope.orgId ?? undefined,
-        limit: egoLimit.value,
-      })
+      const res = await getScholarCollaboration(
+        targetId,
+        {
+          year_from: scope.yearFrom ?? undefined,
+          year_to: scope.yearTo ?? undefined,
+          topic_id: scope.topicId ?? undefined,
+          org_id: scope.orgId ?? undefined,
+          limit: egoLimit.value,
+        },
+        controller.signal,
+      )
       if (seq !== egoReqSeq) return null
       lastEgoQueryKey = queryFingerprint
       egoResponse.value = res
@@ -1378,20 +1395,26 @@ async function runDirectPath() {
   if (fromSelection.value.id === toSelection.value.id) return
   cancelPendingHopsRequery()
   const seq = ++pathReqSeq
+  pathAbortController?.abort()
+  const controller = new AbortController()
+  pathAbortController = controller
   pathLoading.value = true
   pathError.value = null
   focusedHopIndex.value = null
   selectedNodeId.value = null
   try {
-    const res = await findDirectCollaborationPath({
-      from_scholar_id: fromSelection.value.id,
-      to_scholar_id: toSelection.value.id,
-      year_from: scope.yearFrom,
-      year_to: scope.yearTo,
-      topic_id: scope.topicId,
-      org_id: scope.orgId,
-      max_hops: maxHops.value,
-    })
+    const res = await findDirectCollaborationPath(
+      {
+        from_scholar_id: fromSelection.value.id,
+        to_scholar_id: toSelection.value.id,
+        year_from: scope.yearFrom,
+        year_to: scope.yearTo,
+        topic_id: scope.topicId,
+        org_id: scope.orgId,
+        max_hops: maxHops.value,
+      },
+      controller.signal,
+    )
     if (seq !== pathReqSeq) return
     directPath.value = res
     if (res.found && res.path_nodes.length >= 2) {
@@ -2483,6 +2506,10 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   isUnmounted = true
+  teamsAbortController?.abort()
+  teamSearchAbortController?.abort()
+  egoAbortController?.abort()
+  pathAbortController?.abort()
   egoReqSeq += 1
   teamsReqSeq += 1
   teamSearchReqSeq += 1

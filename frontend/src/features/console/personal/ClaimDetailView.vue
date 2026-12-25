@@ -36,7 +36,9 @@ const notice = ref('')
 const retryAt = ref(0)
 const now = ref(Date.now())
 let reloadPending = false
-const timer = window.setInterval(() => { now.value = Date.now() }, 1000)
+const timer = window.setInterval(() => {
+  if (!document.hidden) now.value = Date.now()
+}, 1000)
 onUnmounted(() => window.clearInterval(timer))
 
 const owned = computed(() => !!claim.value && claim.value.account_id === account.session?.account.id)

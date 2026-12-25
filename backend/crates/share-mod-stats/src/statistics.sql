@@ -130,7 +130,7 @@ WITH RECURSIVE metadata AS (
     SELECT NULLIF(yt.stat_year, 0) AS year,
            sum(yt.year_total)::bigint AS year_total,
            sum(yt.covered_count)::bigint AS covered,
-           sum(yt.year_total) FILTER (WHERE yt.data_scope = 'real')::bigint AS real_count
+           COALESCE(sum(yt.year_total) FILTER (WHERE yt.data_scope = 'real'), 0)::bigint AS real_count
     FROM stat_yearly_totals yt
     WHERE (SELECT ready FROM projection_ready)
       AND ($1 = 'mixed' OR yt.data_scope = $1) AND yt.achievement_type = $2
@@ -218,26 +218,110 @@ WITH RECURSIVE metadata AS (
       AND char_length(btrim(word)) BETWEEN 1 AND 100
     GROUP BY p.statistical_year, btrim(word)
     UNION ALL
-    -- 单一数据域（real / simulated）走 ix_stat_keyword_yearly_topk 按年 LATERAL Top-(N+1) 索引快路径，0 溢盘。
+    -- 单一数据域（real / simulated）或 mixed 中仅单侧有数据的年份：走 ix_stat_keyword_yearly_topk 按年 LATERAL Top-(N+1) 索引快路径，0 溢盘。
     SELECT yt.year, topk.normalized_keyword, topk.achievement_count::bigint
     FROM yearly_totals yt
     CROSS JOIN LATERAL (
         SELECT k.normalized_keyword, k.achievement_count
         FROM stat_keyword_yearly k
-        WHERE k.data_scope = $1 AND k.achievement_type = $2 AND k.stat_year = yt.year AND k.stat_year > 0
+        WHERE k.data_scope = CASE
+                WHEN $1 <> 'mixed' THEN $1
+                WHEN yt.real_count = yt.year_total THEN 'real'
+                ELSE 'simulated'
+              END
+          AND k.achievement_type = $2 AND k.stat_year = yt.year AND k.stat_year > 0
         ORDER BY k.achievement_count DESC, k.normalized_keyword COLLATE "C"
         LIMIT $9 + 1
     ) topk
     WHERE $8 = 'keyword_trend' AND (SELECT keywords FROM projection_modes)
-      AND $1 <> 'mixed' AND yt.year IS NOT NULL
+      AND yt.year IS NOT NULL
+      AND ($1 <> 'mixed' OR yt.real_count = yt.year_total OR yt.real_count = 0)
     UNION ALL
-    -- mixed 域按年合并 real + simulated。
-    SELECT stat_year, normalized_keyword, sum(achievement_count)::bigint
-    FROM stat_keyword_yearly y
+    -- mixed 域且该年同时含 real 与 simulated：基于 ix_stat_keyword_yearly_topk 的精确阈值算法（TA / 上界剪枝），
+    -- 仅在双侧均达 N+1 条且未见词理论上界 tau_r + tau_s >= T_{N+1} 时，从较小域索引前缀补扫跨界候选，
+    -- 数学严格等价全表 GROUP BY（含 rank / has_more / COLLATE "C" 平局序）。
+    SELECT yt.year, mixed_topk.normalized_keyword, mixed_topk.total
+    FROM yearly_totals yt
+    CROSS JOIN LATERAL (
+        WITH seed_r AS MATERIALIZED (
+            SELECT k.normalized_keyword, k.achievement_count::bigint AS cnt
+            FROM stat_keyword_yearly k
+            WHERE k.data_scope = 'real' AND k.achievement_type = $2
+              AND k.stat_year = yt.year AND k.stat_year > 0
+            ORDER BY k.achievement_count DESC, k.normalized_keyword COLLATE "C"
+            LIMIT $9 + 1
+        ), seed_s AS MATERIALIZED (
+            SELECT k.normalized_keyword, k.achievement_count::bigint AS cnt
+            FROM stat_keyword_yearly k
+            WHERE k.data_scope = 'simulated' AND k.achievement_type = $2
+              AND k.stat_year = yt.year AND k.stat_year > 0
+            ORDER BY k.achievement_count DESC, k.normalized_keyword COLLATE "C"
+            LIMIT $9 + 1
+        ), seed_keys AS MATERIALIZED (
+            SELECT normalized_keyword FROM seed_r
+            UNION
+            SELECT normalized_keyword FROM seed_s
+        ), seed_scored AS MATERIALIZED (
+            SELECT sk.normalized_keyword,
+                   (COALESCE(kr.achievement_count, 0) + COALESCE(ks.achievement_count, 0))::bigint AS total
+            FROM seed_keys sk
+            LEFT JOIN stat_keyword_yearly kr
+              ON kr.data_scope = 'real' AND kr.stat_year = yt.year
+             AND kr.achievement_type = $2 AND kr.normalized_keyword = sk.normalized_keyword
+            LEFT JOIN stat_keyword_yearly ks
+              ON ks.data_scope = 'simulated' AND ks.stat_year = yt.year
+             AND ks.achievement_type = $2 AND ks.normalized_keyword = sk.normalized_keyword
+        ), bounds AS MATERIALIZED (
+            SELECT (SELECT count(*) FROM seed_r) AS r_cnt,
+                   COALESCE((SELECT min(cnt) FROM seed_r), 0)::bigint AS tau_r,
+                   (SELECT count(*) FROM seed_s) AS s_cnt,
+                   COALESCE((SELECT min(cnt) FROM seed_s), 0)::bigint AS tau_s,
+                   COALESCE((
+                       SELECT total FROM seed_scored
+                       ORDER BY total DESC, normalized_keyword COLLATE "C"
+                       OFFSET $9 LIMIT 1
+                   ), 0)::bigint AS t_m
+        ), extra AS (
+            SELECT kr.normalized_keyword,
+                   (kr.achievement_count + ks.achievement_count)::bigint AS total
+            FROM bounds b
+            JOIN stat_keyword_yearly kr
+              ON b.r_cnt = $9 + 1 AND b.s_cnt = $9 + 1 AND b.t_m <= b.tau_r + b.tau_s
+             AND yt.real_count <= yt.year_total - yt.real_count
+             AND kr.data_scope = 'real' AND kr.achievement_type = $2
+             AND kr.stat_year = yt.year AND kr.stat_year > 0
+             AND kr.achievement_count >= GREATEST(1, b.t_m - b.tau_s)
+            JOIN stat_keyword_yearly ks
+              ON ks.data_scope = 'simulated' AND ks.stat_year = yt.year
+             AND ks.achievement_type = $2 AND ks.normalized_keyword = kr.normalized_keyword
+             AND ks.achievement_count >= GREATEST(1, b.t_m - b.tau_r)
+            UNION ALL
+            SELECT ks.normalized_keyword,
+                   (kr.achievement_count + ks.achievement_count)::bigint AS total
+            FROM bounds b
+            JOIN stat_keyword_yearly ks
+              ON b.r_cnt = $9 + 1 AND b.s_cnt = $9 + 1 AND b.t_m <= b.tau_r + b.tau_s
+             AND yt.real_count > yt.year_total - yt.real_count
+             AND ks.data_scope = 'simulated' AND ks.achievement_type = $2
+             AND ks.stat_year = yt.year AND ks.stat_year > 0
+             AND ks.achievement_count >= GREATEST(1, b.t_m - b.tau_r)
+            JOIN stat_keyword_yearly kr
+              ON kr.data_scope = 'real' AND kr.stat_year = yt.year
+             AND kr.achievement_type = $2 AND kr.normalized_keyword = ks.normalized_keyword
+             AND kr.achievement_count >= GREATEST(1, b.t_m - b.tau_s)
+        ), combined AS (
+            SELECT normalized_keyword, total FROM seed_scored
+            UNION
+            SELECT normalized_keyword, total FROM extra
+        )
+        SELECT normalized_keyword, total
+        FROM combined
+        ORDER BY total DESC, normalized_keyword COLLATE "C"
+        LIMIT $9 + 1
+    ) mixed_topk
     WHERE $8 = 'keyword_trend' AND (SELECT keywords FROM projection_modes)
-      AND $1 = 'mixed' AND y.achievement_type = $2 AND y.stat_year > 0
-      AND ($3 IS NULL OR y.stat_year >= $3) AND ($4 IS NULL OR y.stat_year <= $4)
-    GROUP BY stat_year, normalized_keyword
+      AND $1 = 'mixed' AND yt.year IS NOT NULL
+      AND yt.real_count > 0 AND yt.real_count < yt.year_total
 ), keywords AS (
     SELECT k.*, y.year_total, y.covered,
            rank() OVER (PARTITION BY k.year ORDER BY k.n DESC) AS standing,

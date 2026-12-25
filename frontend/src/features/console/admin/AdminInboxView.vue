@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   CheckCircle2,
@@ -89,22 +89,39 @@ const totalPages = computed(() => {
 })
 const currentPage = computed(() => Math.floor(offset.value / limit) + 1)
 
+let inboxAbortController: AbortController | null = null
+
 async function load() {
+  inboxAbortController?.abort()
+  const controller = new AbortController()
+  inboxAbortController = controller
   loading.value = true
   loadError.value = ''
   try {
-    page.value = await fetchAdminInbox({
-      kind: activeKind.value,
-      q: searchQuery.value,
-      offset: offset.value,
-      limit,
-    })
+    const res = await fetchAdminInbox(
+      {
+        kind: activeKind.value,
+        q: searchQuery.value,
+        offset: offset.value,
+        limit,
+      },
+      controller.signal,
+    )
+    if (controller.signal.aborted) return
+    page.value = res
   } catch (err) {
+    if (controller.signal.aborted) return
     loadError.value = err instanceof Error ? err.message : '加载审批收件箱失败。'
   } finally {
-    loading.value = false
+    if (!controller.signal.aborted) {
+      loading.value = false
+    }
   }
 }
+
+onBeforeUnmount(() => {
+  inboxAbortController?.abort()
+})
 
 function selectKind(kind: InboxKind) {
   if (activeKind.value === kind) return

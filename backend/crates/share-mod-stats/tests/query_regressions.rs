@@ -1769,3 +1769,104 @@ async fn scholar_merge_and_link_skip_rewriting_untouched_survivor_papers() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn mixed_keyword_trend_ta_matches_exact_merge_semantics() {
+    with_scratch_database(|pool| async move {
+        // 2022: 仅 real；2023: 仅 simulated；2024: real + simulated 混合，含双侧均在 Top-(N+1) 之外的跨界冠军 hidden_winner (4+4=8 > 6)。
+        sqlx::raw_sql(
+            "INSERT INTO achievements (type, data_scope, title, normalized_title, statistical_year, publication_status, keywords)
+             SELECT 'paper', 'real', 'r2022-'||i, 'r2022-'||i, 2022, 'published',
+                    CASE WHEN i <= 4 THEN ARRAY['only_real_a'] ELSE ARRAY['only_real_b'] END
+             FROM generate_series(1, 6) i;
+
+             INSERT INTO achievements (type, data_scope, title, normalized_title, statistical_year, publication_status, keywords)
+             SELECT 'paper', 'simulated', 's2023-'||i, 's2023-'||i, 2023, 'published',
+                    CASE WHEN i <= 3 THEN ARRAY['only_sim_a'] ELSE ARRAY['only_sim_b'] END
+             FROM generate_series(1, 5) i;
+
+             -- 2024 real: r1=6, r2=5, r3=5 (Top-3, tau_r=5), hidden_winner=4, tie_z=4
+             INSERT INTO achievements (type, data_scope, title, normalized_title, statistical_year, publication_status, keywords)
+             SELECT 'paper', 'real', 'r2024-r1-'||i, 'r2024-r1-'||i, 2024, 'published', ARRAY['r1'] FROM generate_series(1, 6) i
+             UNION ALL
+             SELECT 'paper', 'real', 'r2024-r2-'||i, 'r2024-r2-'||i, 2024, 'published', ARRAY['r2'] FROM generate_series(1, 5) i
+             UNION ALL
+             SELECT 'paper', 'real', 'r2024-r3-'||i, 'r2024-r3-'||i, 2024, 'published', ARRAY['r3'] FROM generate_series(1, 5) i
+             UNION ALL
+             SELECT 'paper', 'real', 'r2024-hw-'||i, 'r2024-hw-'||i, 2024, 'published', ARRAY['hidden_winner'] FROM generate_series(1, 4) i
+             UNION ALL
+             SELECT 'paper', 'real', 'r2024-tz-'||i, 'r2024-tz-'||i, 2024, 'published', ARRAY['tie_z'] FROM generate_series(1, 4) i;
+
+             -- 2024 simulated: s1=6, s2=5, s3=5 (Top-3, tau_s=5), hidden_winner=4, tail_s=1
+             INSERT INTO achievements (type, data_scope, title, normalized_title, statistical_year, publication_status, keywords)
+             SELECT 'paper', 'simulated', 's2024-s1-'||i, 's2024-s1-'||i, 2024, 'published', ARRAY['s1'] FROM generate_series(1, 6) i
+             UNION ALL
+             SELECT 'paper', 'simulated', 's2024-s2-'||i, 's2024-s2-'||i, 2024, 'published', ARRAY['s2'] FROM generate_series(1, 5) i
+             UNION ALL
+             SELECT 'paper', 'simulated', 's2024-s3-'||i, 's2024-s3-'||i, 2024, 'published', ARRAY['s3'] FROM generate_series(1, 5) i
+             UNION ALL
+             SELECT 'paper', 'simulated', 's2024-hw-'||i, 's2024-hw-'||i, 2024, 'published', ARRAY['hidden_winner'] FROM generate_series(1, 4) i
+             UNION ALL
+             SELECT 'paper', 'simulated', 's2024-ts-1', 's2024-ts-1', 2024, 'published', ARRAY['tail_s'];",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let state = AppState::new(pool.clone(), AppConfig::from_env().unwrap());
+        share_mod_stats::run_projector_tick(&state).await.unwrap();
+        let router = app(state);
+
+        let (status, body) = post(
+            &router,
+            "/api/v1/statistics/query",
+            json!({
+                "statistics_query": {
+                    "statistic": "keyword_trend",
+                    "type": "paper",
+                    "data_scope": "mixed",
+                    "top_n": 2
+                }
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["has_more"], json!(true));
+        let rows = body["rows"].as_array().unwrap();
+        let by_year = |year: i64| -> Vec<(String, i64, i64)> {
+            rows.iter()
+                .filter(|r| r["year"].as_i64() == Some(year))
+                .map(|r| {
+                    (
+                        r["keyword"].as_str().unwrap().to_owned(),
+                        r["count"].as_i64().unwrap(),
+                        r["rank"].as_i64().unwrap(),
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(
+            by_year(2022),
+            vec![
+                ("only_real_a".into(), 4, 1),
+                ("only_real_b".into(), 2, 2),
+            ]
+        );
+        assert_eq!(
+            by_year(2023),
+            vec![
+                ("only_sim_a".into(), 3, 1),
+                ("only_sim_b".into(), 2, 2),
+            ]
+        );
+        // 2024: hidden_winner (4+4=8) 必须超越 r1(6)/s1(6) 登顶第 1；第 2 名按 COLLATE "C" 为 r1(6)（r1 < s1）。
+        assert_eq!(
+            by_year(2024),
+            vec![
+                ("hidden_winner".into(), 8, 1),
+                ("r1".into(), 6, 2),
+            ]
+        );
+    })
+    .await;
+}
