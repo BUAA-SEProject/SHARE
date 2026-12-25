@@ -144,8 +144,10 @@ impl Impact {
         let narrow_survivor = has_explicit_works
             && ((event.event_type == event_type::SCHOLAR_MERGED
                 && change_kind == Some("merge_scholar"))
-                || (event.event_type == event_type::SCHOLAR_UPSERTED
-                    && change_kind == Some("contribution_link")));
+                || (matches!(
+                    event.event_type.as_str(),
+                    event_type::SCHOLAR_UPSERTED | event_type::ACHIEVEMENT_UPSERTED
+                ) && change_kind == Some("contribution_link")));
         self.summaries |= event.object_kind != "scholar"
             && !matches!(change_kind, Some("contribution_link" | "identity_undo"));
         let ids_from = |key: &str| {

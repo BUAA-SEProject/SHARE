@@ -1365,9 +1365,9 @@ impl Block {
                         ans
                     } else {
                         let data = json!({
-                            "candidates_catalog": [self.static_profile(1, a_ref)],
+                            "candidates_catalog": [self.compact_profile(1, a_ref)],
                             "scores": [match_score(1, &pair_score)],
-                            "subject": self.static_profile(0, b_ref),
+                            "subject": self.compact_profile(0, b_ref),
                         });
                         models.context("merge", abs_id);
                         models.judge(PROMPT, data, &settings.options).await?
@@ -1424,10 +1424,17 @@ impl Block {
                     .cloned()
                     .collect(),
             };
+            let profile = |idx: usize, s: &Scholar| {
+                if models.supports_batch() {
+                    self.compact_profile(idx, s)
+                } else {
+                    self.static_profile(idx, s)
+                }
+            };
             let data = json!({
-                "candidates_catalog": [self.static_profile(1, a_ref)],
+                "candidates_catalog": [profile(1, a_ref)],
                 "scores": [match_score(1, &pair_score)],
-                "subject": self.static_profile(0, b_ref),
+                "subject": profile(0, b_ref),
             });
             models.context("merge", b_id);
             let result = models.judge(PROMPT, data, &settings.options).await?;
@@ -1530,8 +1537,15 @@ impl Block {
                         j += 1;
                         continue;
                     }
+                    let profile = |idx: usize, s: &Scholar| {
+                        if models.supports_batch() {
+                            self.compact_profile(idx, s)
+                        } else {
+                            self.static_profile(idx, s)
+                        }
+                    };
                     let data = json!({
-                        "scholars": [self.static_profile(1, a), self.static_profile(2, b)],
+                        "scholars": [profile(1, a), profile(2, b)],
                         "orcids": [a.orcids(), b.orcids()],
                         "confirmed_coauthors": shared_confirmed,
                         "coauthor_overlap": capped_overlap(&shared_raw),
@@ -1934,11 +1948,18 @@ impl Block {
         models: &M,
         settings: &Settings,
     ) -> Result<Attribution, M::Error> {
+        let use_compact = models.supports_batch();
         let profiles: Vec<_> = pending
             .catalog
             .iter()
             .enumerate()
-            .map(|(i, s)| self.static_profile(i + 1, s))
+            .map(|(i, s)| {
+                if use_compact {
+                    self.compact_profile(i + 1, s)
+                } else {
+                    self.static_profile(i + 1, s)
+                }
+            })
             .collect();
         let scores: Vec<_> = pending
             .finalist_ranks
@@ -1949,6 +1970,11 @@ impl Block {
                 match_score(idx, score)
             })
             .collect();
+        let works = if use_compact {
+            &pending.compact_titles
+        } else {
+            &pending.titles
+        };
         models.context(&pending.kind, pending.first_id);
         let answer = models
             .judge(
@@ -1956,7 +1982,7 @@ impl Block {
                 json!({
                     "candidates_catalog": profiles,
                     "scores": scores,
-                    "subject": {"name": pending.first_name, "works": pending.titles},
+                    "subject": {"name": pending.first_name, "works": works},
                 }),
                 &settings.options,
             )

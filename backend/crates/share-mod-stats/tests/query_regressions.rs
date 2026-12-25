@@ -1710,6 +1710,37 @@ async fn scholar_merge_and_link_skip_rewriting_untouched_survivor_papers() {
         .unwrap();
         assert_eq!(p2_edge, (1, 3), "被吸收学者转移的论文 p2 必须更新至幸存者 s1");
 
+        // 模拟向已公开学者 s1 归属新论文时发出的 ACHIEVEMENT_UPSERTED(contribution_link)：
+        // 不得因 payload 含 affected_scholar_ids=[s1] 而误重算 s1 未变动的旧论文 p1。
+        publish(
+            &pool,
+            "SELECT 1",
+            object_kind::ACHIEVEMENT,
+            event_type::ACHIEVEMENT_UPSERTED,
+            id(0x102),
+            json!({
+                "data_scope": "real",
+                "achievement_type": "paper",
+                "change_kind": "contribution_link",
+                "before_scholar_ids": [],
+                "after_scholar_ids": [id(1)],
+                "affected_scholar_ids": [id(1)],
+                "affected_achievement_ids": [id(0x102)]
+            }),
+        )
+        .await;
+        share_mod_stats::run_projector_tick(&state).await.unwrap();
+        let p1_ctid_after_link: String = sqlx::query_scalar(
+            "SELECT ctid::text FROM coauthor_edge_evidences WHERE achievement_id = 1",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            p1_ctid_before, p1_ctid_after_link,
+            "ACHIEVEMENT_UPSERTED(contribution_link) 不应重写目标学者未变动的旧论文 p1"
+        );
+
         // 模拟候选学者 s4 因关联成果由 candidate 升为 published（尚无合著行）：partial_people 必须自动兜底展开其历史论文 p3。
         publish(
             &pool,
