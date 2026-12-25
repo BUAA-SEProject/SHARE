@@ -3942,6 +3942,114 @@
         "year_to"
       ],
       "conditional_inputs": []
+    },
+    {
+      "id": "get_collaboration_teams",
+      "requirements": [
+        "FR12",
+        "FR13"
+      ],
+      "use_cases": [
+        "UC10",
+        "UC11"
+      ],
+      "actor": "public",
+      "input_fields": [
+        "org_id",
+        "topic_id",
+        "year_from",
+        "year_to",
+        "granularity",
+        "max_teams",
+        "q"
+      ],
+      "output": "CollaborationTeams",
+      "rules": [
+        "DI21",
+        "DI23"
+      ],
+      "success": "按可选机构、主题、年份、聚类粒度、数量上限与检索词返回团队聚合超图（含预计算坐标、跨团边、规模分桶与匹配团队列表）及 EvidenceOnly 快照信封；高频大校切片读取离线星图（atlas），其余切片走实时聚类引擎（realtime）",
+      "exceptions": "400 invalid_request; 503 view_rebuilding",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [
+        "org_id",
+        "topic_id",
+        "year_from",
+        "year_to",
+        "granularity",
+        "max_teams",
+        "q"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_collaboration_team_detail",
+      "requirements": [
+        "FR12",
+        "FR13"
+      ],
+      "use_cases": [
+        "UC10",
+        "UC11"
+      ],
+      "actor": "public",
+      "input_fields": [
+        "team_id",
+        "data_version",
+        "limit"
+      ],
+      "output": "CollaborationTeamDetail",
+      "rules": [
+        "DI21",
+        "DI23"
+      ],
+      "success": "绑定超图快照 data_version 下钻返回团队内部学者网络（含核心带头人标志与对外桥梁团队引用）及新签发的学者级 EvidenceOnly 快照元数据，供直接复用学者边证据分页接口",
+      "exceptions": "400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding",
+      "mutates": false,
+      "required_inputs": [
+        "team_id",
+        "data_version"
+      ],
+      "optional_inputs": [
+        "limit"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_collaboration_team_edge_evidence",
+      "requirements": [
+        "FR13"
+      ],
+      "use_cases": [
+        "UC11"
+      ],
+      "actor": "public",
+      "input_fields": [
+        "source_team_id",
+        "target_team_id",
+        "data_version",
+        "page_size",
+        "cursor"
+      ],
+      "output": "AchievementPage",
+      "rules": [
+        "DI21",
+        "DI23"
+      ],
+      "success": "绑定超图快照 data_version 分页返回跨团队合著论文证据（复用 AchievementPage / Resp_AchievementPage）；逐页实时核对 published 状态与双方团队公开作者存在性",
+      "exceptions": "400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding",
+      "mutates": false,
+      "required_inputs": [
+        "source_team_id",
+        "target_team_id",
+        "data_version"
+      ],
+      "optional_inputs": [
+        "page_size",
+        "cursor"
+      ],
+      "conditional_inputs": []
     }
   ],
   "version": "2.2"

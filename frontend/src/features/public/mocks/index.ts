@@ -11,6 +11,12 @@ import type {
   AchievementDetailResponse,
   AchievementPage,
   AchievementSearchResult,
+  CollaborationTeamDetail,
+  CollaborationTeamDetailNode,
+  CollaborationTeamEdge,
+  CollaborationTeamGranularity,
+  CollaborationTeams,
+  CollaborationTeamSummary,
   DataScope,
   GraphEdge,
   GraphNode,
@@ -1449,6 +1455,551 @@ export function mockFindDirectCollaborationPath(body: {
     path_edges: pathEdges,
     stats_version: MOCK_DATA_VERSION,
     reason: null,
+  }
+}
+
+interface MockTeamSnapshotState {
+  dataVersion: number
+  granularity: CollaborationTeamGranularity
+  teams: CollaborationTeamSummary[]
+  edges: CollaborationTeamEdge[]
+  memberIdsByTeam: Map<string, string[]>
+  papers: MockAchievement[]
+}
+
+let nextMockTeamVersion = MOCK_DATA_VERSION
+const mockTeamVersionBySliceKey = new Map<string, number>()
+const mockTeamSnapshotsByVersion = new Map<number, MockTeamSnapshotState>()
+
+function mockTeamSliceKey(params?: {
+  org_id?: string
+  topic_id?: string
+  year_from?: number
+  year_to?: number
+  granularity?: CollaborationTeamGranularity
+}): string {
+  return JSON.stringify({
+    org_id: params?.org_id ?? null,
+    topic_id: params?.topic_id ?? null,
+    year_from: params?.year_from ?? null,
+    year_to: params?.year_to ?? null,
+    granularity: params?.granularity ?? 'standard',
+  })
+}
+
+function allocateMockTeamVersion(sliceKey: string): number {
+  const existing = mockTeamVersionBySliceKey.get(sliceKey)
+  if (existing !== undefined) return existing
+  const assigned = nextMockTeamVersion
+  nextMockTeamVersion += 1
+  mockTeamVersionBySliceKey.set(sliceKey, assigned)
+  return assigned
+}
+
+function resolveMockTopicRef(topicId: string | undefined): { id: string; name: string } | null {
+  if (!topicId) return null
+  const hit = mockTopicCatalog.find((item) => item.id === topicId)
+  return hit ? { id: hit.id, name: hit.name } : null
+}
+
+function resolveMockOrgRef(orgId: string | undefined): { id: string; name: string } | null {
+  if (!orgId) return null
+  const hit = mockOrganizations.find((item) => item.id === orgId)
+  return hit ? { id: hit.id, name: hit.name } : null
+}
+
+function buildMockTeamSnapshot(params?: {
+  org_id?: string
+  topic_id?: string
+  year_from?: number
+  year_to?: number
+  granularity?: CollaborationTeamGranularity
+}): MockTeamSnapshotState {
+  const granularity: CollaborationTeamGranularity = params?.granularity ?? 'standard'
+  const query: GraphQuery = {
+    data_scope: 'real',
+    year_from: params?.year_from,
+    year_to: params?.year_to,
+    topic_ids: params?.topic_id ? [params.topic_id] : undefined,
+    organization_ids: params?.org_id ? [params.org_id] : undefined,
+  }
+  validateGraphQuery(query)
+  const papers = graphPapers(query)
+  const graph = buildGraph(papers)
+  const activeScholarIds = new Set(graph.nodes.map((node) => node.id))
+
+  // Granularity-aware deterministic team partition over the mock scholar graph
+  const rawGroups: string[][] =
+    granularity === 'coarse'
+      ? [
+          [
+            mockScholarIds.lin,
+            mockScholarIds.zhou,
+            mockScholarIds.su,
+            mockScholarIds.shen,
+            mockScholarIds.gu,
+            mockScholarIds.xu,
+          ],
+          [mockScholarIds.chen, mockScholarIds.lu],
+        ]
+      : granularity === 'fine'
+        ? [
+            [mockScholarIds.lin, mockScholarIds.zhou],
+            [mockScholarIds.shen, mockScholarIds.gu],
+            [mockScholarIds.shen, mockScholarIds.xu].filter((id) => id !== mockScholarIds.shen),
+            [mockScholarIds.su, mockScholarIds.lu],
+            [mockScholarIds.chen, mockScholarIds.lu].filter((id) => id !== mockScholarIds.lu),
+          ].filter((g) => g.length >= 2)
+        : [
+            [mockScholarIds.lin, mockScholarIds.zhou, mockScholarIds.su],
+            [mockScholarIds.shen, mockScholarIds.gu, mockScholarIds.xu],
+            [mockScholarIds.chen, mockScholarIds.lu],
+          ]
+
+  // In fine mode keep clean disjoint 2-person teams over all 8 scholars
+  const effectiveGroups: string[][] =
+    granularity === 'fine'
+      ? [
+          [mockScholarIds.lin, mockScholarIds.zhou],
+          [mockScholarIds.shen, mockScholarIds.gu],
+          [mockScholarIds.su, mockScholarIds.lu],
+          [mockScholarIds.chen, mockScholarIds.xu],
+        ]
+      : rawGroups
+
+  const assigned = new Set<string>()
+  const memberIdsByTeam = new Map<string, string[]>()
+  const teamOfScholar = new Map<string, string>()
+
+  const filteredGroups = effectiveGroups
+    .map((group) =>
+      group.filter((id) => {
+        if (!activeScholarIds.has(id) || assigned.has(id)) return false
+        assigned.add(id)
+        return true
+      }),
+    )
+    .filter((group) => group.length >= 2)
+
+  // Add any remaining active scholars as an extra cluster if >= 2
+  const leftovers = [...activeScholarIds].filter((id) => !assigned.has(id)).sort()
+  if (leftovers.length >= 2) {
+    filteredGroups.push(leftovers)
+  }
+
+  const paperCountByScholar = new Map<string, number>()
+  for (const paper of papers) {
+    for (const sid of new Set(paper.confirmedScholarIds)) {
+      paperCountByScholar.set(sid, (paperCountByScholar.get(sid) ?? 0) + 1)
+    }
+  }
+
+  const prelimTeams = filteredGroups.map((members, idx) => {
+    const memberSet = new Set(members)
+    const internalDeg = new Map<string, number>()
+    for (const id of members) internalDeg.set(id, 0)
+    for (const edge of graph.edges) {
+      if (memberSet.has(edge.source_id) && memberSet.has(edge.target_id)) {
+        internalDeg.set(edge.source_id, (internalDeg.get(edge.source_id) ?? 0) + 1)
+        internalDeg.set(edge.target_id, (internalDeg.get(edge.target_id) ?? 0) + 1)
+      }
+    }
+
+    const sortedMembers = [...members].sort((a, b) => {
+      const da = internalDeg.get(a) ?? 0
+      const db = internalDeg.get(b) ?? 0
+      if (db !== da) return db - da
+      const pa = paperCountByScholar.get(a) ?? 0
+      const pb = paperCountByScholar.get(b) ?? 0
+      if (pb !== pa) return pb - pa
+      return a.localeCompare(b)
+    })
+
+    const teamId = sortedMembers[0]!
+    memberIdsByTeam.set(teamId, sortedMembers)
+    for (const sid of sortedMembers) {
+      teamOfScholar.set(sid, teamId)
+    }
+
+    // Internal papers: papers with >= 2 authors in this team (or >=1 if only cross-team)
+    const internalPapers = papers.filter((paper) => {
+      const inTeamCount = paper.confirmedScholarIds.filter((id) => memberSet.has(id)).length
+      return inTeamCount >= 2
+    })
+    const teamPapers = internalPapers.length
+      ? internalPapers
+      : papers.filter((paper) => paper.confirmedScholarIds.some((id) => memberSet.has(id)))
+
+    // Dominant primary_topic (prefer topic-v1)
+    const topicCounts = new Map<string, number>()
+    for (const paper of teamPapers) {
+      for (const tid of paper.topicIds) {
+        const topic = mockTopicCatalog.find((t) => t.id === tid && t.system === 'topic')
+        if (!topic) continue
+        topicCounts.set(tid, (topicCounts.get(tid) ?? 0) + 1)
+      }
+    }
+    const topTopicId = [...topicCounts.entries()].sort(
+      (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+    )[0]?.[0]
+
+    // Dominant primary_org
+    const orgCounts = new Map<string, number>()
+    for (const sid of sortedMembers) {
+      const orgId = mockScholarById.get(sid)?.affiliationOrgIds[0]
+      if (orgId) orgCounts.set(orgId, (orgCounts.get(orgId) ?? 0) + 1)
+    }
+    const topOrgId = [...orgCounts.entries()].sort(
+      (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+    )[0]?.[0]
+
+    const leaders = sortedMembers.slice(0, 3).map((sid) => ({
+      scholar_id: sid,
+      name: mockScholarName(sid),
+      affiliation: mockScholarAffiliation(sid),
+      paper_count: paperCountByScholar.get(sid) ?? 0,
+      internal_degree: internalDeg.get(sid) ?? 0,
+    }))
+    const title =
+      leaders.length >= 2
+        ? `${leaders[0]!.name}、${leaders[1]!.name} 团队`
+        : `${leaders[0]?.name ?? '研究'} 团队`
+
+    const angle = (idx / Math.max(1, filteredGroups.length)) * Math.PI * 2
+    const radius = filteredGroups.length <= 1 ? 0 : 120
+
+    return {
+      team_id: teamId,
+      title,
+      member_count: sortedMembers.length,
+      paper_count: teamPapers.length,
+      bridge_degree: 0,
+      primary_topic: resolveMockTopicRef(topTopicId),
+      primary_org: resolveMockOrgRef(topOrgId),
+      leaders,
+      x: Math.round(Math.cos(angle) * radius * 1.65 * 100) / 100,
+      y: Math.round(Math.sin(angle) * radius * 100) / 100,
+    } satisfies CollaborationTeamSummary
+  })
+
+  // Compute cross-team edges from papers bridging two distinct teams
+  const edgePapers = new Map<string, Set<string>>()
+  for (const paper of papers) {
+    const involvedTeams = [
+      ...new Set(
+        paper.confirmedScholarIds
+          .map((sid) => teamOfScholar.get(sid))
+          .filter((tid): tid is string => Boolean(tid)),
+      ),
+    ].sort()
+    for (let i = 0; i < involvedTeams.length; i += 1) {
+      for (let j = i + 1; j < involvedTeams.length; j += 1) {
+        const key = pairKey(involvedTeams[i]!, involvedTeams[j]!)
+        let set = edgePapers.get(key)
+        if (!set) {
+          set = new Set()
+          edgePapers.set(key, set)
+        }
+        set.add(paper.public.id)
+      }
+    }
+  }
+
+  const bridgeCounts = new Map<string, number>()
+  const edges: CollaborationTeamEdge[] = [...edgePapers.entries()]
+    .map(([key, pids]) => {
+      const [sourceTeamId, targetTeamId] = key.split('|') as [string, string]
+      bridgeCounts.set(sourceTeamId, (bridgeCounts.get(sourceTeamId) ?? 0) + 1)
+      bridgeCounts.set(targetTeamId, (bridgeCounts.get(targetTeamId) ?? 0) + 1)
+      return {
+        source_team_id: sourceTeamId,
+        target_team_id: targetTeamId,
+        weight: pids.size,
+        in_backbone: true,
+      }
+    })
+    .sort(
+      (a, b) =>
+        b.weight - a.weight ||
+        a.source_team_id.localeCompare(b.source_team_id) ||
+        a.target_team_id.localeCompare(b.target_team_id),
+    )
+
+  const teams: CollaborationTeamSummary[] = prelimTeams
+    .map((team) => ({
+      ...team,
+      bridge_degree: bridgeCounts.get(team.team_id) ?? 0,
+    }))
+    .sort(
+      (a, b) =>
+        b.member_count - a.member_count ||
+        b.paper_count - a.paper_count ||
+        b.bridge_degree - a.bridge_degree ||
+        a.team_id.localeCompare(b.team_id),
+    )
+
+  const sliceKey = mockTeamSliceKey(params)
+  const dataVersion = allocateMockTeamVersion(sliceKey)
+
+  const snapshot: MockTeamSnapshotState = {
+    dataVersion,
+    granularity,
+    teams,
+    edges,
+    memberIdsByTeam,
+    papers,
+  }
+  mockTeamSnapshotsByVersion.set(dataVersion, snapshot)
+  return snapshot
+}
+
+export function mockGetCollaborationTeams(params?: {
+  org_id?: string
+  topic_id?: string
+  year_from?: number
+  year_to?: number
+  granularity?: CollaborationTeamGranularity
+  max_teams?: number
+  q?: string
+}): CollaborationTeams {
+  if (params?.max_teams !== undefined) {
+    if (!Number.isInteger(params.max_teams) || params.max_teams < 1 || params.max_teams > 3500) {
+      fail(400, 'INVALID_REQUEST', 'max_teams 须为 1—3500 的整数。')
+    }
+  }
+  if (params?.q !== undefined && params.q.length > 100) {
+    fail(400, 'INVALID_REQUEST', 'q 检索词长度不能超过 100 个字符。')
+  }
+  const snapshot = buildMockTeamSnapshot(params)
+  const maxTeams = params?.max_teams ?? 2000
+  const needle = normalizedText((params?.q ?? '').trim())
+
+  let matchedTeamIds: string[] | null = null
+  if (needle) {
+    matchedTeamIds = snapshot.teams
+      .filter((team) => {
+        if (normalizedText(team.title).includes(needle)) return true
+        if (team.primary_topic && normalizedText(team.primary_topic.name).includes(needle)) return true
+        if (team.primary_org && normalizedText(team.primary_org.name).includes(needle)) return true
+        const memberIds = snapshot.memberIdsByTeam.get(team.team_id) ?? []
+        return memberIds.some((sid) => {
+          const s = mockScholarById.get(sid)
+          if (!s) return false
+          return (
+            normalizedText(s.public.name).includes(needle) ||
+            s.public.aliases.some((alias) => normalizedText(alias).includes(needle)) ||
+            s.affiliationLabels.some((aff) => normalizedText(aff).includes(needle))
+          )
+        })
+      })
+      .map((team) => team.team_id)
+  }
+
+  const displayedTeams = snapshot.teams.slice(0, maxTeams)
+  const displayedIdSet = new Set(displayedTeams.map((t) => t.team_id))
+  if (matchedTeamIds?.length) {
+    for (const id of matchedTeamIds.slice(0, 50)) {
+      if (!displayedIdSet.has(id)) {
+        const hit = snapshot.teams.find((t) => t.team_id === id)
+        if (hit) {
+          displayedTeams.push(hit)
+          displayedIdSet.add(id)
+        }
+      }
+    }
+  }
+
+  const displayedEdges = snapshot.edges.filter(
+    (e) => displayedIdSet.has(e.source_team_id) && displayedIdSet.has(e.target_team_id),
+  )
+
+  const eligibleScholars = new Set<string>()
+  for (const paper of snapshot.papers) {
+    for (const sid of paper.confirmedScholarIds) eligibleScholars.add(sid)
+  }
+  const coveredScholars = displayedTeams.reduce((sum, t) => sum + t.member_count, 0)
+  const sizeHistogram = [2, 5, 10, 20].map((minSize) => {
+    const qualified = snapshot.teams.filter((t) => t.member_count >= minSize)
+    return {
+      min_size: minSize,
+      team_count: qualified.length,
+      scholar_count: qualified.reduce((sum, t) => sum + t.member_count, 0),
+    }
+  })
+
+  return {
+    teams: displayedTeams,
+    edges: displayedEdges,
+    granularity: snapshot.granularity,
+    source: !params?.topic_id && params?.year_from === undefined && params?.year_to === undefined && snapshot.granularity === 'standard'
+      ? 'atlas'
+      : 'realtime',
+    filters: {
+      org_id: params?.org_id ?? null,
+      topic_id: params?.topic_id ?? null,
+      year_from: params?.year_from ?? null,
+      year_to: params?.year_to ?? null,
+    },
+    total_teams: snapshot.teams.length,
+    displayed_teams: displayedTeams.length,
+    total_edges: snapshot.edges.length,
+    displayed_edges: displayedEdges.length,
+    eligible_scholar_count: eligibleScholars.size,
+    covered_scholar_count: coveredScholars,
+    matched_team_ids: matchedTeamIds,
+    size_histogram: sizeHistogram,
+    data_scope: 'real',
+    real_count: snapshot.papers.length,
+    simulated_count: 0,
+    data_version: snapshot.dataVersion,
+    ...snapshotInfo('collaboration-teams'),
+    generated_at: nowIso(),
+    cutoff_at: MOCK_CUTOFF_AT,
+  }
+}
+
+export function mockGetCollaborationTeamDetail(
+  teamId: string,
+  params: { data_version: number; limit?: number },
+): CollaborationTeamDetail {
+  const snapshot = Number.isInteger(params.data_version)
+    ? mockTeamSnapshotsByVersion.get(params.data_version)
+    : undefined
+  if (!snapshot) {
+    fail(410, 'CURSOR_EXPIRED', '团队超图快照已过期，请刷新后重试。')
+  }
+  const limit = params.limit ?? 120
+  if (!Number.isInteger(limit) || limit < 10 || limit > 200) {
+    fail(400, 'INVALID_REQUEST', 'limit 须为 10—200 的整数。')
+  }
+  const team = snapshot.teams.find((t) => t.team_id === teamId)
+  if (!team) {
+    fail(404, 'RESOURCE_NOT_FOUND', '未找到对应的研究团队。')
+  }
+  const allMembers = snapshot.memberIdsByTeam.get(teamId) ?? []
+  const selectedMembers = allMembers.slice(0, limit)
+  const selectedSet = new Set(selectedMembers)
+  const graph = buildGraph(snapshot.papers)
+
+  const leaderSet = new Set(team.leaders.map((l) => l.scholar_id))
+  const teamOfScholar = new Map<string, string>()
+  for (const [tid, mids] of snapshot.memberIdsByTeam.entries()) {
+    for (const mid of mids) teamOfScholar.set(mid, tid)
+  }
+  const titleByTeamId = new Map(snapshot.teams.map((t) => [t.team_id, t.title]))
+
+  const internalEdges = graph.edges
+    .filter((edge) => selectedSet.has(edge.source_id) && selectedSet.has(edge.target_id))
+    .map((edge) => ({
+      source_id: edge.source_id,
+      target_id: edge.target_id,
+      weight: edge.weight,
+    }))
+
+  const degMap = new Map<string, number>()
+  for (const sid of selectedMembers) degMap.set(sid, 0)
+  for (const e of internalEdges) {
+    degMap.set(e.source_id, (degMap.get(e.source_id) ?? 0) + 1)
+    degMap.set(e.target_id, (degMap.get(e.target_id) ?? 0) + 1)
+  }
+
+  const nodes: CollaborationTeamDetailNode[] = selectedMembers.map((sid) => {
+    const paperCount = snapshot.papers.filter((p) => p.confirmedScholarIds.includes(sid)).length
+    const bridgeMap = new Map<string, Set<string>>()
+    for (const paper of snapshot.papers) {
+      if (!paper.confirmedScholarIds.includes(sid)) continue
+      for (const coId of paper.confirmedScholarIds) {
+        const otherTeam = teamOfScholar.get(coId)
+        if (!otherTeam || otherTeam === teamId) continue
+        let set = bridgeMap.get(otherTeam)
+        if (!set) {
+          set = new Set()
+          bridgeMap.set(otherTeam, set)
+        }
+        set.add(paper.public.id)
+      }
+    }
+    const bridgeTeams = [...bridgeMap.entries()]
+      .map(([otherTeamId, pids]) => ({
+        team_id: otherTeamId,
+        title: titleByTeamId.get(otherTeamId) ?? otherTeamId,
+        weight: pids.size,
+      }))
+      .sort((a, b) => b.weight - a.weight || a.team_id.localeCompare(b.team_id))
+
+    return {
+      id: sid,
+      name: mockScholarName(sid),
+      affiliation: mockScholarAffiliation(sid),
+      degree: degMap.get(sid) ?? 0,
+      paper_count: paperCount,
+      is_leader: leaderSet.has(sid),
+      bridge_teams: bridgeTeams,
+    }
+  })
+
+  return {
+    team,
+    displayed_members: nodes.length,
+    truncated: allMembers.length > nodes.length,
+    nodes,
+    edges: internalEdges,
+    data_scope: 'real',
+    real_count: snapshot.papers.length,
+    simulated_count: 0,
+    data_version: MOCK_DATA_VERSION,
+    ...snapshotInfo(`collaboration-team-${teamId}`),
+    generated_at: nowIso(),
+    cutoff_at: MOCK_CUTOFF_AT,
+  }
+}
+
+export function mockGetCollaborationTeamEdgeEvidence(
+  sourceTeamId: string,
+  targetTeamId: string,
+  params: { data_version: number; page_size?: number; cursor?: string },
+): AchievementPage {
+  const snapshot = Number.isInteger(params.data_version)
+    ? mockTeamSnapshotsByVersion.get(params.data_version)
+    : undefined
+  if (!snapshot) {
+    fail(410, 'CURSOR_EXPIRED', '跨团证据快照已过期，请刷新后重试。')
+  }
+  const pageSize = validatePageSize(params.page_size)
+  const offset = cursorOffset(params.cursor, pageSize)
+  const sourceMembers = snapshot.memberIdsByTeam.get(sourceTeamId)
+  const targetMembers = snapshot.memberIdsByTeam.get(targetTeamId)
+  if (!sourceMembers || !targetMembers) {
+    fail(404, 'RESOURCE_NOT_FOUND', '未找到对应的研究团队连线。')
+  }
+  const sourceSet = new Set(sourceMembers)
+  const targetSet = new Set(targetMembers)
+  const matched = snapshot.papers
+    .filter(
+      (paper) =>
+        paper.confirmedScholarIds.some((id) => sourceSet.has(id)) &&
+        paper.confirmedScholarIds.some((id) => targetSet.has(id)),
+    )
+    .sort((left, right) => {
+      const year = compareYearDesc(left.public.statistical_year, right.public.statistical_year)
+      return year !== 0 ? year : left.public.id.localeCompare(right.public.id)
+    })
+
+  const page = matched.slice(offset, offset + pageSize)
+  const nextCursor = offset + pageSize < matched.length ? String(offset + pageSize) : null
+  const counts = graphCounts(matched, 'real')
+  return {
+    items: page.map((paper) => paper.public),
+    next_cursor: nextCursor,
+    page_size: pageSize,
+    total: matched.length,
+    data_scope: 'real',
+    ...counts,
+    data_version: MOCK_DATA_VERSION,
+    generated_at: nowIso(),
+    cutoff_at: MOCK_CUTOFF_AT,
+    visibility_adjusted: false,
+    removed_in_page: 0,
   }
 }
 

@@ -2444,6 +2444,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/collaboration/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 获取团队聚合超图（Level 0）
+         * @description 按可选机构、主题、年份、聚类粒度（coarse/standard/fine）、返回团队上限与检索词返回研究团队聚合超图、预计算坐标、MSF 与每团 Top-6 跨团边、规模分桶及 EvidenceOnly 快照元数据。全库与万人大校无附加筛选时读取离线预计算星图（source=atlas），其余切片走实时聚类引擎（source=realtime）。
+         *
+         *     规则：DI21, DI23；异常：400 invalid_request; 503 view_rebuilding
+         */
+        get: operations["get_collaboration_teams"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaboration/teams/{team_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 下钻获取研究团队内部学者网络（Level 1）
+         * @description 绑定超图快照 data_version 下钻返回目标团队内部学者网络（含核心带头人标志与对外桥梁团队引用），并签发新学者级 EvidenceOnly 快照以复用 /collaboration/edges/{source_scholar_id}/{target_scholar_id}/evidence。
+         *
+         *     规则：DI21, DI23；异常：400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding
+         */
+        get: operations["get_collaboration_team_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaboration/team-edges/{source_team_id}/{target_team_id}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页获取跨团队合著边论文证据
+         * @description 绑定超图快照 data_version 按游标分页返回两团队之间的跨团合著论文证据；逐页实时核对 achievements.publication_status = 'published' 与双方团队公开作者存在性。响应体复用既有 Resp_AchievementPage（AchievementPage，同 /collaboration/edges/{source_scholar_id}/{target_scholar_id}/evidence）。
+         *
+         *     规则：DI21, DI23；异常：400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding
+         */
+        get: operations["get_collaboration_team_edge_evidence"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4654,6 +4720,122 @@ export interface components {
                 year_from?: number | null;
                 year_to?: number | null;
             };
+            /** @enum {string} */
+            data_scope: "real";
+            real_count: number;
+            simulated_count: number;
+            data_version: number;
+            snapshot_id: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            generated_at: string;
+            /** Format: date-time */
+            cutoff_at: string;
+        };
+        CollaborationTeamRef: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        CollaborationTeamLeader: {
+            /** Format: uuid */
+            scholar_id: string;
+            name: string;
+            affiliation: string | null;
+            paper_count: number;
+            internal_degree: number;
+        };
+        CollaborationTeamSummary: {
+            /** Format: uuid */
+            team_id: string;
+            title: string;
+            member_count: number;
+            paper_count: number;
+            bridge_degree: number;
+            primary_topic: components["schemas"]["CollaborationTeamRef"] | null;
+            primary_org: components["schemas"]["CollaborationTeamRef"] | null;
+            leaders: components["schemas"]["CollaborationTeamLeader"][];
+            x: number;
+            y: number;
+        };
+        CollaborationTeamEdge: {
+            /** Format: uuid */
+            source_team_id: string;
+            /** Format: uuid */
+            target_team_id: string;
+            weight: number;
+            in_backbone: boolean;
+        };
+        CollaborationTeamSizeBucket: {
+            min_size: number;
+            team_count: number;
+            scholar_count: number;
+        };
+        CollaborationTeamBridgeRef: {
+            /** Format: uuid */
+            team_id: string;
+            title: string;
+            weight: number;
+        };
+        CollaborationTeamDetailNode: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            affiliation: string | null;
+            degree: number;
+            paper_count: number;
+            is_leader: boolean;
+            bridge_teams: components["schemas"]["CollaborationTeamBridgeRef"][];
+        };
+        Resp_CollaborationTeams: {
+            teams: components["schemas"]["CollaborationTeamSummary"][];
+            edges: components["schemas"]["CollaborationTeamEdge"][];
+            /** @enum {string} */
+            granularity: "coarse" | "standard" | "fine";
+            /** @enum {string} */
+            source: "atlas" | "realtime";
+            filters: {
+                /** Format: uuid */
+                org_id: string | null;
+                /** Format: uuid */
+                topic_id: string | null;
+                year_from: number | null;
+                year_to: number | null;
+            };
+            total_teams: number;
+            displayed_teams: number;
+            total_edges: number;
+            displayed_edges: number;
+            eligible_scholar_count: number;
+            covered_scholar_count: number;
+            matched_team_ids: string[] | null;
+            size_histogram: components["schemas"]["CollaborationTeamSizeBucket"][];
+            /** @enum {string} */
+            data_scope: "real";
+            real_count: number;
+            simulated_count: number;
+            data_version: number;
+            snapshot_id: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            generated_at: string;
+            /** Format: date-time */
+            cutoff_at: string;
+        };
+        Resp_CollaborationTeamDetail: {
+            team: components["schemas"]["CollaborationTeamSummary"];
+            displayed_members: number;
+            truncated: boolean;
+            nodes: components["schemas"]["CollaborationTeamDetailNode"][];
+            edges: {
+                /** Format: uuid */
+                source_id: string;
+                /** Format: uuid */
+                target_id: string;
+                weight: number;
+            }[];
             /** @enum {string} */
             data_scope: "real";
             real_count: number;
@@ -9805,6 +9987,182 @@ export interface operations {
             };
             /** @description 422 invalid_input; 503 view_rebuilding */
             default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_collaboration_teams: {
+        parameters: {
+            query?: {
+                org_id?: string;
+                topic_id?: string;
+                year_from?: number;
+                year_to?: number;
+                granularity?: "coarse" | "standard" | "fine";
+                max_teams?: number;
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_CollaborationTeams"];
+                };
+            };
+            /** @description INVALID_REQUEST */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description VIEW_REBUILDING */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_collaboration_team_detail: {
+        parameters: {
+            query: {
+                data_version: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                team_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_CollaborationTeamDetail"];
+                };
+            };
+            /** @description INVALID_REQUEST */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description RESOURCE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description CURSOR_EXPIRED */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description VIEW_REBUILDING */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_collaboration_team_edge_evidence: {
+        parameters: {
+            query: {
+                data_version: number;
+                page_size?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                source_team_id: string;
+                target_team_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AchievementPage"];
+                };
+            };
+            /** @description INVALID_REQUEST */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description RESOURCE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description CURSOR_EXPIRED */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description VIEW_REBUILDING */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

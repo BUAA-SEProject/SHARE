@@ -12,8 +12,10 @@ use share_domain::{
     DataScope, OutboxConsumer, ScholarId, outbox_events::PRIORITY_VISIBILITY_TIGHTEN,
 };
 use sqlx::{PgPool, types::Json};
+use tokio::sync::{Semaphore, SemaphorePermit};
 use uuid::Uuid;
 
+use crate::team_clustering::{Clusters, Label, Member, Paper, Scholar, TeamGranularity, cluster};
 use crate::{
     collaboration::{
         MAX_GRAPH_EDGES, MAX_GRAPH_NODES, OVERVIEW_PARTNERS_PER_SEED, OVERVIEW_SEED_CANDIDATES,
@@ -360,14 +362,14 @@ pub(crate) fn invalid(message: &str) -> AppError {
     }
 }
 
-fn db_error(error: sqlx::Error) -> AppError {
+pub(crate) fn db_error(error: sqlx::Error) -> AppError {
     AppError::Internal(error.to_string())
 }
 
 /// 一次局部查询使用同一个只读快照，保证路径、证据与统计版本一致。
 pub(crate) struct LocalGraph {
-    tx: sqlx::Transaction<'static, sqlx::Postgres>,
-    version: i64,
+    pub(crate) tx: sqlx::Transaction<'static, sqlx::Postgres>,
+    pub(crate) version: i64,
     years: (Option<i16>, Option<i16>),
     topics: Option<Vec<Uuid>>,
     organizations: Option<Vec<i64>>,
@@ -399,7 +401,7 @@ pub(crate) struct OverviewSeeds {
 }
 
 pub(crate) struct Visibility {
-    cutoff_at: DateTime<Utc>,
+    pub cutoff_at: DateTime<Utc>,
     pub version: i64,
 }
 
@@ -690,6 +692,229 @@ impl LocalGraph {
              GROUP BY source_id, target_id ORDER BY array_position($1, source_id)"
         ).await?;
         Ok(rows.into_iter().map(|(value,)| value).collect())
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct AuthorPapers {
+    id: i64,
+    public_id: Uuid,
+    name: String,
+    papers: Vec<i64>,
+    org_id: Option<Uuid>,
+}
+
+#[derive(sqlx::FromRow)]
+struct BridgeRow {
+    members: Vec<i64>,
+    authors: Vec<i64>,
+    team_id: Option<Uuid>,
+    weight: i64,
+}
+
+pub(crate) static CLUSTER_SEMAPHORE: Semaphore = Semaphore::const_new(2);
+
+pub(crate) async fn cluster_permit() -> SemaphorePermit<'static> {
+    CLUSTER_SEMAPHORE.acquire().await.expect("聚类信号量常驻")
+}
+
+impl LocalGraph {
+    pub async fn cluster_teams(
+        mut self,
+        granularity: TeamGranularity,
+        permit: SemaphorePermit<'static>,
+    ) -> Result<Clusters, AppError> {
+        sqlx::query(if self.organizations.is_none() {
+            "SET LOCAL work_mem = '64MB'"
+        } else {
+            "SET LOCAL work_mem = '32MB'"
+        })
+        .execute(&mut *self.tx)
+        .await
+        .map_err(db_error)?;
+        let rows: Vec<AuthorPapers> = sqlx::query_as(include_str!("team_slice.sql"))
+            .bind(self.years.0)
+            .bind(self.years.1)
+            .bind(&self.topics)
+            .bind(&self.organizations)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(db_error)?;
+        let ids: Vec<_> = rows
+            .iter()
+            .flat_map(|r| r.papers.iter().copied())
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let papers: Vec<(i64, Uuid, Option<i64>)> = sqlx::query_as(include_str!("team_topics.sql"))
+            .bind(&ids)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(db_error)?;
+        let topics: Vec<(i64, Uuid, String)> = sqlx::query_as(
+            "SELECT id, public_id, name FROM topics
+             WHERE parent_id IS NULL AND active AND system_version='topic-v1'",
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db_error)?;
+        let orgs: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT public_id, canonical_name FROM organizations WHERE status='active' AND public_id=ANY($1)"
+        ).bind(rows.iter().filter_map(|r| r.org_id).collect::<HashSet<_>>().into_iter().collect::<Vec<_>>())
+        .fetch_all(&mut *self.tx).await.map_err(db_error)?;
+        self.finish().await?;
+        tokio::task::spawn_blocking(move || {
+            // 即使请求取消，正在运行的阻塞任务仍占用许可。
+            let _permit = permit;
+            let topics: HashMap<_, _> = topics
+                .into_iter()
+                .map(|(key, id, name)| (key, Label { id, name }))
+                .collect();
+            let orgs: HashMap<_, _> = orgs.into_iter().collect();
+            let mut authors = HashMap::<i64, Vec<u32>>::with_capacity(papers.len());
+            let mut scholars = Vec::with_capacity(rows.len());
+            for row in rows {
+                let index = scholars.len() as u32;
+                for paper in row.papers {
+                    let list = authors.entry(paper).or_default();
+                    if list.last() != Some(&index) {
+                        list.push(index);
+                    }
+                }
+                let affiliation = row.org_id.and_then(|id| orgs.get(&id).cloned());
+                scholars.push(Scholar {
+                    scholar_id: row.id,
+                    public_id: row.public_id,
+                    name: row.name,
+                    primary_org: row
+                        .org_id
+                        .zip(affiliation.clone())
+                        .map(|(id, name)| Label { id, name }),
+                    affiliation,
+                });
+            }
+            let papers = papers
+                .into_iter()
+                .map(|(id, public_id, topic)| Paper {
+                    id,
+                    public_id,
+                    authors: authors.remove(&id).unwrap(),
+                    topic: topic.and_then(|key| topics.get(&key).cloned()),
+                })
+                .collect();
+            drop(authors);
+            cluster(scholars, papers, granularity)
+        })
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))
+    }
+
+    pub async fn matching_teams(&mut self, key: &str, q: &str) -> Result<HashSet<Uuid>, AppError> {
+        sqlx::query_scalar(
+            "SELECT DISTINCT m.team_id FROM coauthor_team_members m
+            JOIN scholars s ON s.id=m.scholar_id WHERE m.atlas_key=$1
+              AND s.publication_status='published' AND s.data_scope='real'
+              AND strpos(lower(s.name),lower($2)) > 0",
+        )
+        .bind(key)
+        .bind(q)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map(|v| v.into_iter().collect())
+        .map_err(db_error)
+    }
+
+    pub async fn team_members(
+        &mut self,
+        key: &str,
+        team: Uuid,
+        limit: u16,
+    ) -> Result<Vec<Member>, AppError> {
+        sqlx::query_as(
+            "SELECT m.scholar_id,s.public_id,s.name,m.internal_degree,m.paper_count,m.is_leader
+            FROM coauthor_team_members m JOIN scholars s ON s.id=m.scholar_id
+            WHERE m.atlas_key=$1 AND m.team_id=$2
+              AND s.publication_status='published' AND s.data_scope='real'
+            ORDER BY m.is_leader DESC,m.internal_degree DESC,m.paper_count DESC,s.public_id LIMIT $3",
+        )
+            .bind(key).bind(team).bind(i64::from(limit)).fetch_all(&mut *self.tx).await.map_err(db_error)
+    }
+
+    pub async fn team_author_ids(&mut self, key: &str, team: Uuid) -> Result<Vec<i64>, AppError> {
+        sqlx::query_scalar(
+            "SELECT scholar_id FROM coauthor_team_members WHERE atlas_key=$1 AND team_id=$2",
+        )
+        .bind(key)
+        .bind(team)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db_error)
+    }
+
+    pub async fn bridges(
+        &mut self,
+        ids: &[i64],
+        team: Uuid,
+        key: Option<&str>,
+        owners: Option<&HashMap<i64, Uuid>>,
+    ) -> Result<HashMap<i64, Vec<(Uuid, usize)>>, AppError> {
+        let rows = sqlx::query_as::<_, BridgeRow>(include_str!("team_bridges.sql"))
+            .bind(ids)
+            .bind(self.years.0)
+            .bind(self.years.1)
+            .bind(&self.topics)
+            .bind(key)
+            .bind(team)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(db_error)?;
+        let mut weights = HashMap::<_, usize>::new();
+        for row in rows {
+            if let Some(partner) = row.team_id {
+                weights.insert((row.members[0], partner), row.weight as usize);
+            } else if let Some(owners) = owners {
+                let partners: HashSet<_> = row
+                    .authors
+                    .iter()
+                    .filter_map(|id| owners.get(id).copied())
+                    .filter(|&id| id != team)
+                    .collect();
+                for author in row.members {
+                    for &partner in &partners {
+                        *weights.entry((author, partner)).or_default() += 1;
+                    }
+                }
+            }
+        }
+        let mut partners = HashMap::<_, Vec<_>>::new();
+        for ((author, partner), weight) in weights {
+            partners.entry(author).or_default().push((partner, weight));
+        }
+        for list in partners.values_mut() {
+            list.sort_unstable_by_key(|&(id, count)| (std::cmp::Reverse(count), id));
+            list.truncate(5);
+        }
+        Ok(partners)
+    }
+
+    pub async fn team_evidence(
+        &mut self,
+        papers: &[i64],
+        a: &[i64],
+        b: &[i64],
+    ) -> Result<Vec<Value>, AppError> {
+        sqlx::query_scalar::<_, Json<Value>>(include_str!("team_edge_evidence.sql"))
+            .bind(papers)
+            .bind(a)
+            .bind(b)
+            .bind(self.years.0)
+            .bind(self.years.1)
+            .bind(&self.topics)
+            .bind(&self.organizations)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map(|rows| rows.into_iter().map(|r| r.0).collect())
+            .map_err(db_error)
     }
 }
 

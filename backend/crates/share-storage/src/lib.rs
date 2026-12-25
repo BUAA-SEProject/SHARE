@@ -265,6 +265,8 @@ pub async fn connect_pg_pool(database_url: &str, max_connections: u32) -> Result
 
 /// 空库先创建 Schema v2，在会话级咨询锁内按序补齐迁移。
 pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
+    const TEAM_ATLAS: &str =
+        include_str!("../../../../infra/postgres/migrations/0012_coauthor_team_atlas.sql");
     const OVERVIEW_INDEXES: &str = include_str!(
         "../../../../infra/postgres/migrations/0011_coauthor_overview_perf_indexes.sql"
     );
@@ -316,6 +318,7 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
                     "../../../../infra/postgres/migrations/0010_collection_estimated_total.sql"
                 ),
                 OVERVIEW_INDEXES,
+                TEAM_ATLAS,
             ] {
                 sqlx::raw_sql(migration_sql).execute(&mut *conn).await?;
             }
@@ -389,6 +392,16 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
             .await?;
             if !overview_indexes_ready {
                 sqlx::raw_sql(OVERVIEW_INDEXES).execute(&mut *conn).await?;
+            }
+            let atlas_ready: bool = sqlx::query_scalar(
+                "SELECT to_regclass('coauthor_team_atlas') IS NOT NULL
+                    AND to_regclass('coauthor_team_members') IS NOT NULL
+                    AND to_regclass('ix_team_members_scholar') IS NOT NULL",
+            )
+            .fetch_one(&mut *conn)
+            .await?;
+            if !atlas_ready {
+                sqlx::raw_sql(TEAM_ATLAS).execute(&mut *conn).await?;
             }
         }
         Ok(())

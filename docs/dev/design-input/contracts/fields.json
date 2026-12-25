@@ -926,5 +926,37 @@
     "minimum": 1,
     "maximum": 20000,
     "default": 500
+  },
+  "granularity": {
+    "type": "string",
+    "enum": [
+      "coarse",
+      "standard",
+      "fine"
+    ],
+    "default": "standard",
+    "definition": "团队聚合超图聚类粒度：coarse（学院级大团）、standard（标准课题组，默认）、fine（精细小组）"
+  },
+  "max_teams": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 3500,
+    "default": 2000,
+    "definition": "团队聚合超图最大返回团队数"
+  },
+  "team_id": {
+    "type": "string",
+    "format": "uuid",
+    "definition": "研究团队稳定公开 UUID（取团队首席核心带头人学者 UUID）"
+  },
+  "source_team_id": {
+    "type": "string",
+    "format": "uuid",
+    "definition": "跨团队合著边起点团队公开 UUID"
+  },
+  "target_team_id": {
+    "type": "string",
+    "format": "uuid",
+    "definition": "跨团队合著边终点团队公开 UUID"
   }
 }

@@ -9,6 +9,9 @@ import type {
   AchievementPage,
   AchievementSearchResult,
   CollaborationOverview,
+  CollaborationTeamDetail,
+  CollaborationTeamGranularity,
+  CollaborationTeams,
   DataScope,
   DirectCollaborationPath,
   ErrorResponse,
@@ -200,6 +203,195 @@ export async function getCollaborationOverview(params?: {
   return expectData(() =>
     apiClient.GET('/collaboration/overview', {
       params: { query: params },
+    }),
+  )
+}
+
+export interface CollaborationTeamsQueryParams {
+  org_id?: string
+  topic_id?: string
+  year_from?: number
+  year_to?: number
+  granularity?: CollaborationTeamGranularity
+  max_teams?: number
+  q?: string
+}
+
+const TEAMS_CACHE_TTL_MS = 60 * 1000
+const TEAMS_CACHE_MAX_ENTRIES = 24
+const TEAM_DETAIL_CACHE_TTL_MS = 60 * 1000
+const TEAM_DETAIL_CACHE_MAX_ENTRIES = 24
+
+interface TimedCacheEntry<T> {
+  data?: T
+  expiresAt: number
+  pending?: Promise<T>
+}
+
+const collaborationTeamsCache = new Map<string, TimedCacheEntry<CollaborationTeams>>()
+const collaborationTeamDetailCache = new Map<string, TimedCacheEntry<CollaborationTeamDetail>>()
+
+function trimCacheMap<T>(map: Map<string, TimedCacheEntry<T>>, maxEntries: number) {
+  while (map.size > maxEntries) {
+    const oldestKey = map.keys().next().value
+    if (oldestKey === undefined) break
+    map.delete(oldestKey)
+  }
+}
+
+export function clearCollaborationTeamsCache(): void {
+  collaborationTeamsCache.clear()
+  collaborationTeamDetailCache.clear()
+}
+
+function canonicalTeamsCacheKey(params?: CollaborationTeamsQueryParams): string {
+  const q = params?.q?.trim() ?? ''
+  return JSON.stringify({
+    org_id: params?.org_id ?? null,
+    topic_id: params?.topic_id ?? null,
+    year_from: params?.year_from ?? null,
+    year_to: params?.year_to ?? null,
+    granularity: params?.granularity ?? 'standard',
+    max_teams: params?.max_teams ?? 2000,
+    q,
+  })
+}
+
+export function fetchCollaborationTeams(
+  params?: CollaborationTeamsQueryParams,
+  options?: { force?: boolean },
+): Promise<CollaborationTeams> {
+  const cleanQuery: CollaborationTeamsQueryParams = {}
+  if (params?.org_id) cleanQuery.org_id = params.org_id
+  if (params?.topic_id) cleanQuery.topic_id = params.topic_id
+  if (params?.year_from !== undefined) cleanQuery.year_from = params.year_from
+  if (params?.year_to !== undefined) cleanQuery.year_to = params.year_to
+  if (params?.granularity) cleanQuery.granularity = params.granularity
+  if (params?.max_teams !== undefined) cleanQuery.max_teams = params.max_teams
+  const trimmedQ = params?.q?.trim()
+  if (trimmedQ) cleanQuery.q = trimmedQ
+
+  const key = canonicalTeamsCacheKey(cleanQuery)
+  const now = Date.now()
+  const existing = collaborationTeamsCache.get(key)
+  if (!options?.force) {
+    if (existing?.data && existing.expiresAt > now) {
+      return Promise.resolve(existing.data)
+    }
+    if (existing?.pending) {
+      return existing.pending
+    }
+  }
+
+  const pending = (async (): Promise<CollaborationTeams> => {
+    const result = mockEnabled
+      ? await (await loadMocks()).mockGetCollaborationTeams(cleanQuery)
+      : await expectData(() =>
+          apiClient.GET('/collaboration/teams', {
+            params: { query: cleanQuery },
+          }),
+        )
+    collaborationTeamsCache.set(key, {
+      data: result,
+      expiresAt: Date.now() + TEAMS_CACHE_TTL_MS,
+    })
+    trimCacheMap(collaborationTeamsCache, TEAMS_CACHE_MAX_ENTRIES)
+    return result
+  })().catch((error) => {
+    if (collaborationTeamsCache.get(key)?.pending === pending) {
+      collaborationTeamsCache.delete(key)
+    }
+    throw error
+  })
+
+  collaborationTeamsCache.set(key, {
+    expiresAt: 0,
+    pending,
+  })
+  trimCacheMap(collaborationTeamsCache, TEAMS_CACHE_MAX_ENTRIES)
+  return pending
+}
+
+export function fetchCollaborationTeamDetail(
+  teamId: string,
+  params: { data_version: number; limit?: number },
+  options?: { force?: boolean },
+): Promise<CollaborationTeamDetail> {
+  const cleanQuery: { data_version: number; limit?: number } = {
+    data_version: params.data_version,
+  }
+  if (params.limit !== undefined) cleanQuery.limit = params.limit
+
+  const key = `${teamId}|${cleanQuery.data_version}|${cleanQuery.limit ?? 120}`
+  const now = Date.now()
+  const existing = collaborationTeamDetailCache.get(key)
+  if (!options?.force) {
+    if (existing?.data && existing.expiresAt > now) {
+      return Promise.resolve(existing.data)
+    }
+    if (existing?.pending) {
+      return existing.pending
+    }
+  }
+
+  const pending = (async (): Promise<CollaborationTeamDetail> => {
+    const result = mockEnabled
+      ? await (await loadMocks()).mockGetCollaborationTeamDetail(teamId, cleanQuery)
+      : await expectData(() =>
+          apiClient.GET('/collaboration/teams/{team_id}', {
+            params: {
+              path: { team_id: teamId },
+              query: cleanQuery,
+            },
+          }),
+        )
+    collaborationTeamDetailCache.set(key, {
+      data: result,
+      expiresAt: Date.now() + TEAM_DETAIL_CACHE_TTL_MS,
+    })
+    trimCacheMap(collaborationTeamDetailCache, TEAM_DETAIL_CACHE_MAX_ENTRIES)
+    return result
+  })().catch((error) => {
+    if (collaborationTeamDetailCache.get(key)?.pending === pending) {
+      collaborationTeamDetailCache.delete(key)
+    }
+    throw error
+  })
+
+  collaborationTeamDetailCache.set(key, {
+    expiresAt: 0,
+    pending,
+  })
+  trimCacheMap(collaborationTeamDetailCache, TEAM_DETAIL_CACHE_MAX_ENTRIES)
+  return pending
+}
+
+export async function fetchCollaborationTeamEdgeEvidence(
+  sourceTeamId: string,
+  targetTeamId: string,
+  params: { data_version: number; page_size?: number; cursor?: string },
+): Promise<AchievementPage> {
+  if (mockEnabled) {
+    return (await loadMocks()).mockGetCollaborationTeamEdgeEvidence(
+      sourceTeamId,
+      targetTeamId,
+      params,
+    )
+  }
+  const query: { data_version: number; page_size?: number; cursor?: string } = {
+    data_version: params.data_version,
+  }
+  if (params.page_size !== undefined) query.page_size = params.page_size
+  if (params.cursor) query.cursor = params.cursor
+  return expectData(() =>
+    apiClient.GET('/collaboration/team-edges/{source_team_id}/{target_team_id}/evidence', {
+      params: {
+        path: {
+          source_team_id: sourceTeamId,
+          target_team_id: targetTeamId,
+        },
+        query,
+      },
     }),
   )
 }

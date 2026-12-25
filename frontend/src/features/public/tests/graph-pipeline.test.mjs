@@ -2,17 +2,24 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  BRIDGE_DEGREE_PALETTE,
   CENTER_NODE_COLOR,
   CROSS_ORG_COLOR,
   MINERAL_PALETTE,
   MINOR_CLUSTER_COLOR,
   SAME_ORG_COLOR,
+  SUPERGRAPH_OTHER_COLOR,
+  SUPERGRAPH_OTHER_KEY,
+  SUPERGRAPH_PALETTE,
   applyEgoColorMode,
   buildEgoGraph,
   buildOverviewGraph,
   buildPathGraph,
+  buildTeamDetailGraph,
+  buildTeamSuperGraph,
   canonicalEdgeKey,
   computeBackboneEdgeKeys,
+  computeMsfEdgeKeys,
   createLogScaler,
 } from '../coauthor/graph-pipeline.ts'
 import {
@@ -634,4 +641,697 @@ test('buildEgoGraph（60 合作者）：cluster 与 orbit 模式中心固定、�
       `expected 0 overlapping pairs in ${layoutMode} 1141x589 projection, got ${metrics.overlapCount} (minGapPx=${metrics.minGapPx.toFixed(2)})`,
     )
   }
+})
+
+function snapshotGraphFull(graph) {
+  const nodes = []
+  graph.forEachNode((id, attrs) => {
+    nodes.push({
+      id,
+      x: attrs.x,
+      y: attrs.y,
+      size: attrs.size,
+      baseSize: attrs.baseSize,
+      color: attrs.color,
+      rankIndex: attrs.rankIndex,
+      topicKey: attrs.topicKey,
+      orgKey: attrs.orgKey,
+      bridgeKey: attrs.bridgeKey,
+      topicColor: attrs.topicColor,
+      orgColor: attrs.orgColor,
+      bridgeColor: attrs.bridgeColor,
+    })
+  })
+  nodes.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+
+  const edges = []
+  graph.forEachEdge((key, attrs) => {
+    edges.push({
+      key,
+      size: attrs.size,
+      color: attrs.color,
+      weight: attrs.weight,
+      kind: attrs.kind,
+      inBackbone: attrs.inBackbone,
+      inBackboneCore: attrs.inBackboneCore,
+      isTeamEdge: attrs.isTeamEdge,
+    })
+  })
+  edges.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+
+  return { nodes, edges }
+}
+
+function assertLegendMatchesGraph(legend, graph, keyAttr, expectedTotalNodes, expectedTotalScholars) {
+  const expectedByKey = new Map()
+  graph.forEachNode((_id, attrs) => {
+    const key = attrs[keyAttr]
+    const weight = attrs.kind === 'team' ? (attrs.memberCount ?? 0) : 1
+    const entry = expectedByKey.get(key)
+    if (entry) {
+      entry.count += 1
+      entry.scholarCount += weight
+    } else {
+      expectedByKey.set(key, { count: 1, scholarCount: weight })
+    }
+  })
+
+  assert.equal(legend.length, expectedByKey.size, `legend size mismatch for ${keyAttr}`)
+  let sumCount = 0
+  let sumScholars = 0
+  const seenKeys = new Set()
+  for (const item of legend) {
+    assert.ok(!seenKeys.has(item.key), `duplicate legend key ${item.key} for ${keyAttr}`)
+    seenKeys.add(item.key)
+    const actual = expectedByKey.get(item.key)
+    assert.ok(actual, `legend key ${item.key} not found in graph ${keyAttr}`)
+    assert.equal(item.count, actual.count, `count mismatch for ${keyAttr}=${item.key}`)
+    assert.equal(
+      item.scholarCount,
+      actual.scholarCount,
+      `scholarCount mismatch for ${keyAttr}=${item.key}`,
+    )
+    sumCount += item.count
+    sumScholars += item.scholarCount
+  }
+  assert.equal(sumCount, expectedTotalNodes, `total count mismatch for ${keyAttr}`)
+  assert.equal(sumScholars, expectedTotalScholars, `total scholarCount mismatch for ${keyAttr}`)
+}
+
+test('buildTeamSuperGraph：确定性输出、保留预计算坐标与缺失/NaN 坐标平滑回退', () => {
+  const baseTeams = [
+    {
+      team_id: 'tm-01',
+      title: '团队甲',
+      member_count: 28,
+      paper_count: 140,
+      bridge_degree: 9,
+      primary_topic: { id: 'top-ai', name: '人工智能' },
+      primary_org: { id: 'org-a', name: '星河大学' },
+      leaders: [{ scholar_id: 's1', name: '张甲', affiliation: '星河大学', paper_count: 40, internal_degree: 12 }],
+      x: 120.5,
+      y: -45.25,
+    },
+    {
+      team_id: 'tm-02',
+      title: '团队乙',
+      member_count: 28,
+      paper_count: 95,
+      bridge_degree: 4,
+      primary_topic: { id: 'top-bio', name: '生命科学' },
+      primary_org: { id: 'org-b', name: '明德大学' },
+      leaders: [{ scholar_id: 's2', name: '李乙', affiliation: '明德大学', paper_count: 30, internal_degree: 8 }],
+      x: 240.5,
+      y: 35.75,
+    },
+    {
+      team_id: 'tm-03',
+      title: '团队丙',
+      member_count: 14,
+      paper_count: 60,
+      bridge_degree: 2,
+      primary_topic: { id: 'top-ai', name: '人工智能' },
+      primary_org: { id: 'org-a', name: '星河大学' },
+      leaders: [{ scholar_id: 's3', name: '王丙', affiliation: '星河大学', paper_count: 20, internal_degree: 6 }],
+      x: 310.0,
+      y: -12.0,
+    },
+    {
+      team_id: 'tm-04',
+      title: '团队丁',
+      member_count: 6,
+      paper_count: 22,
+      bridge_degree: 0,
+      primary_topic: { id: 'top-phy', name: '物理学' },
+      primary_org: { id: 'org-c', name: '青山大学' },
+      leaders: [{ scholar_id: 's4', name: '赵丁', affiliation: '青山大学', paper_count: 9, internal_degree: 3 }],
+      x: 80.0,
+      y: 90.0,
+    },
+    {
+      team_id: 'tm-05',
+      title: '团队戊',
+      member_count: 2,
+      paper_count: 5,
+      bridge_degree: 1,
+      primary_topic: null,
+      primary_org: null,
+      leaders: [],
+      x: 200.0,
+      y: 10.0,
+    },
+  ]
+
+  const baseEdges = [
+    { source_team_id: 'tm-01', target_team_id: 'tm-02', weight: 8, in_backbone: true },
+    { source_team_id: 'tm-02', target_team_id: 'tm-03', weight: 5, in_backbone: true },
+    { source_team_id: 'tm-01', target_team_id: 'tm-03', weight: 2, in_backbone: false },
+    { source_team_id: 'tm-03', target_team_id: 'tm-05', weight: 1, in_backbone: true },
+  ]
+
+  const r1 = buildTeamSuperGraph({
+    teams: baseTeams,
+    edges: baseEdges,
+    resolvedDefaultColorBy: 'topic',
+  })
+  const r2 = buildTeamSuperGraph({
+    teams: [...baseTeams].reverse(),
+    edges: [...baseEdges].reverse(),
+    resolvedDefaultColorBy: 'topic',
+  })
+
+  // Byte-identical determinism across reversed inputs
+  assert.deepEqual(snapshotGraphFull(r1.graph), snapshotGraphFull(r2.graph))
+  assert.deepEqual(r1.legends, r2.legends)
+  assert.deepEqual(r1.stats, r2.stats)
+  assert.equal(r1.defaultColorBy, 'topic')
+
+  // Exact relative Rust (x, y) vectors preserved after centering
+  for (let i = 0; i < baseTeams.length; i += 1) {
+    for (let j = i + 1; j < baseTeams.length; j += 1) {
+      const a = baseTeams[i]
+      const b = baseTeams[j]
+      const dxIn = b.x - a.x
+      const dyIn = b.y - a.y
+      const dxOut = r1.graph.getNodeAttribute(b.team_id, 'x') - r1.graph.getNodeAttribute(a.team_id, 'x')
+      const dyOut = r1.graph.getNodeAttribute(b.team_id, 'y') - r1.graph.getNodeAttribute(a.team_id, 'y')
+      assert.ok(Math.abs(dxOut - dxIn) < 1e-9, `dx mismatch for ${a.team_id}-${b.team_id}`)
+      assert.ok(Math.abs(dyOut - dyIn) < 1e-9, `dy mismatch for ${a.team_id}-${b.team_id}`)
+    }
+  }
+
+  // Tie-breaking rankIndex: tm-01 (28,140) < tm-02 (28,95) < tm-03 (14) < tm-04 (6) < tm-05 (2)
+  assert.deepEqual(
+    ['tm-01', 'tm-02', 'tm-03', 'tm-04', 'tm-05'].map((id) =>
+      r1.graph.getNodeAttribute(id, 'rankIndex'),
+    ),
+    [0, 1, 2, 3, 4],
+  )
+
+  // Null topic/org fall into SUPERGRAPH_OTHER_KEY / SUPERGRAPH_OTHER_COLOR
+  assert.equal(r1.graph.getNodeAttribute('tm-05', 'topicKey'), SUPERGRAPH_OTHER_KEY)
+  assert.equal(r1.graph.getNodeAttribute('tm-05', 'topicColor'), SUPERGRAPH_OTHER_COLOR)
+  assert.equal(r1.graph.getNodeAttribute('tm-05', 'orgKey'), SUPERGRAPH_OTHER_KEY)
+  assert.equal(r1.graph.getNodeAttribute('tm-05', 'orgColor'), SUPERGRAPH_OTHER_COLOR)
+  assert.equal(r1.graph.getNodeAttribute('tm-01', 'color'), r1.graph.getNodeAttribute('tm-01', 'topicColor'))
+
+  // Partial missing/NaN coordinates: finite teams preserve relative coords, bad coords fall back cleanly
+  const partialTeams = baseTeams.map((t) => {
+    if (t.team_id === 'tm-04') return { ...t, x: Number.NaN, y: 12 }
+    if (t.team_id === 'tm-05') return { ...t, x: Number.POSITIVE_INFINITY, y: Number.NaN }
+    return t
+  })
+  const partialRes = buildTeamSuperGraph({
+    teams: partialTeams,
+    edges: baseEdges,
+    resolvedDefaultColorBy: 'org',
+  })
+  assertAllCoordsFinite(partialRes.graph)
+  assert.equal(
+    partialRes.graph.getNodeAttribute('tm-01', 'color'),
+    partialRes.graph.getNodeAttribute('tm-01', 'orgColor'),
+  )
+  const dx12In = baseTeams[1].x - baseTeams[0].x
+  const dy12In = baseTeams[1].y - baseTeams[0].y
+  const dx12Out =
+    partialRes.graph.getNodeAttribute('tm-02', 'x') - partialRes.graph.getNodeAttribute('tm-01', 'x')
+  const dy12Out =
+    partialRes.graph.getNodeAttribute('tm-02', 'y') - partialRes.graph.getNodeAttribute('tm-01', 'y')
+  assert.ok(Math.abs(dx12Out - dx12In) < 1e-9)
+  assert.ok(Math.abs(dy12Out - dy12In) < 1e-9)
+
+  // All-NaN degenerate input triggers deterministic elliptical phyllotaxis fallback
+  const degenerateTeams = baseTeams.map((t) => ({ ...t, x: Number.NaN, y: Number.NaN }))
+  const deg1 = buildTeamSuperGraph({ teams: degenerateTeams, edges: baseEdges })
+  const deg2 = buildTeamSuperGraph({ teams: [...degenerateTeams].reverse(), edges: baseEdges })
+  assertAllCoordsFinite(deg1.graph)
+  assert.deepEqual(snapshotCoords(deg1.graph), snapshotCoords(deg2.graph))
+  const uniqueFallbackPos = new Set(
+    snapshotCoords(deg1.graph).map(([, x, y]) => `${x.toFixed(4)},${y.toFixed(4)}`),
+  )
+  assert.equal(uniqueFallbackPos.size, baseTeams.length)
+})
+
+test('buildTeamSuperGraph（1,500 团队 / 4,500 边）：性能 < 500ms、尺寸/排序/图例/骨干不变量', () => {
+  const numTeams = 1500
+  const targetEdges = 4500
+  const numTopics = 18
+  const numOrgs = 15
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5))
+
+  const teams = []
+  let totalMembers = 0
+  for (let i = 0; i < numTeams; i += 1) {
+    const memberCount = i < 20 ? 60 + (20 - i) * 3 : 2 + ((i * 7) % 35)
+    totalMembers += memberCount
+    const paperCount = memberCount * 4 + ((i * 13) % 50)
+    const bridgeDegree = i % 10 === 0 ? 0 : i % 7 === 0 ? 9 : i % 3 === 0 ? 4 : 1
+    const r = 24 * Math.sqrt(i + 1)
+    const theta = i * goldenAngle
+    const topicIdx = i % numTopics
+    const orgIdx = (i * 5 + Math.floor(i / 18)) % numOrgs
+    teams.push({
+      team_id: `team-${String(i).padStart(4, '0')}`,
+      title: `合成团队${i}`,
+      member_count: memberCount,
+      paper_count: paperCount,
+      bridge_degree: bridgeDegree,
+      primary_topic: {
+        id: `topic-${String(topicIdx).padStart(2, '0')}`,
+        name: `学科领域${topicIdx}`,
+      },
+      primary_org: {
+        id: `org-${String(orgIdx).padStart(2, '0')}`,
+        name: `研究机构${orgIdx}`,
+      },
+      leaders: [
+        {
+          scholar_id: `leader-${i}`,
+          name: `负责人${i}`,
+          affiliation: `研究机构${orgIdx}`,
+          paper_count: Math.max(1, Math.floor(paperCount / 3)),
+          internal_degree: Math.min(memberCount - 1, 8),
+        },
+      ],
+      x: 1.75 * r * Math.cos(theta),
+      y: r * Math.sin(theta),
+    })
+  }
+
+  const edges = []
+  const usedEdgeKeys = new Set()
+  const backboneEdgeKeys = new Set()
+  // 1,499 spanning-chain backbone edges
+  for (let i = 0; i < numTeams - 1; i += 1) {
+    const u = teams[i].team_id
+    const v = teams[i + 1].team_id
+    const key = canonicalEdgeKey(u, v)
+    usedEdgeKeys.add(key)
+    backboneEdgeKeys.add(key)
+    edges.push({
+      source_team_id: u,
+      target_team_id: v,
+      weight: 2 + (i % 6),
+      in_backbone: true,
+    })
+  }
+  // Fill remaining 3,001 non-backbone cross-team chord edges deterministically
+  let stride = 2
+  while (edges.length < targetEdges) {
+    for (let i = 0; i < numTeams && edges.length < targetEdges; i += 1) {
+      const j = (i + stride) % numTeams
+      if (i === j) continue
+      const u = teams[i].team_id
+      const v = teams[j].team_id
+      const key = canonicalEdgeKey(u, v)
+      if (usedEdgeKeys.has(key)) continue
+      usedEdgeKeys.add(key)
+      edges.push({
+        source_team_id: u,
+        target_team_id: v,
+        weight: 1 + ((i + stride) % 4),
+        in_backbone: false,
+      })
+    }
+    stride += 1
+  }
+  assert.equal(edges.length, targetEdges)
+
+  const t0 = performance.now()
+  const res = buildTeamSuperGraph({
+    teams,
+    edges,
+    resolvedDefaultColorBy: 'topic',
+  })
+  const elapsedMs = performance.now() - t0
+
+  assert.ok(elapsedMs < 500, `expected buildTeamSuperGraph < 500ms, got ${elapsedMs.toFixed(1)}ms`)
+  assert.equal(res.graph.order, numTeams)
+  assert.equal(res.graph.size, targetEdges)
+  assert.equal(res.stats.totalTeams, numTeams)
+  assert.equal(res.stats.totalEdges, targetEdges)
+  assert.equal(res.stats.backboneEdges, backboneEdgeKeys.size)
+  assertAllCoordsFinite(res.graph)
+
+  // Bubble size invariants & contiguous rankIndex ordered by (member_count DESC, paper_count DESC, bridge_degree DESC, team_id ASC)
+  const expectedOrder = [...teams].sort((a, b) => {
+    if (b.member_count !== a.member_count) return b.member_count - a.member_count
+    if (b.paper_count !== a.paper_count) return b.paper_count - a.paper_count
+    if (b.bridge_degree !== a.bridge_degree) return b.bridge_degree - a.bridge_degree
+    return a.team_id < b.team_id ? -1 : a.team_id > b.team_id ? 1 : 0
+  })
+
+  const seenRanks = new Set()
+  expectedOrder.forEach((team, expectedRank) => {
+    const attrs = res.graph.getNodeAttributes(team.team_id)
+    assert.ok(
+      attrs.size >= 3.4 && attrs.size <= 13.5,
+      `team ${team.team_id} size out of [3.4, 13.5]: ${attrs.size}`,
+    )
+    assert.equal(attrs.baseSize, attrs.size)
+    assert.equal(attrs.rankIndex, expectedRank)
+    seenRanks.add(attrs.rankIndex)
+  })
+  assert.equal(seenRanks.size, numTeams)
+
+  // Legends: 18 topics & 15 orgs fold into top 11 palette hues + 1 neutral __other__ bucket
+  assert.equal(res.legends.topic.length, SUPERGRAPH_PALETTE.length)
+  assert.equal(res.legends.org.length, SUPERGRAPH_PALETTE.length)
+  const topicOther = res.legends.topic.find((it) => it.key === SUPERGRAPH_OTHER_KEY)
+  const orgOther = res.legends.org.find((it) => it.key === SUPERGRAPH_OTHER_KEY)
+  assert.equal(topicOther?.color, SUPERGRAPH_OTHER_COLOR)
+  assert.equal(orgOther?.color, SUPERGRAPH_OTHER_COLOR)
+
+  assertLegendMatchesGraph(res.legends.topic, res.graph, 'topicKey', numTeams, totalMembers)
+  assertLegendMatchesGraph(res.legends.org, res.graph, 'orgKey', numTeams, totalMembers)
+  assertLegendMatchesGraph(res.legends.bridge, res.graph, 'bridgeKey', numTeams, totalMembers)
+
+  const bridgeColorByKey = new Map(BRIDGE_DEGREE_PALETTE.map((b) => [b.key, b.color]))
+  for (const item of res.legends.bridge) {
+    assert.equal(item.color, bridgeColorByKey.get(item.key))
+  }
+
+  // Edge inBackbone flags match input exactly
+  let actualBackbone = 0
+  res.graph.forEachEdge((key, attrs) => {
+    const expectedInBackbone = backboneEdgeKeys.has(key)
+    assert.equal(attrs.inBackbone, expectedInBackbone)
+    assert.equal(attrs.inBackboneCore, expectedInBackbone)
+    assert.equal(attrs.kind, expectedInBackbone ? 'core' : 'weak')
+    assert.equal(attrs.isTeamEdge, true)
+    if (attrs.inBackbone) actualBackbone += 1
+  })
+  assert.equal(actualBackbone, numTeams - 1)
+})
+
+test('buildTeamDetailGraph（80 学者）：1141×589 零像素重叠、负责人/跨团桥梁元数据、MSF 连通与双图例', () => {
+  const numCliques = 4
+  const cliqueSize = 20
+  const totalScholars = numCliques * cliqueSize
+  const orgs = ['星河大学', '明德大学', '青山大学', '海岳大学', '澄观研究院']
+  const leaderIds = new Set(['s-00', 's-20', 's-40'])
+  const bridgeSpecs = new Map([
+    [
+      's-01',
+      [
+        { team_id: 'ext-b', title: '外部团队B', weight: 2 },
+        { team_id: 'ext-a', title: '外部团队A', weight: 5 },
+      ],
+    ],
+    ['s-05', [{ team_id: 'ext-c', title: '外部团队C', weight: 3 }]],
+    ['s-09', [{ team_id: 'ext-d', title: '外部团队D', weight: 1 }]],
+    ['s-21', [{ team_id: 'ext-a', title: '外部团队A', weight: 4 }]],
+    ['s-24', [{ team_id: 'ext-e', title: '外部团队E', weight: 2 }]],
+    ['s-28', [{ team_id: 'ext-f', title: '外部团队F', weight: 6 }]],
+    ['s-41', [{ team_id: 'ext-g', title: '外部团队G', weight: 3 }]],
+    ['s-46', [{ team_id: 'ext-h', title: '外部团队H', weight: 2 }]],
+    ['s-52', [{ team_id: 'ext-i', title: '外部团队I', weight: 5 }]],
+    ['s-61', [{ team_id: 'ext-j', title: '外部团队J', weight: 1 }]],
+    ['s-67', [{ team_id: 'ext-k', title: '外部团队K', weight: 4 }]],
+    ['s-73', [{ team_id: 'ext-l', title: '外部团队L', weight: 3 }]],
+  ])
+  assert.equal(leaderIds.size, 3)
+  assert.equal(bridgeSpecs.size, 12)
+
+  const nodes = []
+  const edges = []
+
+  for (let c = 0; c < numCliques; c += 1) {
+    const base = c * cliqueSize
+    for (let i = 0; i < cliqueSize; i += 1) {
+      const idx = base + i
+      const id = `s-${String(idx).padStart(2, '0')}`
+      nodes.push({
+        id,
+        name: `学者${idx}`,
+        affiliation: idx === 79 ? null : orgs[(c + i) % orgs.length],
+        degree: i === 0 ? 18 : 6,
+        paper_count: Math.max(1, 35 - i),
+        is_leader: leaderIds.has(id),
+        bridge_teams: bridgeSpecs.get(id) ?? [],
+      })
+    }
+
+    // Internal dense structure: hub star + ring + weight>=2 redundant chords (tests pure MSF vs backbone)
+    const hubId = `s-${String(base).padStart(2, '0')}`
+    for (let i = 1; i < cliqueSize; i += 1) {
+      const mId = `s-${String(base + i).padStart(2, '0')}`
+      edges.push({ source_id: hubId, target_id: mId, weight: i <= 4 ? 5 : i <= 10 ? 3 : 2 })
+    }
+    for (let i = 1; i < cliqueSize; i += 1) {
+      const next = i + 1 < cliqueSize ? i + 1 : 1
+      edges.push({
+        source_id: `s-${String(base + i).padStart(2, '0')}`,
+        target_id: `s-${String(base + next).padStart(2, '0')}`,
+        weight: 2,
+      })
+      if (i <= 8) {
+        edges.push({
+          source_id: `s-${String(base + i).padStart(2, '0')}`,
+          target_id: `s-${String(base + ((i + 4) % (cliqueSize - 1)) + 1).padStart(2, '0')}`,
+          weight: 1,
+        })
+      }
+    }
+  }
+
+  // Sparse cross-clique bridges keeping the 80-scholar team globally connected
+  edges.push({ source_id: 's-01', target_id: 's-21', weight: 3 })
+  edges.push({ source_id: 's-24', target_id: 's-41', weight: 2 })
+  edges.push({ source_id: 's-46', target_id: 's-61', weight: 2 })
+  edges.push({ source_id: 's-67', target_id: 's-05', weight: 1 })
+
+  const res1 = buildTeamDetailGraph({
+    teamTitle: '合成多子团研究团队',
+    nodes,
+    edges,
+  })
+  const res2 = buildTeamDetailGraph({
+    teamTitle: '合成多子团研究团队',
+    nodes: [...nodes].reverse(),
+    edges: [...edges].reverse(),
+  })
+
+  assert.equal(res1.graph.order, totalScholars)
+  assert.equal(res1.stats.memberCount, totalScholars)
+  assert.equal(res1.stats.leaderCount, 3)
+  assert.equal(res1.stats.bridgeScholarCount, 12)
+  assertAllCoordsFinite(res1.graph)
+  assert.deepEqual(snapshotCoords(res1.graph), snapshotCoords(res2.graph))
+
+  // Zero overlapping pairs in exact 1141x589 Sigma v3 screen-space projection
+  const metrics = measureProjectedLayout(res1.graph, 1141, 589, 38)
+  assert.equal(
+    metrics.overlapCount,
+    0,
+    `expected 0 overlapping pairs in 80-scholar team detail 1141x589 projection, got ${metrics.overlapCount} (minGapPx=${metrics.minGapPx.toFixed(2)})`,
+  )
+
+  // Leader & bridge scholar metadata invariants
+  let leaderFound = 0
+  let bridgeFound = 0
+  res1.graph.forEachNode((id, attrs) => {
+    assert.equal(attrs.baseSize, attrs.size)
+    if (leaderIds.has(id)) {
+      leaderFound += 1
+      assert.equal(attrs.isLeader, true)
+      assert.equal(attrs.forceLabel, true)
+      assert.ok(attrs.size >= 9.6, `leader ${id} size should be boosted >= 9.6, got ${attrs.size}`)
+      assert.ok(attrs.rankIndex < 3, `leader ${id} rankIndex should be < 3, got ${attrs.rankIndex}`)
+    } else {
+      assert.equal(attrs.isLeader, false)
+    }
+
+    const expectedBridges = bridgeSpecs.get(id)
+    if (expectedBridges) {
+      bridgeFound += 1
+      assert.equal(attrs.isBridgeScholar, true)
+      assert.equal(attrs.bridgeTeamCount, expectedBridges.length)
+      const sortedTitles = [...expectedBridges]
+        .sort((a, b) => (b.weight !== a.weight ? b.weight - a.weight : a.team_id < b.team_id ? -1 : 1))
+        .map((b) => b.title)
+      assert.deepEqual(attrs.bridgeTeamTitles, sortedTitles)
+    } else {
+      assert.equal(attrs.isBridgeScholar, false)
+      assert.equal(attrs.bridgeTeamCount, 0)
+      assert.deepEqual(attrs.bridgeTeamTitles, [])
+    }
+  })
+  assert.equal(leaderFound, 3)
+  assert.equal(bridgeFound, 12)
+
+  // Pure MSF backbone connectivity & exact flag parity
+  const expectedMsf = computeMsfEdgeKeys(nodes, edges)
+  const allNodeIds = nodes.map((n) => n.id)
+  const msfEdgeKeysFromGraph = new Set()
+  let nonBackboneWeight2Count = 0
+  res1.graph.forEachEdge((key, attrs) => {
+    assert.equal(attrs.inBackbone, expectedMsf.has(key))
+    assert.equal(attrs.kind, attrs.inBackbone ? 'core' : 'weak')
+    assert.equal(attrs.isTeamEdge, false)
+    if (attrs.inBackbone) {
+      msfEdgeKeysFromGraph.add(key)
+    } else if (attrs.weight >= 2) {
+      nonBackboneWeight2Count += 1
+    }
+  })
+  assert.equal(msfEdgeKeysFromGraph.size, totalScholars - 1)
+  assert.equal(res1.stats.backboneEdgeCount, totalScholars - 1)
+  assert.ok(
+    nonBackboneWeight2Count > 0,
+    'expected redundant weight >= 2 cycle edges to be excluded from pure MSF backbone',
+  )
+  assert.equal(countConnectedComponents(allNodeIds, msfEdgeKeysFromGraph), 1)
+
+  // Community & Org legends match graph nodes strictly (including null affiliation -> __other__)
+  assertLegendMatchesGraph(res1.legends.community, res1.graph, 'communityKey', totalScholars, totalScholars)
+  assertLegendMatchesGraph(res1.legends.org, res1.graph, 'orgKey', totalScholars, totalScholars)
+  assert.equal(res1.graph.getNodeAttribute('s-79', 'orgKey'), SUPERGRAPH_OTHER_KEY)
+  assert.equal(res1.graph.getNodeAttribute('s-79', 'orgColor'), SUPERGRAPH_OTHER_COLOR)
+})
+
+test('buildEgoGraph：中心边与合作者互连弦边 inBackbone 标记（稀疏与稠密均确定性）', () => {
+  // Case 1: Sparse chords (<= 80 chords) -> computeBackboneEdgeKeys on partner-only graph
+  const sparseCenter = { id: 'ego-s-center', name: '中心学者', affiliation: '星河大学' }
+  const sparseCollabs = Array.from({ length: 8 }, (_, i) => ({
+    id: `p-${i}`,
+    name: `合作者${i}`,
+    affiliation: i % 2 === 0 ? '星河大学' : '明德大学',
+    collaboration_count: 10 - i,
+    latest_year: 2024,
+  }))
+  const sparseChords = [
+    // 4-cycle of weight 2 (all kept in sparse backbone) + redundant weight-1 chord (dropped)
+    { source_id: 'p-0', target_id: 'p-1', weight: 2 },
+    { source_id: 'p-1', target_id: 'p-2', weight: 2 },
+    { source_id: 'p-2', target_id: 'p-3', weight: 2 },
+    { source_id: 'p-3', target_id: 'p-0', weight: 2 },
+    { source_id: 'p-0', target_id: 'p-2', weight: 1 },
+    // Triangle of weight 1 (2 spanning edges kept, 1 dropped)
+    { source_id: 'p-4', target_id: 'p-5', weight: 1 },
+    { source_id: 'p-5', target_id: 'p-6', weight: 1 },
+    { source_id: 'p-4', target_id: 'p-6', weight: 1 },
+  ]
+  const sparseEdges = [
+    ...sparseCollabs.map((c) => ({
+      source_id: sparseCenter.id,
+      target_id: c.id,
+      weight: c.collaboration_count,
+    })),
+    ...sparseChords,
+  ]
+
+  const expectedSparsePartnerBackbone = computeBackboneEdgeKeys(sparseCollabs, sparseChords)
+  const sp1 = buildEgoGraph({
+    center: sparseCenter,
+    collaborators: sparseCollabs,
+    edges: sparseEdges,
+    layoutMode: 'cluster',
+    colorMode: 'org',
+  })
+  const sp2 = buildEgoGraph({
+    center: sparseCenter,
+    collaborators: [...sparseCollabs].reverse(),
+    edges: [...sparseEdges].reverse(),
+    layoutMode: 'cluster',
+    colorMode: 'org',
+  })
+
+  let spChordTrue = 0
+  let spChordFalse = 0
+  const spFlags1 = []
+  sp1.graph.forEachEdge((key, attrs) => {
+    spFlags1.push([key, attrs.kind, attrs.inBackbone])
+    if (attrs.kind === 'center') {
+      assert.equal(attrs.inBackbone, true)
+      assert.equal(attrs.inBackboneCore, true)
+    } else if (attrs.kind === 'chord') {
+      const expected = expectedSparsePartnerBackbone.has(key)
+      assert.equal(attrs.inBackbone, expected)
+      assert.equal(attrs.inBackboneCore, expected)
+      if (attrs.inBackbone) spChordTrue += 1
+      else spChordFalse += 1
+    }
+  })
+  assert.ok(spChordTrue > 0 && spChordFalse > 0, 'sparse ego chords should have both inBackbone true and false')
+  assert.equal(sp1.graph.getEdgeAttribute(canonicalEdgeKey('p-0', 'p-2'), 'inBackbone'), false)
+  assert.equal(sp1.graph.getEdgeAttribute(canonicalEdgeKey('p-0', 'p-1'), 'inBackbone'), true)
+
+  const spFlags2 = []
+  sp2.graph.forEachEdge((key, attrs) => {
+    spFlags2.push([key, attrs.kind, attrs.inBackbone])
+  })
+  spFlags1.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+  spFlags2.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+  assert.deepEqual(spFlags1, spFlags2)
+
+  // Case 2: Dense chords (> 80 chords: K16 = 120 chords) -> pure Kruskal MSF (exactly 15 chords inBackbone)
+  const denseCenter = { id: 'ego-d-center', name: '中心学者D', affiliation: '星河大学' }
+  const denseCollabs = Array.from({ length: 16 }, (_, i) => ({
+    id: `d-${String(i).padStart(2, '0')}`,
+    name: `团员${i}`,
+    affiliation: '星河大学',
+    collaboration_count: 20 - i,
+    latest_year: 2025,
+  }))
+  const denseChords = []
+  for (let i = 0; i < denseCollabs.length; i += 1) {
+    for (let j = i + 1; j < denseCollabs.length; j += 1) {
+      denseChords.push({
+        source_id: denseCollabs[i].id,
+        target_id: denseCollabs[j].id,
+        weight: 2 + ((i + j) % 5),
+      })
+    }
+  }
+  assert.equal(denseChords.length, 120)
+  const denseEdges = [
+    ...denseCollabs.map((c) => ({
+      source_id: denseCenter.id,
+      target_id: c.id,
+      weight: c.collaboration_count,
+    })),
+    ...denseChords,
+  ]
+
+  const expectedDenseMsf = computeMsfEdgeKeys(denseCollabs, denseChords)
+  assert.equal(expectedDenseMsf.size, denseCollabs.length - 1)
+  const dn1 = buildEgoGraph({
+    center: denseCenter,
+    collaborators: denseCollabs,
+    edges: denseEdges,
+    layoutMode: 'orbit',
+    colorMode: 'community',
+  })
+  const dn2 = buildEgoGraph({
+    center: denseCenter,
+    collaborators: [...denseCollabs].reverse(),
+    edges: [...denseEdges].reverse(),
+    layoutMode: 'orbit',
+    colorMode: 'community',
+  })
+
+  let dnChordTrue = 0
+  let dnChordFalse = 0
+  const dnFlags1 = []
+  dn1.graph.forEachEdge((key, attrs) => {
+    dnFlags1.push([key, attrs.kind, attrs.inBackbone])
+    if (attrs.kind === 'center') {
+      assert.equal(attrs.inBackbone, true)
+    } else if (attrs.kind === 'chord') {
+      assert.equal(attrs.inBackbone, expectedDenseMsf.has(key))
+      if (attrs.inBackbone) dnChordTrue += 1
+      else dnChordFalse += 1
+    }
+  })
+  assert.equal(dnChordTrue, 15)
+  assert.equal(dnChordFalse, 105)
+
+  const dnFlags2 = []
+  dn2.graph.forEachEdge((key, attrs) => {
+    dnFlags2.push([key, attrs.kind, attrs.inBackbone])
+  })
+  dnFlags1.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+  dnFlags2.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+  assert.deepEqual(dnFlags1, dnFlags2)
 })

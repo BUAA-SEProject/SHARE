@@ -27,9 +27,11 @@ use uuid::Uuid;
 use crate::{
     collaboration::{CollaborationGraph, cap_overview_edges, overview_selection},
     collaboration_store::{
-        EdgeKey, GraphData, GraphEdge, GraphFilters, LocalGraph, edge_key, invalid, load_graph,
-        public_evidence, recheck_graph,
+        CLUSTER_SEMAPHORE, EdgeKey, GraphData, GraphEdge, GraphFilters, LocalGraph, Visibility,
+        cluster_permit, edge_key, invalid, load_graph, public_evidence, recheck_graph,
     },
+    team_atlas::atlas_key,
+    team_clustering::{MAX_TEAMS, Member, Members, TeamAtlasPayload, TeamGranularity},
 };
 
 const MAX_DISPLAY_NODES: usize = 200;
@@ -44,6 +46,12 @@ const CURSOR_CONTEXT: &[u8] = b"share:stats:edge-evidence:v1:";
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
+        .route("/collaboration/teams", get(collaboration_teams))
+        .route("/collaboration/teams/{team_id}", get(team_detail))
+        .route(
+            "/collaboration/team-edges/{source_team_id}/{target_team_id}/evidence",
+            get(team_edge_evidence),
+        )
         .route("/collaboration/overview", get(collaboration_overview))
         .route("/collaboration/scholars/{scholar_id}", get(scholar_network))
         .route("/collaboration/path-direct", post(direct_path))
@@ -294,6 +302,9 @@ struct Snapshots(Arc<Mutex<SnapshotStore>>);
 struct SnapshotStore {
     by_version: HashMap<i64, Arc<Snapshot>>,
     overviews: VecDeque<(OverviewKey, OverviewSlot)>,
+    team_slots: VecDeque<((OverviewQuery, TeamGranularity), TeamSlot)>,
+    teams: VecDeque<Arc<TeamSnapshot>>,
+    team_bytes: usize,
     /// Oldest first, which is also the order in which they expire.
     issued: VecDeque<Arc<Snapshot>>,
     /// The number of snapshots using each network, by its address.
@@ -340,8 +351,19 @@ impl SnapshotStore {
         }
         self.by_version.insert(snapshot.version, snapshot.clone());
         self.issued.push_back(snapshot);
-        while self.bytes > self.capacity && self.issued.len() > 1 {
-            self.pop();
+        self.trim();
+    }
+
+    // 两类快照按签发顺序共用预算，保留刚签发的最后一份。
+    fn trim(&mut self) {
+        while self.bytes + self.team_bytes > self.capacity
+            && self.issued.len() + self.teams.len() > 1
+        {
+            match (self.issued.front(), self.teams.front()) {
+                (Some(s), Some(t)) if t.issued_at < s.generated_at => self.pop_team(),
+                (None, _) => self.pop_team(),
+                _ => self.pop(),
+            }
         }
     }
 
@@ -383,6 +405,9 @@ impl Snapshots {
         Self(Arc::new(Mutex::new(SnapshotStore {
             by_version: HashMap::new(),
             overviews: VecDeque::new(),
+            team_slots: VecDeque::new(),
+            teams: VecDeque::new(),
+            team_bytes: 0,
             issued: VecDeque::new(),
             users: HashMap::new(),
             bytes: 0,
@@ -438,12 +463,7 @@ impl Snapshots {
         let mut store = self.store()?;
         let now = Utc::now();
         store.expire(now);
-        let version = loop {
-            let version = (Uuid::new_v4().as_u128() & MAX_BROWSER_INTEGER) as i64;
-            if version != 0 && !store.by_version.contains_key(&version) {
-                break version;
-            }
-        };
+        let version = store.new_version();
         let snapshot = Arc::new(Snapshot {
             kind,
             version,
@@ -472,14 +492,7 @@ impl Snapshots {
             .ok_or_else(|| invalid("invalid data_version"))?;
         let mut store = self.store()?;
         store.expire(Utc::now());
-        store
-            .by_version
-            .get(&version)
-            .cloned()
-            .ok_or_else(|| AppError::Gone {
-                code: "CURSOR_EXPIRED",
-                message: "collaboration snapshot has expired".into(),
-            })
+        store.by_version.get(&version).cloned().ok_or_else(expired)
     }
 }
 
@@ -666,15 +679,18 @@ async fn edge_evidence(
         return Err(invalid("page_size must be between 1 and 50"));
     }
     let key = edge_key(a, b);
+    let cursor_edge = (key.0.into_inner(), key.1.into_inner());
     let signing_key = state.config.app_secret.as_bytes();
     let cursor = query
         .cursor
         .as_deref()
-        .map(|token| Cursor::decode(token, signing_key))
+        .map(|token| Cursor::decode(token, signing_key, CURSOR_CONTEXT))
         .transpose()?;
     let snapshot = snapshots.get(&query.data_version)?;
     let offset = if let Some(cursor) = cursor {
-        if (cursor.version, cursor.edge, cursor.page_size) != (snapshot.version, key, page_size) {
+        if (cursor.version, cursor.edge, cursor.page_size)
+            != (snapshot.version, cursor_edge, page_size)
+        {
             return Err(query_changed());
         }
         cursor.offset
@@ -692,11 +708,11 @@ async fn edge_evidence(
         .then(|| {
             Cursor {
                 version: snapshot.version,
-                edge: key,
+                edge: cursor_edge,
                 page_size,
                 offset: end,
             }
-            .encode(signing_key)
+            .encode(signing_key, CURSOR_CONTEXT)
         })
         .transpose()?;
     Ok(Json(json!({
@@ -712,35 +728,35 @@ async fn edge_evidence(
 #[serde(deny_unknown_fields)]
 struct Cursor {
     version: i64,
-    edge: EdgeKey,
+    edge: (Uuid, Uuid),
     page_size: usize,
     offset: usize,
 }
 
 impl Cursor {
-    fn encode(&self, key: &[u8]) -> Result<String, AppError> {
+    fn encode(&self, key: &[u8], context: &[u8]) -> Result<String, AppError> {
         let bytes = serde_json::to_vec(self).map_err(|_| snapshot_error())?;
-        let signature = cursor_mac(key, &bytes)?.finalize().into_bytes();
+        let signature = cursor_mac(key, &bytes, context)?.finalize().into_bytes();
         Ok(format!("{}.{}", hex::encode(bytes), hex::encode(signature)))
     }
 
-    fn decode(token: &str, key: &[u8]) -> Result<Self, AppError> {
+    fn decode(token: &str, key: &[u8], context: &[u8]) -> Result<Self, AppError> {
         if token.len() > 512 {
             return Err(invalid_cursor());
         }
         let (payload, signature) = token.split_once('.').ok_or_else(invalid_cursor)?;
         let bytes = hex::decode(payload).map_err(|_| invalid_cursor())?;
         let signature = hex::decode(signature).map_err(|_| invalid_cursor())?;
-        cursor_mac(key, &bytes)?
+        cursor_mac(key, &bytes, context)?
             .verify_slice(&signature)
             .map_err(|_| invalid_cursor())?;
         serde_json::from_slice(&bytes).map_err(|_| invalid_cursor())
     }
 }
 
-fn cursor_mac(key: &[u8], payload: &[u8]) -> Result<Hmac<Sha256>, AppError> {
+fn cursor_mac(key: &[u8], payload: &[u8], context: &[u8]) -> Result<Hmac<Sha256>, AppError> {
     let mut mac = Hmac::<Sha256>::new_from_slice(key).map_err(|_| snapshot_error())?;
-    mac.update(CURSOR_CONTEXT);
+    mac.update(context);
     mac.update(payload);
     Ok(mac)
 }
@@ -759,10 +775,616 @@ fn query_changed() -> AppError {
     }
 }
 
+const TEAM_CURSOR_CONTEXT: &[u8] = b"share:stats:team-edge-evidence:v1:";
+
+fn expired() -> AppError {
+    AppError::Gone {
+        code: "CURSOR_EXPIRED",
+        message: "collaboration snapshot has expired".into(),
+    }
+}
+
+fn invalid_team(message: &str) -> AppError {
+    AppError::BadRequest {
+        code: "INVALID_REQUEST",
+        message: message.into(),
+    }
+}
+
+// 仅新接口使用冻结的 400 和 404 错误码，保留中间件的请求编号注入。
+struct TeamError(AppError);
+
+impl From<AppError> for TeamError {
+    fn from(error: AppError) -> Self {
+        Self(error)
+    }
+}
+
+impl IntoResponse for TeamError {
+    fn into_response(self) -> axum::response::Response {
+        match self.0 {
+            AppError::NotFound(message) => (
+                axum::http::StatusCode::NOT_FOUND,
+                AppError::BadRequest {
+                    code: "RESOURCE_NOT_FOUND",
+                    message,
+                },
+            )
+                .into_response(),
+            AppError::Unprocessable { message, .. } | AppError::BadRequest { message, .. } => {
+                invalid_team(&message).into_response()
+            }
+            err => err.into_response(),
+        }
+    }
+}
+
+type TeamResult = Result<Json<Value>, TeamError>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TeamsQuery {
+    org_id: Option<Uuid>,
+    topic_id: Option<Uuid>,
+    year_from: Option<i16>,
+    year_to: Option<i16>,
+    granularity: Option<TeamGranularity>,
+    max_teams: Option<u16>,
+    q: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DetailQuery {
+    data_version: i64,
+    limit: Option<u16>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TeamEvidenceQuery {
+    data_version: i64,
+    page_size: Option<u16>,
+    cursor: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TeamKey {
+    query: OverviewQuery,
+    granularity: TeamGranularity,
+    visibility_version: i64,
+}
+
+type TeamSlot = Arc<tokio::sync::Mutex<Option<i64>>>;
+
+enum Membership {
+    Atlas {
+        key: String,
+        version: i64,
+    },
+    Realtime {
+        members: Members,
+        owners: HashMap<i64, Uuid>,
+    },
+}
+
+struct TeamSnapshot {
+    key: TeamKey,
+    version: i64,
+    issued_at: DateTime<Utc>,
+    generated_at: DateTime<Utc>,
+    cutoff_at: DateTime<Utc>,
+    eligible: i64,
+    payload: TeamAtlasPayload,
+    membership: Membership,
+    bytes: usize,
+}
+
+impl TeamSnapshot {
+    fn expires_at(&self) -> DateTime<Utc> {
+        self.issued_at + SNAPSHOT_LIFETIME
+    }
+
+    fn atlas_version(&self) -> Option<i64> {
+        match &self.membership {
+            Membership::Atlas { version, .. } => Some(*version),
+            Membership::Realtime { .. } => None,
+        }
+    }
+
+    async fn check_generation(&self, graph: &mut LocalGraph) -> Result<(), AppError> {
+        if let Membership::Atlas { key, version } = &self.membership
+            && graph
+                .atlas_version(key, self.key.visibility_version)
+                .await?
+                != Some(*version)
+        {
+            return Err(expired());
+        }
+        Ok(())
+    }
+
+    async fn author_ids(&self, graph: &mut LocalGraph, team: Uuid) -> Result<Vec<i64>, AppError> {
+        match &self.membership {
+            Membership::Atlas { key, .. } => graph.team_author_ids(key, team).await,
+            Membership::Realtime { members, .. } => {
+                Ok(members[&team].iter().map(|m| m.scholar_id).collect())
+            }
+        }
+    }
+
+    fn memory(&self) -> usize {
+        size_of::<Self>()
+            + self.payload.bytes()
+            + match &self.membership {
+                Membership::Atlas { key, .. } => key.capacity(),
+                Membership::Realtime { members, owners } => {
+                    owners.capacity() * size_of::<(i64, Uuid)>()
+                        + members.capacity() * size_of::<(Uuid, Vec<Member>)>()
+                        + members
+                            .values()
+                            .map(|v| {
+                                v.capacity() * size_of::<Member>()
+                                    + v.iter().map(|m| m.name.capacity()).sum::<usize>()
+                            })
+                            .sum::<usize>()
+                }
+            }
+    }
+
+    fn display(&self, atlas_matches: HashSet<Uuid>, max: usize, q: &str) -> Value {
+        let p = &self.payload;
+        let mut selected: Vec<_> = p.teams.iter().take(max).collect();
+        let matched = if q.is_empty() {
+            None
+        } else {
+            let q = q.to_lowercase();
+            let matches = |name: &str| name.to_lowercase().contains(&q);
+            let found: HashSet<Uuid> = match &self.membership {
+                Membership::Atlas { .. } => atlas_matches,
+                Membership::Realtime { members, .. } => members
+                    .iter()
+                    .filter(|(_, v)| v.iter().any(|m| matches(&m.name)))
+                    .map(|(&id, _)| id)
+                    .collect(),
+            };
+            let mut ids = Vec::new();
+            for (i, t) in p.teams.iter().enumerate() {
+                if found.contains(&t.team_id)
+                    || matches(&t.title)
+                    || t.primary_topic
+                        .iter()
+                        .chain(&t.primary_org)
+                        .any(|l| matches(&l.name))
+                    || t.leaders.iter().any(|m| matches(&m.name))
+                {
+                    ids.push(t.team_id);
+                    if i >= max && selected.len() < max + 50 {
+                        selected.push(t);
+                    }
+                }
+            }
+            Some(ids)
+        };
+        let shown: HashSet<_> = selected.iter().map(|t| t.team_id).collect();
+        let edges: Vec<_> = p
+            .edges
+            .iter()
+            .filter(|e| shown.contains(&e.source_team_id) && shown.contains(&e.target_team_id))
+            .map(|e| {
+                json!({"source_team_id":e.source_team_id,"target_team_id":e.target_team_id,
+                "weight":e.paper_ids.len(),"in_backbone":e.in_backbone})
+            })
+            .collect();
+        let source = if self.atlas_version().is_some() {
+            "atlas"
+        } else {
+            "realtime"
+        };
+        json!({
+            "teams":selected,"edges":edges,"granularity":self.key.granularity,"source":source,
+            "filters":self.key.query,"total_teams":p.teams.len(),"displayed_teams":selected.len(),
+            "total_edges":p.total_edges,"displayed_edges":edges.len(),"eligible_scholar_count":self.eligible,
+            "covered_scholar_count":p.covered_scholar_count,"matched_team_ids":matched,"size_histogram":p.size_histogram,
+            "data_scope":"real","real_count":p.real_count,"simulated_count":0,"data_version":self.version,
+            "snapshot_id":self.version.to_string(),"expires_at":self.expires_at(),
+            "generated_at":self.generated_at,"cutoff_at":self.cutoff_at
+        })
+    }
+}
+
+impl SnapshotStore {
+    fn new_version(&self) -> i64 {
+        loop {
+            let v = (Uuid::new_v4().as_u128() & MAX_BROWSER_INTEGER) as i64;
+            if v != 0
+                && !self.by_version.contains_key(&v)
+                && !self.teams.iter().any(|s| s.version == v)
+            {
+                return v;
+            }
+        }
+    }
+
+    fn pop_team(&mut self) {
+        self.team_bytes -= self.teams.pop_front().unwrap().bytes;
+    }
+
+    fn expire_teams(&mut self, now: DateTime<Utc>) {
+        while self.teams.front().is_some_and(|s| s.expires_at() <= now) {
+            self.pop_team();
+        }
+    }
+}
+
+impl Snapshots {
+    fn team_slot(&self, key: (OverviewQuery, TeamGranularity)) -> Result<TeamSlot, AppError> {
+        let mut store = self.store()?;
+        if let Some((_, slot)) = store.team_slots.iter().find(|(k, _)| *k == key) {
+            return Ok(slot.clone());
+        }
+        if store.team_slots.len() == OVERVIEW_CAPACITY {
+            store.team_slots.pop_front();
+        }
+        let slot = TeamSlot::default();
+        store.team_slots.push_back((key, slot.clone()));
+        Ok(slot)
+    }
+
+    fn team(&self, version: i64) -> Result<Option<Arc<TeamSnapshot>>, AppError> {
+        let mut store = self.store()?;
+        store.expire_teams(Utc::now());
+        Ok(store
+            .teams
+            .iter()
+            .rev()
+            .find(|s| s.version == version)
+            .cloned())
+    }
+
+    fn insert_team(&self, mut snapshot: TeamSnapshot) -> Result<Arc<TeamSnapshot>, AppError> {
+        snapshot.bytes = snapshot.memory();
+        let mut store = self.store()?;
+        snapshot.version = store.new_version();
+        snapshot.issued_at = Utc::now();
+        let snapshot = Arc::new(snapshot);
+        store.team_bytes += snapshot.bytes;
+        store.teams.push_back(snapshot.clone());
+        store.expire_teams(snapshot.issued_at);
+        store.trim();
+        Ok(snapshot)
+    }
+}
+
+impl OverviewQuery {
+    async fn visible(self, state: &AppState) -> Result<(LocalGraph, Visibility), AppError> {
+        LocalGraph::open(
+            &state.pool,
+            (self.year_from, self.year_to),
+            self.topic_id,
+            self.org_id,
+        )
+        .await?
+        .visibility(&state.pool, None)
+        .await
+    }
+}
+
+async fn collaboration_teams(
+    State(state): State<AppState>,
+    Extension(snapshots): Extension<Snapshots>,
+    query: Result<Query<TeamsQuery>, QueryRejection>,
+) -> TeamResult {
+    let Query(q) = query.map_err(|_| invalid_team("团队查询参数无效"))?;
+    let max = q.max_teams.unwrap_or(2000);
+    let text = q.q.as_deref().unwrap_or_default().trim();
+    if !(1..=MAX_TEAMS).contains(&usize::from(max)) || text.chars().count() > 100 {
+        return Err(invalid_team("团队数上限或搜索词长度无效").into());
+    }
+    let query = OverviewQuery {
+        org_id: q.org_id,
+        topic_id: q.topic_id,
+        year_from: q.year_from,
+        year_to: q.year_to,
+    };
+    let granularity = q.granularity.unwrap_or_default();
+    let slot = snapshots.team_slot((query, granularity))?;
+    let mut cached = slot.lock().await;
+    let (mut graph, mut visibility) = query.visible(&state).await?;
+    let atlas = (granularity == TeamGranularity::Standard
+        && q.topic_id.is_none()
+        && q.year_from.is_none()
+        && q.year_to.is_none())
+    .then(|| atlas_key(q.org_id));
+    let mut hit = None;
+    if let Some(version) = *cached
+        && let Some(s) = snapshots.team(version)?
+        && s.key.visibility_version == visibility.version
+        && s.issued_at + OVERVIEW_CACHE_TTL > Utc::now()
+    {
+        let current = match &atlas {
+            Some(k) => graph.atlas_version(k, visibility.version).await?,
+            None => None,
+        };
+        if s.atlas_version() == current {
+            hit = Some(s);
+        }
+    }
+    let mut matches = HashSet::new();
+    let snapshot = if let Some(s) = hit {
+        if let Membership::Atlas { key, .. } = &s.membership
+            && !text.is_empty()
+        {
+            matches = graph.matching_teams(key, &text.to_lowercase()).await?;
+        }
+        graph.finish().await?;
+        s
+    } else {
+        let loaded = match &atlas {
+            Some(k) => graph.atlas(k, visibility.version).await?,
+            None => None,
+        };
+        let (payload, membership, eligible, generated_at) = if let Some(a) = loaded {
+            let key = atlas.unwrap();
+            if !text.is_empty() {
+                matches = graph.matching_teams(&key, &text.to_lowercase()).await?;
+            }
+            graph.finish().await?;
+            let membership = Membership::Atlas {
+                key,
+                version: a.graph_version,
+            };
+            let eligible = a.eligible_scholars;
+            let generated_at = a.generated_at;
+            (a.decode().await?, membership, eligible, generated_at)
+        } else {
+            let permit = match CLUSTER_SEMAPHORE.try_acquire() {
+                Ok(permit) => permit,
+                Err(_) => {
+                    // 等待其他切片完成时不占连接，获得许可后重新核对可见性。
+                    graph.finish().await?;
+                    let permit = cluster_permit().await;
+                    (graph, visibility) = query.visible(&state).await?;
+                    permit
+                }
+            };
+            let clusters = graph.cluster_teams(granularity, permit).await?;
+            let members = clusters.members;
+            let owners = members
+                .iter()
+                .flat_map(|(&t, v)| v.iter().map(move |m| (m.scholar_id, t)))
+                .collect();
+            (
+                clusters.payload,
+                Membership::Realtime { members, owners },
+                clusters.eligible,
+                Utc::now(),
+            )
+        };
+        let s = snapshots.insert_team(TeamSnapshot {
+            key: TeamKey {
+                query,
+                granularity,
+                visibility_version: visibility.version,
+            },
+            version: 0,
+            issued_at: generated_at,
+            generated_at,
+            cutoff_at: visibility.cutoff_at,
+            eligible,
+            payload,
+            membership,
+            bytes: 0,
+        })?;
+        *cached = Some(s.version);
+        s
+    };
+    drop(cached);
+    Ok(Json(snapshot.display(matches, usize::from(max), text)))
+}
+
+async fn team_detail(
+    State(state): State<AppState>,
+    Extension(snapshots): Extension<Snapshots>,
+    path: Result<Path<Uuid>, PathRejection>,
+    query: Result<Query<DetailQuery>, QueryRejection>,
+) -> TeamResult {
+    let Path(team_id) = path.map_err(|_| invalid_team("团队编号无效"))?;
+    let Query(q) = query.map_err(|_| invalid_team("团队详情参数无效"))?;
+    let limit = q.limit.unwrap_or(120);
+    if !(10..=200).contains(&limit) {
+        return Err(invalid_team("limit 应在 10 到 200 之间").into());
+    }
+    let snapshot = snapshots.team(q.data_version)?.ok_or_else(expired)?;
+    let (mut graph, visibility) = snapshot.key.query.visible(&state).await?;
+    // 团队名片含带头人信息，收紧后不能复用旧名片。
+    if visibility.version != snapshot.key.visibility_version {
+        return Err(expired().into());
+    }
+    snapshot.check_generation(&mut graph).await?;
+    let team = snapshot
+        .payload
+        .teams
+        .iter()
+        .find(|t| t.team_id == team_id)
+        .ok_or_else(|| AppError::NotFound("团队不在快照中".into()))?;
+    let (members, key, owners) = match &snapshot.membership {
+        Membership::Atlas { key, .. } => (
+            graph.team_members(key, team_id, limit).await?,
+            Some(key.as_str()),
+            None,
+        ),
+        Membership::Realtime { members, owners } => (
+            members[&team_id]
+                .iter()
+                .take(limit as usize)
+                .cloned()
+                .collect(),
+            None,
+            Some(owners),
+        ),
+    };
+    let ids: Vec<_> = members.iter().map(|m| m.public_id).collect();
+    let internal_ids: Vec<_> = members.iter().map(|m| m.scholar_id).collect();
+    let people = graph.people(&ids).await?;
+    let edges = graph.induced_edges(&ids).await?;
+    let partners = graph.bridges(&internal_ids, team_id, key, owners).await?;
+    graph.finish().await?;
+    let titles: HashMap<_, _> = snapshot
+        .payload
+        .teams
+        .iter()
+        .map(|t| (t.team_id, &t.title))
+        .collect();
+    let nodes = members.iter().zip(&people).map(|(m, p)| {
+        let bridges: Vec<_> = partners.get(&m.scholar_id).into_iter().flatten()
+            .map(|(id, weight)| json!({"team_id":id, "title":titles[id], "weight":weight}))
+            .collect();
+        json!({
+            "id":m.public_id, "name":p.name, "affiliation":p.affiliation, "degree":m.internal_degree,
+            "paper_count":m.paper_count, "is_leader":m.is_leader, "bridge_teams":bridges
+        })
+    }).collect();
+    let evidence = snapshots.insert(
+        SnapshotKind::EvidenceOnly,
+        snapshot.key.query.filters(),
+        visibility.graph(&people, edges),
+    )?;
+    let mut response = evidence_network(&evidence, nodes);
+    response["team"] = json!(team);
+    response["displayed_members"] = json!(members.len());
+    response["truncated"] = json!(members.len() < team.member_count);
+    Ok(Json(response))
+}
+
+async fn team_edge_evidence(
+    State(state): State<AppState>,
+    Extension(snapshots): Extension<Snapshots>,
+    path: Result<Path<(Uuid, Uuid)>, PathRejection>,
+    query: Result<Query<TeamEvidenceQuery>, QueryRejection>,
+) -> TeamResult {
+    let Path((a, b)) = path.map_err(|_| invalid_team("团队编号无效"))?;
+    let Query(q) = query.map_err(|_| invalid_team("跨团队证据参数无效"))?;
+    let page_size = usize::from(q.page_size.unwrap_or(20));
+    if a == b || !(1..=50).contains(&page_size) {
+        return Err(invalid_team("团队对或分页大小无效").into());
+    }
+    let s = snapshots.team(q.data_version)?.ok_or_else(expired)?;
+    let (mut graph, _) = s.key.query.visible(&state).await?;
+    s.check_generation(&mut graph).await?;
+    let (a, b) = (a.min(b), a.max(b));
+    let edge = s
+        .payload
+        .edges
+        .iter()
+        .find(|e| e.source_team_id == a && e.target_team_id == b)
+        .ok_or_else(|| AppError::NotFound("跨团队边不在快照中".into()))?;
+    let signing_key = state.config.app_secret.as_bytes();
+    let key = (a, b);
+    let offset = if let Some(token) = q.cursor {
+        let cursor = Cursor::decode(&token, signing_key, TEAM_CURSOR_CONTEXT)?;
+        if (cursor.version, cursor.edge, cursor.page_size) != (s.version, key, page_size) {
+            return Err(invalid_team("游标与查询不匹配").into());
+        }
+        cursor.offset
+    } else {
+        0
+    };
+    let total = edge.paper_ids.len();
+    let end = offset.saturating_add(page_size).min(total);
+    let candidates = edge.paper_ids.get(offset..end).ok_or_else(invalid_cursor)?;
+    let left = s.author_ids(&mut graph, a).await?;
+    let right = s.author_ids(&mut graph, b).await?;
+    let items = graph.team_evidence(candidates, &left, &right).await?;
+    graph.finish().await?;
+    let removed = candidates.len() - items.len();
+    let next_cursor = (end < total)
+        .then(|| {
+            Cursor {
+                version: s.version,
+                edge: key,
+                page_size,
+                offset: end,
+            }
+            .encode(signing_key, TEAM_CURSOR_CONTEXT)
+        })
+        .transpose()?;
+    Ok(Json(json!({
+        "items": items, "next_cursor": next_cursor, "page_size": page_size, "total": total,
+        "data_scope": "real", "real_count": total, "simulated_count": 0,
+        "data_version": s.version, "generated_at": s.generated_at, "cutoff_at": s.cutoff_at,
+        "visibility_adjusted": removed > 0, "removed_in_page": removed
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::collaboration_store::{GraphNode, Network};
+
+    #[test]
+    fn team_cursor_is_separate_from_scholar_evidence() {
+        let cursor = Cursor {
+            version: 17,
+            edge: (Uuid::from_u128(1), Uuid::from_u128(2)),
+            page_size: 20,
+            offset: 40,
+        };
+        let key = b"unit-test";
+        let token = cursor.encode(key, TEAM_CURSOR_CONTEXT).unwrap();
+        let decoded = Cursor::decode(&token, key, TEAM_CURSOR_CONTEXT).unwrap();
+        assert_eq!(decoded.edge, cursor.edge);
+        assert_eq!(decoded.offset, 40);
+        assert!(Cursor::decode(&token, key, CURSOR_CONTEXT).is_err());
+    }
+
+    #[test]
+    fn team_snapshots_expire_by_age_and_memory() {
+        let snapshots = Snapshots::with_capacity(1);
+        let insert = || {
+            let now = Utc::now();
+            snapshots
+                .insert_team(TeamSnapshot {
+                    key: TeamKey {
+                        query: serde_json::from_value(json!({})).unwrap(),
+                        granularity: TeamGranularity::Standard,
+                        visibility_version: 1,
+                    },
+                    version: 0,
+                    issued_at: now,
+                    generated_at: now,
+                    cutoff_at: now,
+                    eligible: 0,
+                    payload: crate::team_clustering::cluster(
+                        vec![],
+                        vec![],
+                        TeamGranularity::Standard,
+                    )
+                    .payload,
+                    membership: Membership::Atlas {
+                        key: atlas_key(None),
+                        version: 1,
+                    },
+                    bytes: 0,
+                })
+                .unwrap()
+        };
+        let first = insert();
+        let last = insert();
+        assert!(snapshots.team(first.version).unwrap().is_none());
+        assert!(snapshots.team(last.version).unwrap().is_some());
+        let scholar = snapshots
+            .insert(SnapshotKind::FullGraph, filters(2024), graph("学者"))
+            .unwrap();
+        assert!(snapshots.team(last.version).unwrap().is_none());
+        let last = insert();
+        assert!(!snapshots.is_live(scholar.version).unwrap());
+        let mut store = snapshots.store().unwrap();
+        assert_eq!(store.bytes, 0);
+        store.expire_teams(last.expires_at());
+        assert!(store.teams.is_empty());
+        assert_eq!(store.team_bytes, 0);
+    }
 
     fn filters(year: i16) -> GraphFilters {
         serde_json::from_value(json!({"year_from": year})).unwrap()

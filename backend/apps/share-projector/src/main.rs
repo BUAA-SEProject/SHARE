@@ -109,6 +109,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (shutdown, stop) = watch::channel(false);
     let poll = Duration::from_millis(poll_ms);
     let workers = [
+        tokio::spawn(team_atlas_worker(state.clone(), stop.clone())),
         tokio::spawn(worker(
             state.clone(),
             stop.clone(),
@@ -155,6 +156,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(err.into());
     }
     Ok(())
+}
+
+async fn team_atlas_worker(state: AppState, mut stop: watch::Receiver<bool>) {
+    let interval = std::env::var("TEAM_ATLAS_INTERVAL_SECS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .filter(|&secs| secs > 0)
+        .unwrap_or(300);
+    let mut delay = Duration::from_secs(2);
+    while !*stop.borrow() {
+        tokio::select! {
+            _ = stop.changed() => return,
+            _ = tokio::time::sleep(delay) => {}
+        }
+        tokio::select! {
+            _ = stop.changed() => return,
+            result = share_mod_stats::refresh_team_atlases(&state) => {
+                if let Err(err) = result {
+                    tracing::error!(error = %err, "团队星图刷新失败");
+                }
+            }
+        }
+        delay = Duration::from_secs(interval);
+    }
 }
 
 fn should_wait(remaining: Duration, urgent: Result<bool, share_core::AppError>) -> bool {

@@ -1,7 +1,7 @@
 {
   "version": "2.2.0",
-  "total_operations": 125,
-  "http_operations": 122,
+  "total_operations": 128,
+  "http_operations": 125,
   "internal_only_operations": 3,
   "operations": [
     {
@@ -2954,6 +2954,79 @@
       ],
       "use_cases": [
         "UC10",
+        "UC11"
+      ],
+      "rules": [
+        "DI21",
+        "DI23"
+      ]
+    },
+    {
+      "operation_id": "get_collaboration_teams",
+      "module": "07-stats-coauthor",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/collaboration/teams",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "CollaborationTeams",
+      "requirements": [
+        "FR12",
+        "FR13"
+      ],
+      "use_cases": [
+        "UC10",
+        "UC11"
+      ],
+      "rules": [
+        "DI21",
+        "DI23"
+      ]
+    },
+    {
+      "operation_id": "get_collaboration_team_detail",
+      "module": "07-stats-coauthor",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/collaboration/teams/{team_id}",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "CollaborationTeamDetail",
+      "requirements": [
+        "FR12",
+        "FR13"
+      ],
+      "use_cases": [
+        "UC10",
+        "UC11"
+      ],
+      "rules": [
+        "DI21",
+        "DI23"
+      ]
+    },
+    {
+      "operation_id": "get_collaboration_team_edge_evidence",
+      "module": "07-stats-coauthor",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/collaboration/team-edges/{source_team_id}/{target_team_id}/evidence",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "AchievementPage",
+      "requirements": [
+        "FR13"
+      ],
+      "use_cases": [
         "UC11"
       ],
       "rules": [

@@ -836,6 +836,44 @@
       "expires_at:string",
       "generated_at:string",
       "cutoff_at:string"
+    ],
+    "CollaborationTeams": [
+      "teams:CollaborationTeamSummary[]",
+      "edges:CollaborationTeamEdge[]",
+      "granularity:string",
+      "source:string",
+      "filters:object",
+      "total_teams:integer",
+      "displayed_teams:integer",
+      "total_edges:integer",
+      "displayed_edges:integer",
+      "eligible_scholar_count:integer",
+      "covered_scholar_count:integer",
+      "matched_team_ids:uuid[]|null",
+      "size_histogram:CollaborationTeamSizeBucket[]",
+      "data_scope:string",
+      "real_count:integer",
+      "simulated_count:integer",
+      "data_version:integer",
+      "snapshot_id:string",
+      "expires_at:string",
+      "generated_at:string",
+      "cutoff_at:string"
+    ],
+    "CollaborationTeamDetail": [
+      "team:CollaborationTeamSummary",
+      "displayed_members:integer",
+      "truncated:boolean",
+      "nodes:CollaborationTeamDetailNode[]",
+      "edges:object[]",
+      "data_scope:string",
+      "real_count:integer",
+      "simulated_count:integer",
+      "data_version:integer",
+      "snapshot_id:string",
+      "expires_at:string",
+      "generated_at:string",
+      "cutoff_at:string"
     ]
   },
   "nested_schemas": {
@@ -856,7 +894,14 @@
     "AiCandidatePayload": "../../contracts/openapi.json#/components/schemas/AiCandidatePayload",
     "AiCandidateResult": "../../contracts/openapi.json#/components/schemas/AiCandidateResult",
     "AiBatchDisambiguationResult": "../../contracts/openapi.json#/components/schemas/AiBatchDisambiguationResult",
-    "AiDisambiguationResult": "../../contracts/openapi.json#/components/schemas/AiDisambiguationResult"
+    "AiDisambiguationResult": "../../contracts/openapi.json#/components/schemas/AiDisambiguationResult",
+    "CollaborationTeamRef": "../../contracts/openapi.json#/components/schemas/CollaborationTeamRef",
+    "CollaborationTeamLeader": "../../contracts/openapi.json#/components/schemas/CollaborationTeamLeader",
+    "CollaborationTeamSummary": "../../contracts/openapi.json#/components/schemas/CollaborationTeamSummary",
+    "CollaborationTeamEdge": "../../contracts/openapi.json#/components/schemas/CollaborationTeamEdge",
+    "CollaborationTeamSizeBucket": "../../contracts/openapi.json#/components/schemas/CollaborationTeamSizeBucket",
+    "CollaborationTeamBridgeRef": "../../contracts/openapi.json#/components/schemas/CollaborationTeamBridgeRef",
+    "CollaborationTeamDetailNode": "../../contracts/openapi.json#/components/schemas/CollaborationTeamDetailNode"
   },
   "optional_fields": {
     "ReviewCase": [

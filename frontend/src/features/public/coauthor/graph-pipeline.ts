@@ -15,6 +15,39 @@ export const MINERAL_PALETTE = [
   '#994444', // Community 6 / Venetian Terracotta
 ] as const
 
+/**
+ * Expanded 12-Hue Editorial Mineral / Academic Atlas Palette for Level 0 Team Super-Graph
+ * & Multi-Category Semantic Coloring (high contrast on #f8faf9 canvas with white node borders).
+ */
+export const SUPERGRAPH_PALETTE = [
+  '#0f5142', // 1. Deep Forest Emerald
+  '#2b5b84', // 2. Oxford Slate Blue
+  '#9e6324', // 3. Muted Raw Sienna
+  '#674a78', // 4. Restrained Aubergine
+  '#257373', // 5. Pine Verdigris
+  '#994444', // 6. Venetian Terracotta
+  '#394b85', // 7. Cobalt Indigo
+  '#5b6e2d', // 8. Olive Moss
+  '#b57c1e', // 9. Ochre Amber
+  '#7a4b63', // 10. Plum Slate
+  '#2e6b7e', // 11. Teal Slate
+  '#784c33', // 12. Burnt Umber
+] as const
+
+export const SUPERGRAPH_OTHER_COLOR = '#8a9690'
+export const SUPERGRAPH_OTHER_KEY = '__other__'
+export const BRIDGE_HIGHLIGHT_COLOR = '#b45309'
+
+/**
+ * 4-step sequential ink-teal / warm-amber intensity ramp for cross-team `bridge_degree`.
+ */
+export const BRIDGE_DEGREE_PALETTE = [
+  { key: 'bridge:0', label: '独立团队 (0)', color: '#94a39e', min: 0, max: 0 },
+  { key: 'bridge:1-2', label: '弱跨团连接 (1–2)', color: '#3b7a75', min: 1, max: 2 },
+  { key: 'bridge:3-7', label: '活跃桥梁团 (3–7)', color: '#1b5678', min: 3, max: 7 },
+  { key: 'bridge:8+', label: '核心枢纽团 (8+)', color: '#b45309', min: 8, max: Number.POSITIVE_INFINITY },
+] as const
+
 export const MINOR_CLUSTER_COLOR = '#7c8b85'
 export const SAME_ORG_COLOR = '#1f6f5b'
 export const CROSS_ORG_COLOR = '#2b5b84'
@@ -23,6 +56,67 @@ export const CENTER_NODE_COLOR = '#0f5142'
 export type EgoLayoutMode = 'cluster' | 'orbit'
 export type EgoColorMode = 'org' | 'community'
 export type BackboneMode = 'core' | 'strict' | 'all'
+export type TeamColorMode = 'auto' | 'topic' | 'org' | 'bridge'
+export type ChordMode = 'backbone' | 'all' | 'hidden'
+export type LabelDensityMode = 'sparse' | 'balanced' | 'dense'
+
+export interface TeamLegendItem {
+  key: string
+  label: string
+  color: string
+  count: number
+  scholarCount: number
+}
+
+export interface TeamSuperGraphLeaderInput {
+  scholar_id: string
+  name: string
+  affiliation: string | null
+  paper_count: number
+  internal_degree: number
+}
+
+export interface TeamSuperGraphNodeInput {
+  team_id: string
+  title: string
+  member_count: number
+  paper_count: number
+  bridge_degree: number
+  primary_topic: { id: string; name: string } | null
+  primary_org: { id: string; name: string } | null
+  leaders: TeamSuperGraphLeaderInput[]
+  x: number
+  y: number
+}
+
+export interface TeamSuperGraphEdgeInput {
+  source_team_id: string
+  target_team_id: string
+  weight: number
+  in_backbone: boolean
+}
+
+export interface TeamDetailBridgeTeamInput {
+  team_id: string
+  title: string
+  weight: number
+}
+
+export interface TeamDetailScholarInput {
+  id: string
+  name: string
+  affiliation: string | null
+  degree: number
+  paper_count: number
+  is_leader: boolean
+  bridge_teams: TeamDetailBridgeTeamInput[]
+}
+
+export interface TeamDetailEdgeInput {
+  source_id: string
+  target_id: string
+  weight: number
+}
 
 export type CoauthorNodeRole =
   | 'center'
@@ -31,6 +125,7 @@ export type CoauthorNodeRole =
   | 'member'
   | 'path'
   | 'context'
+  | 'team'
 
 export type CoauthorEdgeKind =
   | 'center'
@@ -82,10 +177,25 @@ export interface PathPipelineInput {
   contextEdges?: PipelineEdgeInput[]
 }
 
+export interface TeamSuperGraphPipelineInput {
+  teams: ReadonlyArray<TeamSuperGraphNodeInput>
+  edges: ReadonlyArray<TeamSuperGraphEdgeInput>
+  resolvedDefaultColorBy?: 'topic' | 'org'
+  viewport?: { width: number; height: number }
+}
+
+export interface TeamDetailPipelineInput {
+  teamTitle: string
+  nodes: ReadonlyArray<TeamDetailScholarInput>
+  edges: ReadonlyArray<TeamDetailEdgeInput>
+  viewport?: { width: number; height: number }
+}
+
 export interface CoauthorNodeAttrs {
   x: number
   y: number
   size: number
+  baseSize?: number
   label: string
   color: string
   borderColor: string
@@ -100,12 +210,31 @@ export interface CoauthorNodeAttrs {
   communityId: number
   communityColor?: string
   communityLabel?: string
+  communityKey?: string
   weightToCenter?: number
   degree: number
   paperCount?: number
   latestYear?: number
   sameOrg?: boolean
   hiddenInStrict?: boolean
+  kind?: 'scholar' | 'team'
+  isLeader?: boolean
+  memberCount?: number
+  bridgeDegree?: number
+  rankIndex?: number
+  topicKey?: string
+  topicLabel?: string
+  orgKey?: string
+  orgLabel?: string
+  bridgeKey?: string
+  topicColor?: string
+  orgColor?: string
+  bridgeColor?: string
+  defaultColorBy?: 'topic' | 'org'
+  isBridgeScholar?: boolean
+  bridgeTeamCount?: number
+  bridgeTeamTitles?: string[]
+  leadersPreview?: string
 }
 
 export interface CoauthorEdgeAttrs {
@@ -121,6 +250,8 @@ export interface CoauthorEdgeAttrs {
   weight: number
   kind: CoauthorEdgeKind
   inBackboneCore: boolean
+  inBackbone?: boolean
+  isTeamEdge?: boolean
   hopIndex?: number
 }
 
@@ -160,6 +291,44 @@ export interface OverviewGraphResult {
 
 export interface PathGraphResult {
   graph: CoauthorGraph
+}
+
+export interface TeamSuperGraphStats {
+  totalTeams: number
+  totalEdges: number
+  backboneEdges: number
+  maxWeight: number
+  maxMemberCount: number
+}
+
+export interface TeamSuperGraphResult {
+  graph: CoauthorGraph
+  defaultColorBy: 'topic' | 'org'
+  legends: {
+    topic: TeamLegendItem[]
+    org: TeamLegendItem[]
+    bridge: TeamLegendItem[]
+  }
+  stats: TeamSuperGraphStats
+}
+
+export interface TeamDetailGraphStats {
+  memberCount: number
+  edgeCount: number
+  backboneEdgeCount: number
+  bridgeScholarCount: number
+  leaderCount: number
+  maxWeight: number
+}
+
+export interface TeamDetailGraphResult {
+  graph: CoauthorGraph
+  communities: CommunitySummary[]
+  legends: {
+    community: TeamLegendItem[]
+    org: TeamLegendItem[]
+  }
+  stats: TeamDetailGraphStats
 }
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5))
@@ -328,6 +497,81 @@ function deduplicateUndirectedEdges(
     }
   }
   return Array.from(byKey.values()).sort((a, b) => compareCodePoint(a.key, b.key))
+}
+
+/**
+ * Computes pure Kruskal Maximum Spanning Forest (sorted by weight DESC, canonicalKey ASC)
+ * without automatically adding redundant weight >= 2 cycle edges.
+ */
+export function computeMsfEdgeKeys(
+  nodes: ReadonlyArray<{ id: string }>,
+  edges: ReadonlyArray<PipelineEdgeInput>,
+): Set<string> {
+  const nodeIds = new Set<string>()
+  for (const n of nodes) {
+    if (n.id) nodeIds.add(n.id)
+  }
+  if (nodeIds.size === 0) {
+    for (const e of edges) {
+      if (e.source_id) nodeIds.add(e.source_id)
+      if (e.target_id) nodeIds.add(e.target_id)
+    }
+  }
+
+  const deduped = deduplicateUndirectedEdges(nodeIds, edges)
+  const sorted = [...deduped].sort((a, b) => {
+    if (b.weight !== a.weight) return b.weight - a.weight
+    return compareCodePoint(a.key, b.key)
+  })
+
+  const parent = new Map<string, string>()
+  const rank = new Map<string, number>()
+  for (const id of nodeIds) {
+    parent.set(id, id)
+    rank.set(id, 0)
+  }
+
+  const find = (x: string): string => {
+    let root = x
+    while (parent.get(root) !== root) {
+      const p = parent.get(root)
+      if (!p) break
+      root = p
+    }
+    let curr = x
+    while (curr !== root) {
+      const next = parent.get(curr)
+      if (!next) break
+      parent.set(curr, root)
+      curr = next
+    }
+    return root
+  }
+
+  const union = (a: string, b: string): boolean => {
+    const ra = find(a)
+    const rb = find(b)
+    if (ra === rb) return false
+    const rankA = rank.get(ra) ?? 0
+    const rankB = rank.get(rb) ?? 0
+    if (rankA < rankB) {
+      parent.set(ra, rb)
+    } else if (rankA > rankB) {
+      parent.set(rb, ra)
+    } else {
+      parent.set(rb, ra)
+      rank.set(ra, rankA + 1)
+    }
+    return true
+  }
+
+  const msf = new Set<string>()
+  for (const e of sorted) {
+    if (union(e.sourceId, e.targetId)) {
+      msf.add(e.key)
+    }
+  }
+  return msf
 }
 
 /**
@@ -671,6 +915,7 @@ export function buildEgoGraph(input: EgoPipelineInput): EgoGraphResult {
     x: 0,
     y: 0,
     size: centerNodeSize,
+    baseSize: centerNodeSize,
     label: centerName,
     color: CENTER_NODE_COLOR,
     borderColor: '#ffffff',
@@ -682,6 +927,7 @@ export function buildEgoGraph(input: EgoPipelineInput): EgoGraphResult {
     scholarId: centerId,
     affiliation: centerAff,
     role: 'center',
+    kind: 'scholar',
     communityId: 0,
     communityColor: CENTER_NODE_COLOR,
     communityLabel: '核心学者',
@@ -714,6 +960,7 @@ export function buildEgoGraph(input: EgoPipelineInput): EgoGraphResult {
       x: coords.x,
       y: coords.y,
       size,
+      baseSize: size,
       label: cName,
       color: sameOrg ? SAME_ORG_COLOR : CROSS_ORG_COLOR,
       borderColor: '#ffffff',
@@ -725,9 +972,11 @@ export function buildEgoGraph(input: EgoPipelineInput): EgoGraphResult {
       scholarId: c.id,
       affiliation: cAff,
       role: 'collaborator',
+      kind: 'scholar',
       communityId: comm?.communityId ?? 1,
       communityColor: comm?.communityColor ?? MINOR_CLUSTER_COLOR,
       communityLabel: comm?.communityLabel,
+      communityKey: `comm:${comm?.communityId ?? 1}`,
       weightToCenter: w,
       degree: 0,
       latestYear: c.latest_year ?? undefined,
@@ -790,6 +1039,7 @@ export function buildEgoGraph(input: EgoPipelineInput): EgoGraphResult {
       weight: e.weight,
       kind: 'center',
       inBackboneCore: true,
+      inBackbone: true,
     })
   }
 
@@ -810,6 +1060,7 @@ export function buildEgoGraph(input: EgoPipelineInput): EgoGraphResult {
       weight: e.weight,
       kind: 'chord',
       inBackboneCore: isPartnerBackbone,
+      inBackbone: isPartnerBackbone,
     })
   }
 
@@ -1876,6 +2127,7 @@ export function buildOverviewGraph(input: OverviewPipelineInput): OverviewGraphR
       x,
       y,
       size,
+      baseSize: size,
       label: cleanName,
       color: comm?.color ?? MINOR_CLUSTER_COLOR,
       borderColor: '#ffffff',
@@ -1886,9 +2138,11 @@ export function buildOverviewGraph(input: OverviewPipelineInput): OverviewGraphR
       scholarId: n.id,
       affiliation: cleanAffiliation(n.affiliation),
       role: isHub ? 'hub' : 'member',
+      kind: 'scholar',
       communityId: comm?.id ?? 1,
       communityColor: comm?.color ?? MINOR_CLUSTER_COLOR,
       communityLabel: comm?.title,
+      communityKey: `comm:${comm?.id ?? 1}`,
       degree: deg,
       paperCount: n.paper_count,
       hiddenInStrict: !strictVisibleSet.has(n.id),
@@ -1922,6 +2176,7 @@ export function buildOverviewGraph(input: OverviewPipelineInput): OverviewGraphR
       weight: e.weight,
       kind: inBackboneCore ? 'core' : 'weak',
       inBackboneCore,
+      inBackbone: inBackboneCore,
     })
   }
 
@@ -2101,10 +2356,12 @@ export function buildPathGraph(input: PathPipelineInput): PathGraphResult {
     pathCoords.set(node.id, { x, y })
 
     const isEndpoint = idx === 0 || idx === pathLen - 1
+    const pathNodeSize = isEndpoint ? 13.5 : 11.5
     graph.addNode(node.id, {
       x,
       y,
-      size: isEndpoint ? 13.5 : 11.5,
+      size: pathNodeSize,
+      baseSize: pathNodeSize,
       label: cleanName,
       color: CENTER_NODE_COLOR,
       borderColor: '#ffffff',
@@ -2115,6 +2372,7 @@ export function buildPathGraph(input: PathPipelineInput): PathGraphResult {
       scholarId: node.id,
       affiliation: cleanAffiliation(node.affiliation),
       role: 'path',
+      kind: 'scholar',
       communityId: 1,
       communityColor: CENTER_NODE_COLOR,
       communityLabel: isEndpoint ? '路径端点' : '中继学者',
@@ -2153,6 +2411,7 @@ export function buildPathGraph(input: PathPipelineInput): PathGraphResult {
       weight,
       kind: 'path',
       inBackboneCore: true,
+      inBackbone: true,
       hopIndex,
     })
   })
@@ -2302,6 +2561,7 @@ export function buildPathGraph(input: PathPipelineInput): PathGraphResult {
         x: coords.x,
         y: coords.y,
         size: 5.2,
+        baseSize: 5.2,
         label: nameById.get(cnId) ?? cnId,
         color: MINOR_CLUSTER_COLOR,
         borderColor: '#ffffff',
@@ -2312,6 +2572,7 @@ export function buildPathGraph(input: PathPipelineInput): PathGraphResult {
         scholarId: cnId,
         affiliation: cleanAffiliation(cn.affiliation),
         role: 'context',
+        kind: 'scholar',
         communityId: 2,
         communityColor: MINOR_CLUSTER_COLOR,
         communityLabel: '沿途关联学者',
@@ -2341,6 +2602,7 @@ export function buildPathGraph(input: PathPipelineInput): PathGraphResult {
         weight: e.weight,
         kind: 'context',
         inBackboneCore: e.weight >= 2,
+        inBackbone: e.weight >= 2,
       })
     }
   }
@@ -2359,4 +2621,758 @@ export function buildPathGraph(input: PathPipelineInput): PathGraphResult {
   })
 
   return { graph }
+}
+
+/**
+ * Pure helper counting visible nodes in Overview graph under legacy BackboneMode.
+ */
+export function computeVisibleOverviewNodeCount(
+  graph: CoauthorGraph,
+  backboneMode: BackboneMode = 'all',
+): number {
+  if (backboneMode !== 'strict') {
+    return graph.order
+  }
+  let count = 0
+  graph.forEachNode((_id, attrs) => {
+    if (!attrs.hiddenInStrict) count += 1
+  })
+  return count
+}
+
+interface CategoryAssignmentResult {
+  legend: TeamLegendItem[]
+  keyByNodeId: Map<string, string>
+  labelByNodeId: Map<string, string>
+  colorByNodeId: Map<string, string>
+}
+
+/**
+ * Maps arbitrary categories (e.g. 26 root topics or 30+ organizations) deterministically
+ * onto `SUPERGRAPH_PALETTE` (up to 12 hues, or top 11 + neutral `#8a9690` "其他 / 未分类"
+ * when > 12 categories exist).
+ */
+function buildCategoryLegendAndColors(
+  items: ReadonlyArray<{
+    itemId: string
+    rawKey: string | null
+    rawLabel: string | null
+    scholarWeight: number
+  }>,
+  unclassifiedFallbackLabel: string,
+): CategoryAssignmentResult {
+  interface Bucket {
+    rawKey: string
+    label: string
+    count: number
+    scholarCount: number
+    itemIds: string[]
+  }
+
+  const buckets = new Map<string, Bucket>()
+  const unclassifiedIds: string[] = []
+  let unclassifiedScholarCount = 0
+
+  for (const item of items) {
+    const cleanLabel = (item.rawLabel ?? '').trim()
+    const cleanKey = (item.rawKey ?? '').trim() || cleanLabel
+    const weight = Math.max(0, Number.isFinite(item.scholarWeight) ? item.scholarWeight : 0)
+    if (!cleanKey || !cleanLabel) {
+      unclassifiedIds.push(item.itemId)
+      unclassifiedScholarCount += weight
+      continue
+    }
+    const existing = buckets.get(cleanKey)
+    if (existing) {
+      existing.count += 1
+      existing.scholarCount += weight
+      existing.itemIds.push(item.itemId)
+    } else {
+      buckets.set(cleanKey, {
+        rawKey: cleanKey,
+        label: cleanLabel,
+        count: 1,
+        scholarCount: weight,
+        itemIds: [item.itemId],
+      })
+    }
+  }
+
+  const sortedBuckets = Array.from(buckets.values()).sort((a, b) => {
+    if (b.count !== a.count) return b.count - a.count
+    if (b.scholarCount !== a.scholarCount) return b.scholarCount - a.scholarCount
+    return compareCodePoint(a.rawKey, b.rawKey)
+  })
+
+  // Keep total legend items <= 12:
+  // - If <= 12 named categories and 0 unclassified -> all named categories get distinct hues (up to 12).
+  // - Otherwise -> top 11 named categories get distinct hues + 1 neutral `#8a9690` bucket for tail/unclassified.
+  const hasTailOrUnclassified =
+    sortedBuckets.length > SUPERGRAPH_PALETTE.length || unclassifiedIds.length > 0
+  const maxNamedSlots =
+    sortedBuckets.length > SUPERGRAPH_PALETTE.length
+      ? SUPERGRAPH_PALETTE.length - 1
+      : SUPERGRAPH_PALETTE.length
+
+  const topBuckets = sortedBuckets.slice(0, maxNamedSlots)
+  const tailBuckets = sortedBuckets.slice(maxNamedSlots)
+
+  const legend: TeamLegendItem[] = []
+  const keyByNodeId = new Map<string, string>()
+  const labelByNodeId = new Map<string, string>()
+  const colorByNodeId = new Map<string, string>()
+
+  topBuckets.forEach((bucket, idx) => {
+    const color = SUPERGRAPH_PALETTE[idx] ?? SUPERGRAPH_OTHER_COLOR
+    legend.push({
+      key: bucket.rawKey,
+      label: bucket.label,
+      color,
+      count: bucket.count,
+      scholarCount: bucket.scholarCount,
+    })
+    for (const id of bucket.itemIds) {
+      keyByNodeId.set(id, bucket.rawKey)
+      labelByNodeId.set(id, bucket.label)
+      colorByNodeId.set(id, color)
+    }
+  })
+
+  if (hasTailOrUnclassified && (tailBuckets.length > 0 || unclassifiedIds.length > 0)) {
+    let otherCount = unclassifiedIds.length
+    let otherScholarCount = unclassifiedScholarCount
+    for (const tail of tailBuckets) {
+      otherCount += tail.count
+      otherScholarCount += tail.scholarCount
+      for (const id of tail.itemIds) {
+        keyByNodeId.set(id, SUPERGRAPH_OTHER_KEY)
+        labelByNodeId.set(id, tail.label)
+        colorByNodeId.set(id, SUPERGRAPH_OTHER_COLOR)
+      }
+    }
+    for (const id of unclassifiedIds) {
+      keyByNodeId.set(id, SUPERGRAPH_OTHER_KEY)
+      labelByNodeId.set(id, unclassifiedFallbackLabel)
+      colorByNodeId.set(id, SUPERGRAPH_OTHER_COLOR)
+    }
+    const otherLabel =
+      tailBuckets.length > 0 && unclassifiedIds.length > 0
+        ? '其他 / 未分类'
+        : tailBuckets.length > 0
+          ? '其他类别'
+          : unclassifiedFallbackLabel
+    legend.push({
+      key: SUPERGRAPH_OTHER_KEY,
+      label: otherLabel,
+      color: SUPERGRAPH_OTHER_COLOR,
+      count: otherCount,
+      scholarCount: otherScholarCount,
+    })
+  }
+
+  return {
+    legend,
+    keyByNodeId,
+    labelByNodeId,
+    colorByNodeId,
+  }
+}
+
+function classifyBridgeDegreeBin(bridgeDegree: number): (typeof BRIDGE_DEGREE_PALETTE)[number] {
+  const safe = Math.max(0, Number.isFinite(bridgeDegree) ? Math.floor(bridgeDegree) : 0)
+  if (safe === 0) return BRIDGE_DEGREE_PALETTE[0]
+  if (safe <= 2) return BRIDGE_DEGREE_PALETTE[1]
+  if (safe <= 7) return BRIDGE_DEGREE_PALETTE[2]
+  return BRIDGE_DEGREE_PALETTE[3]
+}
+
+/**
+ * Builds Level 0 Team Super-Graph (up to 2,000+ team bubbles & 6,000 cross-team edges)
+ * in < 15 ms using precomputed Rust `(x, y)` coordinates, precomputed importance `rankIndex`,
+ * logarithmic bubble radii (`3.4 px` to `13.5 px`), and multi-dimension semantic colors (`topic` / `org` / `bridge`).
+ */
+export function buildTeamSuperGraph(input: TeamSuperGraphPipelineInput): TeamSuperGraphResult {
+  const graph: CoauthorGraph = new Graph<CoauthorNodeAttrs, CoauthorEdgeAttrs>({
+    type: 'undirected',
+    multi: false,
+    allowSelfLoops: false,
+  })
+
+  const defaultColorBy: 'topic' | 'org' = input.resolvedDefaultColorBy ?? 'org'
+
+  // 1. Deduplicate teams by team_id
+  const teamById = new Map<string, TeamSuperGraphNodeInput>()
+  for (const t of input.teams) {
+    if (!t.team_id) continue
+    const prev = teamById.get(t.team_id)
+    if (!prev || t.member_count > prev.member_count) {
+      teamById.set(t.team_id, t)
+    }
+  }
+
+  // 2. Rank teams deterministically by (member_count DESC, paper_count DESC, bridge_degree DESC, team_id ASC)
+  const rankedTeams = Array.from(teamById.values()).sort((a, b) => {
+    if (b.member_count !== a.member_count) return b.member_count - a.member_count
+    if (b.paper_count !== a.paper_count) return b.paper_count - a.paper_count
+    if (b.bridge_degree !== a.bridge_degree) return b.bridge_degree - a.bridge_degree
+    return compareCodePoint(a.team_id, b.team_id)
+  })
+
+  const validTeamIds = new Set(rankedTeams.map((t) => t.team_id))
+
+  // 3. Semantic category coloring: topic, org, and 4-step bridge ramp
+  const topicAssignment = buildCategoryLegendAndColors(
+    rankedTeams.map((t) => ({
+      itemId: t.team_id,
+      rawKey: t.primary_topic?.id ?? null,
+      rawLabel: t.primary_topic?.name ?? null,
+      scholarWeight: Math.max(0, t.member_count),
+    })),
+    '未分类学科',
+  )
+
+  const orgAssignment = buildCategoryLegendAndColors(
+    rankedTeams.map((t) => ({
+      itemId: t.team_id,
+      rawKey: t.primary_org?.id ?? null,
+      rawLabel: t.primary_org?.name ?? null,
+      scholarWeight: Math.max(0, t.member_count),
+    })),
+    '未署名机构',
+  )
+
+  const bridgeCounts = new Map<string, { count: number; scholarCount: number }>()
+  for (const bin of BRIDGE_DEGREE_PALETTE) {
+    bridgeCounts.set(bin.key, { count: 0, scholarCount: 0 })
+  }
+  for (const t of rankedTeams) {
+    const bin = classifyBridgeDegreeBin(t.bridge_degree)
+    const entry = bridgeCounts.get(bin.key)
+    if (entry) {
+      entry.count += 1
+      entry.scholarCount += Math.max(0, t.member_count)
+    }
+  }
+  const bridgeLegend: TeamLegendItem[] = BRIDGE_DEGREE_PALETTE.filter(
+    (bin) => (bridgeCounts.get(bin.key)?.count ?? 0) > 0,
+  ).map((bin) => ({
+    key: bin.key,
+    label: bin.label,
+    color: bin.color,
+    count: bridgeCounts.get(bin.key)?.count ?? 0,
+    scholarCount: bridgeCounts.get(bin.key)?.scholarCount ?? 0,
+  }))
+
+  // 4. Coordinate resolution: fast-path precomputed Rust (x, y) with deterministic elliptical fallback
+  const targetAspect =
+    input.viewport &&
+    Number.isFinite(input.viewport.width) &&
+    Number.isFinite(input.viewport.height) &&
+    input.viewport.width > 200 &&
+    input.viewport.height > 200
+      ? Math.min(2.15, Math.max(1.3, input.viewport.width / input.viewport.height))
+      : OVERVIEW_TARGET_ASPECT
+
+  let finiteCount = 0
+  let rawMinX = Number.POSITIVE_INFINITY
+  let rawMaxX = Number.NEGATIVE_INFINITY
+  let rawMinY = Number.POSITIVE_INFINITY
+  let rawMaxY = Number.NEGATIVE_INFINITY
+
+  for (const t of rankedTeams) {
+    if (Number.isFinite(t.x) && Number.isFinite(t.y)) {
+      finiteCount += 1
+      if (t.x < rawMinX) rawMinX = t.x
+      if (t.x > rawMaxX) rawMaxX = t.x
+      if (t.y < rawMinY) rawMinY = t.y
+      if (t.y > rawMaxY) rawMaxY = t.y
+    }
+  }
+
+  const isDegenerate =
+    rankedTeams.length > 1 &&
+    (finiteCount < Math.ceil(rankedTeams.length * 0.5) ||
+      (rawMaxX - rawMinX < 1e-6 && rawMaxY - rawMinY < 1e-6))
+
+  const coordsByTeamId = new Map<string, { x: number; y: number }>()
+  if (rankedTeams.length === 1) {
+    coordsByTeamId.set(rankedTeams[0]!.team_id, { x: 0, y: 0 })
+  } else if (!isDegenerate && finiteCount > 0) {
+    const midX = 0.5 * (rawMinX + rawMaxX)
+    const midY = 0.5 * (rawMinY + rawMaxY)
+    const outerR = Math.max(60, 0.56 * Math.max(rawMaxX - rawMinX, rawMaxY - rawMinY) + 32)
+    let missingIdx = 0
+
+    for (const t of rankedTeams) {
+      if (Number.isFinite(t.x) && Number.isFinite(t.y)) {
+        coordsByTeamId.set(t.team_id, {
+          x: normalizeZero(t.x - midX),
+          y: normalizeZero(t.y - midY),
+        })
+      } else {
+        const theta = missingIdx * GOLDEN_ANGLE
+        const r = outerR + 18 * Math.sqrt(missingIdx + 1)
+        coordsByTeamId.set(t.team_id, {
+          x: normalizeZero(targetAspect * r * Math.cos(theta)),
+          y: normalizeZero(r * Math.sin(theta)),
+        })
+        missingIdx += 1
+      }
+    }
+  } else {
+    // Deterministic widescreen golden-angle elliptical phyllotaxis fallback
+    const step = 28
+    let fMinX = Number.POSITIVE_INFINITY
+    let fMaxX = Number.NEGATIVE_INFINITY
+    let fMinY = Number.POSITIVE_INFINITY
+    let fMaxY = Number.NEGATIVE_INFINITY
+    const rawFallback: Array<{ id: string; x: number; y: number }> = []
+
+    rankedTeams.forEach((t, rankIdx) => {
+      const r = rankIdx === 0 ? 0 : step * Math.sqrt(rankIdx + 0.35)
+      const theta = rankIdx * GOLDEN_ANGLE + 0.24
+      const x = targetAspect * r * Math.cos(theta)
+      const y = r * Math.sin(theta)
+      if (x < fMinX) fMinX = x
+      if (x > fMaxX) fMaxX = x
+      if (y < fMinY) fMinY = y
+      if (y > fMaxY) fMaxY = y
+      rawFallback.push({ id: t.team_id, x, y })
+    })
+
+    const fMidX = Number.isFinite(fMinX) ? 0.5 * (fMinX + fMaxX) : 0
+    const fMidY = Number.isFinite(fMinY) ? 0.5 * (fMinY + fMaxY) : 0
+    for (const item of rawFallback) {
+      coordsByTeamId.set(item.id, {
+        x: normalizeZero(item.x - fMidX),
+        y: normalizeZero(item.y - fMidY),
+      })
+    }
+  }
+
+  // 5. Smooth logarithmic bubble radius: 3.4 px (2-person team) -> 13.5 px (mega-team)
+  const maxMemberCount = rankedTeams.reduce((acc, t) => Math.max(acc, t.member_count), 0)
+  const sizeDomainMax = Math.max(60, maxMemberCount)
+  const memberSizeScaler = createLogScaler(2, sizeDomainMax)
+
+  const titleByTeamId = new Map<string, string>()
+
+  rankedTeams.forEach((t, rankIdx) => {
+    const cleanTitle = t.title.trim() || t.team_id
+    titleByTeamId.set(t.team_id, cleanTitle)
+
+    const safeMembers = Math.max(1, Number.isFinite(t.member_count) ? t.member_count : 1)
+    const normT = safeMembers <= 2 ? 0 : memberSizeScaler(safeMembers)
+    const baseSize = Math.round((3.4 + normT * (13.5 - 3.4)) * 100) / 100
+
+    const topicColor = topicAssignment.colorByNodeId.get(t.team_id) ?? SUPERGRAPH_OTHER_COLOR
+    const orgColor = orgAssignment.colorByNodeId.get(t.team_id) ?? SUPERGRAPH_OTHER_COLOR
+    const bridgeBin = classifyBridgeDegreeBin(t.bridge_degree)
+    const bridgeColor = bridgeBin.color
+
+    const initialColor = defaultColorBy === 'topic' ? topicColor : orgColor
+    const topicKey = topicAssignment.keyByNodeId.get(t.team_id) ?? SUPERGRAPH_OTHER_KEY
+    const topicLabel = topicAssignment.labelByNodeId.get(t.team_id) ?? '未分类学科'
+    const orgKey = orgAssignment.keyByNodeId.get(t.team_id) ?? SUPERGRAPH_OTHER_KEY
+    const orgLabel = orgAssignment.labelByNodeId.get(t.team_id) ?? '未署名机构'
+    const leadersPreview = (t.leaders ?? [])
+      .slice(0, 3)
+      .map((l) => l.name.trim())
+      .filter(Boolean)
+      .join('、')
+
+    const pos = coordsByTeamId.get(t.team_id) ?? { x: 0, y: 0 }
+    const isTopFlagship = rankIdx < 8
+    const hasStrongBridge = t.bridge_degree >= 5
+
+    graph.addNode(t.team_id, {
+      x: pos.x,
+      y: pos.y,
+      size: baseSize,
+      baseSize,
+      label: cleanTitle,
+      color: initialColor,
+      borderColor: hasStrongBridge ? '#e9f2ef' : '#ffffff',
+      borderSize: hasStrongBridge ? 0.17 : 0.14,
+      type: 'border',
+      forceLabel: isTopFlagship,
+      zIndex: isTopFlagship ? 10 : 4,
+      scholarId: t.leaders?.[0]?.scholar_id || t.team_id,
+      affiliation: orgLabel === '未署名机构' ? '' : orgLabel,
+      role: 'team',
+      kind: 'team',
+      communityId: rankIdx + 1,
+      communityColor: initialColor,
+      communityLabel: topicLabel,
+      degree: Math.max(0, t.bridge_degree),
+      paperCount: Math.max(0, t.paper_count),
+      memberCount: safeMembers,
+      bridgeDegree: Math.max(0, t.bridge_degree),
+      rankIndex: rankIdx,
+      topicKey,
+      topicLabel,
+      orgKey,
+      orgLabel,
+      bridgeKey: bridgeBin.key,
+      topicColor,
+      orgColor,
+      bridgeColor,
+      defaultColorBy,
+      leadersPreview,
+      hiddenInStrict: safeMembers < 5,
+    })
+  })
+
+  // 6. Deduplicate and add cross-team edges
+  interface DedupedTeamEdge {
+    key: string
+    sourceId: string
+    targetId: string
+    weight: number
+    inBackbone: boolean
+  }
+
+  const edgeByKey = new Map<string, DedupedTeamEdge>()
+  for (const e of input.edges) {
+    if (!e.source_team_id || !e.target_team_id || e.source_team_id === e.target_team_id) {
+      continue
+    }
+    if (!validTeamIds.has(e.source_team_id) || !validTeamIds.has(e.target_team_id)) {
+      continue
+    }
+    const weight = Math.max(1, Number.isFinite(e.weight) ? e.weight : 1)
+    const key = canonicalEdgeKey(e.source_team_id, e.target_team_id)
+    const [u, v] =
+      e.source_team_id < e.target_team_id
+        ? [e.source_team_id, e.target_team_id]
+        : [e.target_team_id, e.source_team_id]
+    const prev = edgeByKey.get(key)
+    if (!prev) {
+      edgeByKey.set(key, {
+        key,
+        sourceId: u,
+        targetId: v,
+        weight,
+        inBackbone: Boolean(e.in_backbone),
+      })
+    } else {
+      if (weight > prev.weight) prev.weight = weight
+      if (e.in_backbone) prev.inBackbone = true
+    }
+  }
+
+  const sortedTeamEdges = Array.from(edgeByKey.values()).sort((a, b) =>
+    compareCodePoint(a.key, b.key),
+  )
+
+  let maxWeight = 0
+  let minWeight = Number.POSITIVE_INFINITY
+  for (const e of sortedTeamEdges) {
+    if (e.weight > maxWeight) maxWeight = e.weight
+    if (e.weight < minWeight) minWeight = e.weight
+  }
+  if (!Number.isFinite(minWeight)) minWeight = 1
+  const edgeScaler = createLogScaler(minWeight, Math.max(minWeight, maxWeight))
+
+  let backboneEdges = 0
+  for (const e of sortedTeamEdges) {
+    if (e.inBackbone) backboneEdges += 1
+    const size = Math.round((0.65 + edgeScaler(e.weight) * (3.2 - 0.65)) * 100) / 100
+    graph.addUndirectedEdgeWithKey(e.key, e.sourceId, e.targetId, {
+      size,
+      color: e.inBackbone ? '#9eb2aa' : '#dce4e0',
+      zIndex: e.inBackbone ? 2 : 1,
+      sourceId: e.sourceId,
+      targetId: e.targetId,
+      sourceName: titleByTeamId.get(e.sourceId) ?? e.sourceId,
+      targetName: titleByTeamId.get(e.targetId) ?? e.targetId,
+      weight: e.weight,
+      kind: e.inBackbone ? 'core' : 'weak',
+      inBackboneCore: e.inBackbone,
+      inBackbone: e.inBackbone,
+      isTeamEdge: true,
+    })
+  }
+
+  return {
+    graph,
+    defaultColorBy,
+    legends: {
+      topic: topicAssignment.legend,
+      org: orgAssignment.legend,
+      bridge: bridgeLegend,
+    },
+    stats: {
+      totalTeams: rankedTeams.length,
+      totalEdges: sortedTeamEdges.length,
+      backboneEdges,
+      maxWeight,
+      maxMemberCount,
+    },
+  }
+}
+
+/**
+ * Builds Level 1 Team Internal Scholar Network using Louvain internal sub-group detection,
+ * our proven 3-stage widescreen (~1.75 : 1) pixel-calibrated cluster packing + zero-overlap disc separation,
+ * MST backbone tagging (`inBackbone`), semantic `community` vs `org` coloring, and external bridge scholar metadata.
+ */
+export function buildTeamDetailGraph(input: TeamDetailPipelineInput): TeamDetailGraphResult {
+  // 1. Deduplicate scholar nodes deterministically
+  const scholarById = new Map<string, TeamDetailScholarInput>()
+  for (const n of input.nodes) {
+    if (!n.id) continue
+    const prev = scholarById.get(n.id)
+    if (!prev || n.degree > prev.degree) {
+      scholarById.set(n.id, n)
+    }
+  }
+  const sortedScholars = Array.from(scholarById.values()).sort((a, b) =>
+    compareCodePoint(a.id, b.id),
+  )
+
+  // 2. Reuse our proven 3-stage Louvain + widescreen (~1.75:1) zero-overlap layout engine!
+  const baseOverview = buildOverviewGraph({
+    nodes: sortedScholars.map((s) => ({
+      id: s.id,
+      name: s.name,
+      affiliation: s.affiliation,
+      degree: s.degree,
+      paper_count: s.paper_count,
+    })),
+    edges: [...input.edges],
+  })
+
+  const graph = baseOverview.graph
+
+  // Pre-boost official team leaders before running final zero-overlap screen-space separation
+  let leaderCount = 0
+  for (const s of sortedScholars) {
+    if (!s.is_leader || !graph.hasNode(s.id)) continue
+    leaderCount += 1
+    const curSize = graph.getNodeAttribute(s.id, 'size')
+    const boosted = Math.max(curSize, 9.6)
+    graph.setNodeAttribute(s.id, 'size', boosted)
+    graph.setNodeAttribute(s.id, 'baseSize', boosted)
+  }
+
+  // Re-verify zero-overlap after leader boost or when caller passes a custom viewport
+  const hasCustomViewport = Boolean(
+    input.viewport &&
+      Number.isFinite(input.viewport.width) &&
+      Number.isFinite(input.viewport.height) &&
+      input.viewport.width > 240 &&
+      input.viewport.height > 200,
+  )
+  if (graph.order > 1 && (leaderCount > 0 || hasCustomViewport)) {
+    const stageW = hasCustomViewport ? input.viewport!.width : 1141
+    const stageH = hasCustomViewport ? input.viewport!.height : 589
+    const nCount = sortedScholars.length
+    const xs = sortedScholars.map((s) => graph.getNodeAttribute(s.id, 'x'))
+    const ys = sortedScholars.map((s) => graph.getNodeAttribute(s.id, 'y'))
+    const rs = sortedScholars.map((s) => graph.getNodeAttribute(s.id, 'size'))
+
+    for (let pass = 0; pass < 16; pass += 1) {
+      let bMinX = Number.POSITIVE_INFINITY
+      let bMaxX = Number.NEGATIVE_INFINITY
+      let bMinY = Number.POSITIVE_INFINITY
+      let bMaxY = Number.NEGATIVE_INFINITY
+      for (let i = 0; i < nCount; i += 1) {
+        const xi = xs[i] ?? 0
+        const yi = ys[i] ?? 0
+        if (xi < bMinX) bMinX = xi
+        if (xi > bMaxX) bMaxX = xi
+        if (yi < bMinY) bMinY = yi
+        if (yi > bMaxY) bMaxY = yi
+      }
+      const spanX = Math.max(1, bMaxX - bMinX)
+      const spanY = Math.max(1, bMaxY - bMinY)
+      const effPxPerUnit = Math.max(
+        0.25,
+        Math.min(
+          computeConservativePxPerUnit(spanX, spanY),
+          computeSigmaPxPerUnit(spanX, spanY, stageW, stageH, SIGMA_STAGE_PADDING),
+        ),
+      )
+
+      let violations = 0
+      for (let i = 0; i < nCount; i += 1) {
+        for (let j = i + 1; j < nCount; j += 1) {
+          const xi = xs[i] ?? 0
+          const yi = ys[i] ?? 0
+          const xj = xs[j] ?? 0
+          const yj = ys[j] ?? 0
+          const ri = rs[i] ?? 4.5
+          const rj = rs[j] ?? 4.5
+          const reqGraphDist = ((ri + rj) * 1.18 + 3.5) / effPxPerUnit
+          const dx = xj - xi
+          const dy = yj - yi
+          const dist = Math.hypot(dx, dy)
+          if (dist < reqGraphDist - 1e-5) {
+            violations += 1
+            let ux: number
+            let uy: number
+            if (dist > 1e-6) {
+              ux = dx / dist
+              uy = dy / dist
+            } else {
+              const phi = ((i * 11 + j * 17) % 16) * (Math.PI / 8)
+              ux = Math.cos(phi)
+              uy = Math.sin(phi)
+            }
+            const push = (reqGraphDist - dist) * 0.54
+            const wi = rj / (ri + rj)
+            const wj = 1 - wi
+            xs[i] = xi - ux * push * wi
+            ys[i] = yi - uy * push * wi
+            xs[j] = xj + ux * push * wj
+            ys[j] = yj + uy * push * wj
+          }
+        }
+      }
+      if (violations === 0) break
+    }
+
+    let fMinX = Number.POSITIVE_INFINITY
+    let fMaxX = Number.NEGATIVE_INFINITY
+    let fMinY = Number.POSITIVE_INFINITY
+    let fMaxY = Number.NEGATIVE_INFINITY
+    for (let i = 0; i < nCount; i += 1) {
+      const xi = xs[i] ?? 0
+      const yi = ys[i] ?? 0
+      if (xi < fMinX) fMinX = xi
+      if (xi > fMaxX) fMaxX = xi
+      if (yi < fMinY) fMinY = yi
+      if (yi > fMaxY) fMaxY = yi
+    }
+    const fMidX = Number.isFinite(fMinX) ? 0.5 * (fMinX + fMaxX) : 0
+    const fMidY = Number.isFinite(fMinY) ? 0.5 * (fMinY + fMaxY) : 0
+    sortedScholars.forEach((s, i) => {
+      graph.setNodeAttribute(s.id, 'x', normalizeZero((xs[i] ?? 0) - fMidX))
+      graph.setNodeAttribute(s.id, 'y', normalizeZero((ys[i] ?? 0) - fMidY))
+    })
+  }
+
+  // 3. Build affiliation (org) semantic palette & internal sub-community legend
+  const orgAssignment = buildCategoryLegendAndColors(
+    sortedScholars.map((s) => {
+      const cleanAff = cleanAffiliation(s.affiliation)
+      const normKey = normalizeAffiliationKey(s.affiliation)
+      return {
+        itemId: s.id,
+        rawKey: normKey ? `org:${normKey}` : null,
+        rawLabel: cleanAff || null,
+        scholarWeight: 1,
+      }
+    }),
+    '未署名机构',
+  )
+
+  const communityLegend: TeamLegendItem[] = baseOverview.communities.map((comm) => ({
+    key: `comm:${comm.id}`,
+    label: comm.title,
+    color: comm.color,
+    count: comm.memberCount,
+    scholarCount: comm.memberCount,
+  }))
+
+  // 4. Rank scholars by (is_leader DESC, degree DESC, paper_count DESC, id ASC) and enrich bridge/leader attributes
+  const rankedScholars = [...sortedScholars].sort((a, b) => {
+    if (a.is_leader !== b.is_leader) return a.is_leader ? -1 : 1
+    const da = graph.hasNode(a.id) ? graph.getNodeAttribute(a.id, 'degree') : a.degree
+    const db = graph.hasNode(b.id) ? graph.getNodeAttribute(b.id, 'degree') : b.degree
+    if (db !== da) return db - da
+    if (b.paper_count !== a.paper_count) return b.paper_count - a.paper_count
+    return compareCodePoint(a.id, b.id)
+  })
+  const rankByScholarId = new Map<string, number>()
+  rankedScholars.forEach((s, idx) => {
+    rankByScholarId.set(s.id, idx)
+  })
+
+  let bridgeScholarCount = 0
+
+  for (const s of sortedScholars) {
+    if (!graph.hasNode(s.id)) continue
+    const sortedBridges = [...(s.bridge_teams ?? [])].sort((a, b) => {
+      if (b.weight !== a.weight) return b.weight - a.weight
+      return compareCodePoint(a.team_id, b.team_id)
+    })
+    const bridgeCount = sortedBridges.length
+    const isBridgeScholar = bridgeCount > 0
+    if (isBridgeScholar) bridgeScholarCount += 1
+
+    const existingAttrs = graph.getNodeAttributes(s.id)
+    const commColor = existingAttrs.communityColor ?? existingAttrs.color
+    const orgColor = orgAssignment.colorByNodeId.get(s.id) ?? SUPERGRAPH_OTHER_COLOR
+    const orgKey = orgAssignment.keyByNodeId.get(s.id) ?? SUPERGRAPH_OTHER_KEY
+    const orgLabel = orgAssignment.labelByNodeId.get(s.id) ?? '未署名机构'
+    const rankIdx = rankByScholarId.get(s.id) ?? 0
+    const finalSize = existingAttrs.baseSize ?? existingAttrs.size
+
+    graph.mergeNodeAttributes(s.id, {
+      size: finalSize,
+      baseSize: finalSize,
+      kind: 'scholar',
+      isLeader: Boolean(s.is_leader),
+      role: s.is_leader ? 'hub' : existingAttrs.role,
+      forceLabel: Boolean(s.is_leader) || Boolean(existingAttrs.forceLabel),
+      zIndex: s.is_leader ? 12 : existingAttrs.zIndex,
+      rankIndex: rankIdx,
+      communityColor: commColor,
+      communityKey: `comm:${existingAttrs.communityId}`,
+      orgKey,
+      orgLabel,
+      orgColor,
+      isBridgeScholar,
+      bridgeTeamCount: bridgeCount,
+      bridgeTeamTitles: sortedBridges.map((b) => b.title.trim() || b.team_id),
+      bridgeDegree: bridgeCount,
+    })
+  }
+
+  // 5. Tag pure MST/MSF backbone edges (`inBackbone = true`, `kind = 'core' | 'weak'`)
+  const msfEdgeKeys = computeMsfEdgeKeys(sortedScholars, input.edges)
+  let backboneEdgeCount = 0
+  let maxWeight = 0
+
+  graph.forEachEdge((edgeKey, attrs, source, target) => {
+    const inMst = msfEdgeKeys.has(edgeKey)
+    if (inMst) backboneEdgeCount += 1
+    if (attrs.weight > maxWeight) maxWeight = attrs.weight
+
+    const sCommId = graph.getNodeAttribute(source, 'communityId')
+    const tCommId = graph.getNodeAttribute(target, 'communityId')
+    const sCommColor = graph.getNodeAttribute(source, 'communityColor') ?? MINOR_CLUSTER_COLOR
+    const color = inMst
+      ? sCommId === tCommId && sCommColor !== MINOR_CLUSTER_COLOR
+        ? blendHexColors(sCommColor, '#cfd9d5', 0.38)
+        : '#9db0a8'
+      : '#dce4e0'
+
+    graph.mergeEdgeAttributes(edgeKey, {
+      color,
+      zIndex: inMst ? 2 : 1,
+      kind: inMst ? 'core' : 'weak',
+      inBackbone: inMst,
+      isTeamEdge: false,
+    })
+  })
+
+  return {
+    graph,
+    communities: baseOverview.communities,
+    legends: {
+      community: communityLegend,
+      org: orgAssignment.legend,
+    },
+    stats: {
+      memberCount: graph.order,
+      edgeCount: graph.size,
+      backboneEdgeCount,
+      bridgeScholarCount,
+      leaderCount,
+      maxWeight,
+    },
+  }
 }

@@ -2,14 +2,16 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import {
+  ArrowRight,
   ExternalLink,
   FileText,
   GitBranch,
+  Network,
   Target,
   X,
 } from '@lucide/vue'
 import type { CoauthorNodeAttrs } from './graph-pipeline'
-import type { ScholarSelection } from '../public-types'
+import type { CollaborationTeamBridgeRef, ScholarSelection } from '../public-types'
 import type { CoauthorLens } from './CoauthorScopeBar.vue'
 
 const props = defineProps<{
@@ -18,6 +20,7 @@ const props = defineProps<{
   centerScholar: ScholarSelection | null
   centerAffiliation?: string | null
   connectedToCenterWeight: number | null
+  bridgeTeams?: CollaborationTeamBridgeRef[]
 }>()
 
 const emit = defineEmits<{
@@ -25,6 +28,7 @@ const emit = defineEmits<{
   setCenter: [scholar: ScholarSelection]
   findPathFromCenter: [target: ScholarSelection]
   setPathOrigin: [origin: ScholarSelection]
+  jumpToTeam: [teamId: string]
   openEvidence: [
     payload: {
       sourceId: string
@@ -166,6 +170,36 @@ function onOpenSharedPapers() {
       </div>
       <div v-if="node.latestYear !== undefined" class="col-span-2 border-t border-hairline/80 pt-1 text-[11px] text-ink-muted">
         最近合作年份：<strong class="font-medium text-ink-secondary">{{ node.latestYear }} 年</strong>
+      </div>
+    </div>
+
+    <!-- External Bridge Partner Teams (Level 1 Team Internal View) -->
+    <div
+      v-if="bridgeTeams && bridgeTeams.length"
+      class="mt-2.5 space-y-1.5 rounded-[var(--radius-sm)] border border-amber-700/20 bg-amber-50/55 p-2.5"
+    >
+      <div class="flex items-center justify-between text-[11px] font-medium text-amber-900">
+        <span class="inline-flex items-center gap-1">
+          <Network class="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span>对外桥梁团队（{{ bridgeTeams.length }}）</span>
+        </span>
+        <span class="text-[10px] text-amber-800/80">点击直达</span>
+      </div>
+      <div class="max-h-[112px] space-y-1 overflow-y-auto">
+        <button
+          v-for="bt in bridgeTeams.slice(0, 5)"
+          :key="bt.team_id"
+          type="button"
+          class="flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-[var(--radius-xs)] border border-amber-700/15 bg-surface/90 px-2 py-1 text-left text-[11.5px] transition-colors hover:border-amber-700/40 hover:bg-surface"
+          :title="`跳转到 ${bt.title} 内部网络`"
+          @click="emit('jumpToTeam', bt.team_id)"
+        >
+          <span class="min-w-0 flex-1 truncate font-medium text-ink">{{ bt.title }}</span>
+          <span class="inline-flex shrink-0 items-center gap-0.5 text-[10.5px] font-medium text-amber-900 tabular-nums">
+            <span>{{ bt.weight }}篇</span>
+            <ArrowRight class="h-2.5 w-2.5" aria-hidden="true" />
+          </span>
+        </button>
       </div>
     </div>
 

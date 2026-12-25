@@ -296,7 +296,9 @@
         "merge_organizations",
         "get_admin_entity_context",
         "get_admin_organization",
-        "get_collaboration_overview"
+        "get_collaboration_overview",
+        "get_collaboration_teams",
+        "get_collaboration_team_detail"
       ],
       "cases": [
         "AC12",
@@ -304,7 +306,9 @@
         "AC27",
         "AC33",
         "AC51",
-        "AC58"
+        "AC58",
+        "AC67",
+        "AC68"
       ]
     },
     "FR13": {
@@ -312,13 +316,19 @@
         "get_collaboration_graph",
         "get_shortest_path",
         "get_edge_evidence",
-        "get_collaboration_overview"
+        "get_collaboration_overview",
+        "get_collaboration_teams",
+        "get_collaboration_team_detail",
+        "get_collaboration_team_edge_evidence"
       ],
       "cases": [
         "AC12",
         "AC28",
         "AC29",
-        "AC33"
+        "AC33",
+        "AC67",
+        "AC68",
+        "AC69"
       ]
     },
     "FR14": {
@@ -600,13 +610,18 @@
       "get_collaboration_graph",
       "search_organizations",
       "get_admin_overview",
-      "get_collaboration_overview"
+      "get_collaboration_overview",
+      "get_collaboration_teams",
+      "get_collaboration_team_detail"
     ],
     "UC11": [
       "get_collaboration_graph",
       "get_shortest_path",
       "get_edge_evidence",
-      "get_collaboration_overview"
+      "get_collaboration_overview",
+      "get_collaboration_teams",
+      "get_collaboration_team_detail",
+      "get_collaboration_team_edge_evidence"
     ],
     "UC12": [
       "set_account_status",

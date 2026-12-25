@@ -1314,6 +1314,62 @@
         "get_scholar_collaboration",
         "get_edge_evidence"
       ]
+    },
+    {
+      "id": "AC67",
+      "requirements": [
+        "FR12",
+        "FR13"
+      ],
+      "original_acceptance": [
+        "AT12",
+        "AT13"
+      ],
+      "operation": "get_collaboration_teams",
+      "given": "线上或测试库存在多机构已发布真实合著学者及可选的预计算星图快照",
+      "when": "按可选机构、主题、年份、granularity（coarse/standard/fine）、max_teams 与 q 调用 get_collaboration_teams；并在可见性重建期间再次请求",
+      "then": "返回团队聚合超图（含预计算坐标、MSF 与 Top-6 跨团边、size_histogram 与 DI21 快照信封），高频大校切片 source=atlas、其余切片 source=realtime；提供 q 时返回 matched_team_ids 并补齐命中团队；可见性重建期间返回 503，非法参数返回 400",
+      "status": "not_executed",
+      "operations": [
+        "get_collaboration_teams"
+      ]
+    },
+    {
+      "id": "AC68",
+      "requirements": [
+        "FR12",
+        "FR13"
+      ],
+      "original_acceptance": [
+        "AT12",
+        "AT13"
+      ],
+      "operation": "get_collaboration_team_detail",
+      "given": "已通过 get_collaboration_teams 获得有效 data_version 与团队 team_id",
+      "when": "携带该 data_version 与可选 limit（10..200）调用 get_collaboration_team_detail，并测试未知 team_id 与过期 data_version",
+      "then": "有效请求返回该团队概要、truncated 标志、内部学者节点（含 is_leader 与 bridge_teams）、内部边与新签发的学者级 EvidenceOnly 快照元数据（可复用 get_edge_evidence）；团队不存在返回 404，快照过期返回 410，重建中返回 503",
+      "status": "not_executed",
+      "operations": [
+        "get_collaboration_team_detail",
+        "get_edge_evidence"
+      ]
+    },
+    {
+      "id": "AC69",
+      "requirements": [
+        "FR13"
+      ],
+      "original_acceptance": [
+        "AT13"
+      ],
+      "operation": "get_collaboration_team_edge_evidence",
+      "given": "超图快照中存在连接 source_team_id 与 target_team_id 的跨团合著边，且其中部分论文在分页期间可能被下架",
+      "when": "携带超图 data_version、page_size（1..50）与可选 cursor 分页调用 get_collaboration_team_edge_evidence，并测试不存在的团队边与过期 data_version",
+      "then": "复用 AchievementPage 返回去重跨团合著论文证据并逐页核对 published 状态与双方团队公开作者存在性（已下架项被移除并设置 visibility_adjusted 与 removed_in_page）；团队或边不存在返回 404，快照过期返回 410，重建中返回 503",
+      "status": "not_executed",
+      "operations": [
+        "get_collaboration_team_edge_evidence"
+      ]
     }
   ],
   "revision": "2026-12-01：基线2.2收敛与终审修补（97操作/115字段/60AC）；SP03改精确置顶+加权BM25，DI20明确total为索引查询时刻命中数"

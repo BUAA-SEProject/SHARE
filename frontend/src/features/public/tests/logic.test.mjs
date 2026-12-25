@@ -24,6 +24,9 @@ import { PublicApiError } from '../public-errors.ts'
 import {
   mockGetAchievement,
   mockGetCollaborationGraph,
+  mockGetCollaborationTeamDetail,
+  mockGetCollaborationTeamEdgeEvidence,
+  mockGetCollaborationTeams,
   mockGetEdgeEvidence,
   mockGetScholar,
   mockGetShortestPath,
@@ -374,4 +377,84 @@ test('公开字典：分类体系版本与机构搜索', () => {
   assert.equal(organizations.total, 2)
   assert.ok(organizations.items.every((item) => item.name.includes('示例')))
   assert.equal(mockSearchOrganizations('', 20).total, 4)
+})
+
+test('团队聚合超图：三档粒度、成员检索、Level 1 下钻与跨团证据分页', () => {
+  const standard = mockGetCollaborationTeams({ granularity: 'standard', max_teams: 2000 })
+  assert.equal(standard.granularity, 'standard')
+  assert.equal(standard.source, 'atlas')
+  assert.equal(standard.total_teams, 3)
+  assert.equal(standard.teams.length, 3)
+  assert.ok(standard.edges.length >= 2)
+  assert.equal(standard.size_histogram.length, 4)
+
+  const coarse = mockGetCollaborationTeams({ granularity: 'coarse' })
+  assert.equal(coarse.granularity, 'coarse')
+  assert.equal(coarse.source, 'realtime')
+  assert.equal(coarse.total_teams, 2)
+  assert.notEqual(coarse.data_version, standard.data_version)
+
+  const fine = mockGetCollaborationTeams({ granularity: 'fine' })
+  assert.equal(fine.granularity, 'fine')
+  assert.equal(fine.total_teams, 4)
+  assert.notEqual(fine.data_version, standard.data_version)
+  assert.notEqual(fine.data_version, coarse.data_version)
+
+  // Snapshot isolation across granularities: querying standard detail AFTER fine still resolves standard snapshot
+  const standardLeadTeam = standard.teams[0]
+  const standardDetailAfterFine = mockGetCollaborationTeamDetail(standardLeadTeam.team_id, {
+    data_version: standard.data_version,
+    limit: 120,
+  })
+  assert.equal(standardDetailAfterFine.team.member_count, standardLeadTeam.member_count)
+  assert.equal(standardDetailAfterFine.nodes.length, standardLeadTeam.member_count)
+
+  // Over-long q (> 100 chars) rejected with 400 INVALID_REQUEST
+  expectApiError(
+    () => mockGetCollaborationTeams({ q: 'a'.repeat(101) }),
+    'INVALID_REQUEST',
+    400,
+  )
+
+  // Member search (q matches non-leader member 苏晚晴)
+  const searched = mockGetCollaborationTeams({ granularity: 'standard', q: '苏晚晴' })
+  assert.equal(searched.data_version, standard.data_version)
+  assert.ok(Array.isArray(searched.matched_team_ids))
+  assert.equal(searched.matched_team_ids.length, 1)
+
+  const firstTeamId = searched.teams[0].team_id
+  const detail = mockGetCollaborationTeamDetail(firstTeamId, {
+    data_version: searched.data_version,
+    limit: 120,
+  })
+  assert.equal(detail.team.team_id, firstTeamId)
+  assert.ok(detail.nodes.length >= 2)
+  assert.ok(detail.nodes.some((n) => n.is_leader))
+  assert.ok(detail.nodes.some((n) => n.bridge_teams.length > 0))
+
+  // Cross-team edge evidence
+  const edge = searched.edges[0]
+  assert.ok(edge)
+  const teamEvidence = mockGetCollaborationTeamEdgeEvidence(
+    edge.source_team_id,
+    edge.target_team_id,
+    { data_version: searched.data_version, page_size: 20 },
+  )
+  assert.equal(teamEvidence.total, edge.weight)
+  assert.equal(teamEvidence.items.length, edge.weight)
+
+  // Stale data_version triggers 410 CURSOR_EXPIRED
+  expectApiError(
+    () => mockGetCollaborationTeamDetail(firstTeamId, { data_version: 99999 }),
+    'CURSOR_EXPIRED',
+    410,
+  )
+  expectApiError(
+    () =>
+      mockGetCollaborationTeamEdgeEvidence(edge.source_team_id, edge.target_team_id, {
+        data_version: 99999,
+      }),
+    'CURSOR_EXPIRED',
+    410,
+  )
 })

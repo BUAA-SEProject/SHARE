@@ -13,6 +13,9 @@ mod collaboration_store;
 mod projector;
 pub use projector::has_urgent_takedown_pending;
 mod statistics;
+mod team_atlas;
+mod team_clustering;
+pub use team_atlas::refresh_team_atlases;
 
 pub const MODULE_ID: &str = "07-stats-coauthor";
 

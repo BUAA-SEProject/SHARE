@@ -1156,3 +1156,370 @@ async fn check_evidence_networks(pool: PgPool) {
     let rebuilt = get_json(&app, ego_url).await;
     assert_eq!(rebuilt["edges"].as_array().unwrap().len(), 2);
 }
+
+const TEAMS: &str = "/api/v1/collaboration/teams";
+
+async fn team_fixture(pool: &PgPool) -> AppState {
+    // 四个五人团队。前两队另有两篇共同论文，团队排序和带头人均按公开编号决胜。
+    sqlx::raw_sql(
+        "INSERT INTO scholars(public_id,name,normalized_name,publication_status)
+         SELECT ('00000000-0000-0000-0000-'||lpad(to_hex(i),12,'0'))::uuid,
+                'Member'||i,'member'||i,'published' FROM generate_series(1,20) i ORDER BY i;
+         INSERT INTO organizations(canonical_name,normalized_name) VALUES ('甲大学','甲大学');
+         INSERT INTO topics(system,system_version,code,name) VALUES ('topic','topic-v1','01','工程');
+         INSERT INTO achievements(public_id,type,title,normalized_title,statistical_year,publication_status)
+         SELECT ('00000000-0000-0000-0000-'||lpad(to_hex(i+256),12,'0'))::uuid,
+                'paper','p'||i,'p'||i,2024,'published' FROM generate_series(1,42) i ORDER BY i;
+         INSERT INTO achievement_classifications(achievement_id,topic_id)
+         SELECT a.id,t.id FROM achievements a CROSS JOIN topics t;
+         INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,status,affiliation_org_id)
+         SELECT a.id,s.id,s.name,'author','confirmed',o.id
+         FROM achievements a CROSS JOIN scholars s CROSS JOIN organizations o
+         WHERE (a.id-1)/10=(s.id-1)/5 OR (a.id>40 AND s.id<=10)"
+    ).execute(pool).await.unwrap();
+    let state = AppState::new(pool.clone(), AppConfig::from_env().unwrap());
+    share_mod_stats::run_projector_tick(&state).await.unwrap();
+    state
+}
+
+async fn team_error(app: &axum::Router, url: &str, status: StatusCode, code: &str) {
+    let request = Request::builder().uri(url).body(Body::empty()).unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), status, "{url}");
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap()["code"],
+        code
+    );
+}
+
+async fn hide_bridge(pool: &PgPool) {
+    publish(
+        pool,
+        "UPDATE achievements SET publication_status='hidden' WHERE title='p42'",
+        outbox_events::object_kind::ACHIEVEMENT,
+        outbox_events::event_type::ACHIEVEMENT_HIDDEN,
+        id(256 + 42),
+        json!({"data_scope":"real","affected_years":[2024]}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn team_granularity_and_search_reuse_the_complete_slice() {
+    with_scratch_database(|pool| async move {
+        let app = app(team_fixture(&pool).await);
+        for mode in ["coarse", "standard", "fine"] {
+            let url = format!("{TEAMS}?granularity={mode}&max_teams=1");
+            let first = get_json(&app, url.clone()).await;
+            assert_eq!(first["source"], "realtime");
+            assert_eq!(first["granularity"], mode);
+            assert_eq!(first["total_teams"], 4);
+            assert_eq!(first["displayed_teams"], 1);
+            assert_eq!(first["eligible_scholar_count"], 20);
+            assert_eq!(first["covered_scholar_count"], 20);
+            assert_eq!(first["real_count"], 42);
+            assert_eq!(
+                first["size_histogram"],
+                json!([
+                    {"min_size":2,"team_count":4,"scholar_count":20},
+                    {"min_size":5,"team_count":4,"scholar_count":20},
+                    {"min_size":10,"team_count":0,"scholar_count":0},
+                    {"min_size":20,"team_count":0,"scholar_count":0}
+                ])
+            );
+            assert_eq!(first["edges"], json!([]));
+            assert!(first["matched_team_ids"].is_null());
+            let found = get_json(&app, format!("{url}&q=%20mEmBeR10%20")).await;
+            assert_eq!(found["snapshot_id"], first["snapshot_id"]);
+            assert_eq!(found["matched_team_ids"], json!([id(6)]));
+            assert_eq!(found["displayed_teams"], 2);
+            assert_eq!(found["displayed_edges"], 1);
+            assert_eq!(found["edges"][0]["weight"], 2);
+            assert!(found["edges"][0].get("paper_ids").is_none());
+            let team = &found["teams"][1];
+            assert_eq!(team["team_id"], json!(id(6)));
+            assert_eq!(team["primary_org"]["name"], "甲大学");
+            assert_eq!(team["primary_topic"]["name"], "工程");
+            assert!(team["x"].as_f64().unwrap().abs() <= 1.75);
+            assert!(team["y"].as_f64().unwrap().abs() <= 1.);
+            assert!(
+                team["leaders"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|l| l["name"] != "Member10")
+            );
+        }
+        for query in [
+            "max_teams=0",
+            "max_teams=3501",
+            "unknown=x",
+            "year_from=999",
+            "granularity=other",
+        ] {
+            team_error(
+                &app,
+                &format!("{TEAMS}?{query}"),
+                StatusCode::BAD_REQUEST,
+                "INVALID_REQUEST",
+            )
+            .await;
+        }
+        team_error(
+            &app,
+            &format!("{TEAMS}?q={}", "x".repeat(101)),
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+        )
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn atlas_refresh_is_atomic_and_tightening_precedes_cache_hits() {
+    with_scratch_database(|pool| async move {
+        let state = team_fixture(&pool).await;
+        let app = app(state.clone());
+        assert_eq!(get_json(&app, TEAMS.into()).await["source"], "realtime");
+        assert_eq!(
+            share_mod_stats::refresh_team_atlases(&state).await.unwrap(),
+            1
+        );
+        assert_eq!(
+            share_mod_stats::refresh_team_atlases(&state).await.unwrap(),
+            0
+        );
+        let counts: (i32, i64) = sqlx::query_as(
+            "SELECT total_teams,
+            (SELECT count(*) FROM coauthor_team_members WHERE atlas_key='global:real')
+            FROM coauthor_team_atlas WHERE atlas_key='global:real'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(counts, (4, 20));
+        let atlas = get_json(&app, format!("{TEAMS}?q=member10")).await;
+        assert_eq!(atlas["source"], "atlas");
+        assert_eq!(atlas["matched_team_ids"], json!([id(6)]));
+        let detail = format!("{TEAMS}/{}?data_version={}", id(1), atlas["data_version"]);
+        assert_eq!(
+            get_json(&app, detail.clone()).await["nodes"][0]["bridge_teams"][0]["weight"],
+            2
+        );
+        hide_bridge(&pool).await;
+        for url in [TEAMS, &detail] {
+            team_error(
+                &app,
+                url,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "VIEW_REBUILDING",
+            )
+            .await;
+        }
+        share_mod_stats::run_projector_tick(&state).await.unwrap();
+        let fresh = get_json(&app, TEAMS.into()).await;
+        assert_eq!(fresh["source"], "realtime");
+        assert_eq!(fresh["edges"][0]["weight"], 1);
+        assert_ne!(fresh["snapshot_id"], atlas["snapshot_id"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn team_detail_issues_scholar_evidence_version() {
+    with_scratch_database(|pool| async move {
+        let app = app(team_fixture(&pool).await);
+        let teams = get_json(&app, TEAMS.into()).await;
+        let v = &teams["data_version"];
+        let detail = get_json(&app, format!("{TEAMS}/{}?data_version={v}", id(1))).await;
+        assert_eq!(detail["team"], teams["teams"][0]);
+        assert_eq!(detail["displayed_members"], 5);
+        assert_eq!(detail["truncated"], false);
+        assert_eq!(detail["nodes"][0]["degree"], 4);
+        assert_eq!(detail["nodes"][3]["is_leader"], false);
+        assert_eq!(
+            detail["nodes"][0]["bridge_teams"],
+            json!([{"team_id":id(6),"title":"Member6、Member7 团队","weight":2}])
+        );
+        assert_eq!(detail["edges"].as_array().unwrap().len(), 10);
+        assert_eq!(
+            detail["edges"][0],
+            json!({"source_id":id(1),"target_id":id(2),"weight":12})
+        );
+        assert_ne!(detail["data_version"], *v);
+        let evidence = get_json(
+            &app,
+            format!(
+                "/api/v1/collaboration/edges/{}/{}/evidence?data_version={}",
+                id(1),
+                id(2),
+                detail["data_version"]
+            ),
+        )
+        .await;
+        assert_eq!(evidence["items"].as_array().unwrap().len(), 12);
+        team_error(
+            &app,
+            &format!("{TEAMS}/{}?data_version=0", id(1)),
+            StatusCode::GONE,
+            "CURSOR_EXPIRED",
+        )
+        .await;
+        team_error(
+            &app,
+            &format!("{TEAMS}/{}?data_version={v}", id(99)),
+            StatusCode::NOT_FOUND,
+            "RESOURCE_NOT_FOUND",
+        )
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn team_evidence_rechecks_each_page_after_takedown() {
+    with_scratch_database(|pool| async move {
+        let state = team_fixture(&pool).await;
+        share_mod_stats::refresh_team_atlases(&state).await.unwrap();
+        let app = app(state.clone());
+        let teams = get_json(&app, TEAMS.into()).await;
+        let url = |a, b| {
+            format!(
+                "/api/v1/collaboration/team-edges/{}/{}/evidence?data_version={}&page_size=1",
+                id(a),
+                id(b),
+                teams["data_version"]
+            )
+        };
+        let first = get_json(&app, url(1, 6)).await;
+        assert_eq!(first["total"], 2);
+        assert_eq!(first["items"][0]["id"], json!(id(256 + 41)));
+        let next = format!(
+            "{}&cursor={}",
+            url(6, 1),
+            first["next_cursor"].as_str().unwrap()
+        );
+        team_error(
+            &app,
+            &format!("{next}0"),
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+        )
+        .await;
+        team_error(&app, &url(1, 1), StatusCode::BAD_REQUEST, "INVALID_REQUEST").await;
+        team_error(
+            &app,
+            &url(1, 11),
+            StatusCode::NOT_FOUND,
+            "RESOURCE_NOT_FOUND",
+        )
+        .await;
+        hide_bridge(&pool).await;
+        team_error(
+            &app,
+            &next,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "VIEW_REBUILDING",
+        )
+        .await;
+        share_mod_stats::run_projector_tick(&state).await.unwrap();
+        let last = get_json(&app, next).await;
+        assert_eq!(last["items"], json!([]));
+        assert_eq!(last["total"], 2);
+        assert_eq!(last["removed_in_page"], 1);
+        assert_eq!(last["visibility_adjusted"], true);
+        assert!(last["next_cursor"].is_null());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn atlas_refreshes_when_only_simulated_visibility_advances() {
+    with_scratch_database(|pool| async move {
+        let state = team_fixture(&pool).await;
+        let refresh = || share_mod_stats::refresh_team_atlases(&state);
+        assert_eq!(refresh().await.unwrap(), 1);
+        let versions = || sqlx::query_as::<_, (i64, i64)>(
+            "SELECT graph_version, visibility_ver FROM coauthor_team_atlas WHERE atlas_key='global:real'"
+        ).fetch_one(&pool);
+        let (graph, visibility) = versions().await.unwrap();
+        publish(
+            &pool,
+            "INSERT INTO scholars(public_id,name,normalized_name,data_scope,publication_status)
+             VALUES ('00000000-0000-0000-0000-000000000099','模拟学者','模拟学者','simulated','hidden')",
+            outbox_events::object_kind::SCHOLAR,
+            outbox_events::event_type::SCHOLAR_HIDDEN,
+            id(0x99),
+            json!({"data_scope":"simulated"}),
+        ).await;
+        let expected: i64 = sqlx::query_scalar("SELECT max(id) FROM outbox_events WHERE priority=1")
+            .fetch_one(&pool).await.unwrap();
+        assert!(expected > visibility);
+        assert_eq!(refresh().await.unwrap(), 1);
+        assert_eq!(versions().await.unwrap(), (graph, expected));
+        assert_eq!(refresh().await.unwrap(), 0);
+        assert_eq!(get_json(&app(state), TEAMS.into()).await["source"], "atlas");
+    }).await;
+}
+
+#[tokio::test]
+async fn team_evidence_rechecks_year_topic_and_both_teams_affiliations() {
+    with_scratch_database(|pool| async move {
+        let app = app(team_fixture(&pool).await);
+        let (org, topic): (Uuid, Uuid) = sqlx::query_as(
+            "SELECT o.public_id, t.public_id FROM organizations o CROSS JOIN topics t"
+        ).fetch_one(&pool).await.unwrap();
+        let teams = get_json(&app, format!("{TEAMS}?year_from=2024&year_to=2024&org_id={org}&topic_id={topic}")).await;
+        let url = format!("/api/v1/collaboration/team-edges/{}/{}/evidence?data_version={}", id(1), id(6), teams["data_version"]);
+        let first = get_json(&app, url.clone()).await;
+        assert_eq!(first["items"].as_array().unwrap().len(), 2);
+        assert!(first.get("snapshot_id").is_none() && first.get("expires_at").is_none());
+        for (change, removed) in [
+            ("UPDATE achievements SET statistical_year=2023 WHERE title='p41'", 1),
+            ("UPDATE achievements SET statistical_year=2025 WHERE title='p41'", 1),
+            ("UPDATE achievements SET statistical_year=2024 WHERE title='p41';
+             DELETE FROM achievement_classifications WHERE achievement_id=41", 1),
+            ("INSERT INTO achievement_classifications(achievement_id,topic_id) SELECT 41,id FROM topics;
+             UPDATE contributions SET affiliation_org_id=NULL WHERE scholar_id BETWEEN 6 AND 10", 2),
+        ] {
+            sqlx::raw_sql(change).execute(&pool).await.unwrap();
+            let page = get_json(&app, url.clone()).await;
+            assert_eq!(page["removed_in_page"], removed);
+            assert_eq!(page["visibility_adjusted"], true);
+        }
+    }).await;
+}
+
+#[tokio::test]
+async fn atlas_counts_merged_affiliations_once_and_prunes_below_threshold() {
+    with_scratch_database(|pool| async move {
+        let state = team_fixture(&pool).await;
+        sqlx::raw_sql(
+            "INSERT INTO organizations(canonical_name, normalized_name, status, merged_into_id)
+             VALUES ('旧校名', '旧校名', 'merged', 1), ('原学院', '原学院', 'merged', 2);
+             INSERT INTO scholars(name, normalized_name, publication_status)
+             SELECT '成员'||i, '成员'||i, 'published' FROM generate_series(21,10000) i;
+             INSERT INTO achievements(type, title, normalized_title, publication_status)
+             VALUES ('paper','合著','合著','published');
+             INSERT INTO contributions(achievement_id, scholar_id, raw_name, role_code, status, affiliation_org_id)
+             SELECT 43, id, name, 'author', 'confirmed', 3 FROM scholars WHERE id >= 20"
+        ).execute(&pool).await.unwrap();
+        assert_eq!(share_mod_stats::refresh_team_atlases(&state).await.unwrap(), 2);
+        let counts = || sqlx::query_as::<_, (i64, i64)>(
+            "SELECT (SELECT count(*) FROM coauthor_team_atlas WHERE atlas_key LIKE 'org:%'),
+                    (SELECT count(*) FROM coauthor_team_members WHERE atlas_key LIKE 'org:%')"
+        ).fetch_one(&pool);
+        assert_eq!(counts().await.unwrap(), (1, 20));
+        let org: Uuid = sqlx::query_scalar("SELECT public_id FROM organizations WHERE status='active'")
+            .fetch_one(&pool).await.unwrap();
+        let page = get_json(&app(state.clone()), format!("{TEAMS}?org_id={org}")).await;
+        assert_eq!(page["source"], "atlas");
+        assert_eq!(page["eligible_scholar_count"], 10_000);
+        sqlx::query("UPDATE scholars SET publication_status='hidden' WHERE id=10000")
+            .execute(&pool).await.unwrap();
+        share_mod_stats::refresh_team_atlases(&state).await.unwrap();
+        assert_eq!(counts().await.unwrap(), (0, 0));
+    }).await;
+}

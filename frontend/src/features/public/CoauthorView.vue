@@ -3,17 +3,26 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowR
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   ExternalLink,
   FileText,
   GitBranch,
   Layers,
   Loader2,
   RefreshCw,
+  Sparkles,
+  X,
 } from '@lucide/vue'
 import SlideDrawer from '../../shared/ui/SlideDrawer.vue'
 import CoauthorScopeBar, { type CoauthorLens } from './coauthor/CoauthorScopeBar.vue'
-import CoauthorSidebar, { type PathSuggestionItem } from './coauthor/CoauthorSidebar.vue'
+import CoauthorSidebar, {
+  type PathSuggestionItem,
+  type TeamDirectorySort,
+} from './coauthor/CoauthorSidebar.vue'
+import CoauthorTuningPopover, { type TuningPanelMode } from './coauthor/CoauthorTuningPopover.vue'
 import ScholarInspectorCard from './coauthor/ScholarInspectorCard.vue'
+import TeamInspectorCard, { type PartnerTeamItem } from './coauthor/TeamInspectorCard.vue'
 import SigmaGraphCanvas, { type EdgeClickPayload } from './coauthor/SigmaGraphCanvas.vue'
 import {
   CENTER_NODE_COLOR,
@@ -22,23 +31,32 @@ import {
   SAME_ORG_COLOR,
   applyEgoColorMode,
   buildEgoGraph,
-  buildOverviewGraph,
   buildPathGraph,
+  buildTeamDetailGraph,
+  buildTeamSuperGraph,
   canonicalEdgeKey,
-  type BackboneMode,
+  type ChordMode,
   type CoauthorGraph,
   type CoauthorNodeAttrs,
   type CommunitySummary,
   type EgoColorMode,
   type EgoGraphStats,
   type EgoLayoutMode,
+  type LabelDensityMode,
   type PipelineEdgeInput,
   type PipelineScholarInput,
+  type TeamColorMode,
+  type TeamDetailGraphResult,
+  type TeamLegendItem,
+  type TeamSuperGraphResult,
 } from './coauthor/graph-pipeline'
 import {
   PublicApiError,
+  clearCollaborationTeamsCache,
+  fetchCollaborationTeamDetail,
+  fetchCollaborationTeamEdgeEvidence,
+  fetchCollaborationTeams,
   findDirectCollaborationPath,
-  getCollaborationOverview,
   getEdgeEvidence,
   getScholar,
   getScholarCollaboration,
@@ -55,15 +73,74 @@ import {
   shortUuid,
 } from './public-format'
 import type {
-  CollaborationOverview,
+  CollaborationTeamBridgeRef,
+  CollaborationTeamDetail,
+  CollaborationTeamGranularity,
+  CollaborationTeamSummary,
+  CollaborationTeams,
   DirectCollaborationPath,
   PublicAchievement,
   ScholarCollaborationGraph,
   ScholarSelection,
 } from './public-types'
 
+const VISUAL_PREFS_STORAGE_KEY = 'share:coauthor:visual-prefs:v1'
+
 const route = useRoute()
 const router = useRouter()
+
+// ==================== Persisted Visual Preferences ====================
+function readStoredVisualPrefs(): { nodeScale: number; labelDensityMode: LabelDensityMode } {
+  const fallback: { nodeScale: number; labelDensityMode: LabelDensityMode } = {
+    nodeScale: 1,
+    labelDensityMode: 'balanced',
+  }
+  if (typeof window === 'undefined') return fallback
+  try {
+    const raw = window.localStorage.getItem(VISUAL_PREFS_STORAGE_KEY)
+    if (!raw) return fallback
+    const parsed = JSON.parse(raw) as Partial<{
+      nodeScale: unknown
+      labelDensityMode: unknown
+    }>
+    const scale =
+      typeof parsed.nodeScale === 'number' && Number.isFinite(parsed.nodeScale)
+        ? Math.min(1.6, Math.max(0.6, Math.round(parsed.nodeScale * 20) / 20))
+        : 1
+    const density: LabelDensityMode =
+      parsed.labelDensityMode === 'sparse' ||
+      parsed.labelDensityMode === 'balanced' ||
+      parsed.labelDensityMode === 'dense'
+        ? parsed.labelDensityMode
+        : 'balanced'
+    return { nodeScale: scale, labelDensityMode: density }
+  } catch {
+    return fallback
+  }
+}
+
+const initialVisualPrefs = readStoredVisualPrefs()
+const nodeScale = ref<number>(initialVisualPrefs.nodeScale)
+const labelDensityMode = ref<LabelDensityMode>(initialVisualPrefs.labelDensityMode)
+
+function persistVisualPrefs() {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(
+      VISUAL_PREFS_STORAGE_KEY,
+      JSON.stringify({
+        nodeScale: nodeScale.value,
+        labelDensityMode: labelDensityMode.value,
+      }),
+    )
+  } catch {
+    // Ignore storage quota/privacy restrictions
+  }
+}
+
+watch([nodeScale, labelDensityMode], () => {
+  persistVisualPrefs()
+})
 
 // ==================== Core Workbench State ====================
 const lens = ref<CoauthorLens>('ego')
@@ -77,35 +154,45 @@ const scope = reactive({
 })
 
 const canvasRef = ref<InstanceType<typeof SigmaGraphCanvas> | null>(null)
+const tuningOpen = ref(false)
 const selectedNodeId = ref<string | null>(null)
 const sidebarHoveredNodeId = ref<string | null>(null)
 const canvasHoveredNodeId = ref<string | null>(null)
-const focusedCommunityId = ref<number | null>(null)
 const focusedHopIndex = ref<number | null>(null)
+const activeCategoryKey = ref<string | null>(null)
 const graphAttrRevision = ref(0)
 
-// Monotonic request sequence counters to prevent stale async overwrites
+// Monotonic request sequence counters & timers
 let egoReqSeq = 0
-let overviewReqSeq = 0
+let teamsReqSeq = 0
+let teamSearchReqSeq = 0
+let teamDetailReqSeq = 0
 let pathReqSeq = 0
 let pathContextReqSeq = 0
 let evidenceReqSeq = 0
 let isBootstrapping = true
 let isUnmounted = false
 
-// Cache keys and in-flight deduplication trackers to prevent redundant concurrent fetches
+let teamSearchDebounceTimer: ReturnType<typeof setTimeout> | null = null
+let egoLimitDebounceTimer: ReturnType<typeof setTimeout> | null = null
+let teamDetailLimitDebounceTimer: ReturnType<typeof setTimeout> | null = null
+let pathContextLimitDebounceTimer: ReturnType<typeof setTimeout> | null = null
+let pathHopsDebounceTimer: ReturnType<typeof setTimeout> | null = null
+let pendingHopsRequery = false
+
+// Cache keys & in-flight deduplication trackers
 let lastEgoQueryKey = ''
-let lastOverviewQueryKey = ''
+let lastTeamsBaseKey = ''
 let inFlightEgoKey = ''
 let inFlightEgoPromise: Promise<ScholarCollaborationGraph | null> | null = null
-let inFlightOverviewKey = ''
-let inFlightOverviewPromise: Promise<CollaborationOverview | null> | null = null
 
 // ==================== Ego Lens State ====================
 const centerSelection = ref<ScholarSelection | null>(null)
 const featuredScholars = ref<ScholarSelection[]>([])
 const historyTrail = ref<ScholarSelection[]>([])
-const egoLimit = ref<30 | 60>(30)
+const egoLimit = ref<number>(30)
+const egoMinEdgeWeight = ref<number>(1)
+const egoChordMode = ref<ChordMode>('backbone')
 const egoLayoutMode = ref<EgoLayoutMode>('cluster')
 const egoColorMode = ref<EgoColorMode>('org')
 const egoResponse = ref<ScholarCollaborationGraph | null>(null)
@@ -115,28 +202,53 @@ const egoStats = ref<EgoGraphStats | null>(null)
 const egoLoading = ref(false)
 const egoError = ref<PublicApiError | null>(null)
 
-// ==================== Landscape Lens State ====================
-const backboneMode = ref<BackboneMode>('core')
+// ==================== Landscape Level 0 (Team Super-Graph) State ====================
 const popularOrgs = ref<Array<{ id: string; name: string }>>([])
-const overviewResponse = ref<CollaborationOverview | null>(null)
-const overviewGraphInstance = shallowRef<CoauthorGraph | null>(null)
-const overviewCommunities = ref<CommunitySummary[]>([])
-const overviewBackboneEdgeCount = ref(0)
-const overviewStrictEdgeCount = ref(0)
-const overviewStrictVisibleNodeCount = ref(0)
-const overviewStrictVisibleIds = ref<Set<string>>(new Set())
-const overviewLoading = ref(false)
-const overviewError = ref<PublicApiError | null>(null)
+const teamGranularity = ref<CollaborationTeamGranularity>('standard')
+const minTeamSize = ref<number>(2)
+const maxDisplayTeams = ref<number>(600)
+const adaptiveDefaultMinTeamSize = ref<number>(2)
+const adaptiveDefaultMaxDisplayTeams = ref<number>(600)
+const userTunedSupergraph = ref(false)
+const teamMinEdgeWeight = ref<number>(1)
+const teamBackboneOnly = ref<boolean>(false)
+const teamColorMode = ref<TeamColorMode>('auto')
+const teamSearchQuery = ref('')
+const teamSearchLoading = ref(false)
+const teamSortBy = ref<TeamDirectorySort>('size')
+const pinnedTeamId = ref<string | null>(null)
+const matchedTeamIds = ref<string[] | null>(null)
+
+const teamsResponse = ref<CollaborationTeams | null>(null)
+const activeTeamSnapshotVersion = ref<number | null>(null)
+const extraSearchedTeams = ref<CollaborationTeamSummary[]>([])
+const extraSearchedEdges = ref<CollaborationTeams['edges']>([])
+const superGraphResult = shallowRef<TeamSuperGraphResult | null>(null)
+const teamsLoading = ref(false)
+const teamsError = ref<PublicApiError | null>(null)
+
+// ==================== Landscape Level 1 (Team Internal Drill-Down) State ====================
+const activeTeamId = ref<string | null>(null)
+const teamDetailLimit = ref<number>(120)
+const detailMinEdgeWeight = ref<number>(1)
+const detailBackboneOnly = ref<boolean>(false)
+const detailHighlightBridges = ref<boolean>(false)
+const detailColorMode = ref<'community' | 'org'>('community')
+const teamDetailResponse = ref<CollaborationTeamDetail | null>(null)
+const teamDetailGraphResult = shallowRef<TeamDetailGraphResult | null>(null)
+const teamDetailLoading = ref(false)
+const teamDetailError = ref<PublicApiError | null>(null)
 
 // ==================== Path Lens State ====================
 const fromSelection = ref<ScholarSelection | null>(null)
 const toSelection = ref<ScholarSelection | null>(null)
-const maxHops = ref<3 | 4 | 6>(4)
+const maxHops = ref<number>(4)
 const directPath = ref<DirectCollaborationPath | null>(null)
 const pathGraphInstance = shallowRef<CoauthorGraph | null>(null)
 const pathLoading = ref(false)
 const pathError = ref<PublicApiError | null>(null)
 const showPathContext = ref(false)
+const pathContextLimit = ref<number>(6)
 const pathContextLoading = ref(false)
 const pathContextCache = ref<{
   pathSignature: string
@@ -157,8 +269,10 @@ interface EvidenceDisplayItem {
 
 const evidence = reactive({
   open: false,
+  kind: 'scholar-edge' as 'scholar-edge' | 'team-edge',
   mode: 'api' as 'api' | 'inline',
   lensOrigin: 'ego' as CoauthorLens,
+  teamOriginId: null as string | null,
   sourceId: '',
   sourceName: '',
   targetId: '',
@@ -191,33 +305,210 @@ const scopeKey = computed(
   () => `${scope.yearFrom ?? ''}|${scope.yearTo ?? ''}|${scope.topicId ?? ''}|${scope.orgId ?? ''}`,
 )
 
+const teamsBaseKey = computed(() => `${scopeKey.value}|${teamGranularity.value}`)
+
+const isLevel0Landscape = computed(() => lens.value === 'landscape' && activeTeamId.value === null)
+const isLevel1TeamDetail = computed(() => lens.value === 'landscape' && activeTeamId.value !== null)
+
+const tuningPanelMode = computed<TuningPanelMode>(() => {
+  if (isLevel0Landscape.value) return 'supergraph'
+  if (isLevel1TeamDetail.value) return 'team-detail'
+  if (lens.value === 'ego') return 'ego'
+  return 'path'
+})
+
+const isTuningCustomized = computed(() => {
+  const visualCustom = nodeScale.value !== 1 || labelDensityMode.value !== 'balanced'
+  if (visualCustom) return true
+  if (isLevel0Landscape.value) {
+    return (
+      teamGranularity.value !== 'standard' ||
+      minTeamSize.value !== adaptiveDefaultMinTeamSize.value ||
+      maxDisplayTeams.value !== adaptiveDefaultMaxDisplayTeams.value ||
+      teamMinEdgeWeight.value !== 1 ||
+      teamBackboneOnly.value ||
+      teamColorMode.value !== 'auto'
+    )
+  }
+  if (isLevel1TeamDetail.value) {
+    return (
+      teamDetailLimit.value !== 120 ||
+      detailMinEdgeWeight.value !== 1 ||
+      detailBackboneOnly.value ||
+      detailHighlightBridges.value ||
+      detailColorMode.value !== 'community'
+    )
+  }
+  if (lens.value === 'ego') {
+    return (
+      egoLimit.value !== 30 ||
+      egoMinEdgeWeight.value !== 1 ||
+      egoChordMode.value !== 'backbone' ||
+      egoLayoutMode.value !== 'cluster' ||
+      egoColorMode.value !== 'org'
+    )
+  }
+  return maxHops.value !== 4 || showPathContext.value || pathContextLimit.value !== 6
+})
+
+const allMergedTeams = computed<CollaborationTeamSummary[]>(() => {
+  const base = teamsResponse.value?.teams ?? []
+  const extras = extraSearchedTeams.value
+  if (!extras.length) return base
+  const byId = new Map<string, CollaborationTeamSummary>()
+  for (const t of base) byId.set(t.team_id, t)
+  for (const t of extras) {
+    if (!byId.has(t.team_id)) byId.set(t.team_id, t)
+  }
+  return Array.from(byId.values())
+})
+
+const teamByIdMap = computed(() => {
+  const map = new Map<string, CollaborationTeamSummary>()
+  for (const t of allMergedTeams.value) {
+    map.set(t.team_id, t)
+  }
+  return map
+})
+
+const effectiveTeamColorBy = computed<'topic' | 'org' | 'bridge'>(() => {
+  if (teamColorMode.value === 'auto') {
+    return superGraphResult.value?.defaultColorBy ?? (scope.orgId ? 'topic' : 'org')
+  }
+  return teamColorMode.value
+})
+
+const pinnedNodeIds = computed<string[]>(() => {
+  if (!isLevel0Landscape.value) return []
+  const ids = new Set<string>()
+  if (pinnedTeamId.value) ids.add(pinnedTeamId.value)
+  if (matchedTeamIds.value?.length) {
+    for (const id of matchedTeamIds.value) ids.add(id)
+  }
+  return Array.from(ids)
+})
+
+const visibleTeamStats = computed(() => {
+  const graph = superGraphResult.value?.graph
+  if (!graph || graph.order === 0) {
+    return {
+      visibleIds: new Set<string>(),
+      visibleEdgeCount: 0,
+      coveredScholars: 0,
+    }
+  }
+  const pinned = new Set(pinnedNodeIds.value)
+  const visibleIds = new Set<string>()
+  let coveredScholars = 0
+
+  graph.forEachNode((nodeId, attrs) => {
+    const isProtected =
+      pinned.has(nodeId) ||
+      selectedNodeId.value === nodeId ||
+      sidebarHoveredNodeId.value === nodeId
+    if (!isProtected) {
+      if ((attrs.memberCount ?? 0) < minTeamSize.value) return
+      if ((attrs.rankIndex ?? 0) >= maxDisplayTeams.value) return
+    }
+    visibleIds.add(nodeId)
+    coveredScholars += attrs.memberCount ?? 0
+  })
+
+  let visibleEdgeCount = 0
+  graph.forEachEdge((_key, attrs, source, target) => {
+    if (!visibleIds.has(source) || !visibleIds.has(target)) return
+    if (attrs.weight < teamMinEdgeWeight.value) return
+    if (teamBackboneOnly.value && !(attrs.inBackbone ?? attrs.inBackboneCore)) return
+    visibleEdgeCount += 1
+  })
+
+  return { visibleIds, visibleEdgeCount, coveredScholars }
+})
+
+const teamColorById = computed<Record<string, string>>(() => {
+  const graph = superGraphResult.value?.graph
+  if (!graph) return {}
+  const mode = effectiveTeamColorBy.value
+  const map: Record<string, string> = {}
+  graph.forEachNode((nodeId, attrs) => {
+    if (mode === 'topic') map[nodeId] = attrs.topicColor ?? attrs.color
+    else if (mode === 'bridge') map[nodeId] = attrs.bridgeColor ?? attrs.color
+    else map[nodeId] = attrs.orgColor ?? attrs.color
+  })
+  return map
+})
+
+const teamDetailColorById = computed<Record<string, string>>(() => {
+  const graph = teamDetailGraphResult.value?.graph
+  if (!graph) return {}
+  const map: Record<string, string> = {}
+  graph.forEachNode((nodeId, attrs) => {
+    map[nodeId] =
+      detailColorMode.value === 'org'
+        ? (attrs.orgColor ?? attrs.color)
+        : (attrs.communityColor ?? attrs.color)
+  })
+  return map
+})
+
+const activeLegendItems = computed<TeamLegendItem[]>(() => {
+  if (isLevel0Landscape.value && superGraphResult.value) {
+    return superGraphResult.value.legends[effectiveTeamColorBy.value] ?? []
+  }
+  if (isLevel1TeamDetail.value && teamDetailGraphResult.value) {
+    return teamDetailGraphResult.value.legends[detailColorMode.value] ?? []
+  }
+  return []
+})
+
+const activeCategoryLabel = computed(() => {
+  if (!activeCategoryKey.value) return ''
+  return activeLegendItems.value.find((item) => item.key === activeCategoryKey.value)?.label ?? ''
+})
+
 const activeGraph = computed<CoauthorGraph | null>(() => {
   if (lens.value === 'ego') return egoGraphInstance.value
-  if (lens.value === 'landscape') return overviewGraphInstance.value
+  if (isLevel0Landscape.value) return superGraphResult.value?.graph ?? null
+  if (isLevel1TeamDetail.value) return teamDetailGraphResult.value?.graph ?? null
   if (directPath.value?.found) return pathGraphInstance.value
   return null
 })
 
 const activeLoading = computed(() => {
   if (lens.value === 'ego') return egoLoading.value
-  if (lens.value === 'landscape') return overviewLoading.value
+  if (isLevel0Landscape.value) return teamsLoading.value
+  if (isLevel1TeamDetail.value) return teamDetailLoading.value
   return pathLoading.value || pathContextLoading.value
 })
 
-const isLandscapeStrictEmpty = computed(
-  () =>
-    lens.value === 'landscape' &&
-    backboneMode.value === 'strict' &&
-    Boolean(overviewGraphInstance.value && overviewGraphInstance.value.order > 0) &&
-    overviewStrictVisibleIds.value.size === 0,
-)
+const activeEmpty = computed(() => {
+  if (!activeGraph.value || activeGraph.value.order === 0) return true
+  if (isLevel0Landscape.value && visibleTeamStats.value.visibleIds.size === 0) return true
+  return false
+})
 
-const activeEmpty = computed(
-  () => !activeGraph.value || activeGraph.value.order === 0 || isLandscapeStrictEmpty.value,
-)
+const activeColorByProp = computed<TeamColorMode | EgoColorMode | null>(() => {
+  if (isLevel0Landscape.value) return teamColorMode.value
+  if (isLevel1TeamDetail.value) return detailColorMode.value
+  if (lens.value === 'ego') return egoColorMode.value
+  return null
+})
 
-const activeBackboneMode = computed<BackboneMode>(() =>
-  lens.value === 'landscape' ? backboneMode.value : 'all',
+const activeMinEdgeWeightProp = computed<number>(() => {
+  if (isLevel0Landscape.value) return teamMinEdgeWeight.value
+  if (isLevel1TeamDetail.value) return detailMinEdgeWeight.value
+  if (lens.value === 'ego') return egoMinEdgeWeight.value
+  return 1
+})
+
+const activeBackboneOnlyProp = computed<boolean>(() => {
+  if (isLevel0Landscape.value) return teamBackboneOnly.value
+  if (isLevel1TeamDetail.value) return detailBackboneOnly.value
+  return false
+})
+
+const activeChordModeProp = computed<ChordMode>(() =>
+  lens.value === 'ego' ? egoChordMode.value : 'all',
 )
 
 const sidebarHighlightedNodeId = computed(
@@ -234,12 +525,67 @@ const egoCommunityColors = computed<Record<string, string>>(() => {
   return map
 })
 
+const selectedTeamSummary = computed<CollaborationTeamSummary | null>(() => {
+  if (!isLevel0Landscape.value || !selectedNodeId.value) return null
+  return teamByIdMap.value.get(selectedNodeId.value) ?? null
+})
+
+const selectedTeamAccentColor = computed(() => {
+  const team = selectedTeamSummary.value
+  if (!team) return CENTER_NODE_COLOR
+  return teamColorById.value[team.team_id] ?? CENTER_NODE_COLOR
+})
+
+const allMergedEdges = computed<CollaborationTeams['edges']>(() => {
+  const base = teamsResponse.value?.edges ?? []
+  const extras = extraSearchedEdges.value
+  if (!extras.length) return base
+  const byKey = new Map<string, CollaborationTeams['edges'][number]>()
+  for (const e of base) byKey.set(canonicalEdgeKey(e.source_team_id, e.target_team_id), e)
+  for (const e of extras) {
+    const k = canonicalEdgeKey(e.source_team_id, e.target_team_id)
+    if (!byKey.has(k)) byKey.set(k, e)
+  }
+  return Array.from(byKey.values())
+})
+
+const effectiveTeamsDataVersion = computed<number | null>(
+  () => activeTeamSnapshotVersion.value ?? teamsResponse.value?.data_version ?? null,
+)
+
+const selectedTeamPartners = computed<PartnerTeamItem[]>(() => {
+  const team = selectedTeamSummary.value
+  const edges = allMergedEdges.value
+  if (!team || !edges.length) return []
+  const partners: PartnerTeamItem[] = []
+  for (const edge of edges) {
+    if (edge.source_team_id !== team.team_id && edge.target_team_id !== team.team_id) continue
+    const otherId = edge.source_team_id === team.team_id ? edge.target_team_id : edge.source_team_id
+    const otherTeam = teamByIdMap.value.get(otherId)
+    partners.push({
+      team_id: otherId,
+      title: otherTeam?.title ?? shortUuid(otherId),
+      weight: edge.weight,
+    })
+  }
+  return partners
+    .sort((a, b) => b.weight - a.weight || a.team_id.localeCompare(b.team_id))
+    .slice(0, 5)
+})
+
 const selectedNodeAttrs = computed<CoauthorNodeAttrs | null>(() => {
   void graphAttrRevision.value
+  if (isLevel0Landscape.value) return null
   const id = selectedNodeId.value
   const graph = activeGraph.value
   if (!id || !graph || !graph.hasNode(id)) return null
   return { ...graph.getNodeAttributes(id) }
+})
+
+const selectedScholarBridgeTeams = computed<CollaborationTeamBridgeRef[]>(() => {
+  if (!isLevel1TeamDetail.value || !selectedNodeId.value || !teamDetailResponse.value) return []
+  const hit = teamDetailResponse.value.nodes.find((n) => n.id === selectedNodeId.value)
+  return hit?.bridge_teams ?? []
 })
 
 const selectedConnectedToCenterWeight = computed<number | null>(() => {
@@ -264,7 +610,9 @@ const sliceScopeLabel = computed(() => {
   if (scope.orgId) parts.push(scope.orgLabel || shortUuid(scope.orgId))
   if (scope.topicId) parts.push(scope.topicLabel || shortUuid(scope.topicId))
   if (scope.yearFrom !== null && scope.yearTo !== null) {
-    parts.push(scope.yearFrom === scope.yearTo ? `${scope.yearFrom}` : `${scope.yearFrom}–${scope.yearTo}`)
+    parts.push(
+      scope.yearFrom === scope.yearTo ? `${scope.yearFrom}` : `${scope.yearFrom}–${scope.yearTo}`,
+    )
   } else if (scope.yearFrom !== null) {
     parts.push(`${scope.yearFrom} 年起`)
   } else if (scope.yearTo !== null) {
@@ -273,54 +621,49 @@ const sliceScopeLabel = computed(() => {
   return parts.length ? parts.join(' · ') : '全库公开切片'
 })
 
-const landscapeVisibleCounts = computed(() => {
-  const res = overviewResponse.value
-  if (!res) return { nodes: 0, edges: 0, hiddenInStrict: 0 }
-  if (backboneMode.value === 'core') {
-    return {
-      nodes: res.displayed_nodes,
-      edges: overviewBackboneEdgeCount.value,
-      hiddenInStrict: 0,
-    }
+const tinySliceShortcutTeam = computed<CollaborationTeamSummary | null>(() => {
+  const res = teamsResponse.value
+  if (!isLevel0Landscape.value || !res) return null
+  if (res.eligible_scholar_count <= 60 && res.total_teams >= 1 && res.total_teams <= 4) {
+    return res.teams[0] ?? null
   }
-  if (backboneMode.value === 'strict') {
-    const visibleNodes = overviewStrictVisibleNodeCount.value
-    return {
-      nodes: visibleNodes,
-      edges: overviewStrictEdgeCount.value,
-      hiddenInStrict: Math.max(0, res.displayed_nodes - visibleNodes),
-    }
-  }
-  return {
-    nodes: res.displayed_nodes,
-    edges: res.displayed_edges,
-    hiddenInStrict: 0,
-  }
+  return null
+})
+
+const level0ScaleBadgeSummary = computed(() => {
+  const res = teamsResponse.value
+  if (!isLevel0Landscape.value || !res) return ''
+  const visibleCount = visibleTeamStats.value.visibleIds.size
+  const visibleEdgeCount = visibleTeamStats.value.visibleEdgeCount
+  const denom = Math.max(1, res.eligible_scholar_count)
+  const pct = Math.min(100, (visibleTeamStats.value.coveredScholars / denom) * 100)
+  const pctText = pct >= 99.95 ? '100%' : `${pct.toFixed(1)}%`
+  return `${sliceScopeLabel.value}｜识别出 ${formatNumber(res.total_teams)} 个团队（当前画布显示 ${formatNumber(visibleCount)} 个 · 覆盖 ${pctText} 活跃学者 · ${formatNumber(visibleEdgeCount)} 条跨团合作边）`
+})
+
+const granularityPillLabel = computed(() => {
+  if (teamGranularity.value === 'coarse') return '学院级大团'
+  if (teamGranularity.value === 'fine') return '精细小组'
+  return ''
 })
 
 const scaleBadgeText = computed(() => {
-  if (lens.value === 'landscape') {
-    const res = overviewResponse.value
-    if (!res) return ''
-    const counts = landscapeVisibleCounts.value
-    const strictNote =
-      counts.hiddenInStrict > 0 ? ` · 隐藏 ${counts.hiddenInStrict} 位单篇节点` : ''
-    return `${sliceScopeLabel.value}｜活跃学者 ${formatNumber(res.eligible_scholar_count)} 人 · 展示 ${overviewCommunities.value.length} 个团队（${counts.nodes} 人 · ${counts.edges} 边${strictNote}）`
-  }
   if (lens.value === 'ego') {
     const res = egoResponse.value
     const stats = egoStats.value
     if (!res || !stats) return ''
     return `${res.center_scholar.name} · ${stats.collaboratorCount} 位合作者 · ${stats.chordEdgeCount} 条互连边`
   }
-  const path = directPath.value
-  if (path?.found) {
-    const hops = path.hops ?? path.path_edges.length
-    const ctxNote =
-      showPathContext.value && pathContextCache.value?.nodes.length
-        ? ` · 沿途脉络 ${pathContextCache.value.nodes.length} 人`
-        : ''
-    return `${hops} 步关联 · 经过 ${path.path_nodes.length} 位学者${ctxNote}`
+  if (lens.value === 'path') {
+    const path = directPath.value
+    if (path?.found) {
+      const hops = path.hops ?? path.path_edges.length
+      const ctxNote =
+        showPathContext.value && pathContextCache.value?.nodes.length
+          ? ` · 沿途脉络 ${pathContextCache.value.nodes.length} 人`
+          : ''
+      return `${hops} 步关联 · 经过 ${path.path_nodes.length} 位学者${ctxNote}`
+    }
   }
   return ''
 })
@@ -346,7 +689,11 @@ const pathSuggestions = computed<PathSuggestionItem[]>(() => {
       return Boolean(cAff && centerAff && cAff !== centerAff)
     })
     if (crossOrgPartner) {
-      pushPair(center, { id: crossOrgPartner.scholar_id, name: crossOrgPartner.name }, '核验跨机构直接合作证据')
+      pushPair(
+        center,
+        { id: crossOrgPartner.scholar_id, name: crossOrgPartner.name },
+        '核验跨机构直接合作证据',
+      )
     }
     for (const candidate of featured) {
       if (suggestions.length >= 2) break
@@ -357,10 +704,10 @@ const pathSuggestions = computed<PathSuggestionItem[]>(() => {
   }
 
   if (suggestions.length < 3 && featured.length >= 2) {
-    pushPair(featured[0], featured[1], '推荐学者跨团队关联路径')
+    pushPair(featured[0]!, featured[1]!, '推荐学者跨团队关联路径')
   }
   if (suggestions.length < 3 && featured.length >= 3) {
-    pushPair(featured[0], featured[2], '推荐学者跨团队关联路径')
+    pushPair(featured[0]!, featured[2]!, '推荐学者跨团队关联路径')
   }
 
   return suggestions.slice(0, 3)
@@ -368,12 +715,41 @@ const pathSuggestions = computed<PathSuggestionItem[]>(() => {
 
 const emptyCanvasText = computed(() => {
   if (lens.value === 'ego') return '请选择中心学者以展开 1.5 跳合作圈图谱'
-  if (isLandscapeStrictEmpty.value) {
-    return '当前切片暂无合作 ≥2 篇的紧密搭档，可切换「核心骨干」或「全部连线」'
+  if (isLevel0Landscape.value && teamsResponse.value && teamsResponse.value.teams.length > 0) {
+    return '当前最小团队人数阈值过滤了全部团队，请在右上角「图谱参数调优」调低门槛或恢复默认'
   }
-  if (lens.value === 'landscape') return '当前切片暂无可展示的合作团队，请调整上方年份、学科或机构筛选'
+  if (isLevel0Landscape.value) {
+    return '当前切片暂无可展示的合作团队，请调整上方年份、学科或机构筛选'
+  }
+  if (isLevel1TeamDetail.value) {
+    return '该研究团队暂无可展示的内部合著关系'
+  }
   return '请在左侧选择起点与终点学者，查找最短合著关联路径'
 })
+
+// ==================== Smart Adaptive Defaults ====================
+function computeAdaptiveTeamDefaults(totalTeams: number): {
+  minSize: number
+  maxDisplay: number
+} {
+  if (totalTeams <= 300) {
+    return { minSize: 2, maxDisplay: Math.max(totalTeams, 300) }
+  }
+  if (totalTeams <= 2500) {
+    return { minSize: 5, maxDisplay: 2000 }
+  }
+  return { minSize: 2, maxDisplay: 600 }
+}
+
+function applyAdaptiveDefaults(totalTeams: number, forceApply = false) {
+  const next = computeAdaptiveTeamDefaults(totalTeams)
+  adaptiveDefaultMinTeamSize.value = next.minSize
+  adaptiveDefaultMaxDisplayTeams.value = next.maxDisplay
+  if (forceApply || !userTunedSupergraph.value) {
+    minTeamSize.value = next.minSize
+    maxDisplayTeams.value = next.maxDisplay
+  }
+}
 
 // ==================== URL Deep-Link Synchronization ====================
 function buildCanonicalQuery(): Record<string, string> {
@@ -387,7 +763,12 @@ function buildCanonicalQuery(): Record<string, string> {
   if (scope.topicId) query.topic = scope.topicId
   if (scope.orgId) query.org = scope.orgId
   if (maxHops.value !== 4) query.hops = String(maxHops.value)
-  if (backboneMode.value !== 'core') query.backbone = backboneMode.value
+  if (lens.value === 'landscape' && teamGranularity.value !== 'standard') {
+    query.granularity = teamGranularity.value
+  }
+  if (lens.value === 'landscape' && activeTeamId.value) {
+    query.team = activeTeamId.value
+  }
   return query
 }
 
@@ -395,7 +776,7 @@ function syncUrl() {
   if (isBootstrapping || isUnmounted || route.name !== 'coauthor') return
   const nextQuery = buildCanonicalQuery()
   const currentEntries = Object.entries(route.query)
-    .map(([k, v]) => `${k}=${Array.isArray(v) ? v[0] ?? '' : v ?? ''}`)
+    .map(([k, v]) => `${k}=${Array.isArray(v) ? (v[0] ?? '') : (v ?? '')}`)
     .sort()
     .join('&')
   const nextEntries = Object.entries(nextQuery)
@@ -407,6 +788,334 @@ function syncUrl() {
 }
 
 // ==================== Graph Builders & API Loaders ====================
+function resetTeamSearchState(options?: { clearQuery?: boolean }) {
+  if (teamSearchDebounceTimer) {
+    clearTimeout(teamSearchDebounceTimer)
+    teamSearchDebounceTimer = null
+  }
+  teamSearchReqSeq += 1
+  teamSearchLoading.value = false
+  matchedTeamIds.value = null
+  const hadExtras = extraSearchedTeams.value.length > 0 || extraSearchedEdges.value.length > 0
+  extraSearchedTeams.value = []
+  extraSearchedEdges.value = []
+  if (options?.clearQuery) {
+    teamSearchQuery.value = ''
+  }
+  return hadExtras
+}
+
+function clearTeamDetailState() {
+  if (teamDetailLimitDebounceTimer) {
+    clearTimeout(teamDetailLimitDebounceTimer)
+    teamDetailLimitDebounceTimer = null
+  }
+  teamDetailReqSeq += 1
+  activeTeamId.value = null
+  teamDetailResponse.value = null
+  teamDetailGraphResult.value = null
+  teamDetailError.value = null
+  teamDetailLoading.value = false
+}
+
+function rebuildSuperGraphFromState() {
+  const res = teamsResponse.value
+  if (!res || allMergedTeams.value.length === 0) {
+    superGraphResult.value = null
+    if (isLevel0Landscape.value) {
+      selectedNodeId.value = null
+      pinnedTeamId.value = null
+    }
+    return
+  }
+  const built = buildTeamSuperGraph({
+    teams: allMergedTeams.value,
+    edges: allMergedEdges.value,
+    resolvedDefaultColorBy: scope.orgId ? 'topic' : 'org',
+  })
+  superGraphResult.value = built
+  if (isLevel0Landscape.value && selectedNodeId.value && !built.graph.hasNode(selectedNodeId.value)) {
+    selectedNodeId.value = null
+  }
+  if (pinnedTeamId.value && !built.graph.hasNode(pinnedTeamId.value)) {
+    pinnedTeamId.value = null
+  }
+  graphAttrRevision.value += 1
+}
+
+async function ensurePopularOrgs() {
+  if (popularOrgs.value.length) {
+    if (scope.orgId && !scope.orgLabel) {
+      const hit = popularOrgs.value.find((o) => o.id === scope.orgId)
+      if (hit) scope.orgLabel = hit.name
+    }
+    return
+  }
+  try {
+    const orgs = await loadPopularOrganizations(8)
+    if (isUnmounted) return
+    popularOrgs.value = orgs
+    if (scope.orgId && !scope.orgLabel) {
+      const hit = orgs.find((o) => o.id === scope.orgId)
+      if (hit) scope.orgLabel = hit.name
+    }
+  } catch {
+    // Non-blocking
+  }
+}
+
+async function loadTeamsSuperGraph(options?: {
+  force?: boolean
+  preserveActiveTeam?: boolean
+}): Promise<CollaborationTeams | null> {
+  void ensurePopularOrgs()
+  const seq = ++teamsReqSeq
+  teamsLoading.value = true
+  teamsError.value = null
+  const baseKey = teamsBaseKey.value
+
+  try {
+    const res = await fetchCollaborationTeams(
+      {
+        org_id: scope.orgId ?? undefined,
+        topic_id: scope.topicId ?? undefined,
+        year_from: scope.yearFrom ?? undefined,
+        year_to: scope.yearTo ?? undefined,
+        granularity: teamGranularity.value,
+        max_teams: 2000,
+      },
+      { force: options?.force },
+    )
+    if (seq !== teamsReqSeq || isUnmounted || teamsBaseKey.value !== baseKey) return null
+    lastTeamsBaseKey = baseKey
+    teamsResponse.value = res
+    activeTeamSnapshotVersion.value = res.data_version
+    extraSearchedTeams.value = []
+    extraSearchedEdges.value = []
+    applyAdaptiveDefaults(res.total_teams)
+    rebuildSuperGraphFromState()
+
+    if (!options?.preserveActiveTeam && isLevel0Landscape.value) {
+      selectedNodeId.value = null
+      activeCategoryKey.value = null
+      pinnedTeamId.value = null
+    }
+    return res
+  } catch (err) {
+    if (seq !== teamsReqSeq || isUnmounted) return null
+    teamsError.value = err instanceof PublicApiError ? err : new PublicApiError(userFacingError(err))
+    if (!options?.preserveActiveTeam) {
+      teamsResponse.value = null
+      activeTeamSnapshotVersion.value = null
+      extraSearchedTeams.value = []
+      extraSearchedEdges.value = []
+      superGraphResult.value = null
+      lastTeamsBaseKey = ''
+      if (isLevel0Landscape.value) {
+        selectedNodeId.value = null
+        activeCategoryKey.value = null
+      }
+    }
+    return null
+  } finally {
+    if (seq === teamsReqSeq) {
+      teamsLoading.value = false
+    }
+  }
+}
+
+async function runBackendTeamSearch(
+  rawQuery: string,
+  options?: { force?: boolean },
+): Promise<CollaborationTeams | null> {
+  const q = rawQuery.trim().slice(0, 100)
+  if (!q) {
+    const hadExtras = resetTeamSearchState()
+    if (hadExtras) {
+      rebuildSuperGraphFromState()
+    }
+    return null
+  }
+
+  const seq = ++teamSearchReqSeq
+  const capturedBaseKey = teamsBaseKey.value
+  teamSearchLoading.value = true
+  try {
+    const res = await fetchCollaborationTeams(
+      {
+        org_id: scope.orgId ?? undefined,
+        topic_id: scope.topicId ?? undefined,
+        year_from: scope.yearFrom ?? undefined,
+        year_to: scope.yearTo ?? undefined,
+        granularity: teamGranularity.value,
+        max_teams: 2000,
+        q,
+      },
+      { force: options?.force },
+    )
+    if (
+      seq !== teamSearchReqSeq ||
+      isUnmounted ||
+      teamsBaseKey.value !== capturedBaseKey ||
+      teamSearchQuery.value.trim().slice(0, 100) !== q
+    ) {
+      return null
+    }
+
+    const hadExtras = extraSearchedTeams.value.length > 0 || extraSearchedEdges.value.length > 0
+    matchedTeamIds.value = res.matched_team_ids ?? []
+    activeTeamSnapshotVersion.value = res.data_version
+    const baseIds = new Set((teamsResponse.value?.teams ?? []).map((t) => t.team_id))
+    const extras = res.teams.filter((t) => !baseIds.has(t.team_id))
+    const baseEdgeKeys = new Set(
+      (teamsResponse.value?.edges ?? []).map((e) =>
+        canonicalEdgeKey(e.source_team_id, e.target_team_id),
+      ),
+    )
+    const extraEdges = res.edges.filter(
+      (e) => !baseEdgeKeys.has(canonicalEdgeKey(e.source_team_id, e.target_team_id)),
+    )
+    extraSearchedTeams.value = extras
+    extraSearchedEdges.value = extraEdges
+    if (hadExtras || extras.length > 0 || extraEdges.length > 0 || !superGraphResult.value) {
+      if (!teamsResponse.value) {
+        teamsResponse.value = res
+        lastTeamsBaseKey = capturedBaseKey
+      }
+      rebuildSuperGraphFromState()
+    }
+    return res
+  } catch {
+    if (seq !== teamSearchReqSeq || isUnmounted) return null
+    matchedTeamIds.value = null
+    const hadExtras = extraSearchedTeams.value.length > 0 || extraSearchedEdges.value.length > 0
+    extraSearchedTeams.value = []
+    extraSearchedEdges.value = []
+    if (hadExtras) {
+      rebuildSuperGraphFromState()
+    }
+    return null
+  } finally {
+    if (seq === teamSearchReqSeq) {
+      teamSearchLoading.value = false
+    }
+  }
+}
+
+async function reloadTeamsForGranularityChange() {
+  resetTeamSearchState({ clearQuery: false })
+  const targetBaseKey = teamsBaseKey.value
+  const loaded = await loadTeamsSuperGraph()
+  if (!loaded || isUnmounted || teamsBaseKey.value !== targetBaseKey) return
+  const activeQ = teamSearchQuery.value.trim()
+  if (activeQ) {
+    await runBackendTeamSearch(activeQ)
+  }
+}
+
+async function openTeamDetail(
+  teamId: string,
+  options?: { force?: boolean; skipUrlSync?: boolean; retried410?: boolean },
+): Promise<CollaborationTeamDetail | null> {
+  if (!teamId) return null
+  activeTeamId.value = teamId
+  selectedNodeId.value = null
+  sidebarHoveredNodeId.value = null
+  canvasHoveredNodeId.value = null
+  activeCategoryKey.value = null
+  tuningOpen.value = false
+  if (!options?.skipUrlSync) syncUrl()
+
+  // Ensure we have a coherent Level 0 snapshot data_version first
+  let snapshotVersion = effectiveTeamsDataVersion.value
+  if (snapshotVersion === null || lastTeamsBaseKey !== teamsBaseKey.value) {
+    const loaded = await loadTeamsSuperGraph({
+      force: options?.force,
+      preserveActiveTeam: true,
+    })
+    if (isUnmounted || activeTeamId.value !== teamId) return null
+    if (loaded && teamSearchQuery.value.trim()) {
+      await runBackendTeamSearch(teamSearchQuery.value, { force: options?.force })
+      if (isUnmounted || activeTeamId.value !== teamId) return null
+    }
+    snapshotVersion = effectiveTeamsDataVersion.value ?? loaded?.data_version ?? null
+  }
+
+  if (snapshotVersion === null) {
+    teamDetailError.value =
+      teamsError.value ?? new PublicApiError('未能获取团队超图快照版本，请重试。')
+    return null
+  }
+
+  const seq = ++teamDetailReqSeq
+  teamDetailLoading.value = true
+  teamDetailError.value = null
+
+  try {
+    const res = await fetchCollaborationTeamDetail(
+      teamId,
+      {
+        data_version: snapshotVersion,
+        limit: teamDetailLimit.value,
+      },
+      { force: options?.force },
+    )
+    if (seq !== teamDetailReqSeq || isUnmounted || activeTeamId.value !== teamId) return null
+    teamDetailResponse.value = res
+    teamDetailGraphResult.value = buildTeamDetailGraph({
+      teamTitle: res.team.title,
+      nodes: res.nodes,
+      edges: res.edges,
+    })
+    graphAttrRevision.value += 1
+    return res
+  } catch (err) {
+    if (seq !== teamDetailReqSeq || isUnmounted || activeTeamId.value !== teamId) return null
+    const apiErr = err instanceof PublicApiError ? err : new PublicApiError(userFacingError(err))
+
+    // Silent 410 CURSOR_EXPIRED recovery: refresh Level 0 snapshot (preserving q if active) ONCE and retry
+    if (isCursorError(apiErr) && !options?.retried410) {
+      clearCollaborationTeamsCache()
+      const refreshed = await loadTeamsSuperGraph({ force: true, preserveActiveTeam: true })
+      if (seq !== teamDetailReqSeq || isUnmounted || activeTeamId.value !== teamId) return null
+      if (refreshed) {
+        if (teamSearchQuery.value.trim()) {
+          await runBackendTeamSearch(teamSearchQuery.value, { force: true })
+          if (seq !== teamDetailReqSeq || isUnmounted || activeTeamId.value !== teamId) return null
+        }
+        return openTeamDetail(teamId, {
+          force: true,
+          skipUrlSync: options?.skipUrlSync,
+          retried410: true,
+        })
+      }
+    }
+
+    teamDetailError.value = apiErr
+    teamDetailResponse.value = null
+    teamDetailGraphResult.value = null
+    return null
+  } finally {
+    if (seq === teamDetailReqSeq) {
+      teamDetailLoading.value = false
+    }
+  }
+}
+
+function exitTeamDetail() {
+  if (activeTeamId.value === null) return
+  clearTeamDetailState()
+  selectedNodeId.value = null
+  sidebarHoveredNodeId.value = null
+  canvasHoveredNodeId.value = null
+  activeCategoryKey.value = null
+  tuningOpen.value = false
+  syncUrl()
+  if (!teamsResponse.value || lastTeamsBaseKey !== teamsBaseKey.value) {
+    void reloadTeamsForGranularityChange()
+  }
+}
+
 function rebuildEgoGraphFromResponse() {
   const res = egoResponse.value
   if (!res) {
@@ -469,7 +1178,6 @@ async function loadScholarNetwork(
       rebuildEgoGraphFromResponse()
       if (lens.value === 'ego') {
         selectedNodeId.value = null
-        focusedCommunityId.value = null
       }
 
       const resolvedCenter: ScholarSelection = {
@@ -501,7 +1209,6 @@ async function loadScholarNetwork(
         lastEgoQueryKey = ''
         if (lens.value === 'ego') {
           selectedNodeId.value = null
-          focusedCommunityId.value = null
         }
       }
       return null
@@ -519,109 +1226,8 @@ async function loadScholarNetwork(
   return promise
 }
 
-async function ensurePopularOrgs() {
-  if (popularOrgs.value.length) {
-    if (scope.orgId && !scope.orgLabel) {
-      const hit = popularOrgs.value.find((o) => o.id === scope.orgId)
-      if (hit) scope.orgLabel = hit.name
-    }
-    return
-  }
-  try {
-    const orgs = await loadPopularOrganizations(8)
-    if (isUnmounted) return
-    popularOrgs.value = orgs
-    if (scope.orgId && !scope.orgLabel) {
-      const hit = orgs.find((o) => o.id === scope.orgId)
-      if (hit) scope.orgLabel = hit.name
-    }
-  } catch {
-    // Non-blocking
-  }
-}
-
-async function loadOverviewGraph(options?: {
-  force?: boolean
-}): Promise<CollaborationOverview | null> {
-  const force = options?.force === true
-  const queryFingerprint = scopeKey.value
-  if (!force && inFlightOverviewPromise && inFlightOverviewKey === queryFingerprint) {
-    return inFlightOverviewPromise
-  }
-
-  void ensurePopularOrgs()
-  const seq = ++overviewReqSeq
-  overviewLoading.value = true
-  overviewError.value = null
-  const promise = (async (): Promise<CollaborationOverview | null> => {
-    try {
-      const res = await getCollaborationOverview({
-        org_id: scope.orgId ?? undefined,
-        topic_id: scope.topicId ?? undefined,
-        year_from: scope.yearFrom ?? undefined,
-        year_to: scope.yearTo ?? undefined,
-      })
-      if (seq !== overviewReqSeq) return null
-      lastOverviewQueryKey = queryFingerprint
-      overviewResponse.value = res
-      if (lens.value === 'landscape') {
-        selectedNodeId.value = null
-        focusedCommunityId.value = null
-      }
-
-      if (res.nodes.length > 0) {
-        const built = buildOverviewGraph({
-          nodes: res.nodes,
-          edges: res.edges,
-        })
-        overviewGraphInstance.value = built.graph
-        overviewCommunities.value = built.communities
-        overviewBackboneEdgeCount.value = built.backboneEdgeCount
-        overviewStrictEdgeCount.value = built.strictEdgeCount
-        overviewStrictVisibleNodeCount.value = built.strictVisibleNodeIds.length
-        overviewStrictVisibleIds.value = new Set(built.strictVisibleNodeIds)
-      } else {
-        overviewGraphInstance.value = null
-        overviewCommunities.value = []
-        overviewBackboneEdgeCount.value = 0
-        overviewStrictEdgeCount.value = 0
-        overviewStrictVisibleNodeCount.value = 0
-        overviewStrictVisibleIds.value = new Set()
-      }
-      graphAttrRevision.value += 1
-      return res
-    } catch (err) {
-      if (seq !== overviewReqSeq) return null
-      overviewError.value = err instanceof PublicApiError ? err : new PublicApiError(userFacingError(err))
-      overviewResponse.value = null
-      overviewGraphInstance.value = null
-      overviewCommunities.value = []
-      overviewBackboneEdgeCount.value = 0
-      overviewStrictEdgeCount.value = 0
-      overviewStrictVisibleNodeCount.value = 0
-      overviewStrictVisibleIds.value = new Set()
-      lastOverviewQueryKey = ''
-      if (lens.value === 'landscape') {
-        selectedNodeId.value = null
-        focusedCommunityId.value = null
-      }
-      return null
-    } finally {
-      if (seq === overviewReqSeq) {
-        overviewLoading.value = false
-        inFlightOverviewKey = ''
-        inFlightOverviewPromise = null
-      }
-    }
-  })()
-
-  inFlightOverviewKey = queryFingerprint
-  inFlightOverviewPromise = promise
-  return promise
-}
-
 function currentPathSignature(path: DirectCollaborationPath): string {
-  return `${path.path_nodes.map((n) => n.scholar_id).join('>')}|${scopeKey.value}`
+  return `${path.path_nodes.map((n) => n.scholar_id).join('>')}|${scopeKey.value}|ctx:${pathContextLimit.value}`
 }
 
 function rebuildPathGraph(withContext: boolean) {
@@ -650,11 +1256,11 @@ function rebuildPathGraph(withContext: boolean) {
   graphAttrRevision.value += 1
 }
 
-async function loadPathContextHalo() {
+async function loadPathContextHalo(force = false) {
   const path = directPath.value
   if (!path?.found || !path.path_nodes.length) return
   const sig = currentPathSignature(path)
-  if (pathContextCache.value?.pathSignature === sig) {
+  if (!force && pathContextCache.value?.pathSignature === sig) {
     rebuildPathGraph(true)
     return
   }
@@ -664,7 +1270,7 @@ async function loadPathContextHalo() {
     const responses = await Promise.all(
       path.path_nodes.map((node) =>
         getScholarCollaboration(node.scholar_id, {
-          limit: 6,
+          limit: pathContextLimit.value,
           year_from: scope.yearFrom ?? undefined,
           year_to: scope.yearTo ?? undefined,
           topic_id: scope.topicId ?? undefined,
@@ -719,6 +1325,7 @@ async function loadPathContextHalo() {
 async function runDirectPath() {
   if (!fromSelection.value || !toSelection.value) return
   if (fromSelection.value.id === toSelection.value.id) return
+  cancelPendingHopsRequery()
   const seq = ++pathReqSeq
   pathLoading.value = true
   pathError.value = null
@@ -737,8 +1344,8 @@ async function runDirectPath() {
     if (seq !== pathReqSeq) return
     directPath.value = res
     if (res.found && res.path_nodes.length >= 2) {
-      const first = res.path_nodes[0]
-      const last = res.path_nodes[res.path_nodes.length - 1]
+      const first = res.path_nodes[0]!
+      const last = res.path_nodes[res.path_nodes.length - 1]!
       fromSelection.value = { id: first.scholar_id, name: first.name }
       toSelection.value = { id: last.scholar_id, name: last.name }
       rebuildPathGraph(false)
@@ -759,7 +1366,7 @@ async function runDirectPath() {
   }
 }
 
-// ==================== Evidence Drawer (Unified API + Inline + 410 Recovery) ====================
+// ==================== Unified Evidence Drawer (Scholar Edges + Cross-Team Edges + 410 Recovery) ====================
 function extractVenue(item: PublicAchievement): string {
   const details = item.type_details
   if (details && typeof details === 'object' && 'venue' in details) {
@@ -817,13 +1424,20 @@ async function fetchEvidencePage(cursor: string | null) {
   evidence.staleNotice = ''
 
   try {
-    const page = await getEdgeEvidence(
-      evidence.sourceId,
-      evidence.targetId,
-      evidence.dataVersion,
-      20,
-      cursor,
-    )
+    const page =
+      evidence.kind === 'team-edge'
+        ? await fetchCollaborationTeamEdgeEvidence(evidence.sourceId, evidence.targetId, {
+            data_version: Number(evidence.dataVersion),
+            page_size: 20,
+            cursor: cursor ?? undefined,
+          })
+        : await getEdgeEvidence(
+            evidence.sourceId,
+            evidence.targetId,
+            evidence.dataVersion,
+            20,
+            cursor,
+          )
     if (seq !== evidenceReqSeq) return
     const mapped = page.items.map(mapPublicAchievementToEvidence)
     evidence.items = isFirstPage ? mapped : [...evidence.items, ...mapped]
@@ -839,10 +1453,42 @@ async function fetchEvidencePage(cursor: string | null) {
     if (seq !== evidenceReqSeq) return
     const apiErr = err instanceof PublicApiError ? err : new PublicApiError(userFacingError(err))
 
-    // 410 CURSOR_EXPIRED: silently refresh origin graph ONCE for a fresh data_version and retry page 1
+    // Silent 410 CURSOR_EXPIRED recovery: refresh origin snapshot ONCE and retry page 1
     if (isCursorError(apiErr) && !evidence.retried410) {
       evidence.retried410 = true
       const edgeKey = canonicalEdgeKey(evidence.sourceId, evidence.targetId)
+
+      if (evidence.kind === 'team-edge') {
+        clearCollaborationTeamsCache()
+        const refreshed = await loadTeamsSuperGraph({ force: true })
+        if (seq !== evidenceReqSeq) return
+        if (refreshed) {
+          const activeQ = teamSearchQuery.value.trim()
+          if (activeQ) {
+            await runBackendTeamSearch(activeQ, { force: true })
+            if (seq !== evidenceReqSeq) return
+          }
+          const edgeStillExists = allMergedEdges.value.some(
+            (e) => canonicalEdgeKey(e.source_team_id, e.target_team_id) === edgeKey,
+          )
+          const nextVersion = effectiveTeamsDataVersion.value ?? refreshed.data_version
+          if (edgeStillExists) {
+            evidence.dataVersion = String(nextVersion)
+            evidence.items = []
+            evidence.removedTotal = 0
+            evidence.visibilityAdjusted = false
+            await fetchEvidencePage(null)
+            return
+          }
+          evidence.items = []
+          evidence.nextCursor = null
+          evidence.staleNotice = '该跨团队合作边已在最新快照中更新，当前切片下已无对应合作边。'
+          return
+        }
+        evidence.error = teamsError.value ?? apiErr
+        return
+      }
+
       if (evidence.lensOrigin === 'ego') {
         const egoRefreshId =
           centerSelection.value?.id ?? egoResponse.value?.center_scholar.scholar_id
@@ -869,8 +1515,9 @@ async function fetchEvidencePage(cursor: string | null) {
           evidence.error = egoError.value ?? apiErr
           return
         }
-      } else if (evidence.lensOrigin === 'landscape') {
-        const refreshed = await loadOverviewGraph({ force: true })
+      } else if (evidence.lensOrigin === 'landscape' && evidence.teamOriginId) {
+        clearCollaborationTeamsCache()
+        const refreshed = await openTeamDetail(evidence.teamOriginId, { force: true })
         if (seq !== evidenceReqSeq) return
         if (refreshed) {
           const edgeStillExists = refreshed.edges.some(
@@ -886,10 +1533,10 @@ async function fetchEvidencePage(cursor: string | null) {
           }
           evidence.items = []
           evidence.nextCursor = null
-          evidence.staleNotice = '该合作关系已在最新快照中更新，当前切片下已无对应合作边。'
+          evidence.staleNotice = '该团队内部合作边已在最新快照中更新，当前已无对应合作边。'
           return
         }
-        evidence.error = overviewError.value ?? apiErr
+        evidence.error = teamDetailError.value ?? apiErr
         return
       }
     }
@@ -914,18 +1561,60 @@ function onEvidenceDrawerOpenChange(open: boolean) {
   }
 }
 
-async function openEdgeEvidenceDrawer(payload: EdgeClickPayload) {
+async function openTeamEdgeEvidenceDrawer(payload: {
+  sourceTeamId: string
+  sourceTeamName: string
+  targetTeamId: string
+  targetTeamName: string
+  weight: number
+}) {
   evidenceReqSeq += 1
   resetEvidenceState()
   evidence.open = true
+  evidence.kind = 'team-edge'
+  evidence.mode = 'api'
+  evidence.lensOrigin = 'landscape'
+  evidence.teamOriginId = null
+  evidence.sourceId = payload.sourceTeamId
+  evidence.sourceName = payload.sourceTeamName
+  evidence.targetId = payload.targetTeamId
+  evidence.targetName = payload.targetTeamName
+  evidence.expectedWeight = payload.weight
+
+  const version = effectiveTeamsDataVersion.value
+  if (version === null || version === undefined) {
+    evidence.error = new PublicApiError('缺少团队超图快照版本，请刷新后重试。')
+    return
+  }
+  evidence.dataVersion = String(version)
+  await fetchEvidencePage(null)
+}
+
+async function openEdgeEvidenceDrawer(payload: EdgeClickPayload) {
+  if (payload.isTeamEdge) {
+    await openTeamEdgeEvidenceDrawer({
+      sourceTeamId: payload.sourceId,
+      sourceTeamName: payload.sourceName,
+      targetTeamId: payload.targetId,
+      targetTeamName: payload.targetName,
+      weight: payload.weight,
+    })
+    return
+  }
+
+  evidenceReqSeq += 1
+  resetEvidenceState()
+  evidence.open = true
+  evidence.kind = 'scholar-edge'
   evidence.lensOrigin = lens.value
+  evidence.teamOriginId = activeTeamId.value
   evidence.sourceId = payload.sourceId
   evidence.sourceName = payload.sourceName
   evidence.targetId = payload.targetId
   evidence.targetName = payload.targetName
   evidence.expectedWeight = payload.weight
 
-  // Path main edge (including ScholarInspectorCard in Path mode): render inline hop evidence immediately (0 extra request)
+  // Path main edge: render inline hop evidence immediately
   if (lens.value === 'path' && directPath.value?.path_edges.length) {
     const payloadKey = canonicalEdgeKey(payload.sourceId, payload.targetId)
     const hopEdge =
@@ -949,12 +1638,12 @@ async function openEdgeEvidenceDrawer(payload: EdgeClickPayload) {
     }
   }
 
-  // Ego or Landscape edge: unified DI21 authoritative paginated evidence endpoint
+  // Ego or Level 1 Team Detail edge: authoritative DI21 paginated evidence endpoint
   const version =
     lens.value === 'ego'
       ? egoResponse.value?.data_version
-      : lens.value === 'landscape'
-        ? overviewResponse.value?.data_version
+      : isLevel1TeamDetail.value
+        ? teamDetailResponse.value?.data_version
         : null
 
   if (version !== null && version !== undefined) {
@@ -964,7 +1653,7 @@ async function openEdgeEvidenceDrawer(payload: EdgeClickPayload) {
     return
   }
 
-  // Fallback for Path context halo edges (no shared EvidenceOnly snapshot version)
+  // Fallback for Path context halo edges
   evidence.mode = 'inline'
   const seq = ++evidenceReqSeq
   evidence.loading = true
@@ -1010,24 +1699,34 @@ function retryEvidenceQuery() {
       targetId: evidence.targetId,
       targetName: evidence.targetName,
       weight: evidence.expectedWeight,
+      isTeamEdge: evidence.kind === 'team-edge',
     })
   }
 }
 
-// ==================== Lens & Scope Event Handlers ====================
+// ==================== Lens, Scope & Continuous Tuning Handlers ====================
 function onSwitchLens(nextLens: CoauthorLens) {
   if (lens.value === nextLens) return
   lens.value = nextLens
   selectedNodeId.value = null
   sidebarHoveredNodeId.value = null
   canvasHoveredNodeId.value = null
-  focusedCommunityId.value = null
   focusedHopIndex.value = null
+  activeCategoryKey.value = null
+  tuningOpen.value = false
 
   if (nextLens === 'landscape') {
     syncUrl()
-    if (!overviewResponse.value || lastOverviewQueryKey !== scopeKey.value) {
-      void loadOverviewGraph()
+    const baseStale = !teamsResponse.value || lastTeamsBaseKey !== teamsBaseKey.value
+    if (activeTeamId.value) {
+      if (baseStale) {
+        clearTeamDetailState()
+        void reloadTeamsForGranularityChange()
+      } else if (!teamDetailResponse.value) {
+        void openTeamDetail(activeTeamId.value)
+      }
+    } else if (baseStale) {
+      void reloadTeamsForGranularityChange()
     }
     return
   }
@@ -1084,18 +1783,23 @@ function focusScholarInEgo(scholar: ScholarSelection) {
     lens.value = 'ego'
   }
   selectedNodeId.value = null
-  focusedCommunityId.value = null
+  activeCategoryKey.value = null
+  tuningOpen.value = false
   void ensureFeaturedScholars()
   void loadScholarNetwork(scholar.id)
 }
 
-function onUpdateEgoLimit(limit: 30 | 60) {
-  if (egoLimit.value === limit) return
-  egoLimit.value = limit
-  const egoTargetId = centerSelection.value?.id ?? egoResponse.value?.center_scholar.scholar_id
-  if (egoTargetId) {
-    void loadScholarNetwork(egoTargetId)
-  }
+function onUpdateEgoLimit(limit: number) {
+  const clamped = Math.min(100, Math.max(10, Math.round(limit)))
+  if (egoLimit.value === clamped) return
+  egoLimit.value = clamped
+  if (egoLimitDebounceTimer) clearTimeout(egoLimitDebounceTimer)
+  egoLimitDebounceTimer = setTimeout(() => {
+    const egoTargetId = centerSelection.value?.id ?? egoResponse.value?.center_scholar.scholar_id
+    if (egoTargetId && lens.value === 'ego') {
+      void loadScholarNetwork(egoTargetId)
+    }
+  }, 300)
 }
 
 function onUpdateEgoColorMode(mode: EgoColorMode) {
@@ -1113,6 +1817,140 @@ function onUpdateEgoLayoutMode(mode: EgoLayoutMode) {
   rebuildEgoGraphFromResponse()
 }
 
+function onUpdateGranularity(next: CollaborationTeamGranularity) {
+  if (teamGranularity.value === next) return
+  teamGranularity.value = next
+  userTunedSupergraph.value = false
+  activeCategoryKey.value = null
+  selectedNodeId.value = null
+  syncUrl()
+  if (isLevel0Landscape.value) {
+    void reloadTeamsForGranularityChange()
+  }
+}
+
+function onUpdateMinTeamSize(val: number) {
+  const clamped = Math.min(50, Math.max(2, Math.round(val)))
+  userTunedSupergraph.value = true
+  minTeamSize.value = clamped
+}
+
+function onUpdateMaxDisplayTeams(val: number) {
+  const clamped = Math.min(2000, Math.max(50, Math.round(val)))
+  userTunedSupergraph.value = true
+  maxDisplayTeams.value = clamped
+}
+
+function onUpdateTeamColorMode(mode: TeamColorMode) {
+  if (teamColorMode.value === mode) return
+  teamColorMode.value = mode
+  activeCategoryKey.value = null
+}
+
+function onUpdateTeamDetailLimit(val: number) {
+  const clamped = Math.min(200, Math.max(20, Math.round(val)))
+  if (teamDetailLimit.value === clamped) return
+  teamDetailLimit.value = clamped
+  if (teamDetailLimitDebounceTimer) clearTimeout(teamDetailLimitDebounceTimer)
+  teamDetailLimitDebounceTimer = setTimeout(() => {
+    if (isLevel1TeamDetail.value && activeTeamId.value) {
+      void openTeamDetail(activeTeamId.value, { skipUrlSync: true })
+    }
+  }, 300)
+}
+
+function onUpdateDetailColorMode(mode: 'community' | 'org') {
+  if (detailColorMode.value === mode) return
+  detailColorMode.value = mode
+  activeCategoryKey.value = null
+}
+
+function onUpdateTeamSearchQuery(q: string) {
+  const clamped = q.slice(0, 100)
+  teamSearchQuery.value = clamped
+  matchedTeamIds.value = null
+  if (teamSearchDebounceTimer) {
+    clearTimeout(teamSearchDebounceTimer)
+    teamSearchDebounceTimer = null
+  }
+  if (!clamped.trim()) {
+    void runBackendTeamSearch('')
+    return
+  }
+  teamSearchDebounceTimer = setTimeout(() => {
+    void runBackendTeamSearch(clamped)
+  }, 300)
+}
+
+function onToggleCategoryLegend(key: string) {
+  activeCategoryKey.value = activeCategoryKey.value === key ? null : key
+}
+
+function onResetTuningDefaults() {
+  nodeScale.value = 1
+  labelDensityMode.value = 'balanced'
+
+  if (isLevel0Landscape.value) {
+    const granularityChanged = teamGranularity.value !== 'standard'
+    teamGranularity.value = 'standard'
+    userTunedSupergraph.value = false
+    teamMinEdgeWeight.value = 1
+    teamBackboneOnly.value = false
+    teamColorMode.value = 'auto'
+    activeCategoryKey.value = null
+    if (granularityChanged) {
+      syncUrl()
+      void reloadTeamsForGranularityChange()
+    } else if (teamsResponse.value) {
+      applyAdaptiveDefaults(teamsResponse.value.total_teams, true)
+    }
+    return
+  }
+
+  if (isLevel1TeamDetail.value) {
+    const limitChanged = teamDetailLimit.value !== 120
+    teamDetailLimit.value = 120
+    detailMinEdgeWeight.value = 1
+    detailBackboneOnly.value = false
+    detailHighlightBridges.value = false
+    detailColorMode.value = 'community'
+    activeCategoryKey.value = null
+    if (limitChanged && activeTeamId.value) {
+      void openTeamDetail(activeTeamId.value, { skipUrlSync: true })
+    }
+    return
+  }
+
+  if (lens.value === 'ego') {
+    const limitChanged = egoLimit.value !== 30
+    const layoutChanged = egoLayoutMode.value !== 'cluster'
+    egoLimit.value = 30
+    egoMinEdgeWeight.value = 1
+    egoChordMode.value = 'backbone'
+    egoLayoutMode.value = 'cluster'
+    onUpdateEgoColorMode('org')
+    if (limitChanged) {
+      const targetId = centerSelection.value?.id ?? egoResponse.value?.center_scholar.scholar_id
+      if (targetId) void loadScholarNetwork(targetId)
+    } else if (layoutChanged) {
+      rebuildEgoGraphFromResponse()
+    }
+    return
+  }
+
+  // Path lens
+  pathContextLimit.value = 6
+  if (showPathContext.value) {
+    showPathContext.value = false
+    rebuildPathGraph(false)
+  }
+  if (maxHops.value !== 4) {
+    onUpdateMaxHops(4, { immediate: true })
+  } else {
+    syncUrl()
+  }
+}
+
 function invalidatePathResult() {
   pathReqSeq += 1
   pathContextReqSeq += 1
@@ -1124,7 +1962,16 @@ function invalidatePathResult() {
   focusedHopIndex.value = null
 }
 
+function cancelPendingHopsRequery() {
+  if (pathHopsDebounceTimer) {
+    clearTimeout(pathHopsDebounceTimer)
+    pathHopsDebounceTimer = null
+  }
+  pendingHopsRequery = false
+}
+
 function onSwapPathEndpoints() {
+  cancelPendingHopsRequery()
   const prevFrom = fromSelection.value
   fromSelection.value = toSelection.value
   toSelection.value = prevFrom
@@ -1132,13 +1979,31 @@ function onSwapPathEndpoints() {
   syncUrl()
 }
 
-function onUpdateMaxHops(hops: 3 | 4 | 6) {
-  if (maxHops.value === hops) return
-  const hadPath = directPath.value !== null
-  maxHops.value = hops
+function onUpdateMaxHops(hops: number, options?: { immediate?: boolean }) {
+  const clamped = Math.min(6, Math.max(1, Math.round(hops)))
+  if (maxHops.value === clamped) return
+  const shouldRequery = pendingHopsRequery || directPath.value !== null || pathLoading.value
+  maxHops.value = clamped
+  invalidatePathResult()
   syncUrl()
-  if (fromSelection.value && toSelection.value && hadPath) {
-    void runDirectPath()
+  if (fromSelection.value && toSelection.value && shouldRequery) {
+    if (pathHopsDebounceTimer) {
+      clearTimeout(pathHopsDebounceTimer)
+      pathHopsDebounceTimer = null
+    }
+    if (options?.immediate) {
+      pendingHopsRequery = false
+      void runDirectPath()
+    } else {
+      pendingHopsRequery = true
+      pathHopsDebounceTimer = setTimeout(() => {
+        pathHopsDebounceTimer = null
+        pendingHopsRequery = false
+        if (!isUnmounted && fromSelection.value && toSelection.value) {
+          void runDirectPath()
+        }
+      }, 250)
+    }
   }
 }
 
@@ -1170,13 +2035,19 @@ function onRelaxFiltersAndRetryPath() {
 }
 
 function onExpandHopsAndRetryPath() {
-  maxHops.value = 6
+  if (maxHops.value !== 6) {
+    onUpdateMaxHops(6, { immediate: true })
+    return
+  }
+  cancelPendingHopsRequery()
   syncUrl()
   void runDirectPath()
 }
 
-function onTogglePathContext() {
-  showPathContext.value = !showPathContext.value
+function onTogglePathContext(next?: boolean) {
+  const target = typeof next === 'boolean' ? next : !showPathContext.value
+  if (showPathContext.value === target) return
+  showPathContext.value = target
   if (!directPath.value?.found) return
   if (showPathContext.value) {
     void loadPathContextHalo()
@@ -1185,30 +2056,36 @@ function onTogglePathContext() {
   }
 }
 
-function onToggleCommunity(communityId: number) {
-  if (focusedCommunityId.value === communityId) {
-    focusedCommunityId.value = null
-    canvasRef.value?.resetView()
-    return
-  }
-  selectedNodeId.value = null
-  focusedCommunityId.value = communityId
-  const comm = overviewCommunities.value.find((c) => c.id === communityId)
-  if (comm) {
-    canvasRef.value?.focusNodes(comm.nodeIds)
-  }
+function onUpdatePathContextLimit(val: number) {
+  const clamped = Math.min(15, Math.max(3, Math.round(val)))
+  if (pathContextLimit.value === clamped) return
+  pathContextLimit.value = clamped
+  if (pathContextLimitDebounceTimer) clearTimeout(pathContextLimitDebounceTimer)
+  pathContextLimitDebounceTimer = setTimeout(() => {
+    if (showPathContext.value && directPath.value?.found) {
+      void loadPathContextHalo(true)
+    }
+  }, 300)
 }
 
-function onClearCommunityFocus() {
-  focusedCommunityId.value = null
-  canvasRef.value?.resetView()
+// ==================== Canvas & Sidebar Selection Interactions ====================
+function onTuningOpenChange(nextOpen: boolean) {
+  tuningOpen.value = nextOpen
+  if (nextOpen) {
+    selectedNodeId.value = null
+  }
 }
 
 function onCanvasNodeClick(nodeId: string) {
+  tuningOpen.value = false
   selectedNodeId.value = nodeId
 }
 
 function onCanvasNodeDblclick(nodeId: string) {
+  if (isLevel0Landscape.value) {
+    void openTeamDetail(nodeId)
+    return
+  }
   const graph = activeGraph.value
   const label = graph && graph.hasNode(nodeId) ? graph.getNodeAttribute(nodeId, 'label') : '学者'
   focusScholarInEgo({ id: nodeId, name: label })
@@ -1217,11 +2094,22 @@ function onCanvasNodeDblclick(nodeId: string) {
 function onCanvasStageClick() {
   selectedNodeId.value = null
   focusedHopIndex.value = null
+  pinnedTeamId.value = null
+}
+
+function onSidebarSelectTeam(teamId: string) {
+  tuningOpen.value = false
+  pinnedTeamId.value = teamId
+  selectedNodeId.value = teamId
+  void nextTick(() => {
+    canvasRef.value?.focusNode(teamId)
+  })
 }
 
 function onSidebarSelectNode(nodeId: string) {
+  tuningOpen.value = false
   selectedNodeId.value = nodeId
-  canvasRef.value?.focusNodes([nodeId])
+  canvasRef.value?.focusNode(nodeId)
 }
 
 function onInspectorFindPathFromCenter(target: ScholarSelection) {
@@ -1230,7 +2118,7 @@ function onInspectorFindPathFromCenter(target: ScholarSelection) {
   toSelection.value = { ...target }
   lens.value = 'path'
   selectedNodeId.value = null
-  focusedCommunityId.value = null
+  activeCategoryKey.value = null
   void ensureFeaturedScholars()
   void runDirectPath()
 }
@@ -1239,16 +2127,17 @@ function onInspectorSetPathOrigin(origin: ScholarSelection) {
   fromSelection.value = { ...origin }
   lens.value = 'path'
   selectedNodeId.value = null
-  focusedCommunityId.value = null
+  activeCategoryKey.value = null
   void ensureFeaturedScholars()
   syncUrl()
 }
 
 // ==================== Reactive Watchers & Keyboard Shortcuts ====================
 watch(
-  [() => fromSelection.value?.id, () => toSelection.value?.id, maxHops],
+  [() => fromSelection.value?.id, () => toSelection.value?.id],
   () => {
     if (isBootstrapping) return
+    cancelPendingHopsRequery()
     invalidatePathResult()
   },
   { flush: 'sync' },
@@ -1256,39 +2145,45 @@ watch(
 
 watch(scopeKey, () => {
   if (isBootstrapping) return
-  syncUrl()
-  const hadPath = directPath.value !== null
+  const hadPath = directPath.value !== null || pendingHopsRequery
+  cancelPendingHopsRequery()
   invalidatePathResult()
+
+  // Reset Level 0 adaptive, search, and Level 1 team detail state across ALL lenses
+  userTunedSupergraph.value = false
+  activeCategoryKey.value = null
+  pinnedTeamId.value = null
+  resetTeamSearchState({ clearQuery: true })
+  clearTeamDetailState()
+  teamsReqSeq += 1
+  teamsLoading.value = false
+  lastTeamsBaseKey = ''
+  activeTeamSnapshotVersion.value = null
+
+  syncUrl()
+
   if (lens.value === 'ego') {
     const egoTargetId = centerSelection.value?.id ?? egoResponse.value?.center_scholar.scholar_id
     if (egoTargetId) {
       void loadScholarNetwork(egoTargetId)
     }
   } else if (lens.value === 'landscape') {
-    void loadOverviewGraph()
+    void loadTeamsSuperGraph()
   } else if (lens.value === 'path' && fromSelection.value && toSelection.value && hadPath) {
     void runDirectPath()
   }
 })
 
-watch(backboneMode, (nextMode) => {
-  if (
-    lens.value === 'landscape' &&
-    nextMode === 'strict' &&
-    selectedNodeId.value &&
-    !overviewStrictVisibleIds.value.has(selectedNodeId.value)
-  ) {
-    selectedNodeId.value = null
-  }
-  if (!isBootstrapping) syncUrl()
-})
-
 function onGlobalKeydown(event: KeyboardEvent) {
   if (event.key !== 'Escape') return
-  if (evidence.open) return
-  if (selectedNodeId.value !== null || focusedCommunityId.value !== null || focusedHopIndex.value !== null) {
+  if (evidence.open || tuningOpen.value) return
+  if (
+    selectedNodeId.value !== null ||
+    activeCategoryKey.value !== null ||
+    focusedHopIndex.value !== null
+  ) {
     selectedNodeId.value = null
-    focusedCommunityId.value = null
+    activeCategoryKey.value = null
     focusedHopIndex.value = null
   }
 }
@@ -1352,11 +2247,10 @@ async function bootstrapDefaultScholar(loadGraph = true) {
           }
         } catch {
           if (isUnmounted || lens.value !== 'ego' || bootSeq !== egoReqSeq) return
-          // Try next candidate
         }
       }
       if (isUnmounted || lens.value !== 'ego' || bootSeq !== egoReqSeq) return
-      await loadScholarNetwork(candidates[0].id)
+      await loadScholarNetwork(candidates[0]!.id)
     } finally {
       if (bootSeq === egoReqSeq) egoLoading.value = false
     }
@@ -1416,6 +2310,9 @@ async function hydrateScopeLabelsFromUrl() {
 onMounted(async () => {
   window.addEventListener('keydown', onGlobalKeydown)
 
+  const qTeam = parseQueryString(route.query.team)
+  const validTeamParam = qTeam && isValidUuid(qTeam) ? qTeam : null
+
   // Read both canonical and legacy query params
   const qLens = parseQueryString(route.query.lens)
   const qLegacyMode = parseQueryString(route.query.mode)
@@ -1423,10 +2320,15 @@ onMounted(async () => {
     lens.value = qLens
   } else if (qLegacyMode === 'path') {
     lens.value = 'path'
-  } else if (qLegacyMode === 'overview') {
+  } else if (qLegacyMode === 'overview' || validTeamParam) {
     lens.value = 'landscape'
   } else if (qLegacyMode === 'scholar') {
     lens.value = 'ego'
+  }
+
+  const qGranularity = parseQueryString(route.query.granularity)
+  if (qGranularity === 'coarse' || qGranularity === 'standard' || qGranularity === 'fine') {
+    teamGranularity.value = qGranularity
   }
 
   const qYearFrom = parseQueryYear(route.query.yf)
@@ -1446,13 +2348,8 @@ onMounted(async () => {
   if (qOrg && isValidUuid(qOrg)) scope.orgId = qOrg
 
   const qHops = Number(parseQueryString(route.query.hops))
-  if (qHops === 3 || qHops === 4 || qHops === 6) {
+  if (Number.isInteger(qHops) && qHops >= 1 && qHops <= 6) {
     maxHops.value = qHops
-  }
-
-  const qBackbone = parseQueryString(route.query.backbone)
-  if (qBackbone === 'core' || qBackbone === 'strict' || qBackbone === 'all') {
-    backboneMode.value = qBackbone
   }
 
   const qScholar =
@@ -1471,15 +2368,28 @@ onMounted(async () => {
     toSelection.value = { id: qTo, name: shortUuid(qTo) }
   }
 
-  // Flush pre-queued watchers (scopeKey, backboneMode) while isBootstrapping is still true
   await nextTick()
   if (isUnmounted) return
 
   void hydrateScopeLabelsFromUrl()
 
   if (lens.value === 'landscape') {
-    isBootstrapping = false
-    void loadOverviewGraph()
+    if (validTeamParam) {
+      activeTeamId.value = validTeamParam
+      isBootstrapping = false
+      const loaded = await loadTeamsSuperGraph({ preserveActiveTeam: true })
+      if (!isUnmounted && activeTeamId.value === validTeamParam) {
+        if (loaded) {
+          await openTeamDetail(validTeamParam, { skipUrlSync: true })
+        } else {
+          teamDetailError.value =
+            teamsError.value ?? new PublicApiError('未能加载团队超图，请重试。')
+        }
+      }
+    } else {
+      isBootstrapping = false
+      void loadTeamsSuperGraph()
+    }
   } else if (lens.value === 'path') {
     void ensureFeaturedScholars()
     if (fromSelection.value) {
@@ -1493,7 +2403,11 @@ onMounted(async () => {
       toSelection.value = hydratedTo
     }
     isBootstrapping = false
-    if (fromSelection.value && toSelection.value && fromSelection.value.id !== toSelection.value.id) {
+    if (
+      fromSelection.value &&
+      toSelection.value &&
+      fromSelection.value.id !== toSelection.value.id
+    ) {
       void runDirectPath()
     } else if (centerSelection.value) {
       if (!fromSelection.value) fromSelection.value = { ...centerSelection.value }
@@ -1513,10 +2427,17 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   isUnmounted = true
   egoReqSeq += 1
-  overviewReqSeq += 1
+  teamsReqSeq += 1
+  teamSearchReqSeq += 1
+  teamDetailReqSeq += 1
   pathReqSeq += 1
   pathContextReqSeq += 1
   evidenceReqSeq += 1
+  if (teamSearchDebounceTimer) clearTimeout(teamSearchDebounceTimer)
+  if (egoLimitDebounceTimer) clearTimeout(egoLimitDebounceTimer)
+  if (teamDetailLimitDebounceTimer) clearTimeout(teamDetailLimitDebounceTimer)
+  if (pathContextLimitDebounceTimer) clearTimeout(pathContextLimitDebounceTimer)
+  if (pathHopsDebounceTimer) clearTimeout(pathHopsDebounceTimer)
   window.removeEventListener('keydown', onGlobalKeydown)
 })
 </script>
@@ -1568,15 +2489,26 @@ onBeforeUnmount(() => {
         :path-error="pathError"
         :focused-hop-index="focusedHopIndex"
         :path-suggestions="pathSuggestions"
-        :backbone-mode="backboneMode"
         :popular-orgs="popularOrgs"
         :active-org-id="scope.orgId"
-        :overview-graph="overviewResponse"
-        :overview-communities="overviewCommunities"
-        :strict-visible-ids="overviewStrictVisibleIds"
-        :focused-community-id="focusedCommunityId"
-        :overview-loading="overviewLoading"
-        :overview-error="overviewError"
+        :teams-data="teamsResponse"
+        :all-teams="allMergedTeams"
+        :team-color-by-id="teamColorById"
+        :visible-team-id-set="visibleTeamStats.visibleIds"
+        :matched-team-ids="matchedTeamIds"
+        :team-search-query="teamSearchQuery"
+        :team-search-loading="teamSearchLoading"
+        :team-sort-by="teamSortBy"
+        :active-category-key="activeCategoryKey"
+        :active-category-label="activeCategoryLabel"
+        :teams-loading="teamsLoading"
+        :teams-error="teamsError"
+        :active-team-id="activeTeamId"
+        :team-detail="teamDetailResponse"
+        :team-detail-color-by-id="teamDetailColorById"
+        :team-detail-loading="teamDetailLoading"
+        :team-detail-error="teamDetailError"
+        :highlight-bridges="detailHighlightBridges"
         @update:center-selection="centerSelection = $event"
         @focus-scholar="focusScholarInEgo"
         @update:ego-limit="onUpdateEgoLimit"
@@ -1594,11 +2526,16 @@ onBeforeUnmount(() => {
         @toggle-hop="onToggleHop"
         @relax-filters-and-retry-path="onRelaxFiltersAndRetryPath"
         @expand-hops-and-retry-path="onExpandHopsAndRetryPath"
-        @update:backbone-mode="backboneMode = $event"
         @select-org-chip="onUpdateOrg"
-        @toggle-community="onToggleCommunity"
-        @clear-community-focus="onClearCommunityFocus"
-        @retry-overview="loadOverviewGraph({ force: true })"
+        @update:team-search-query="onUpdateTeamSearchQuery"
+        @update:team-sort-by="teamSortBy = $event"
+        @clear-category-filter="activeCategoryKey = null"
+        @select-team="onSidebarSelectTeam"
+        @open-team-detail="openTeamDetail($event)"
+        @exit-team-detail="exitTeamDetail"
+        @retry-teams="loadTeamsSuperGraph({ force: true })"
+        @retry-team-detail="activeTeamId && openTeamDetail(activeTeamId, { force: true })"
+        @update:highlight-bridges="detailHighlightBridges = $event"
       />
 
       <!-- Persistent WebGL Graph Stage -->
@@ -1614,26 +2551,107 @@ onBeforeUnmount(() => {
             :empty-text="emptyCanvasText"
             :selected-node-id="selectedNodeId"
             :highlighted-node-id="sidebarHoveredNodeId"
-            :focused-community-id="lens === 'landscape' ? focusedCommunityId : null"
-            :backbone-mode="activeBackboneMode"
             :focused-hop-index="lens === 'path' ? focusedHopIndex : null"
             :render-edge-labels="lens === 'path'"
+            :min-team-size="isLevel0Landscape ? minTeamSize : null"
+            :max-display-teams="isLevel0Landscape ? maxDisplayTeams : null"
+            :min-edge-weight="activeMinEdgeWeightProp"
+            :backbone-only="activeBackboneOnlyProp"
+            :chord-mode="activeChordModeProp"
+            :color-by="activeColorByProp"
+            :active-category-key="activeCategoryKey"
+            :node-scale="nodeScale"
+            :label-density-mode="labelDensityMode"
+            :highlight-bridges="isLevel1TeamDetail ? detailHighlightBridges : false"
+            :pinned-node-ids="pinnedNodeIds"
             @node-click="onCanvasNodeClick"
             @node-dblclick="onCanvasNodeDblclick"
             @node-hover="canvasHoveredNodeId = $event"
             @edge-click="openEdgeEvidenceDrawer"
             @stage-click="onCanvasStageClick"
           >
-            <!-- Top-Left HUD: Honest Scale Badge + Browsing History Breadcrumb -->
+            <!-- Top-Left HUD: Honest Scale Badge / Level 1 Breadcrumb / Ego Trail -->
             <template #hud-top-left>
-              <div class="flex flex-col items-start gap-1.5">
+              <div class="flex flex-col items-start gap-1.5 pr-36">
+                <!-- Level 0 Team Super-Graph Scale Pill -->
                 <div
-                  v-if="scaleBadgeText"
+                  v-if="isLevel0Landscape && level0ScaleBadgeSummary"
+                  class="flex flex-wrap items-center gap-2 rounded-[var(--radius-sm)] border border-hairline bg-surface/94 px-3 py-1.5 text-[12px] font-medium text-ink shadow-xs backdrop-blur tabular-nums"
+                >
+                  <span>{{ level0ScaleBadgeSummary }}</span>
+                  <span
+                    v-if="teamsResponse"
+                    :class="[
+                      'tag h-[18px] px-1.5 text-[10.5px]',
+                      teamsResponse.source === 'atlas' ? 'tag-brand' : 'tag-neutral',
+                    ]"
+                  >
+                    {{ teamsResponse.source === 'atlas' ? '离线星图' : '实时聚类' }}
+                  </span>
+                  <span
+                    v-if="granularityPillLabel"
+                    class="tag tag-info h-[18px] px-1.5 text-[10.5px]"
+                  >
+                    {{ granularityPillLabel }}
+                  </span>
+                  <button
+                    v-if="tinySliceShortcutTeam"
+                    type="button"
+                    class="inline-flex cursor-pointer items-center gap-1 rounded-[var(--radius-xs)] border border-brand/35 bg-brand-soft px-2 py-0.5 text-[11px] font-semibold text-brand-ink transition-colors hover:bg-brand-soft/80"
+                    @click="openTeamDetail(tinySliceShortcutTeam.team_id)"
+                  >
+                    <span>直接查看团队成员</span>
+                    <ArrowRight class="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <!-- Level 1 Team Internal Breadcrumb Bar -->
+                <div
+                  v-else-if="isLevel1TeamDetail"
+                  class="flex flex-wrap items-center gap-2 rounded-[var(--radius-sm)] border border-hairline bg-surface/96 px-3 py-1.5 text-[12px] text-ink shadow-xs backdrop-blur"
+                >
+                  <button
+                    type="button"
+                    class="inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 font-semibold text-brand hover:underline"
+                    @click="exitTeamDetail"
+                  >
+                    <ArrowLeft class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      返回全部 {{ formatNumber(teamsResponse?.total_teams ?? allMergedTeams.length) }} 个团队超图
+                    </span>
+                  </button>
+
+                  <template v-if="teamDetailResponse">
+                    <span class="h-3.5 w-px bg-hairline" aria-hidden="true" />
+                    <span class="font-semibold text-ink">
+                      {{ teamDetailResponse.team.title }}
+                    </span>
+                    <span class="text-ink-secondary tabular-nums">
+                      {{ formatNumber(teamDetailResponse.team.member_count) }} 人
+                      <template v-if="teamDetailResponse.team.primary_topic">
+                        · {{ teamDetailResponse.team.primary_topic.name }}
+                      </template>
+                      · {{ formatNumber(teamDetailResponse.team.paper_count) }} 篇合著
+                    </span>
+                    <span
+                      v-if="teamDetailResponse.truncated"
+                      class="tag tag-neutral h-[18px] px-1.5 text-[10.5px] tabular-nums"
+                    >
+                      已展示核心 {{ formatNumber(teamDetailResponse.displayed_members) }} /
+                      {{ formatNumber(teamDetailResponse.team.member_count) }} 位成员
+                    </span>
+                  </template>
+                </div>
+
+                <!-- Ego / Path Scale Pill -->
+                <div
+                  v-else-if="scaleBadgeText"
                   class="rounded-[var(--radius-sm)] border border-hairline bg-surface/94 px-3 py-1.5 text-[12px] font-medium text-ink shadow-xs backdrop-blur tabular-nums"
                 >
                   {{ scaleBadgeText }}
                 </div>
 
+                <!-- Ego Browsing Trail -->
                 <nav
                   v-if="lens === 'ego' && historyTrail.length > 1"
                   aria-label="学者漫游历史"
@@ -1659,31 +2677,158 @@ onBeforeUnmount(() => {
               </div>
             </template>
 
-            <!-- Top-Right HUD: Floating Scholar Inspector Card -->
+            <!-- Top-Right HUD: Progressive-Disclosure Continuous Tuning Trigger & Popover -->
             <template #hud-top-right>
-              <ScholarInspectorCard
-                v-if="selectedNodeAttrs"
-                :node="selectedNodeAttrs"
-                :lens="lens"
-                :center-scholar="centerSelection"
-                :center-affiliation="egoResponse?.center_scholar.affiliation ?? null"
-                :connected-to-center-weight="selectedConnectedToCenterWeight"
-                @close="selectedNodeId = null"
-                @set-center="focusScholarInEgo"
-                @find-path-from-center="onInspectorFindPathFromCenter"
-                @set-path-origin="onInspectorSetPathOrigin"
-                @open-evidence="openEdgeEvidenceDrawer"
+              <CoauthorTuningPopover
+                :open="tuningOpen"
+                :mode="tuningPanelMode"
+                :is-customized="isTuningCustomized"
+                :granularity="teamGranularity"
+                :min-team-size="minTeamSize"
+                :max-display-teams="maxDisplayTeams"
+                :max-display-teams-upper="2000"
+                :team-min-edge-weight="teamMinEdgeWeight"
+                :team-backbone-only="teamBackboneOnly"
+                :team-color-mode="teamColorMode"
+                :default-team-color-by="superGraphResult?.defaultColorBy ?? (scope.orgId ? 'topic' : 'org')"
+                :team-detail-limit="teamDetailLimit"
+                :detail-min-edge-weight="detailMinEdgeWeight"
+                :detail-backbone-only="detailBackboneOnly"
+                :highlight-bridges="detailHighlightBridges"
+                :detail-color-mode="detailColorMode"
+                :ego-limit="egoLimit"
+                :ego-min-edge-weight="egoMinEdgeWeight"
+                :ego-chord-mode="egoChordMode"
+                :ego-layout-mode="egoLayoutMode"
+                :ego-color-mode="egoColorMode"
+                :path-max-hops="maxHops"
+                :show-path-context="showPathContext"
+                :path-context-limit="pathContextLimit"
+                :node-scale="nodeScale"
+                :label-density-mode="labelDensityMode"
+                @update:open="onTuningOpenChange"
+                @reset-defaults="onResetTuningDefaults"
+                @update:granularity="onUpdateGranularity"
+                @update:min-team-size="onUpdateMinTeamSize"
+                @update:max-display-teams="onUpdateMaxDisplayTeams"
+                @update:team-min-edge-weight="teamMinEdgeWeight = $event"
+                @update:team-backbone-only="teamBackboneOnly = $event"
+                @update:team-color-mode="onUpdateTeamColorMode"
+                @update:team-detail-limit="onUpdateTeamDetailLimit"
+                @update:detail-min-edge-weight="detailMinEdgeWeight = $event"
+                @update:detail-backbone-only="detailBackboneOnly = $event"
+                @update:highlight-bridges="detailHighlightBridges = $event"
+                @update:detail-color-mode="onUpdateDetailColorMode"
+                @update:ego-limit="onUpdateEgoLimit"
+                @update:ego-min-edge-weight="egoMinEdgeWeight = $event"
+                @update:ego-chord-mode="egoChordMode = $event"
+                @update:ego-layout-mode="onUpdateEgoLayoutMode"
+                @update:ego-color-mode="onUpdateEgoColorMode"
+                @update:path-max-hops="onUpdateMaxHops"
+                @update:show-path-context="onTogglePathContext($event)"
+                @update:path-context-limit="onUpdatePathContextLimit"
+                @update:node-scale="nodeScale = $event"
+                @update:label-density-mode="labelDensityMode = $event"
               />
             </template>
 
-            <!-- Bottom-Left HUD: Dynamic Legend + Contextual Layout / Context Toggle -->
+            <!-- Bottom-Left HUD: Interactive Legend Strip & Contextual Toggles -->
             <template #hud-bottom-left>
               <div
                 v-if="!activeEmpty"
-                class="flex flex-wrap items-center gap-2.5 rounded-[var(--radius-sm)] border border-hairline bg-surface/94 px-3 py-1.5 text-[11.5px] text-ink-secondary shadow-xs backdrop-blur"
+                class="flex flex-wrap items-center gap-1.5 rounded-[var(--radius-sm)] border border-hairline bg-surface/94 px-2.5 py-1.5 text-[11.5px] text-ink-secondary shadow-xs backdrop-blur"
               >
+                <!-- Level 0 Interactive Semantic Legend Chips -->
+                <template v-if="isLevel0Landscape">
+                  <span class="mr-0.5 text-[11px] font-medium text-ink-muted">
+                    {{
+                      effectiveTeamColorBy === 'topic'
+                        ? '主学科'
+                        : effectiveTeamColorBy === 'bridge'
+                          ? '跨团桥梁度'
+                          : '主机构'
+                    }}：
+                  </span>
+                  <button
+                    v-for="item in activeLegendItems.slice(0, 8)"
+                    :key="item.key"
+                    type="button"
+                    :title="`${item.label}（${item.count} 个团队 · ${formatNumber(item.scholarCount)} 位学者）`"
+                    :class="[
+                      'inline-flex max-w-[132px] cursor-pointer items-center gap-1 rounded-[var(--radius-xs)] border px-1.5 py-0.5 text-[11px] transition-colors',
+                      activeCategoryKey === item.key
+                        ? 'border-brand/45 bg-brand-soft font-semibold text-brand-ink'
+                        : activeCategoryKey !== null
+                          ? 'border-transparent bg-transparent text-ink-muted opacity-65 hover:opacity-100'
+                          : 'border-transparent bg-transparent text-ink-secondary hover:border-hairline hover:bg-canvas hover:text-ink',
+                    ]"
+                    @click="onToggleCategoryLegend(item.key)"
+                  >
+                    <span
+                      class="h-2 w-2 shrink-0 rounded-full"
+                      :style="{ backgroundColor: item.color }"
+                      aria-hidden="true"
+                    />
+                    <span class="truncate">{{ item.label }}</span>
+                  </button>
+                  <button
+                    v-if="activeCategoryKey"
+                    type="button"
+                    class="inline-flex cursor-pointer items-center gap-0.5 rounded-[var(--radius-xs)] border border-hairline bg-canvas px-1.5 py-0.5 text-[10.5px] font-medium text-brand hover:border-brand/35"
+                    @click="activeCategoryKey = null"
+                  >
+                    <X class="h-2.5 w-2.5" />
+                    <span>全部</span>
+                  </button>
+                </template>
+
+                <!-- Level 1 Team Internal Legend + Bridge Highlight Toggle -->
+                <template v-else-if="isLevel1TeamDetail">
+                  <span class="mr-0.5 text-[11px] font-medium text-ink-muted">
+                    {{ detailColorMode === 'org' ? '所属机构' : '内部子群' }}：
+                  </span>
+                  <button
+                    v-for="item in activeLegendItems.slice(0, 6)"
+                    :key="item.key"
+                    type="button"
+                    :class="[
+                      'inline-flex max-w-[120px] cursor-pointer items-center gap-1 rounded-[var(--radius-xs)] border px-1.5 py-0.5 text-[11px] transition-colors',
+                      activeCategoryKey === item.key
+                        ? 'border-brand/45 bg-brand-soft font-semibold text-brand-ink'
+                        : activeCategoryKey !== null
+                          ? 'border-transparent bg-transparent text-ink-muted opacity-65 hover:opacity-100'
+                          : 'border-transparent bg-transparent text-ink-secondary hover:border-hairline hover:bg-canvas hover:text-ink',
+                    ]"
+                    @click="onToggleCategoryLegend(item.key)"
+                  >
+                    <span
+                      class="h-2 w-2 shrink-0 rounded-full"
+                      :style="{ backgroundColor: item.color }"
+                      aria-hidden="true"
+                    />
+                    <span class="truncate">{{ item.label }}</span>
+                  </button>
+
+                  <template v-if="(teamDetailGraphResult?.stats.bridgeScholarCount ?? 0) > 0">
+                    <span class="h-3.5 w-px bg-hairline" aria-hidden="true" />
+                    <button
+                      type="button"
+                      :class="[
+                        'inline-flex cursor-pointer items-center gap-1 rounded-[var(--radius-xs)] border px-2 py-0.5 text-[11px] font-medium tabular-nums transition-colors',
+                        detailHighlightBridges
+                          ? 'border-amber-700/35 bg-amber-50 text-amber-900'
+                          : 'border-hairline bg-canvas text-ink-secondary hover:border-border-strong hover:text-ink',
+                      ]"
+                      @click="detailHighlightBridges = !detailHighlightBridges"
+                    >
+                      <Sparkles class="h-3 w-3" aria-hidden="true" />
+                      <span>对外桥梁 ({{ teamDetailGraphResult?.stats.bridgeScholarCount }})</span>
+                    </button>
+                  </template>
+                </template>
+
                 <!-- Ego Legend + Layout Switch -->
-                <template v-if="lens === 'ego'">
+                <template v-else-if="lens === 'ego'">
                   <div class="flex flex-wrap items-center gap-2.5">
                     <span class="inline-flex items-center gap-1">
                       <span
@@ -1754,7 +2899,7 @@ onBeforeUnmount(() => {
                 </template>
 
                 <!-- Path Legend + Context Halo Toggle -->
-                <template v-else-if="lens === 'path'">
+                <template v-else>
                   <div class="flex items-center gap-2.5">
                     <span class="inline-flex items-center gap-1">
                       <span
@@ -1783,37 +2928,67 @@ onBeforeUnmount(() => {
                         ? 'border-brand/40 bg-brand-soft text-brand-ink'
                         : 'border-hairline bg-canvas text-ink-secondary hover:border-border-strong hover:text-ink',
                     ]"
-                    @click="onTogglePathContext"
+                    @click="onTogglePathContext()"
                   >
                     <Loader2 v-if="pathContextLoading" class="h-3 w-3 animate-spin" />
                     <Layers v-else class="h-3 w-3" />
                     <span>显示沿途关联圈</span>
                   </button>
                 </template>
-
-                <!-- Landscape Legend -->
-                <template v-else>
-                  <div class="flex flex-wrap items-center gap-2">
-                    <span
-                      v-for="comm in overviewCommunities.slice(0, 4)"
-                      :key="comm.id"
-                      class="inline-flex items-center gap-1"
-                    >
-                      <span
-                        class="h-2 w-2 rounded-full"
-                        :style="{ backgroundColor: comm.color }"
-                      />
-                      <span class="max-w-[76px] truncate">{{ comm.leaders[0]?.name ?? `团队${comm.id}` }}</span>
-                    </span>
-                    <span class="text-ink-muted">· 节点大小 = 连接度 · 边粗细 = 合著篇数</span>
-                  </div>
-                </template>
               </div>
             </template>
 
-            <!-- Custom Overlay for Path Disconnected / Unqueried States -->
-            <template v-if="lens === 'path' && activeEmpty && !pathLoading" #overlay>
-              <div class="pointer-events-auto flex h-full w-full items-center justify-center p-6">
+            <!-- Floating Bottom-Right Inspector Cards + Path Empty Overlay -->
+            <template
+              v-if="
+                selectedTeamSummary ||
+                selectedNodeAttrs ||
+                (lens === 'path' && activeEmpty && !pathLoading)
+              "
+              #overlay
+            >
+              <!-- Floating Bottom-Right Team Inspector Card (Level 0) -->
+              <div
+                v-if="selectedTeamSummary"
+                class="pointer-events-auto absolute right-4 bottom-16 z-25 flex max-h-[calc(100%-5.25rem)]"
+              >
+                <TeamInspectorCard
+                  :team="selectedTeamSummary"
+                  :accent-color="selectedTeamAccentColor"
+                  :partner-teams="selectedTeamPartners"
+                  @close="selectedNodeId = null"
+                  @open-team-detail="openTeamDetail($event)"
+                  @focus-scholar="focusScholarInEgo"
+                  @open-team-edge-evidence="openTeamEdgeEvidenceDrawer"
+                />
+              </div>
+
+              <!-- Floating Bottom-Right Scholar Inspector Card (Level 1 / Ego / Path) -->
+              <div
+                v-else-if="selectedNodeAttrs"
+                class="pointer-events-auto absolute right-4 bottom-16 z-25 max-h-[calc(100%-5.25rem)] overflow-y-auto"
+              >
+                <ScholarInspectorCard
+                  :node="selectedNodeAttrs"
+                  :lens="lens"
+                  :center-scholar="centerSelection"
+                  :center-affiliation="egoResponse?.center_scholar.affiliation ?? null"
+                  :connected-to-center-weight="selectedConnectedToCenterWeight"
+                  :bridge-teams="selectedScholarBridgeTeams"
+                  @close="selectedNodeId = null"
+                  @set-center="focusScholarInEgo"
+                  @find-path-from-center="onInspectorFindPathFromCenter"
+                  @set-path-origin="onInspectorSetPathOrigin"
+                  @jump-to-team="openTeamDetail($event)"
+                  @open-evidence="openEdgeEvidenceDrawer"
+                />
+              </div>
+
+              <!-- Path Disconnected / Unqueried Empty State Overlay -->
+              <div
+                v-if="lens === 'path' && activeEmpty && !pathLoading"
+                class="pointer-events-auto flex h-full w-full items-center justify-center p-6"
+              >
                 <div
                   v-if="directPath && !directPath.found && fromSelection && toSelection"
                   class="max-w-md rounded-[var(--radius-md)] border border-hairline bg-surface/96 p-5 text-center shadow-[var(--shadow-float)] backdrop-blur"
@@ -1865,7 +3040,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- Unified Slide-Over Paper Evidence Drawer -->
+    <!-- Unified Slide-Over Paper Evidence Drawer (Individual Scholar Edges & Cross-Team Edges) -->
     <SlideDrawer
       :open="evidence.open"
       :title="
@@ -1875,14 +3050,17 @@ onBeforeUnmount(() => {
       "
       :subtitle="
         evidence.total !== null
-          ? `权威核对共同署名成果 · 查询时刻共 ${formatNumber(evidence.total)} 篇`
-          : `合作强度 ${evidence.expectedWeight} 篇`
+          ? evidence.kind === 'team-edge'
+            ? `跨团队权威核对合著论文 · 查询时刻共 ${formatNumber(evidence.total)} 篇`
+            : `权威核对共同署名成果 · 查询时刻共 ${formatNumber(evidence.total)} 篇`
+          : evidence.kind === 'team-edge'
+            ? `跨团队合著强度 ${evidence.expectedWeight} 篇`
+            : `合作强度 ${evidence.expectedWeight} 篇`
       "
       width="lg"
       @close="onEvidenceDrawerOpenChange(false)"
       @update:open="onEvidenceDrawerOpenChange($event)"
     >
-      <!-- Honest Visibility Adjusted Notice -->
       <div
         v-if="evidence.visibilityAdjusted && evidence.removedTotal > 0"
         class="mb-3 flex items-start gap-2 rounded-[var(--radius-sm)] border border-sem-warn/30 bg-sem-warn-bg px-3 py-2.5 text-[12px] text-sem-warn"
@@ -1894,7 +3072,6 @@ onBeforeUnmount(() => {
         </span>
       </div>
 
-      <!-- Stale Snapshot Updated Notice (after 410 refresh when edge no longer exists) -->
       <div
         v-if="evidence.staleNotice"
         class="rounded-[var(--radius-sm)] border border-hairline bg-canvas p-4 text-[13px] text-ink-secondary"
@@ -1903,7 +3080,6 @@ onBeforeUnmount(() => {
         {{ evidence.staleNotice }}
       </div>
 
-      <!-- Error / 503 View Rebuilding Notice -->
       <div
         v-else-if="evidence.error"
         class="rounded-[var(--radius-sm)] border border-sem-danger/30 bg-sem-danger-bg p-4 text-[13px] text-sem-danger"
@@ -1926,17 +3102,21 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <!-- Initial Loading -->
       <div
         v-else-if="evidence.loading"
         class="flex items-center justify-center gap-2 py-12 text-[13px] text-ink-secondary"
         role="status"
       >
         <Loader2 class="h-4 w-4 animate-spin text-brand" />
-        <span>正在核对共同署名论文证据…</span>
+        <span>
+          {{
+            evidence.kind === 'team-edge'
+              ? '正在核对跨团队合著论文证据…'
+              : '正在核对共同署名论文证据…'
+          }}
+        </span>
       </div>
 
-      <!-- Evidence Items List -->
       <template v-else>
         <div v-if="evidence.items.length" class="space-y-2.5">
           <article
@@ -1991,7 +3171,6 @@ onBeforeUnmount(() => {
           当前公开切片下暂无可展示的共同署名论文证据。
         </p>
 
-        <!-- Paginate Next Page (kept visible whenever next_cursor !== null, even if current page had 0 visible items) -->
         <div v-if="evidence.nextCursor" class="mt-4 text-center">
           <button
             type="button"

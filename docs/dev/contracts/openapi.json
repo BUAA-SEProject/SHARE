@@ -3,7 +3,7 @@
   "info": {
     "title": "SHARE 学术成果分享平台统一 API 契约",
     "version": "2.3.0",
-    "description": "基于基线 2.2（SRS/SPEC + DI01—DI32 + 125 项逻辑操作）与架构 1.4（ADR08）生成的唯一权威 HTTP 契约。统一采用公开小写 UUID 标识、PostgreSQL 服务端 Cookie 会话 + CSRF Token（由 login/get_session 返回 X-CSRF-Token 头与 csrf_token 字段）、24 小时 Idempotency-Key（16–128 可见 ASCII）与严格未知字段拒绝。"
+    "description": "基于基线 2.2（SRS/SPEC + DI01—DI32 + 128 项逻辑操作）与架构 1.4（ADR08）生成的唯一权威 HTTP 契约。统一采用公开小写 UUID 标识、PostgreSQL 服务端 Cookie 会话 + CSRF Token（由 login/get_session 返回 X-CSRF-Token 头与 csrf_token 字段）、24 小时 Idempotency-Key（16–128 可见 ASCII）与严格未知字段拒绝。"
   },
   "servers": [
     {
@@ -10160,6 +10160,508 @@
                   "integer",
                   "null"
                 ]
+              }
+            }
+          },
+          "data_scope": {
+            "type": "string",
+            "enum": [
+              "real"
+            ]
+          },
+          "real_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "simulated_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "data_version": {
+            "type": "integer"
+          },
+          "snapshot_id": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cutoff_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CollaborationTeamRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "CollaborationTeamLeader": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scholar_id",
+          "name",
+          "affiliation",
+          "paper_count",
+          "internal_degree"
+        ],
+        "properties": {
+          "scholar_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "affiliation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paper_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "internal_degree": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "CollaborationTeamSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "team_id",
+          "title",
+          "member_count",
+          "paper_count",
+          "bridge_degree",
+          "primary_topic",
+          "primary_org",
+          "leaders",
+          "x",
+          "y"
+        ],
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "member_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "paper_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "bridge_degree": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "primary_topic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CollaborationTeamRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "primary_org": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CollaborationTeamRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "leaders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationTeamLeader"
+            }
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          }
+        }
+      },
+      "CollaborationTeamEdge": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source_team_id",
+          "target_team_id",
+          "weight",
+          "in_backbone"
+        ],
+        "properties": {
+          "source_team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "target_team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "weight": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "in_backbone": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CollaborationTeamSizeBucket": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "min_size",
+          "team_count",
+          "scholar_count"
+        ],
+        "properties": {
+          "min_size": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "team_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "scholar_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "CollaborationTeamBridgeRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "team_id",
+          "title",
+          "weight"
+        ],
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "weight": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "CollaborationTeamDetailNode": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "affiliation",
+          "degree",
+          "paper_count",
+          "is_leader",
+          "bridge_teams"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "affiliation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "degree": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "paper_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "is_leader": {
+            "type": "boolean"
+          },
+          "bridge_teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationTeamBridgeRef"
+            }
+          }
+        }
+      },
+      "Resp_CollaborationTeams": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "teams",
+          "edges",
+          "granularity",
+          "source",
+          "filters",
+          "total_teams",
+          "displayed_teams",
+          "total_edges",
+          "displayed_edges",
+          "eligible_scholar_count",
+          "covered_scholar_count",
+          "matched_team_ids",
+          "size_histogram",
+          "data_scope",
+          "real_count",
+          "simulated_count",
+          "data_version",
+          "snapshot_id",
+          "expires_at",
+          "generated_at",
+          "cutoff_at"
+        ],
+        "properties": {
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationTeamSummary"
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationTeamEdge"
+            }
+          },
+          "granularity": {
+            "type": "string",
+            "enum": [
+              "coarse",
+              "standard",
+              "fine"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "atlas",
+              "realtime"
+            ]
+          },
+          "filters": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "org_id",
+              "topic_id",
+              "year_from",
+              "year_to"
+            ],
+            "properties": {
+              "org_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "topic_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "year_from": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "year_to": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          },
+          "total_teams": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "displayed_teams": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total_edges": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "displayed_edges": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "eligible_scholar_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "covered_scholar_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "matched_team_ids": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "size_histogram": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationTeamSizeBucket"
+            }
+          },
+          "data_scope": {
+            "type": "string",
+            "enum": [
+              "real"
+            ]
+          },
+          "real_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "simulated_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "data_version": {
+            "type": "integer"
+          },
+          "snapshot_id": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cutoff_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Resp_CollaborationTeamDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "team",
+          "displayed_members",
+          "truncated",
+          "nodes",
+          "edges",
+          "data_scope",
+          "real_count",
+          "simulated_count",
+          "data_version",
+          "snapshot_id",
+          "expires_at",
+          "generated_at",
+          "cutoff_at"
+        ],
+        "properties": {
+          "team": {
+            "$ref": "#/components/schemas/CollaborationTeamSummary"
+          },
+          "displayed_members": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationTeamDetailNode"
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "source_id",
+                "target_id",
+                "weight"
+              ],
+              "properties": {
+                "source_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "target_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "weight": {
+                  "type": "integer",
+                  "minimum": 1
+                }
               }
             }
           },
@@ -22397,6 +22899,406 @@
           },
           "default": {
             "description": "422 invalid_input; 503 view_rebuilding",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/collaboration/teams": {
+      "get": {
+        "operationId": "get_collaboration_teams",
+        "tags": [
+          "07-stats-coauthor"
+        ],
+        "summary": "获取团队聚合超图（Level 0）",
+        "description": "按可选机构、主题、年份、聚类粒度（coarse/standard/fine）、返回团队上限与检索词返回研究团队聚合超图、预计算坐标、MSF 与每团 Top-6 跨团边、规模分桶及 EvidenceOnly 快照元数据。全库与万人大校无附加筛选时读取离线预计算星图（source=atlas），其余切片走实时聚类引擎（source=realtime）。\n\n规则：DI21, DI23；异常：400 invalid_request; 503 view_rebuilding",
+        "x-share-module": "07-stats-coauthor",
+        "x-share-wave": "wave2",
+        "x-share-rules": [
+          "DI21",
+          "DI23"
+        ],
+        "x-share-requirements": [
+          "FR12",
+          "FR13"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "topic_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "year_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1000,
+              "maximum": 2100
+            }
+          },
+          {
+            "name": "year_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1000,
+              "maximum": 2100
+            }
+          },
+          {
+            "name": "granularity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "coarse",
+                "standard",
+                "fine"
+              ],
+              "default": "standard"
+            }
+          },
+          {
+            "name": "max_teams",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3500,
+              "default": 2000
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_CollaborationTeams"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "VIEW_REBUILDING",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/collaboration/teams/{team_id}": {
+      "get": {
+        "operationId": "get_collaboration_team_detail",
+        "tags": [
+          "07-stats-coauthor"
+        ],
+        "summary": "下钻获取研究团队内部学者网络（Level 1）",
+        "description": "绑定超图快照 data_version 下钻返回目标团队内部学者网络（含核心带头人标志与对外桥梁团队引用），并签发新学者级 EvidenceOnly 快照以复用 /collaboration/edges/{source_scholar_id}/{target_scholar_id}/evidence。\n\n规则：DI21, DI23；异常：400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding",
+        "x-share-module": "07-stats-coauthor",
+        "x-share-wave": "wave2",
+        "x-share-rules": [
+          "DI21",
+          "DI23"
+        ],
+        "x-share-requirements": [
+          "FR12",
+          "FR13"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "team_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "data_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 200,
+              "default": 120
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_CollaborationTeamDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "RESOURCE_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "CURSOR_EXPIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "VIEW_REBUILDING",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/collaboration/team-edges/{source_team_id}/{target_team_id}/evidence": {
+      "get": {
+        "operationId": "get_collaboration_team_edge_evidence",
+        "tags": [
+          "07-stats-coauthor"
+        ],
+        "summary": "分页获取跨团队合著边论文证据",
+        "description": "绑定超图快照 data_version 按游标分页返回两团队之间的跨团合著论文证据；逐页实时核对 achievements.publication_status = 'published' 与双方团队公开作者存在性。响应体复用既有 Resp_AchievementPage（AchievementPage，同 /collaboration/edges/{source_scholar_id}/{target_scholar_id}/evidence）。\n\n规则：DI21, DI23；异常：400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding",
+        "x-share-module": "07-stats-coauthor",
+        "x-share-wave": "wave2",
+        "x-share-rules": [
+          "DI21",
+          "DI23"
+        ],
+        "x-share-requirements": [
+          "FR13"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "source_team_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "target_team_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "data_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_AchievementPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "RESOURCE_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "CURSOR_EXPIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "VIEW_REBUILDING",
             "content": {
               "application/json": {
                 "schema": {
