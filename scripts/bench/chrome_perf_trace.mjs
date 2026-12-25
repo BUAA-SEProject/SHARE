@@ -21,7 +21,12 @@ import { join } from 'node:path'
 const BASE_URL = (process.argv[2] || 'https://share.ubaa.top').replace(/\/$/, '')
 const CHROME_BIN =
   process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-const DEBUG_PORT = 19222
+const DEBUG_PORT = Number(process.env.CHROME_DEBUG_PORT || 19222)
+const COOKIE_NAME = process.env.CHROME_COOKIE_NAME || ''
+const COOKIE_VALUE = process.env.CHROME_COOKIE_VALUE || ''
+const CUSTOM_ROUTES = process.env.CHROME_ROUTES
+  ? process.env.CHROME_ROUTES.split(',').map((s) => s.trim()).filter(Boolean)
+  : null
 
 async function discoverScholarId() {
   const res = await fetch(`${BASE_URL}/api/v1/search/scholars`, {
@@ -154,6 +159,20 @@ async function measureRoute(port, path, settleMs = 4500) {
   await cdp.send('Runtime.enable')
   await cdp.send('Log.enable')
   await cdp.send('Network.setCacheDisabled', { cacheDisabled: true })
+  if (COOKIE_NAME && COOKIE_VALUE) {
+    const parsed = new URL(BASE_URL)
+    await cdp.send('Network.setCookie', {
+      name: COOKIE_NAME,
+      value: COOKIE_VALUE,
+      domain: parsed.hostname,
+      path: '/',
+      httpOnly: true,
+      secure: parsed.protocol === 'https:',
+    })
+    await cdp.send('Network.setExtraHTTPHeaders', {
+      headers: { Cookie: `${COOKIE_NAME}=${COOKIE_VALUE}` },
+    })
+  }
 
   // Inject PerformanceObservers for LCP and Long Tasks BEFORE navigation
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
@@ -242,13 +261,12 @@ async function measureRoute(port, path, settleMs = 4500) {
 }
 
 async function main() {
-  const scholarId = await discoverScholarId()
-  const routes = [
+  const routes = CUSTOM_ROUTES || [
     '/stats',
     '/coauthor',
-    scholarId ? `/scholars/${scholarId}` : null,
+    ...(await discoverScholarId().then((id) => (id ? [`/scholars/${id}`] : []))),
     '/console/admin/ai-governance',
-  ].filter(Boolean)
+  ]
 
   const profileDir = mkdtempSync(join(tmpdir(), 'share-chrome-perf-'))
   const chrome = spawn(

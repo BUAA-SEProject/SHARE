@@ -21,6 +21,23 @@ fn id(value: u128) -> Uuid {
     Uuid::from_u128(value)
 }
 
+async fn get(app: &axum::Router, uri: &str) -> (StatusCode, Value) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(uri)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
 async fn post(app: &axum::Router, uri: &str, body: Value) -> (StatusCode, Value) {
     let response = app
         .clone()
@@ -1867,6 +1884,130 @@ async fn mixed_keyword_trend_ta_matches_exact_merge_semantics() {
                 ("r1".into(), 6, 2),
             ]
         );
+
+        // 额外验证非对称分布（tau_r > tau_s 且 real 论文远多于 simulated）：
+        // 2025 real: a_hi=20, b_hi=15, c_hi=12 (tau_r=12), asym_winner=11
+        // 2025 simulated: s_hi=6, s_mid=5, s_lo=4 (tau_s=4), asym_winner=4 => 11+4=15（与 b_hi=15 并列，COLLATE "C" asym_winner < b_hi）
+        sqlx::raw_sql(
+            "INSERT INTO achievements (type, data_scope, title, normalized_title, statistical_year, publication_status, keywords)
+             SELECT 'paper', 'real', 'r2025-a-'||i, 'r2025-a-'||i, 2025, 'published', ARRAY['a_hi'] FROM generate_series(1, 20) i
+             UNION ALL
+             SELECT 'paper', 'real', 'r2025-b-'||i, 'r2025-b-'||i, 2025, 'published', ARRAY['b_hi'] FROM generate_series(1, 15) i
+             UNION ALL
+             SELECT 'paper', 'real', 'r2025-c-'||i, 'r2025-c-'||i, 2025, 'published', ARRAY['c_hi'] FROM generate_series(1, 12) i
+             UNION ALL
+             SELECT 'paper', 'real', 'r2025-aw-'||i, 'r2025-aw-'||i, 2025, 'published', ARRAY['asym_winner'] FROM generate_series(1, 11) i
+             UNION ALL
+             SELECT 'paper', 'simulated', 's2025-1-'||i, 's2025-1-'||i, 2025, 'published', ARRAY['s_hi'] FROM generate_series(1, 6) i
+             UNION ALL
+             SELECT 'paper', 'simulated', 's2025-2-'||i, 's2025-2-'||i, 2025, 'published', ARRAY['s_mid'] FROM generate_series(1, 5) i
+             UNION ALL
+             SELECT 'paper', 'simulated', 's2025-3-'||i, 's2025-3-'||i, 2025, 'published', ARRAY['s_lo'] FROM generate_series(1, 4) i
+             UNION ALL
+             SELECT 'paper', 'simulated', 's2025-aw-'||i, 's2025-aw-'||i, 2025, 'published', ARRAY['asym_winner'] FROM generate_series(1, 4) i;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("DELETE FROM stat_summary_meta").execute(&pool).await.unwrap();
+        let state2 = AppState::new(pool.clone(), AppConfig::from_env().unwrap());
+        share_mod_stats::run_projector_tick(&state2).await.unwrap();
+        let router2 = app(state2);
+        let (status2, body2) = post(
+            &router2,
+            "/api/v1/statistics/query",
+            json!({
+                "statistics_query": {
+                    "statistic": "keyword_trend",
+                    "type": "paper",
+                    "data_scope": "mixed",
+                    "year_from": 2025,
+                    "year_to": 2025,
+                    "top_n": 2
+                }
+            }),
+        )
+        .await;
+        assert_eq!(status2, StatusCode::OK);
+        let rows2: Vec<(String, i64, i64)> = body2["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (
+                    r["keyword"].as_str().unwrap().to_owned(),
+                    r["count"].as_i64().unwrap(),
+                    r["rank"].as_i64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows2,
+            vec![
+                ("a_hi".into(), 20, 1),
+                ("asym_winner".into(), 15, 2),
+            ]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn atlas_in_memory_overview_seeds_match_sql_overview_exactly() {
+    with_scratch_database(|pool| async move {
+        // 构造含重复署名、单人论文、多合著平局的图谱，校验 Rust 内存计算与 SQL overview_seeds_unfiltered 完全一致。
+        sqlx::raw_sql(
+            "INSERT INTO organizations (public_id, canonical_name, normalized_name, status)
+             VALUES ('00000000-0000-0000-0000-000000000901', 'Alpha Lab', 'alpha lab', 'active');
+             INSERT INTO scholars (public_id, name, normalized_name, publication_status, data_scope)
+             VALUES
+               ('00000000-0000-0000-0000-000000000001', 'S1', 's1', 'published', 'real'),
+               ('00000000-0000-0000-0000-000000000002', 'S2', 's2', 'published', 'real'),
+               ('00000000-0000-0000-0000-000000000003', 'S3', 's3', 'published', 'real'),
+               ('00000000-0000-0000-0000-000000000004', 'Solo', 'solo', 'published', 'real');
+             INSERT INTO achievements (public_id, type, data_scope, title, normalized_title, statistical_year, publication_status)
+             VALUES
+               ('00000000-0000-0000-0000-000000000101', 'paper', 'real', 'P1', 'p1', 2024, 'published'),
+               ('00000000-0000-0000-0000-000000000102', 'paper', 'real', 'P2', 'p2', 2024, 'published'),
+               ('00000000-0000-0000-0000-000000000103', 'paper', 'real', 'P3', 'p3', 2024, 'published');
+             INSERT INTO contributions (achievement_id, scholar_id, raw_name, role_code, status, affiliation_org_id)
+             SELECT a.id, s.id, s.name, 'author', 'confirmed', (SELECT id FROM organizations LIMIT 1)
+             FROM (VALUES
+               ('P1','S1'), ('P1','S1'), ('P1','S2'),
+               ('P2','S1'), ('P2','S2'), ('P2','S3'),
+               ('P3','Solo')
+             ) v(p, s)
+             JOIN achievements a ON a.title = v.p
+             JOIN scholars s ON s.name = v.s;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let state = AppState::new(pool.clone(), AppConfig::from_env().unwrap());
+        share_mod_stats::run_projector_tick(&state).await.unwrap();
+        let router = app(state.clone());
+
+        // 1. 先经 SQL 路径（带 year 筛选或清除 atlas 前对比）与 atlas 预计算路径分别调用 /collaboration/overview
+        let (st_sql, body_sql) = get(&router, "/api/v1/collaboration/overview?year_from=2024&year_to=2024").await;
+        assert_eq!(st_sql, StatusCode::OK, "{body_sql}");
+
+        // 2. 触发 team_atlas 刷新（走 Rust compute_overview_seeds 写入 coauthor_team_atlas.overview_seeds）
+        share_mod_stats::refresh_team_atlases(&state).await.unwrap();
+        let stored_seeds: Option<Value> = sqlx::query_scalar(
+            "SELECT overview_seeds FROM coauthor_team_atlas WHERE atlas_key = 'global:real'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(stored_seeds.is_some(), "global:real must persist overview_seeds");
+
+        let (st_atlas, body_atlas) = get(&router, "/api/v1/collaboration/overview").await;
+        assert_eq!(st_atlas, StatusCode::OK, "{body_atlas}");
+        assert_eq!(body_atlas["eligible_scholar_count"], json!(4));
+        assert_eq!(body_atlas["eligible_scholar_count"], body_sql["eligible_scholar_count"]);
+        assert_eq!(body_atlas["nodes"], body_sql["nodes"]);
+        assert_eq!(body_atlas["edges"], body_sql["edges"]);
     })
     .await;
 }

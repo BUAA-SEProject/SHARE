@@ -510,17 +510,32 @@ impl LocalGraph {
 
     pub async fn people(&mut self, ids: &[Uuid]) -> Result<Vec<Person>, AppError> {
         let rows = sqlx::query_as(
-            "SELECT s.public_id AS scholar_id, s.name,
-                (SELECT o.canonical_name FROM contributions c
+            "WITH wanted AS MATERIALIZED (
+                 SELECT s.id, s.public_id AS scholar_id, s.name, w.pos
+                 FROM unnest($1::uuid[]) WITH ORDINALITY w(pub_id, pos)
+                 JOIN scholars s ON s.public_id = w.pub_id
+                 WHERE s.publication_status = 'published' AND s.data_scope = 'real'
+             ), aff AS (
+                 SELECT DISTINCT ON (w.id) w.id, o.canonical_name
+                 FROM wanted w
+                 JOIN contributions c
+                   ON c.scholar_id = w.id AND c.status = 'confirmed'
+                  AND c.role_code = 'author' AND c.affiliation_org_id IS NOT NULL
+                 JOIN achievements a
+                   ON a.id = c.achievement_id AND a.publication_status = 'published'
+                  AND a.type = 'paper' AND a.data_scope = 'real'
                  JOIN organizations o ON o.id = c.affiliation_org_id
-                 JOIN achievements a ON a.id = c.achievement_id
-                 WHERE c.scholar_id = s.id AND c.status = 'confirmed' AND c.role_code = 'author'
-                   AND a.publication_status = 'published' AND a.type = 'paper' AND a.data_scope = 'real'
-                 ORDER BY a.statistical_year DESC NULLS LAST, a.public_id, o.public_id LIMIT 1) AS affiliation
-             FROM unnest($1::uuid[]) WITH ORDINALITY wanted(id, pos)
-             JOIN scholars s ON s.public_id = wanted.id
-             WHERE s.publication_status = 'published' AND s.data_scope = 'real' ORDER BY wanted.pos"
-        ).bind(ids).fetch_all(&mut *self.tx).await.map_err(db_error)?;
+                 ORDER BY w.id, a.statistical_year DESC NULLS LAST, a.public_id, o.public_id
+             )
+             SELECT w.scholar_id, w.name, aff.canonical_name AS affiliation
+             FROM wanted w
+             LEFT JOIN aff ON aff.id = w.id
+             ORDER BY w.pos",
+        )
+        .bind(ids)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db_error)?;
         if rows.len() != ids.len() {
             return Err(AppError::NotFound("学者不存在或未公开".into()));
         }
@@ -576,36 +591,57 @@ impl LocalGraph {
         if ids.len() < 2 {
             return Ok(Vec::new());
         }
-        let rows: Vec<(Uuid, Uuid, i64, Vec<i64>)> =
-            sqlx::query_as(include_str!("induced_edges.sql"))
-                .bind(ids)
-                .bind(self.years.0)
-                .bind(self.years.1)
-                .bind(&self.topics)
-                .fetch_all(&mut *self.tx)
-                .await
-                .map_err(db_error)?;
-        Ok(rows
+        // SQL 按论文聚合返回（已按 paper_uuid 升序、scholars 升序），在 Rust 内存展开边对，
+        // 避免 PG 对高产学者间 30 万对共著行做 29 MB 排序。
+        let papers: Vec<(i64, Vec<Uuid>)> = sqlx::query_as(include_str!("induced_edges.sql"))
+            .bind(ids)
+            .bind(self.years.0)
+            .bind(self.years.1)
+            .bind(&self.topics)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(db_error)?;
+        let mut by_pair: HashMap<(Uuid, Uuid), Vec<i64>> = HashMap::new();
+        for (paper_id, scholars) in papers {
+            for (i, &a) in scholars.iter().enumerate() {
+                for &b in &scholars[i + 1..] {
+                    by_pair.entry((a, b)).or_default().push(paper_id);
+                }
+            }
+        }
+        let mut edges: Vec<GraphEdge> = by_pair
             .into_iter()
-            .map(|(a, b, weight, paper_ids)| GraphEdge {
+            .map(|((a, b), paper_ids)| GraphEdge {
                 source_id: ScholarId(a),
                 target_id: ScholarId(b),
-                real_count: weight,
+                real_count: paper_ids.len() as i64,
                 simulated_count: 0,
                 paper_ids,
             })
-            .collect())
+            .collect();
+        edges.sort_unstable_by_key(GraphEdge::key);
+        Ok(edges)
     }
 
     pub async fn overview_seeds(&mut self) -> Result<OverviewSeeds, AppError> {
-        // 全站查询需在内存中按论文去重，再按学者汇总；96MB 可避免 48MB 外部归并溢盘。
-        if self.organizations.is_none() {
+        // 拆分为无筛选与有筛选两条独立 SQL，避免 sqlx 预编译泛型计划互相污染。
+        if self.years.0.is_none()
+            && self.years.1.is_none()
+            && self.topics.is_none()
+            && self.organizations.is_none()
+        {
             sqlx::query("SET LOCAL work_mem = '96MB'")
                 .execute(&mut *self.tx)
                 .await
                 .map_err(db_error)?;
+            return sqlx::query_as(include_str!("overview_seeds_unfiltered.sql"))
+                .bind(OVERVIEW_SEED_CANDIDATES as i64)
+                .bind(OVERVIEW_PARTNERS_PER_SEED as i64)
+                .fetch_one(&mut *self.tx)
+                .await
+                .map_err(db_error);
         }
-        sqlx::query_as(include_str!("overview_seeds.sql"))
+        sqlx::query_as(include_str!("overview_seeds_filtered.sql"))
             .bind(self.years.0)
             .bind(self.years.1)
             .bind(&self.topics)
@@ -721,12 +757,98 @@ pub(crate) async fn cluster_permit() -> SemaphorePermit<'static> {
     CLUSTER_SEMAPHORE.acquire().await.expect("聚类信号量常驻")
 }
 
+/// 直接从切片已加载的 `(scholars, papers)` 内存图精确计算概览种子，
+/// 数学语义与 `overview_seeds_*.sql` 严格等价，避免 `share-projector` 重复扫描全库 6–11s。
+fn compute_overview_seeds(scholars: &[Scholar], papers: &[Paper]) -> OverviewSeeds {
+    let n = scholars.len();
+    let mut paper_count = vec![0i64; n];
+    let mut activity = vec![0i64; n];
+    for paper in papers {
+        let shared = paper.authors.len() > 1;
+        for &u in &paper.authors {
+            let idx = u as usize;
+            paper_count[idx] += 1;
+            if shared {
+                activity[idx] += 1;
+            }
+        }
+    }
+    let mut active: Vec<u32> = (0..n as u32)
+        .filter(|&u| activity[u as usize] > 0)
+        .collect();
+    active.sort_unstable_by(|&a, &b| {
+        activity[b as usize]
+            .cmp(&activity[a as usize])
+            .then_with(|| scholars[a as usize].public_id.cmp(&scholars[b as usize].public_id))
+    });
+    active.truncate(OVERVIEW_SEED_CANDIDATES);
+
+    let mut seed_pos = vec![u8::MAX; n];
+    for (pos, &u) in active.iter().enumerate() {
+        seed_pos[u as usize] = pos as u8;
+    }
+    let mut partner_weights: Vec<HashMap<u32, i64>> = vec![HashMap::new(); active.len()];
+    for paper in papers {
+        if paper.authors.len() <= 1 {
+            continue;
+        }
+        for &u in &paper.authors {
+            let pos = seed_pos[u as usize];
+            if pos != u8::MAX {
+                let map = &mut partner_weights[pos as usize];
+                for &v in &paper.authors {
+                    if v != u {
+                        *map.entry(v).or_default() += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut candidates = Vec::with_capacity(active.len());
+    let mut paper_counts = HashMap::new();
+    for (pos, &seed_u) in active.iter().enumerate() {
+        let mut partners: Vec<(u32, i64)> = partner_weights[pos].iter().map(|(&v, &w)| (v, w)).collect();
+        if partners.is_empty() {
+            continue;
+        }
+        partners.sort_unstable_by(|&(va, wa), &(vb, wb)| {
+            wb.cmp(&wa)
+                .then_with(|| scholars[va as usize].public_id.cmp(&scholars[vb as usize].public_id))
+        });
+        partners.truncate(OVERVIEW_PARTNERS_PER_SEED);
+        let seed_uuid = scholars[seed_u as usize].public_id;
+        paper_counts.insert(seed_uuid, paper_count[seed_u as usize]);
+        let mut partner_uuids = Vec::with_capacity(partners.len());
+        for (v, _) in partners {
+            let pid = scholars[v as usize].public_id;
+            partner_uuids.push(pid);
+            paper_counts.insert(pid, paper_count[v as usize]);
+        }
+        candidates.push((seed_uuid, partner_uuids));
+    }
+    OverviewSeeds {
+        eligible_scholar_count: n as i64,
+        candidates,
+        paper_counts,
+    }
+}
+
 impl LocalGraph {
     pub async fn cluster_teams(
-        mut self,
+        self,
         granularity: TeamGranularity,
         permit: SemaphorePermit<'static>,
     ) -> Result<Clusters, AppError> {
+        let (clusters, _) = self.cluster_teams_with_seeds(granularity, permit).await?;
+        Ok(clusters)
+    }
+
+    pub async fn cluster_teams_with_seeds(
+        mut self,
+        granularity: TeamGranularity,
+        permit: SemaphorePermit<'static>,
+    ) -> Result<(Clusters, OverviewSeeds), AppError> {
         sqlx::query(if self.organizations.is_none() {
             "SET LOCAL work_mem = '64MB'"
         } else {
@@ -796,7 +918,7 @@ impl LocalGraph {
                     affiliation,
                 });
             }
-            let papers = papers
+            let papers: Vec<Paper> = papers
                 .into_iter()
                 .map(|(id, public_id, topic)| Paper {
                     id,
@@ -806,7 +928,9 @@ impl LocalGraph {
                 })
                 .collect();
             drop(authors);
-            cluster(scholars, papers, granularity)
+            let seeds = compute_overview_seeds(&scholars, &papers);
+            let clusters = cluster(scholars, papers, granularity);
+            (clusters, seeds)
         })
         .await
         .map_err(|e| AppError::Internal(e.to_string()))

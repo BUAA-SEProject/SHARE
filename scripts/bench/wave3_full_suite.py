@@ -378,7 +378,7 @@ def test_1_slow_smtp_anti_avalanche(smtp: DelayedSmtpServer):
                     "email": f"smtp_reg_{i}@example.edu",
                     "display_name": f"SMTP Reg {i}",
                 },
-                headers={"X-Real-IP": ip},
+                headers={"X-Forwarded-For": ip},
                 timeout=20.0,
             )
         else:
@@ -387,7 +387,7 @@ def test_1_slow_smtp_anti_avalanche(smtp: DelayedSmtpServer):
                 "POST",
                 "/api/v1/auth/password/reset-request",
                 {"email": f"applicant_{(i - 15)}@example.edu"},
-                headers={"X-Real-IP": ip},
+                headers={"X-Forwarded-For": ip},
                 timeout=20.0,
             )
 
@@ -406,12 +406,12 @@ def test_1_slow_smtp_anti_avalanche(smtp: DelayedSmtpServer):
     s_codes, _, s_p95, _ = summarize("1c. /statistics/query DURING slow-SMTP burst", stats_res)
     print(f"      -> wall={wall:.2f}s, SMTP max_concurrent_active={smtp.max_concurrent} (MAIL_TX_SLOTS=4 cap), total_emails_delivered={smtp.total_received}")
 
-    assert smtp.max_concurrent <= 4, f"MAIL_TX_SLOTS failed to cap concurrent SMTP: max={smtp.max_concurrent}"
+    assert 2 <= smtp.max_concurrent <= 4, f"MAIL_TX_SLOTS expected 2..=4 active SMTP, got max={smtp.max_concurrent}"
     assert h_codes.get(200, 0) == len(health_res) and len(health_res) > 10, f"health degraded during SMTP storm: {h_codes}"
     assert s_codes.get(200, 0) == len(stats_res) and len(stats_res) > 10, f"stats degraded during SMTP storm: {s_codes}"
     assert h_p95 < 100.0, f"health P95 degraded during SMTP storm: {h_p95:.1f}ms"
     assert s_p95 < 200.0, f"stats P95 degraded during SMTP storm: {s_p95:.1f}ms"
-    print("  [PASS] MAIL_TX_SLOTS=4 capped concurrent SMTP <= 4; PG pool & public reads stayed fast!")
+    print(f"  [PASS] MAIL_TX_SLOTS=4 actively capped multi-IP SMTP concurrency at {smtp.max_concurrent}/4; PG pool & public reads stayed fast!")
 
 
 def test_2_di25_100_claim_approvals(admin_session: str, admin_csrf: str, owner_session: str, owner_scholar_id: str, env):
@@ -515,9 +515,9 @@ def run_vu_phase(label: str, num_vus: int, duration_secs: float):
                 conn.request(method, path, body=body, headers=hdrs)
                 resp = conn.getresponse()
                 raw = resp.read()
-                local.append((resp.status, (time.perf_counter() - t0) * 1000.0, len(raw)))
+                local.append((path, resp.status, (time.perf_counter() - t0) * 1000.0, len(raw)))
             except Exception as e:
-                local.append((0, (time.perf_counter() - t0) * 1000.0, str(e)))
+                local.append((path, 0, (time.perf_counter() - t0) * 1000.0, str(e)))
                 try:
                     conn.close()
                 except Exception:
@@ -537,7 +537,13 @@ def run_vu_phase(label: str, num_vus: int, duration_secs: float):
     for t in threads:
         t.join()
     dur = time.perf_counter() - t0
-    codes, p50, p95, p99 = summarize(label, all_results)
+    flat_results = [(c, ms, l) for _, c, ms, l in all_results]
+    codes, p50, p95, p99 = summarize(label, flat_results)
+    by_ep = {}
+    for ep, c, ms, l in all_results:
+        by_ep.setdefault(ep, []).append((c, ms, l))
+    for ep in sorted(by_ep):
+        summarize(f"     [{ep}]", by_ep[ep])
     rps = len(all_results) / max(dur, 0.001)
     ok = codes.get(200, 0)
     err_rate = 100.0 * (len(all_results) - ok) / max(len(all_results), 1)
@@ -569,6 +575,80 @@ def test_3_200_500_vu_and_recovery():
     assert err200 < 1.0, f"200 VU error rate too high: {err200:.2f}%"
     assert rps200 >= 100.0, f"200 VU RPS below DI25 100 RPS floor: {rps200:.1f}"
     print(f"  [PASS] 200 VU: {rps200:.1f} RPS (P95={p95_200:.1f}ms, err={err200:.2f}%); 500 VU: {rps500:.1f} RPS (P95={p95_500:.1f}ms, err={err500:.2f}%); Recovery P95={rec_p95:.1f}ms")
+
+
+def test_4_mixed_keyword_trend_scale_parity():
+    print("\n=== [TEST 4] Mixed keyword_trend TA Scale & Exact Parity (100k real + 100k simulated Zipfian rows) ===")
+    # Seed 100,000 real + 100,000 simulated Zipfian keyword rows in year 2025 (asymmetric tau_r >> tau_s + cross-scope hidden winner)
+    psql(BENCH_DB, """
+        DELETE FROM stat_keyword_yearly WHERE stat_year = 2025 AND achievement_type = 'paper';
+        DELETE FROM stat_yearly_totals WHERE stat_year = 2025 AND achievement_type = 'paper';
+
+        INSERT INTO stat_yearly_totals (data_scope, stat_year, achievement_type, year_total, covered_count, data_version)
+        VALUES ('real', 2025, 'paper', 50000, 48000, 999),
+               ('simulated', 2025, 'paper', 10000, 9500, 999);
+
+        -- 100,000 real Zipfian keywords: rank 1..25 have counts ~500..40, tail 100k have counts 1..5
+        INSERT INTO stat_keyword_yearly (data_scope, stat_year, achievement_type, normalized_keyword, achievement_count, year_total, data_version)
+        SELECT 'real', 2025, 'paper',
+               CASE WHEN i = 30 THEN 'cross_scope_champion' ELSE 'kw_r_' || lpad(i::text, 6, '0') END,
+               CASE
+                   WHEN i <= 21 THEN 600 - i * 10
+                   WHEN i = 30 THEN 385
+                   ELSE GREATEST(1, (2000 / (i + 10))::int)
+               END,
+               50000, 999
+        FROM generate_series(1, 100000) i;
+
+        -- 100,000 simulated Zipfian keywords: rank 1..25 have counts ~80..40 (tau_s=40 << tau_r=390),
+        -- plus cross_scope_champion=38 (below tau_s=40 AND below tau_r=390 -> total 385+38=423 beats rank 18..21!)
+        INSERT INTO stat_keyword_yearly (data_scope, stat_year, achievement_type, normalized_keyword, achievement_count, year_total, data_version)
+        SELECT 'simulated', 2025, 'paper',
+               CASE WHEN i = 30 THEN 'cross_scope_champion' ELSE 'kw_s_' || lpad(i::text, 6, '0') END,
+               CASE
+                   WHEN i <= 21 THEN 82 - i * 2
+                   WHEN i = 30 THEN 38
+                   ELSE GREATEST(1, (800 / (i + 10))::int)
+               END,
+               10000, 999
+        FROM generate_series(1, 100000) i;
+
+        UPDATE stat_summary_meta SET data_version = 999, generated_at = now(), cutoff_at = now() + interval '1 minute', status = 'ready'
+        WHERE summary_key IN ('stats:real', 'stats:simulated', 'stats:mixed');
+        ANALYZE stat_keyword_yearly;
+        ANALYZE stat_yearly_totals;
+    """)
+
+    # Ground-truth exact GROUP BY Top-20
+    gt_lines = psql(BENCH_DB, """
+        SELECT normalized_keyword || '|' || sum(achievement_count)::bigint
+        FROM stat_keyword_yearly
+        WHERE achievement_type = 'paper' AND stat_year = 2025
+        GROUP BY normalized_keyword
+        ORDER BY sum(achievement_count) DESC, normalized_keyword COLLATE "C"
+        LIMIT 20;
+    """).splitlines()
+    ground_truth = [(line.split("|")[0], int(line.split("|")[1])) for line in gt_lines]
+    assert any(k == "cross_scope_champion" for k, _ in ground_truth), "ground truth must include hidden cross_scope_champion"
+
+    # Uncached API query against statistics.sql TA fast-path (vary top_n=20)
+    payload = {"statistics_query": {"statistic": "keyword_trend", "type": "paper", "data_scope": "mixed", "year_from": 2025, "year_to": 2025, "top_n": 20}}
+    t0 = time.perf_counter()
+    req = urllib.request.Request(
+        f"{BASE_URL}/api/v1/statistics/query",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10.0) as resp:
+        cold_ms = (time.perf_counter() - t0) * 1000.0
+        body = json.loads(resp.read().decode("utf-8"))
+        assert resp.status == 200
+    actual = [(r["keyword"], r["count"]) for r in body["rows"]]
+    assert actual == ground_truth, f"TA mismatch!\nactual={actual[:5]}\nexpected={ground_truth[:5]}"
+    assert body["has_more"] is True
+    assert cold_ms < 250.0, f"200k-row mixed keyword_trend TA cold latency too slow: {cold_ms:.1f}ms"
+    print(f"  [PASS] 200k-row mixed keyword_trend TA cold={cold_ms:.1f}ms, 20/20 exact parity (incl. hidden cross_scope_champion=423)!")
 
 
 def main():
@@ -603,6 +683,7 @@ def main():
         smtp.delay_secs = 0.0
         test_2_di25_100_claim_approvals(admin_session, admin_csrf, owner_session, owner_scholar_id, env)
         test_3_200_500_vu_and_recovery()
+        test_4_mixed_keyword_trend_scale_parity()
         print("\n=== ALL WAVE 3 ISOLATED BENCHMARKS PASSED ===")
     finally:
         if api_proc is not None:

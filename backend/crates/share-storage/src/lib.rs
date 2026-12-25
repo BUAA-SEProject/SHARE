@@ -305,6 +305,8 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
         include_str!("../../../../infra/postgres/migrations/0017_wave3_perf_polish.sql");
     const WAVE3_ROUND2_PERF: &str =
         include_str!("../../../../infra/postgres/migrations/0018_wave3_round2_perf.sql");
+    const WAVE3_ROUND3_PERF: &str =
+        include_str!("../../../../infra/postgres/migrations/0019_wave3_r3_perf.sql");
     let mut conn = pool.acquire().await?;
     sqlx::query("SELECT pg_advisory_lock(7391002)")
         .execute(&mut *conn)
@@ -360,6 +362,7 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
                 WAVE2_SCALE_CLEANUP,
                 WAVE3_PERF_POLISH,
                 WAVE3_ROUND2_PERF,
+                WAVE3_ROUND3_PERF,
             ] {
                 sqlx::raw_sql(migration_sql).execute(&mut *conn).await?;
             }
@@ -547,6 +550,18 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
             .await?;
             if !wave3_r2_ready {
                 sqlx::raw_sql(WAVE3_ROUND2_PERF).execute(&mut *conn).await?;
+            }
+            let wave3_r3_ready: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                     SELECT 1 FROM pg_indexes
+                     WHERE schemaname = current_schema()
+                       AND indexname = 'ix_governance_decisions_auto_created'
+                 )",
+            )
+            .fetch_one(&mut *conn)
+            .await?;
+            if !wave3_r3_ready {
+                sqlx::raw_sql(WAVE3_ROUND3_PERF).execute(&mut *conn).await?;
             }
         }
         Ok(())

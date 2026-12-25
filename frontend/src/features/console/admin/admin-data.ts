@@ -1,5 +1,6 @@
 import { onBeforeUnmount, ref, shallowRef } from 'vue'
-import { useRequest } from '../console-api'
+import { ConsoleApiError } from '../console-http'
+import { useConsoleSession } from '../session'
 import type { components } from '../../../api/generated/schema'
 
 export type Schemas = components['schemas']
@@ -29,6 +30,14 @@ export function localDateInput(value: number): string {
   return new Date(value - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 }
 
+function pageErrorMessage(cause: unknown): string {
+  if (cause instanceof ConsoleApiError && cause.requestId) {
+    return `${cause.message}（请求编号 ${cause.requestId}）`
+  }
+  if (cause instanceof TypeError) return '无法完成请求，请检查网络连接后重试。'
+  return cause instanceof Error ? cause.message : '请求未完成，请稍后重试。'
+}
+
 type ResultPage<Item> = { items: Item[]; next_cursor: string | null; total: number }
 
 export function useAdminPage<Item, Filters = undefined>(
@@ -38,7 +47,9 @@ export function useAdminPage<Item, Filters = undefined>(
     signal: AbortSignal,
   ) => Promise<ResultPage<Item>>,
 ) {
-  const { pending, error, run } = useRequest()
+  const sessionState = useConsoleSession()
+  const pending = shallowRef(false)
+  const error = ref('')
   const rows = shallowRef<Item[]>([])
   const nextCursor = ref<string | null>(null)
   const total = ref(0)
@@ -51,25 +62,32 @@ export function useAdminPage<Item, Filters = undefined>(
     const nextController = new AbortController()
     controller = nextController
     const seq = ++reqSeq
-    pending.value = false
-    const result = await run(async () => {
-      try {
-        return await fetchPage(cursor, nextFilters, nextController.signal)
-      } catch (cause) {
-        if (nextController.signal.aborted) {
-          return undefined as unknown as ResultPage<Item>
-        }
-        throw cause
+    const sessionId = sessionState.session?.session_id
+    pending.value = true
+    error.value = ''
+    try {
+      const result = await fetchPage(cursor, nextFilters, nextController.signal)
+      if (seq !== reqSeq || nextController.signal.aborted) return
+      filters = nextFilters
+      rows.value = cursor ? [...rows.value, ...result.items] : result.items
+      nextCursor.value = result.next_cursor
+      if (!cursor) total.value = result.total
+    } catch (cause) {
+      if (seq !== reqSeq || nextController.signal.aborted) return
+      error.value = pageErrorMessage(cause)
+      if (sessionId && cause instanceof ConsoleApiError && cause.status === 401) {
+        await sessionState.recheckSession(sessionId)
       }
-    })
-    if (!result || seq !== reqSeq || nextController.signal.aborted) return
-    filters = nextFilters
-    rows.value = cursor ? [...rows.value, ...result.items] : result.items
-    nextCursor.value = result.next_cursor
-    if (!cursor) total.value = result.total
+    } finally {
+      // 仅由最新请求收回 pending，避免被取消的旧请求提前关闭加载态。
+      if (seq === reqSeq) {
+        pending.value = false
+      }
+    }
   }
 
   onBeforeUnmount(() => {
+    reqSeq += 1
     controller?.abort()
   })
 

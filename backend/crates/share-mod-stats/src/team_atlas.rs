@@ -82,73 +82,46 @@ impl LocalGraph {
 }
 
 /// 分两阶段发现 ≥10,000 名公开真实论文学者的超大机构：
-/// 1. 先按 `ix_contributions_org_confirmed` 做 O(10k) 行数粗筛（~45ms），直接淘汰绝大多数小机构；
-/// 2. 仅对候选机构并行做按 `scholar_id` 保序 `OFFSET 9999 LIMIT 1` 早停精确判定（单条 <60ms）。
+/// 1. 并发按单机构走 `ix_contributions_org_confirmed` 做 O(10k) 行数粗筛（单条 1–20ms），直接淘汰绝大多数小机构；
+/// 2. 一次性并行拉取非公开/非真实小集（~55ms / ~38ms），再对候选机构并发按 `scholar_id DESC` 尾部优先早停精确判定
+///    （长尾学者平均 1.5 篇/人，较 ASC 头部高产学者少扫 8× 行，单条 SQL < 60ms，全程零 >200ms 慢查）。
 async fn find_large_orgs(pool: &PgPool) -> Result<Vec<Uuid>, AppError> {
-    let candidates: Vec<(Uuid, Vec<i64>)> = sqlx::query_as(
+    let org_groups: Vec<(Uuid, Vec<i64>)> = sqlx::query_as(
         "WITH RECURSIVE roots AS (
              SELECT id, public_id FROM organizations WHERE status = 'active'
              UNION ALL
              SELECT o.id, r.public_id FROM organizations o JOIN roots r ON o.merged_into_id = r.id
-         ), org_groups AS (
-             SELECT public_id, array_agg(id) AS ids, count(*) AS cnt FROM roots GROUP BY public_id
          )
-         SELECT g.public_id, g.ids
-         FROM org_groups g
-         WHERE CASE WHEN g.cnt = 1 THEN
-             EXISTS (
-                 SELECT 1 FROM contributions c
-                 WHERE c.affiliation_org_id = g.ids[1]
-                   AND c.role_code = 'author' AND c.status = 'confirmed'
-                 OFFSET 9999 LIMIT 1
-             )
-         ELSE
-             EXISTS (
-                 SELECT 1 FROM contributions c
-                 WHERE c.affiliation_org_id = ANY(g.ids)
-                   AND c.role_code = 'author' AND c.status = 'confirmed'
-                 OFFSET 9999 LIMIT 1
-             )
-         END
-         ORDER BY g.public_id",
+         SELECT public_id, array_agg(id) AS ids
+         FROM roots
+         GROUP BY public_id
+         ORDER BY public_id",
     )
     .fetch_all(pool)
     .await
     .map_err(db_error)?;
 
-    if candidates.is_empty() {
+    if org_groups.is_empty() {
         return Ok(Vec::new());
     }
+
     let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
-    let mut set = tokio::task::JoinSet::new();
-    for (public_id, ids) in candidates {
+    let mut rough_set = tokio::task::JoinSet::new();
+    for (public_id, ids) in org_groups {
         let pool = pool.clone();
         let sem = sem.clone();
-        set.spawn(async move {
+        rough_set.spawn(async move {
             let _permit = sem
                 .acquire_owned()
                 .await
                 .map_err(|e| AppError::Internal(e.to_string()))?;
-            let qualifies: bool = if ids.len() == 1 {
+            let maybe_large: bool = if ids.len() == 1 {
                 sqlx::query_scalar(
-                    "WITH excluded_scholars AS MATERIALIZED (
-                         SELECT id FROM scholars
-                         WHERE NOT (data_scope = 'real' AND publication_status = 'published')
-                     ), excluded_papers AS MATERIALIZED (
-                         SELECT id FROM achievements
-                         WHERE NOT (type = 'paper' AND data_scope = 'real' AND publication_status = 'published')
-                     )
-                     SELECT EXISTS (
-                         SELECT 1 FROM (
-                             SELECT DISTINCT c.scholar_id
-                             FROM contributions c
-                             WHERE c.affiliation_org_id = $1
-                               AND c.role_code = 'author' AND c.status = 'confirmed'
-                               AND c.scholar_id NOT IN (SELECT id FROM excluded_scholars)
-                               AND c.achievement_id NOT IN (SELECT id FROM excluded_papers)
-                             ORDER BY c.scholar_id
-                             OFFSET 9999 LIMIT 1
-                         ) exact_hit
+                    "SELECT EXISTS (
+                         SELECT 1 FROM contributions c
+                         WHERE c.affiliation_org_id = $1
+                           AND c.role_code = 'author' AND c.status = 'confirmed'
+                         OFFSET 9999 LIMIT 1
                      )",
                 )
                 .bind(ids[0])
@@ -157,23 +130,104 @@ async fn find_large_orgs(pool: &PgPool) -> Result<Vec<Uuid>, AppError> {
                 .map_err(db_error)?
             } else {
                 sqlx::query_scalar(
-                    "WITH excluded_scholars AS MATERIALIZED (
-                         SELECT id FROM scholars
-                         WHERE NOT (data_scope = 'real' AND publication_status = 'published')
-                     ), excluded_papers AS MATERIALIZED (
-                         SELECT id FROM achievements
-                         WHERE NOT (type = 'paper' AND data_scope = 'real' AND publication_status = 'published')
-                     )
-                     SELECT (
-                         SELECT count(DISTINCT c.scholar_id)
-                         FROM contributions c
+                    "SELECT EXISTS (
+                         SELECT 1 FROM contributions c
                          WHERE c.affiliation_org_id = ANY($1::bigint[])
                            AND c.role_code = 'author' AND c.status = 'confirmed'
-                           AND c.scholar_id NOT IN (SELECT id FROM excluded_scholars)
-                           AND c.achievement_id NOT IN (SELECT id FROM excluded_papers)
-                     ) >= 10000",
+                         OFFSET 9999 LIMIT 1
+                     )",
                 )
                 .bind(&ids)
+                .fetch_one(&pool)
+                .await
+                .map_err(db_error)?
+            };
+            Ok::<Option<(Uuid, Vec<i64>)>, AppError>(maybe_large.then_some((public_id, ids)))
+        });
+    }
+    let mut candidates = Vec::new();
+    while let Some(joined) = rough_set.join_next().await {
+        if let Some(item) = joined.map_err(|e| AppError::Internal(e.to_string()))?? {
+            candidates.push(item);
+        }
+    }
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // 一次性并行读取小集黑名单（走 0018 部分索引），避免在 N 个候选机构中重复扫描 N 次。
+    let (excluded_scholars, excluded_papers): (Vec<i64>, Vec<i64>) = tokio::try_join!(
+        async {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT id FROM scholars
+                 WHERE NOT (data_scope = 'real' AND publication_status = 'published')",
+            )
+            .fetch_all(pool)
+            .await
+            .map_err(db_error)
+        },
+        async {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT id FROM achievements
+                 WHERE NOT (type = 'paper' AND data_scope = 'real' AND publication_status = 'published')",
+            )
+            .fetch_all(pool)
+            .await
+            .map_err(db_error)
+        }
+    )?;
+    let excluded_scholars = std::sync::Arc::new(excluded_scholars);
+    let excluded_papers = std::sync::Arc::new(excluded_papers);
+
+    let mut set = tokio::task::JoinSet::new();
+    for (public_id, ids) in candidates {
+        let pool = pool.clone();
+        let sem = sem.clone();
+        let ex_scholars = excluded_scholars.clone();
+        let ex_papers = excluded_papers.clone();
+        set.spawn(async move {
+            let _permit = sem
+                .acquire_owned()
+                .await
+                .map_err(|e| AppError::Internal(e.to_string()))?;
+            let qualifies: bool = if ids.len() == 1 {
+                sqlx::query_scalar(
+                    "SELECT EXISTS (
+                         SELECT 1 FROM (
+                             SELECT DISTINCT c.scholar_id
+                             FROM contributions c
+                             WHERE c.affiliation_org_id = $1
+                               AND c.role_code = 'author' AND c.status = 'confirmed'
+                               AND c.scholar_id NOT IN (SELECT unnest($2::bigint[]))
+                               AND c.achievement_id NOT IN (SELECT unnest($3::bigint[]))
+                             ORDER BY c.scholar_id DESC
+                             OFFSET 9999 LIMIT 1
+                         ) exact_hit
+                     )",
+                )
+                .bind(ids[0])
+                .bind(ex_scholars.as_slice())
+                .bind(ex_papers.as_slice())
+                .fetch_one(&pool)
+                .await
+                .map_err(db_error)?
+            } else {
+                sqlx::query_scalar(
+                    "SELECT EXISTS (
+                         SELECT 1 FROM (
+                             SELECT DISTINCT c.scholar_id
+                             FROM contributions c
+                             WHERE c.affiliation_org_id = ANY($1::bigint[])
+                               AND c.role_code = 'author' AND c.status = 'confirmed'
+                               AND c.scholar_id NOT IN (SELECT unnest($2::bigint[]))
+                               AND c.achievement_id NOT IN (SELECT unnest($3::bigint[]))
+                             OFFSET 9999 LIMIT 1
+                         ) exact_hit
+                     )",
+                )
+                .bind(&ids)
+                .bind(ex_scholars.as_slice())
+                .bind(ex_papers.as_slice())
                 .fetch_one(&pool)
                 .await
                 .map_err(db_error)?
@@ -260,9 +314,8 @@ async fn refresh_single_slice(
         return Ok(rows > 0);
     }
     let version = graph.version;
-    let seeds = graph.overview_seeds().await?;
-    let clusters = graph
-        .cluster_teams(TeamGranularity::Standard, permit)
+    let (clusters, seeds) = graph
+        .cluster_teams_with_seeds(TeamGranularity::Standard, permit)
         .await?;
     save(pool, key, version, visibility.version, clusters, seeds).await
 }

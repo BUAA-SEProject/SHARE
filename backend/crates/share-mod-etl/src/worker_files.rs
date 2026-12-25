@@ -499,13 +499,17 @@ fn index(
         .saturating_add(manifest.counts_by_kind.project)
         .saturating_add(manifest.counts_by_kind.patent)
         .saturating_add(manifest.counts_by_kind.award);
+    // 按文件物理大小与安全上限约束预分配，防止恶意/损坏清单声称超大 counts 触发 OOM panic。
+    let safe_capacity = (current.len / 64)
+        .min(expected_total as u64)
+        .min(2_000_000) as usize;
     let mut result = Index {
         path,
         manifest_hash,
         stamp: current,
         real: Selection {
             lines: Vec::with_capacity(if manifest.data_scope == DataScope::Real {
-                expected_total
+                safe_capacity
             } else {
                 0
             }),
@@ -513,7 +517,7 @@ fn index(
         },
         simulated: Selection {
             lines: Vec::with_capacity(if manifest.data_scope == DataScope::Simulated {
-                expected_total
+                safe_capacity
             } else {
                 0
             }),

@@ -98,19 +98,25 @@ struct OverviewQuery {
     year_to: Option<i16>,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct OverviewKey {
     query: OverviewQuery,
     visibility_version: i64,
 }
 
+#[derive(Clone)]
 struct CachedOverview {
     snapshot_id: i64,
     cached_at: DateTime<Utc>,
     body: Bytes,
 }
 
-type OverviewSlot = Arc<tokio::sync::Mutex<Option<CachedOverview>>>;
+struct OverviewSlotEntry {
+    ready: Mutex<Option<CachedOverview>>,
+    compute: tokio::sync::Mutex<()>,
+}
+
+type OverviewSlot = Arc<OverviewSlotEntry>;
 
 impl OverviewQuery {
     fn filters(&self) -> GraphFilters {
@@ -138,17 +144,25 @@ async fn collaboration_overview(
         query: q,
         visibility_version: visibility.version,
     })?;
-    // 同一可见性版本和筛选条件在短期缓存内只计算一次，其他查询无需等待；可见性收紧已在上方立即拦截。
-    let mut cached = slot.lock().await;
     let headers = [(header::CONTENT_TYPE, "application/json")];
-    if let Some(entry) = cached.as_ref()
+    // 命中缓存时无锁快返，仅在缓存失效时通过单飞互斥锁计算一次。
+    let fast_cached = slot.ready.lock().map_err(|_| snapshot_error())?.clone();
+    if let Some(entry) = fast_cached
         && entry.cached_at + OVERVIEW_CACHE_TTL > Utc::now()
         && snapshots.is_live(entry.snapshot_id)?
     {
-        let body = entry.body.clone();
-        drop(cached);
         graph.finish().await?;
-        return Ok((headers, body));
+        return Ok((headers, entry.body));
+    }
+    let _compute_guard = slot.compute.lock().await;
+    let rechecked = slot.ready.lock().map_err(|_| snapshot_error())?.clone();
+    if let Some(entry) = rechecked
+        && entry.cached_at + OVERVIEW_CACHE_TTL > Utc::now()
+        && snapshots.is_live(entry.snapshot_id)?
+    {
+        drop(_compute_guard);
+        graph.finish().await?;
+        return Ok((headers, entry.body));
     }
     let seeds = if q.year_from.is_none() && q.year_to.is_none() && q.topic_id.is_none() {
         match graph
@@ -189,7 +203,7 @@ async fn collaboration_overview(
     response["displayed_nodes"] = json!(people.len());
     response["displayed_edges"] = json!(snapshot.graph.network.edges.len());
     let body = Bytes::from(serde_json::to_vec(&response).map_err(|_| snapshot_error())?);
-    *cached = Some(CachedOverview {
+    *slot.ready.lock().map_err(|_| snapshot_error())? = Some(CachedOverview {
         snapshot_id: snapshot.version,
         cached_at: Utc::now(),
         body: body.clone(),
@@ -439,7 +453,10 @@ impl Snapshots {
         if store.overviews.len() == OVERVIEW_CAPACITY {
             store.overviews.pop_front();
         }
-        let slot = OverviewSlot::default();
+        let slot = Arc::new(OverviewSlotEntry {
+            ready: Mutex::new(None),
+            compute: tokio::sync::Mutex::new(()),
+        });
         store.overviews.push_back((key, slot.clone()));
         Ok(slot)
     }
@@ -1096,6 +1113,18 @@ impl Snapshots {
             .cloned())
     }
 
+    fn latest_team(&self, key: TeamKey) -> Result<Option<Arc<TeamSnapshot>>, AppError> {
+        let mut store = self.store()?;
+        let now = Utc::now();
+        store.expire_teams(now);
+        Ok(store
+            .teams
+            .iter()
+            .rev()
+            .find(|s| s.key == key && s.issued_at + OVERVIEW_CACHE_TTL > now)
+            .cloned())
+    }
+
     fn insert_team(&self, mut snapshot: TeamSnapshot) -> Result<Arc<TeamSnapshot>, AppError> {
         snapshot.bytes = snapshot.memory();
         let mut store = self.store()?;
@@ -1142,31 +1171,31 @@ async fn collaboration_teams(
         year_to: q.year_to,
     };
     let granularity = q.granularity.unwrap_or_default();
-    let slot = snapshots.team_slot((query, granularity))?;
-    let mut cached = slot.lock().await;
-    let (mut graph, mut visibility) = query.visible(&state).await?;
     let atlas = (granularity == TeamGranularity::Standard
         && q.topic_id.is_none()
         && q.year_from.is_none()
         && q.year_to.is_none())
     .then(|| atlas_key(q.org_id));
-    let mut hit = None;
-    if let Some(version) = *cached
-        && let Some(s) = snapshots.team(version)?
-        && s.key.visibility_version == visibility.version
-        && s.issued_at + OVERVIEW_CACHE_TTL > Utc::now()
-    {
+
+    // 快路径：先核对可见性与星图版本并尝试无锁命中内存快照，彻底避免 200/500 VU 并发请求在 slot.lock() 上串行排队。
+    let (mut graph, mut visibility) = query.visible(&state).await?;
+    let team_key = TeamKey {
+        query,
+        granularity,
+        visibility_version: visibility.version,
+    };
+    let mut matches = HashSet::new();
+    let mut extra_tail_teams = Vec::new();
+    let fast_hit = if let Some(s) = snapshots.latest_team(team_key)? {
         let current = match &atlas {
             Some(k) => graph.atlas_version(k, visibility.version).await?,
             None => None,
         };
-        if s.atlas_version() == current {
-            hit = Some(s);
-        }
-    }
-    let mut matches = HashSet::new();
-    let mut extra_tail_teams = Vec::new();
-    let snapshot = if let Some(s) = hit {
+        (s.atlas_version() == current).then_some(s)
+    } else {
+        None
+    };
+    let snapshot = if let Some(s) = fast_hit {
         if let Membership::Atlas { key, .. } = &s.membership
             && !text.is_empty()
         {
@@ -1184,77 +1213,117 @@ async fn collaboration_teams(
         graph.finish().await?;
         s
     } else {
-        let loaded = match &atlas {
-            Some(k) => graph.atlas(k, visibility.version).await?,
-            None => None,
-        };
-        let (payload, membership, eligible, generated_at) = if let Some(a) = loaded {
-            let key = atlas.unwrap();
-            let membership = Membership::Atlas {
-                key: key.clone(),
-                version: a.graph_version,
+        // 仅在缓存未命中时释放当前事务并抢占单飞槽，防止等锁期间占用 PG 连接或重复聚类。
+        graph.finish().await?;
+        let slot = snapshots.team_slot((query, granularity))?;
+        let mut cached = slot.lock().await;
+        (graph, visibility) = query.visible(&state).await?;
+        let mut hit = None;
+        if let Some(version) = *cached
+            && let Some(s) = snapshots.team(version)?
+            && s.key.visibility_version == visibility.version
+            && s.issued_at + OVERVIEW_CACHE_TTL > Utc::now()
+        {
+            let current = match &atlas {
+                Some(k) => graph.atlas_version(k, visibility.version).await?,
+                None => None,
             };
-            let eligible = a.eligible_scholars;
-            let generated_at = a.generated_at;
-            let decoded = a.decode().await?;
-            if !text.is_empty() {
-                matches = graph.matching_teams(&key, &text.to_lowercase()).await?;
-                let in_core: HashSet<Uuid> = decoded.teams.iter().map(|t| t.team_id).collect();
+            if s.atlas_version() == current {
+                hit = Some(s);
+            }
+        }
+        let s = if let Some(s) = hit {
+            if let Membership::Atlas { key, .. } = &s.membership
+                && !text.is_empty()
+            {
+                matches = graph.matching_teams(key, &text.to_lowercase()).await?;
+                let in_core: HashSet<Uuid> = s.payload.teams.iter().map(|t| t.team_id).collect();
                 let missing: Vec<Uuid> = matches
                     .iter()
                     .copied()
                     .filter(|id| !in_core.contains(id))
                     .collect();
                 if !missing.is_empty() {
-                    extra_tail_teams = graph.team_cards(&key, &missing, 50).await?;
+                    extra_tail_teams = graph.team_cards(key, &missing, 50).await?;
                 }
             }
             graph.finish().await?;
-            (decoded, membership, eligible, generated_at)
+            s
         } else {
-            let permit = match CLUSTER_SEMAPHORE.try_acquire() {
-                Ok(permit) => permit,
-                Err(_) => {
-                    // 等待其他切片完成时不占连接，获得许可后重新核对可见性。
-                    graph.finish().await?;
-                    let permit = cluster_permit().await;
-                    (graph, visibility) = query.visible(&state).await?;
-                    permit
-                }
+            let loaded = match &atlas {
+                Some(k) => graph.atlas(k, visibility.version).await?,
+                None => None,
             };
-            let clusters = graph.cluster_teams(granularity, permit).await?;
-            let members = clusters.members;
-            let owners = members
-                .iter()
-                .flat_map(|(&t, v)| v.iter().map(move |m| (m.scholar_id, t)))
-                .collect();
-            (
-                clusters.payload,
-                Membership::Realtime { members, owners },
-                clusters.eligible,
-                Utc::now(),
-            )
+            let (payload, membership, eligible, generated_at) = if let Some(a) = loaded {
+                let key = atlas.unwrap();
+                let membership = Membership::Atlas {
+                    key: key.clone(),
+                    version: a.graph_version,
+                };
+                let eligible = a.eligible_scholars;
+                let generated_at = a.generated_at;
+                let decoded = a.decode().await?;
+                if !text.is_empty() {
+                    matches = graph.matching_teams(&key, &text.to_lowercase()).await?;
+                    let in_core: HashSet<Uuid> =
+                        decoded.teams.iter().map(|t| t.team_id).collect();
+                    let missing: Vec<Uuid> = matches
+                        .iter()
+                        .copied()
+                        .filter(|id| !in_core.contains(id))
+                        .collect();
+                    if !missing.is_empty() {
+                        extra_tail_teams = graph.team_cards(&key, &missing, 50).await?;
+                    }
+                }
+                graph.finish().await?;
+                (decoded, membership, eligible, generated_at)
+            } else {
+                let permit = match CLUSTER_SEMAPHORE.try_acquire() {
+                    Ok(permit) => permit,
+                    Err(_) => {
+                        // 等待其他切片完成时不占连接，获得许可后重新核对可见性。
+                        graph.finish().await?;
+                        let permit = cluster_permit().await;
+                        (graph, visibility) = query.visible(&state).await?;
+                        permit
+                    }
+                };
+                let clusters = graph.cluster_teams(granularity, permit).await?;
+                let members = clusters.members;
+                let owners = members
+                    .iter()
+                    .flat_map(|(&t, v)| v.iter().map(move |m| (m.scholar_id, t)))
+                    .collect();
+                (
+                    clusters.payload,
+                    Membership::Realtime { members, owners },
+                    clusters.eligible,
+                    Utc::now(),
+                )
+            };
+            let s = snapshots.insert_team(TeamSnapshot {
+                key: TeamKey {
+                    query,
+                    granularity,
+                    visibility_version: visibility.version,
+                },
+                version: 0,
+                issued_at: generated_at,
+                generated_at,
+                cutoff_at: visibility.cutoff_at,
+                eligible,
+                payload,
+                membership,
+                bytes: 0,
+                cached_default_responses: Mutex::new(HashMap::new()),
+            })?;
+            *cached = Some(s.version);
+            s
         };
-        let s = snapshots.insert_team(TeamSnapshot {
-            key: TeamKey {
-                query,
-                granularity,
-                visibility_version: visibility.version,
-            },
-            version: 0,
-            issued_at: generated_at,
-            generated_at,
-            cutoff_at: visibility.cutoff_at,
-            eligible,
-            payload,
-            membership,
-            bytes: 0,
-            cached_default_responses: Mutex::new(HashMap::new()),
-        })?;
-        *cached = Some(s.version);
+        drop(cached);
         s
     };
-    drop(cached);
     if text.is_empty() {
         let bytes = snapshot.display_default_bytes(usize::from(max))?;
         return Ok(([(header::CONTENT_TYPE, "application/json")], bytes).into_response());

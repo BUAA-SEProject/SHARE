@@ -249,10 +249,16 @@ const TEAMS_CACHE_MAX_ENTRIES = 24
 const TEAM_DETAIL_CACHE_TTL_MS = 60 * 1000
 const TEAM_DETAIL_CACHE_MAX_ENTRIES = 24
 
+interface SharedInFlight<T> {
+  promise: Promise<T>
+  controller: AbortController
+  activeWaiters: number
+}
+
 interface TimedCacheEntry<T> {
   data?: T
   expiresAt: number
-  pending?: Promise<T>
+  inFlight?: SharedInFlight<T>
 }
 
 const collaborationTeamsCache = new Map<string, TimedCacheEntry<CollaborationTeams>>()
@@ -264,6 +270,59 @@ function trimCacheMap<T>(map: Map<string, TimedCacheEntry<T>>, maxEntries: numbe
     if (oldestKey === undefined) break
     map.delete(oldestKey)
   }
+}
+
+function abortError(reason?: unknown): Error {
+  if (reason instanceof Error) return reason
+  const err = new Error('The operation was aborted.')
+  err.name = 'AbortError'
+  return err
+}
+
+/**
+ * 将单个调用方的 AbortSignal 与共享在途请求解耦：
+ * - 任一调用方取消时仅拒绝自身 Promise，不会连带取消共享该缓存键的其他调用方；
+ * - 只有当所有等待者均已取消时，才真正中止底层 HTTP 请求。
+ */
+function attachCallerSignal<T>(inFlight: SharedInFlight<T>, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) {
+    return Promise.reject(abortError(signal.reason))
+  }
+  inFlight.activeWaiters += 1
+  if (!signal) {
+    return inFlight.promise.finally(() => {
+      inFlight.activeWaiters = Math.max(0, inFlight.activeWaiters - 1)
+    })
+  }
+  return new Promise<T>((resolve, reject) => {
+    let settled = false
+    const onAbort = () => {
+      if (settled) return
+      settled = true
+      inFlight.activeWaiters = Math.max(0, inFlight.activeWaiters - 1)
+      if (inFlight.activeWaiters === 0) {
+        inFlight.controller.abort(signal.reason)
+      }
+      reject(abortError(signal.reason))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    inFlight.promise.then(
+      (value) => {
+        if (settled) return
+        settled = true
+        signal.removeEventListener('abort', onAbort)
+        inFlight.activeWaiters = Math.max(0, inFlight.activeWaiters - 1)
+        resolve(value)
+      },
+      (error) => {
+        if (settled) return
+        settled = true
+        signal.removeEventListener('abort', onAbort)
+        inFlight.activeWaiters = Math.max(0, inFlight.activeWaiters - 1)
+        reject(error)
+      },
+    )
+  })
 }
 
 export function clearCollaborationTeamsCache(): void {
@@ -305,18 +364,24 @@ export function fetchCollaborationTeams(
     if (existing?.data && existing.expiresAt > now) {
       return Promise.resolve(existing.data)
     }
-    if (existing?.pending) {
-      return existing.pending
+    if (existing?.inFlight) {
+      return attachCallerSignal(existing.inFlight, options?.signal)
     }
   }
 
-  const pending = (async (): Promise<CollaborationTeams> => {
+  const controller = new AbortController()
+  const inFlight: SharedInFlight<CollaborationTeams> = {
+    controller,
+    activeWaiters: 0,
+    promise: null as unknown as Promise<CollaborationTeams>,
+  }
+  inFlight.promise = (async (): Promise<CollaborationTeams> => {
     const result = mockEnabled
       ? await (await loadMocks()).mockGetCollaborationTeams(cleanQuery)
       : await expectData(() =>
           apiClient.GET('/collaboration/teams', {
             params: { query: cleanQuery },
-            signal: options?.signal,
+            signal: controller.signal,
           }),
         )
     collaborationTeamsCache.set(key, {
@@ -326,7 +391,7 @@ export function fetchCollaborationTeams(
     trimCacheMap(collaborationTeamsCache, TEAMS_CACHE_MAX_ENTRIES)
     return result
   })().catch((error) => {
-    if (collaborationTeamsCache.get(key)?.pending === pending) {
+    if (collaborationTeamsCache.get(key)?.inFlight === inFlight) {
       collaborationTeamsCache.delete(key)
     }
     throw error
@@ -334,10 +399,10 @@ export function fetchCollaborationTeams(
 
   collaborationTeamsCache.set(key, {
     expiresAt: 0,
-    pending,
+    inFlight,
   })
   trimCacheMap(collaborationTeamsCache, TEAMS_CACHE_MAX_ENTRIES)
-  return pending
+  return attachCallerSignal(inFlight, options?.signal)
 }
 
 export function fetchCollaborationTeamDetail(
@@ -357,12 +422,18 @@ export function fetchCollaborationTeamDetail(
     if (existing?.data && existing.expiresAt > now) {
       return Promise.resolve(existing.data)
     }
-    if (existing?.pending) {
-      return existing.pending
+    if (existing?.inFlight) {
+      return attachCallerSignal(existing.inFlight, options?.signal)
     }
   }
 
-  const pending = (async (): Promise<CollaborationTeamDetail> => {
+  const controller = new AbortController()
+  const inFlight: SharedInFlight<CollaborationTeamDetail> = {
+    controller,
+    activeWaiters: 0,
+    promise: null as unknown as Promise<CollaborationTeamDetail>,
+  }
+  inFlight.promise = (async (): Promise<CollaborationTeamDetail> => {
     const result = mockEnabled
       ? await (await loadMocks()).mockGetCollaborationTeamDetail(teamId, cleanQuery)
       : await expectData(() =>
@@ -371,7 +442,7 @@ export function fetchCollaborationTeamDetail(
               path: { team_id: teamId },
               query: cleanQuery,
             },
-            signal: options?.signal,
+            signal: controller.signal,
           }),
         )
     collaborationTeamDetailCache.set(key, {
@@ -381,7 +452,7 @@ export function fetchCollaborationTeamDetail(
     trimCacheMap(collaborationTeamDetailCache, TEAM_DETAIL_CACHE_MAX_ENTRIES)
     return result
   })().catch((error) => {
-    if (collaborationTeamDetailCache.get(key)?.pending === pending) {
+    if (collaborationTeamDetailCache.get(key)?.inFlight === inFlight) {
       collaborationTeamDetailCache.delete(key)
     }
     throw error
@@ -389,10 +460,10 @@ export function fetchCollaborationTeamDetail(
 
   collaborationTeamDetailCache.set(key, {
     expiresAt: 0,
-    pending,
+    inFlight,
   })
   trimCacheMap(collaborationTeamDetailCache, TEAM_DETAIL_CACHE_MAX_ENTRIES)
-  return pending
+  return attachCallerSignal(inFlight, options?.signal)
 }
 
 export async function fetchCollaborationTeamEdgeEvidence(

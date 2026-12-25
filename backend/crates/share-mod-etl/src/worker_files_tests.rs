@@ -372,6 +372,29 @@ fn pipeline_generated_demo_normalizes_all_four_kinds_and_links_authors() {
 }
 
 #[test]
+fn absurd_manifest_count_returns_integrity_error_without_oom_panic() {
+    let root = Generated::new();
+    let line = format!("{}\n", record(1, Real));
+    fs::write(root.dir().join("records.jsonl"), &line).unwrap();
+    let manifest = json!({
+        "dataset_name": "sample",
+        "data_scope": "real",
+        "counts_by_kind": { "paper": usize::MAX / 2, "project": 0, "patent": 0, "award": 0 },
+        "sha256": sha256_hex(line.as_bytes()),
+        "generated_at": at()
+    });
+    fs::write(
+        root.dir().join("dataset_manifest.json"),
+        manifest.to_string(),
+    )
+    .unwrap();
+    assert!(matches!(
+        dataset_at(&root.0, "sample", Real, None, 10, "test", at()),
+        Err(Failure::Integrity)
+    ));
+}
+
+#[test]
 #[ignore = "1M-row CR02 benchmark; run explicitly with --release -- --ignored --nocapture"]
 fn benchmark_1m_cr02_first_load_index_and_lease_safety() {
     use std::time::Instant;

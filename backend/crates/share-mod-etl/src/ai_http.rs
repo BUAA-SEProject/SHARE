@@ -178,17 +178,141 @@ fn ok(v: Value) -> Reply {
 }
 
 const OVERVIEW_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(20);
+const COVERAGE_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+const COVERAGE_SWR_THRESHOLD: std::time::Duration = std::time::Duration::from_millis(500);
+
+struct CoverageCacheEntry {
+    updated_at: std::time::Instant,
+    compute_time: std::time::Duration,
+    value: Value,
+    refreshing: bool,
+}
+
 static OVERVIEW_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, Value)>>> =
+    std::sync::OnceLock::new();
+static OVERVIEW_SINGLEFLIGHT: std::sync::OnceLock<tokio::sync::Mutex<()>> =
+    std::sync::OnceLock::new();
+static COVERAGE_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<CoverageCacheEntry>>> =
+    std::sync::OnceLock::new();
+static COVERAGE_SINGLEFLIGHT: std::sync::OnceLock<tokio::sync::Mutex<()>> =
     std::sync::OnceLock::new();
 
 fn overview_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, Value)>> {
     OVERVIEW_CACHE.get_or_init(|| std::sync::Mutex::new(None))
 }
 
+fn overview_singleflight() -> &'static tokio::sync::Mutex<()> {
+    OVERVIEW_SINGLEFLIGHT.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+fn coverage_cache() -> &'static std::sync::Mutex<Option<CoverageCacheEntry>> {
+    COVERAGE_CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+fn coverage_singleflight() -> &'static tokio::sync::Mutex<()> {
+    COVERAGE_SINGLEFLIGHT.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
 fn invalidate_overview_cache() {
     if let Ok(mut guard) = overview_cache().lock() {
         *guard = None;
     }
+    if let Ok(mut guard) = coverage_cache().lock()
+        && let Some(entry) = guard.as_mut()
+    {
+        // 小库/测试环境同步失效；大库（>500ms）标记为过期走 stale-while-revalidate，不阻塞管理端 HTTP。
+        if entry.compute_time < COVERAGE_SWR_THRESHOLD {
+            *guard = None;
+        } else if let Some(expired) = entry.updated_at.checked_sub(COVERAGE_CACHE_TTL) {
+            entry.updated_at = expired;
+        }
+    }
+}
+
+async fn compute_coverage(pool: &sqlx::PgPool) -> Result<Value, AppError> {
+    let started = std::time::Instant::now();
+    let coverage: Value = sqlx::query_scalar(
+        "WITH coverage AS (
+             SELECT t.kind,
+                    count(*) FILTER (WHERE c.status = 'confirmed') AS confirmed,
+                    count(*) FILTER (WHERE c.status = 'unresolved') AS unresolved
+             FROM unnest(ARRAY['paper','patent','project','award']) t(kind)
+             LEFT JOIN achievements a
+               ON a.type = t.kind AND a.publication_status IN ('published','pending_review')
+             LEFT JOIN contributions c ON c.achievement_id = a.id
+             GROUP BY t.kind
+         )
+         SELECT jsonb_object_agg(
+             kind,
+             jsonb_build_object(
+                 'confirmed', confirmed,
+                 'unresolved', unresolved,
+                 'coverage_rate', coalesce(confirmed::numeric / nullif(confirmed + unresolved, 0), 0)
+             )
+         )
+         FROM coverage",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(db)?;
+    let elapsed = started.elapsed();
+    if let Ok(mut guard) = coverage_cache().lock() {
+        *guard = Some(CoverageCacheEntry {
+            updated_at: std::time::Instant::now(),
+            compute_time: elapsed,
+            value: coverage.clone(),
+            refreshing: false,
+        });
+    }
+    Ok(coverage)
+}
+
+async fn load_coverage(pool: &sqlx::PgPool) -> Result<Value, AppError> {
+    let stale_value = {
+        let mut guard = coverage_cache().lock().map_err(|_| AppError::Internal("coverage cache poisoned".into()))?;
+        if let Some(entry) = guard.as_mut() {
+            if entry.updated_at.elapsed() < COVERAGE_CACHE_TTL {
+                return Ok(entry.value.clone());
+            }
+            if entry.compute_time >= COVERAGE_SWR_THRESHOLD {
+                let value = entry.value.clone();
+                let should_spawn = !entry.refreshing;
+                if should_spawn {
+                    entry.refreshing = true;
+                }
+                Some((value, should_spawn))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    if let Some((value, should_spawn)) = stale_value {
+        if should_spawn {
+            let pool = pool.clone();
+            tokio::spawn(async move {
+                let _guard = coverage_singleflight().lock().await;
+                if let Err(err) = compute_coverage(&pool).await {
+                    tracing::warn!(error = %err, "AI governance coverage background refresh failed");
+                    if let Ok(mut guard) = coverage_cache().lock()
+                        && let Some(entry) = guard.as_mut()
+                    {
+                        entry.refreshing = false;
+                    }
+                }
+            });
+        }
+        return Ok(value);
+    }
+    let _guard = coverage_singleflight().lock().await;
+    if let Ok(guard) = coverage_cache().lock()
+        && let Some(entry) = guard.as_ref()
+        && entry.updated_at.elapsed() < COVERAGE_CACHE_TTL
+    {
+        return Ok(entry.value.clone());
+    }
+    compute_coverage(pool).await
 }
 
 pub(crate) async fn overview(
@@ -203,27 +327,59 @@ pub(crate) async fn overview(
     {
         return ok(cached.clone());
     }
-    let mut data:Value=sqlx::query_scalar("WITH coverage AS (
-      SELECT t.kind,count(*) FILTER(WHERE c.status='confirmed') confirmed,count(*) FILTER(WHERE c.status='unresolved') unresolved
-      FROM unnest(ARRAY['paper','patent','project','award']) t(kind)
-      LEFT JOIN achievements a ON a.type=t.kind AND a.publication_status IN ('published','pending_review')
-      LEFT JOIN contributions c ON c.achievement_id=a.id GROUP BY t.kind)
-      SELECT jsonb_build_object('coverage',(SELECT jsonb_object_agg(kind,jsonb_build_object('confirmed',confirmed,
-          'unresolved',unresolved,'coverage_rate',coalesce(confirmed::numeric/nullif(confirmed+unresolved,0),0))) FROM coverage),
-        'cases',(SELECT jsonb_build_object('unassessed',count(*) FILTER(WHERE state='unassessed'),
-          'awaiting_evidence',count(*) FILTER(WHERE state='awaiting_evidence'),'needs_human_review',count(*) FILTER(WHERE state='needs_human_review'),
-          'resolved',count(*) FILTER(WHERE state='resolved'),'dirty_buckets',(SELECT count(*) FROM governance_dirty_buckets WHERE attempts<5),
-          'failed_buckets',(SELECT count(*) FROM governance_dirty_buckets WHERE attempts>=5)) FROM governance_cases),
-        'today',(SELECT jsonb_build_object('prompt_tokens',coalesce(sum(prompt_tokens),0),'completion_tokens',coalesce(sum(completion_tokens),0),
-          'estimated_cost_fen',coalesce(sum(estimated_cost_fen),0),
-          'estimated_cost_yuan',round(coalesce(sum(cost_nano_cny),0)::numeric/100000000.0,4),
-          'request_count',coalesce(sum(request_count),0),
-          'auto_decisions',(SELECT count(*) FROM governance_decisions WHERE decided_by_kind IN ('ai','rule') AND created_at>=current_date))
-          FROM ai_usage_daily WHERE usage_date=current_date))").fetch_one(&s.pool).await.map_err(db)?;
+    let _guard = overview_singleflight().lock().await;
+    if let Ok(guard) = overview_cache().lock()
+        && let Some((at, cached)) = guard.as_ref()
+        && at.elapsed() < OVERVIEW_CACHE_TTL
+    {
+        return ok(cached.clone());
+    }
+    let (coverage, mut data, policy) = tokio::try_join!(
+        load_coverage(&s.pool),
+        async {
+            sqlx::query_scalar::<_, Value>(
+                "WITH buckets AS (
+                     SELECT count(*) FILTER (WHERE attempts < 5) AS dirty_buckets,
+                            count(*) FILTER (WHERE attempts >= 5) AS failed_buckets
+                     FROM governance_dirty_buckets
+                 )
+                 SELECT jsonb_build_object(
+                     'cases', (
+                         SELECT jsonb_build_object(
+                             'unassessed', count(*) FILTER (WHERE state = 'unassessed'),
+                             'awaiting_evidence', count(*) FILTER (WHERE state = 'awaiting_evidence'),
+                             'needs_human_review', count(*) FILTER (WHERE state = 'needs_human_review'),
+                             'resolved', count(*) FILTER (WHERE state = 'resolved'),
+                             'dirty_buckets', (SELECT dirty_buckets FROM buckets),
+                             'failed_buckets', (SELECT failed_buckets FROM buckets)
+                         ) FROM governance_cases
+                     ),
+                     'today', (
+                         SELECT jsonb_build_object(
+                             'prompt_tokens', coalesce(sum(prompt_tokens), 0),
+                             'completion_tokens', coalesce(sum(completion_tokens), 0),
+                             'estimated_cost_fen', coalesce(sum(estimated_cost_fen), 0),
+                             'estimated_cost_yuan', round(coalesce(sum(cost_nano_cny), 0)::numeric / 100000000.0, 4),
+                             'request_count', coalesce(sum(request_count), 0),
+                             'auto_decisions', (
+                                 SELECT count(*) FROM governance_decisions
+                                 WHERE decided_by_kind IN ('ai', 'rule') AND created_at >= current_date
+                             )
+                         ) FROM ai_usage_daily WHERE usage_date = current_date
+                     )
+                 )",
+            )
+            .fetch_one(&s.pool)
+            .await
+            .map_err(db)
+        },
+        Policy::read(&s.pool),
+    )?;
+    data["coverage"] = coverage;
     let model = ai::configured_model();
     data["llm"] = json!({"configured":model.is_some(),"model":model});
     data["embedding"] = ai::embedding::Provider::load().status();
-    data["policy"] = json!(Policy::read(&s.pool).await?);
+    data["policy"] = json!(policy);
     if let Ok(mut guard) = overview_cache().lock() {
         *guard = Some((std::time::Instant::now(), data.clone()));
     }

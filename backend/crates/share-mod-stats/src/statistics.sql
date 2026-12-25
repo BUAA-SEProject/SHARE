@@ -282,33 +282,39 @@ WITH RECURSIVE metadata AS (
                        OFFSET $9 LIMIT 1
                    ), 0)::bigint AS t_m
         ), extra AS (
+            -- 严格按较高阈值侧驱动（tau_r >= tau_s 时扫 real 的高位窄带 [t_m - tau_s, tau_r]），
+            -- 避免在非对称 Zipf 分布下误扫低频长尾，同时以上界 <= tau 跳过已入种子的高频词。
             SELECT kr.normalized_keyword,
                    (kr.achievement_count + ks.achievement_count)::bigint AS total
             FROM bounds b
             JOIN stat_keyword_yearly kr
               ON b.r_cnt = $9 + 1 AND b.s_cnt = $9 + 1 AND b.t_m <= b.tau_r + b.tau_s
-             AND yt.real_count <= yt.year_total - yt.real_count
+             AND b.tau_r >= b.tau_s
              AND kr.data_scope = 'real' AND kr.achievement_type = $2
              AND kr.stat_year = yt.year AND kr.stat_year > 0
              AND kr.achievement_count >= GREATEST(1, b.t_m - b.tau_s)
+             AND kr.achievement_count <= b.tau_r
             JOIN stat_keyword_yearly ks
               ON ks.data_scope = 'simulated' AND ks.stat_year = yt.year
              AND ks.achievement_type = $2 AND ks.normalized_keyword = kr.normalized_keyword
              AND ks.achievement_count >= GREATEST(1, b.t_m - b.tau_r)
+             AND ks.achievement_count <= b.tau_s
             UNION ALL
             SELECT ks.normalized_keyword,
                    (kr.achievement_count + ks.achievement_count)::bigint AS total
             FROM bounds b
             JOIN stat_keyword_yearly ks
               ON b.r_cnt = $9 + 1 AND b.s_cnt = $9 + 1 AND b.t_m <= b.tau_r + b.tau_s
-             AND yt.real_count > yt.year_total - yt.real_count
+             AND b.tau_r < b.tau_s
              AND ks.data_scope = 'simulated' AND ks.achievement_type = $2
              AND ks.stat_year = yt.year AND ks.stat_year > 0
              AND ks.achievement_count >= GREATEST(1, b.t_m - b.tau_r)
+             AND ks.achievement_count <= b.tau_s
             JOIN stat_keyword_yearly kr
               ON kr.data_scope = 'real' AND kr.stat_year = yt.year
              AND kr.achievement_type = $2 AND kr.normalized_keyword = ks.normalized_keyword
              AND kr.achievement_count >= GREATEST(1, b.t_m - b.tau_s)
+             AND kr.achievement_count <= b.tau_r
         ), combined AS (
             SELECT normalized_keyword, total FROM seed_scored
             UNION
