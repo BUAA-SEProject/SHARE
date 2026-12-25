@@ -993,6 +993,39 @@ async fn get_json(app: &axum::Router, uri: String) -> Value {
 }
 
 #[tokio::test]
+async fn overview_reuses_live_snapshots_and_blocks_hidden_papers_until_rebuilt() {
+    with_scratch_database(|pool| async move {
+        insert_shared_paper(&pool).await;
+        let state = AppState::new(pool.clone(), AppConfig::from_env().unwrap());
+        share_mod_stats::run_projector_tick(&state).await.unwrap();
+        let app = app(state.clone());
+        let url = "/api/v1/collaboration/overview";
+        let (first, concurrent) =
+            tokio::join!(get_json(&app, url.into()), get_json(&app, url.into()));
+        assert_eq!(first["displayed_edges"], 1);
+        assert_eq!(first["snapshot_id"], concurrent["snapshot_id"]);
+        assert_eq!(first, get_json(&app, url.into()).await);
+
+        hide_shared_paper(&pool).await;
+        let request = Request::builder().uri(url).body(Body::empty()).unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap()["code"],
+            "VIEW_REBUILDING"
+        );
+
+        share_mod_stats::run_projector_tick(&state).await.unwrap();
+        let rebuilt = get_json(&app, url.into()).await;
+        assert_ne!(first["snapshot_id"], rebuilt["snapshot_id"]);
+        assert_eq!(rebuilt["eligible_scholar_count"], 0);
+        assert_eq!(rebuilt["edges"], json!([]));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn induced_neighborhood_and_overview_share_edge_evidence_only() {
     with_scratch_database(check_evidence_networks).await;
 }
@@ -1011,7 +1044,7 @@ async fn check_evidence_networks(pool: PgPool) {
                       ('104','ab-old',2023), ('105','de',2024), ('106','f',2024)) p(code,title,yr);
          INSERT INTO contributions (achievement_id, scholar_id, raw_name, role_code, status, affiliation_org_id)
          SELECT a.id, s.id, s.name, 'author', 'confirmed', CASE WHEN a.title IN ('ab','ac') THEN o.id END
-         FROM (VALUES ('ab',3),('ab',1),('ac',3),('ac',2),('bc',1),('bc',2),('ab-old',3),
+         FROM (VALUES ('ab',3),('ab',1),('ab',1),('ac',3),('ac',2),('bc',1),('bc',2),('ab-old',3),
                       ('ab-old',1),('de',4),('de',5),('f',6)) t(title,n)
          JOIN achievements a ON a.title=t.title JOIN scholars s ON s.name='s'||t.n
          CROSS JOIN organizations o",
@@ -1039,6 +1072,15 @@ async fn check_evidence_networks(pool: PgPool) {
     assert_eq!(scoped["real_count"], 3);
 
     let overview = get_json(&app, overview_url.into()).await;
+    let affiliated = get_json(&app, format!("{overview_url}?org_id={}", id(0x201))).await;
+    assert_eq!(affiliated["eligible_scholar_count"], 3);
+    assert_eq!(affiliated["edges"], ego["edges"]);
+    for node in affiliated["nodes"].as_array().unwrap() {
+        assert_eq!(
+            node["paper_count"],
+            if node["id"] == json!(c) { 2 } else { 3 }
+        );
+    }
     assert_eq!(overview["selection"], "representative_clusters");
     assert_eq!(overview["eligible_scholar_count"], 6);
     assert_eq!(overview["displayed_nodes"], 5);

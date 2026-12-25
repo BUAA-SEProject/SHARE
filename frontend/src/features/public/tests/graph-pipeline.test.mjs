@@ -66,6 +66,69 @@ function assertAllCoordsFinite(graph) {
   })
 }
 
+function computeSigmaPxPerUnit(spanX, spanY, stageW = 1141, stageH = 589, stagePadding = 38) {
+  const safeW = spanX > 0 ? spanX : 1
+  const safeH = spanY > 0 ? spanY : 1
+  const viewportRatio = stageH / stageW
+  const graphRatio = safeH / safeW
+  const correctionRatio =
+    (viewportRatio < 1 && graphRatio > 1) || (viewportRatio > 1 && graphRatio < 1)
+      ? 1
+      : Math.min(Math.max(graphRatio, 1 / graphRatio), Math.max(1 / viewportRatio, viewportRatio))
+  const smallestDimension = Math.max(1, Math.min(stageW, stageH) - 2 * stagePadding)
+  return (smallestDimension * correctionRatio) / Math.max(safeW, safeH)
+}
+
+function measureProjectedLayout(graph, stageW = 1141, stageH = 589, stagePadding = 38) {
+  const nodes = []
+  let minX = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let minY = Number.POSITIVE_INFINITY
+  let maxY = Number.NEGATIVE_INFINITY
+  let minSize = Number.POSITIVE_INFINITY
+  let maxSize = Number.NEGATIVE_INFINITY
+
+  graph.forEachNode((id, attrs) => {
+    nodes.push({ id, x: attrs.x, y: attrs.y, size: attrs.size })
+    if (attrs.x < minX) minX = attrs.x
+    if (attrs.x > maxX) maxX = attrs.x
+    if (attrs.y < minY) minY = attrs.y
+    if (attrs.y > maxY) maxY = attrs.y
+    if (attrs.size < minSize) minSize = attrs.size
+    if (attrs.size > maxSize) maxSize = attrs.size
+  })
+
+  const spanX = Math.max(1, maxX - minX)
+  const spanY = Math.max(1, maxY - minY)
+  const pxPerUnit = computeSigmaPxPerUnit(spanX, spanY, stageW, stageH, stagePadding)
+
+  let overlapCount = 0
+  let minGapPx = Number.POSITIVE_INFINITY
+  for (let i = 0; i < nodes.length; i += 1) {
+    const a = nodes[i]
+    for (let j = i + 1; j < nodes.length; j += 1) {
+      const b = nodes[j]
+      const distPx = Math.hypot(b.x - a.x, b.y - a.y) * pxPerUnit
+      const gapPx = distPx - (a.size + b.size)
+      if (gapPx < minGapPx) minGapPx = gapPx
+      if (distPx < a.size + b.size + 2) {
+        overlapCount += 1
+      }
+    }
+  }
+
+  return {
+    spanX,
+    spanY,
+    aspectRatio: spanX / spanY,
+    pxPerUnit,
+    minSize,
+    maxSize,
+    overlapCount,
+    minGapPx,
+  }
+}
+
 test('createLogScaler：等值边界、单调性、区间钳制与非饱和缩放', () => {
   const equal = createLogScaler(5, 5)
   assert.equal(equal(0), 0.5)
@@ -424,4 +487,151 @@ test('新版协作网络 Mock：总览、个人协作圈互连边与直连路径
   })
   assert.equal(limited.found, false)
   assert.equal(limited.reason, 'exceeds_max_hops')
+})
+
+test('buildOverviewGraph（16 社区 240 节点）：零像素重叠、宽屏纵横比与半径范围', () => {
+  const numTeams = 16
+  const teamSize = 15
+  const nodes = []
+  const edges = []
+
+  for (let t = 0; t < numTeams; t += 1) {
+    for (let i = 0; i < teamSize; i += 1) {
+      nodes.push({
+        id: `t${String(t).padStart(2, '0')}-m${String(i).padStart(2, '0')}`,
+        name: `团队${t}学者${i}`,
+        affiliation: `示例机构${t}`,
+        degree: i === 0 ? 14 : 6,
+        paper_count: Math.max(1, 24 - i - (t % 5)),
+      })
+    }
+    // Dense intra-team structure: star from leader + ring + secondary chords
+    for (let i = 1; i < teamSize; i += 1) {
+      edges.push({
+        source_id: `t${String(t).padStart(2, '0')}-m00`,
+        target_id: `t${String(t).padStart(2, '0')}-m${String(i).padStart(2, '0')}`,
+        weight: i <= 3 ? 5 : i <= 8 ? 3 : 2,
+      })
+    }
+    for (let i = 1; i < teamSize; i += 1) {
+      const next = i + 1 < teamSize ? i + 1 : 1
+      edges.push({
+        source_id: `t${String(t).padStart(2, '0')}-m${String(i).padStart(2, '0')}`,
+        target_id: `t${String(t).padStart(2, '0')}-m${String(next).padStart(2, '0')}`,
+        weight: 2,
+      })
+      const chord = ((i + 3) % (teamSize - 1)) + 1
+      if (chord > i) {
+        edges.push({
+          source_id: `t${String(t).padStart(2, '0')}-m${String(i).padStart(2, '0')}`,
+          target_id: `t${String(t).padStart(2, '0')}-m${String(chord).padStart(2, '0')}`,
+          weight: 1,
+        })
+      }
+    }
+  }
+
+  // Realistic sparse cross-team bridges
+  for (let t = 0; t < numTeams; t += 1) {
+    const nxt = (t + 1) % numTeams
+    edges.push({
+      source_id: `t${String(t).padStart(2, '0')}-m01`,
+      target_id: `t${String(nxt).padStart(2, '0')}-m02`,
+      weight: t % 3 === 0 ? 2 : 1,
+    })
+    if (t % 2 === 0) {
+      const opp = (t + 5) % numTeams
+      edges.push({
+        source_id: `t${String(t).padStart(2, '0')}-m00`,
+        target_id: `t${String(opp).padStart(2, '0')}-m03`,
+        weight: 1,
+      })
+    }
+  }
+
+  const res1 = buildOverviewGraph({ nodes, edges })
+  const res2 = buildOverviewGraph({
+    nodes: [...nodes].reverse(),
+    edges: [...edges].reverse(),
+  })
+
+  assert.equal(res1.graph.order, 240)
+  assertAllCoordsFinite(res1.graph)
+  assert.deepEqual(snapshotCoords(res1.graph), snapshotCoords(res2.graph))
+
+  const metrics = measureProjectedLayout(res1.graph, 1141, 589, 38)
+  assert.equal(
+    metrics.overlapCount,
+    0,
+    `expected 0 overlapping pairs in 1141x589 projection, got ${metrics.overlapCount} (minGapPx=${metrics.minGapPx.toFixed(2)})`,
+  )
+  assert.ok(
+    metrics.aspectRatio >= 1.3 && metrics.aspectRatio <= 2.1,
+    `expected widescreen aspect ratio in [1.30, 2.10], got ${metrics.aspectRatio.toFixed(3)}`,
+  )
+  assert.ok(metrics.minSize >= 3.5, `expected minSize >= 3.5, got ${metrics.minSize}`)
+  assert.ok(metrics.maxSize <= 11.0, `expected maxSize <= 11.0, got ${metrics.maxSize}`)
+})
+
+test('buildEgoGraph（60 合作者）：cluster 与 orbit 模式中心固定、确定性且零像素重叠', () => {
+  const center = { id: 'ego-center', name: '中心学者', affiliation: '核心大学' }
+  const collaborators = Array.from({ length: 60 }, (_, i) => ({
+    id: `col-${String(i).padStart(2, '0')}`,
+    name: `合作者${i}`,
+    affiliation: i % 3 === 0 ? '核心大学' : `合作大学${i % 6}`,
+    collaboration_count: Math.max(1, 30 - (i % 15) * 2),
+    latest_year: 2020 + (i % 6),
+  }))
+
+  const edges = collaborators.map((c) => ({
+    source_id: center.id,
+    target_id: c.id,
+    weight: c.collaboration_count,
+  }))
+  // Mutual chords forming 6 sub-teams of 10 collaborators each + light cross-team links
+  for (let g = 0; g < 6; g += 1) {
+    const base = g * 10
+    for (let i = 0; i < 10; i += 1) {
+      const a = collaborators[base + i].id
+      const b = collaborators[base + ((i + 1) % 10)].id
+      edges.push({ source_id: a, target_id: b, weight: i < 3 ? 3 : 1 })
+      if (i < 4) {
+        const c = collaborators[base + ((i + 5) % 10)].id
+        edges.push({ source_id: a, target_id: c, weight: 2 })
+      }
+    }
+    const bridgeA = collaborators[base].id
+    const bridgeB = collaborators[((g + 1) % 6) * 10 + 1].id
+    edges.push({ source_id: bridgeA, target_id: bridgeB, weight: 1 })
+  }
+
+  for (const layoutMode of ['cluster', 'orbit']) {
+    const res1 = buildEgoGraph({
+      center,
+      collaborators,
+      edges,
+      layoutMode,
+      colorMode: layoutMode === 'cluster' ? 'org' : 'community',
+    })
+    const res2 = buildEgoGraph({
+      center,
+      collaborators: [...collaborators].reverse(),
+      edges: [...edges].reverse(),
+      layoutMode,
+      colorMode: layoutMode === 'cluster' ? 'org' : 'community',
+    })
+
+    assert.equal(res1.graph.order, 61)
+    assert.equal(res1.graph.getNodeAttribute(center.id, 'x'), 0)
+    assert.equal(res1.graph.getNodeAttribute(center.id, 'y'), 0)
+    assertAllCoordsFinite(res1.graph)
+    assert.deepEqual(snapshotCoords(res1.graph), snapshotCoords(res2.graph))
+
+    const metrics = measureProjectedLayout(res1.graph, 1141, 589, 38)
+    assert.equal(
+      metrics.overlapCount,
+      0,
+      `expected 0 overlapping pairs in ${layoutMode} 1141x589 projection, got ${metrics.overlapCount} (minGapPx=${metrics.minGapPx.toFixed(2)})`,
+    )
+  }
 })

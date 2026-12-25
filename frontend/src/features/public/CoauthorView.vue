@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   AlertTriangle,
@@ -42,10 +42,9 @@ import {
   getEdgeEvidence,
   getScholar,
   getScholarCollaboration,
-  getStatistics,
+  loadFeaturedScholars,
+  loadPopularOrganizations,
   loadTopicCatalog,
-  searchOrganizations,
-  searchScholars,
 } from './public-api'
 import { isCursorError, isViewRebuildingError, userFacingError } from './public-errors'
 import {
@@ -94,9 +93,13 @@ let evidenceReqSeq = 0
 let isBootstrapping = true
 let isUnmounted = false
 
-// Cache keys to skip redundant fetches when switching lenses without scope changes
+// Cache keys and in-flight deduplication trackers to prevent redundant concurrent fetches
 let lastEgoQueryKey = ''
 let lastOverviewQueryKey = ''
+let inFlightEgoKey = ''
+let inFlightEgoPromise: Promise<ScholarCollaborationGraph | null> | null = null
+let inFlightOverviewKey = ''
+let inFlightOverviewPromise: Promise<CollaborationOverview | null> | null = null
 
 // ==================== Ego Lens State ====================
 const centerSelection = ref<ScholarSelection | null>(null)
@@ -435,98 +438,101 @@ function rebuildEgoGraphFromResponse() {
   graphAttrRevision.value += 1
 }
 
-async function loadScholarNetwork(scholarId?: string): Promise<ScholarCollaborationGraph | null> {
+async function loadScholarNetwork(
+  scholarId?: string,
+  options?: { force?: boolean },
+): Promise<ScholarCollaborationGraph | null> {
   const targetId =
     scholarId ?? centerSelection.value?.id ?? egoResponse.value?.center_scholar.scholar_id
   if (!targetId) return null
+  const force = options?.force === true
+  const queryFingerprint = `${targetId}|${egoLimit.value}|${scopeKey.value}`
+  if (!force && inFlightEgoPromise && inFlightEgoKey === queryFingerprint) {
+    return inFlightEgoPromise
+  }
+
   const seq = ++egoReqSeq
   egoLoading.value = true
   egoError.value = null
-  const queryFingerprint = `${targetId}|${egoLimit.value}|${scopeKey.value}`
-  try {
-    const res = await getScholarCollaboration(targetId, {
-      year_from: scope.yearFrom ?? undefined,
-      year_to: scope.yearTo ?? undefined,
-      topic_id: scope.topicId ?? undefined,
-      org_id: scope.orgId ?? undefined,
-      limit: egoLimit.value,
-    })
-    if (seq !== egoReqSeq) return null
-    lastEgoQueryKey = queryFingerprint
-    egoResponse.value = res
-    rebuildEgoGraphFromResponse()
-    if (lens.value === 'ego') {
-      selectedNodeId.value = null
-      focusedCommunityId.value = null
-    }
-
-    const resolvedCenter: ScholarSelection = {
-      id: res.center_scholar.scholar_id,
-      name: res.center_scholar.name,
-    }
-    centerSelection.value = resolvedCenter
-    if (
-      !historyTrail.value.length ||
-      historyTrail.value[historyTrail.value.length - 1]?.id !== resolvedCenter.id
-    ) {
-      const deduped = historyTrail.value.filter((item) => item.id !== resolvedCenter.id)
-      historyTrail.value = [...deduped.slice(-5), resolvedCenter]
-    }
-    if (!fromSelection.value) {
-      fromSelection.value = { ...resolvedCenter }
-    }
-    syncUrl()
-    return res
-  } catch (err) {
-    if (seq !== egoReqSeq) return null
-    const apiErr = err instanceof PublicApiError ? err : new PublicApiError(userFacingError(err))
-    egoError.value = apiErr
-    if (isViewRebuildingError(apiErr) || apiErr.status === 404) {
-      egoResponse.value = null
-      egoGraphInstance.value = null
-      egoCommunities.value = []
-      egoStats.value = null
-      lastEgoQueryKey = ''
+  const promise = (async (): Promise<ScholarCollaborationGraph | null> => {
+    try {
+      const res = await getScholarCollaboration(targetId, {
+        year_from: scope.yearFrom ?? undefined,
+        year_to: scope.yearTo ?? undefined,
+        topic_id: scope.topicId ?? undefined,
+        org_id: scope.orgId ?? undefined,
+        limit: egoLimit.value,
+      })
+      if (seq !== egoReqSeq) return null
+      lastEgoQueryKey = queryFingerprint
+      egoResponse.value = res
+      rebuildEgoGraphFromResponse()
       if (lens.value === 'ego') {
         selectedNodeId.value = null
         focusedCommunityId.value = null
       }
+
+      const resolvedCenter: ScholarSelection = {
+        id: res.center_scholar.scholar_id,
+        name: res.center_scholar.name,
+      }
+      centerSelection.value = resolvedCenter
+      if (
+        !historyTrail.value.length ||
+        historyTrail.value[historyTrail.value.length - 1]?.id !== resolvedCenter.id
+      ) {
+        const deduped = historyTrail.value.filter((item) => item.id !== resolvedCenter.id)
+        historyTrail.value = [...deduped.slice(-5), resolvedCenter]
+      }
+      if (!fromSelection.value) {
+        fromSelection.value = { ...resolvedCenter }
+      }
+      syncUrl()
+      return res
+    } catch (err) {
+      if (seq !== egoReqSeq) return null
+      const apiErr = err instanceof PublicApiError ? err : new PublicApiError(userFacingError(err))
+      egoError.value = apiErr
+      if (isViewRebuildingError(apiErr) || apiErr.status === 404) {
+        egoResponse.value = null
+        egoGraphInstance.value = null
+        egoCommunities.value = []
+        egoStats.value = null
+        lastEgoQueryKey = ''
+        if (lens.value === 'ego') {
+          selectedNodeId.value = null
+          focusedCommunityId.value = null
+        }
+      }
+      return null
+    } finally {
+      if (seq === egoReqSeq) {
+        egoLoading.value = false
+        inFlightEgoKey = ''
+        inFlightEgoPromise = null
+      }
     }
-    return null
-  } finally {
-    if (seq === egoReqSeq) egoLoading.value = false
-  }
+  })()
+
+  inFlightEgoKey = queryFingerprint
+  inFlightEgoPromise = promise
+  return promise
 }
 
 async function ensurePopularOrgs() {
-  if (popularOrgs.value.length) return
-  try {
-    const stats = await getStatistics({
-      statistic: 'institution_ranking',
-      type: 'paper',
-      institution_role: 'affiliation',
-      data_scope: 'real',
-      top_n: 8,
-    })
-    const ranked = stats.rows
-      .filter((r): r is Extract<typeof r, { kind: 'institution_ranking' }> => r.kind === 'institution_ranking')
-      .map((r) => ({ id: r.organization_id, name: r.name }))
-    if (ranked.length) {
-      popularOrgs.value = ranked
-      if (scope.orgId && !scope.orgLabel) {
-        const hit = ranked.find((o) => o.id === scope.orgId)
-        if (hit) scope.orgLabel = hit.name
-      }
-      return
-    }
-  } catch {
-    // Fallback to organization directory below
-  }
-  try {
-    const page = await searchOrganizations('', 8)
-    popularOrgs.value = page.items.map((o) => ({ id: o.id, name: o.name }))
+  if (popularOrgs.value.length) {
     if (scope.orgId && !scope.orgLabel) {
       const hit = popularOrgs.value.find((o) => o.id === scope.orgId)
+      if (hit) scope.orgLabel = hit.name
+    }
+    return
+  }
+  try {
+    const orgs = await loadPopularOrganizations(8)
+    if (isUnmounted) return
+    popularOrgs.value = orgs
+    if (scope.orgId && !scope.orgLabel) {
+      const hit = orgs.find((o) => o.id === scope.orgId)
       if (hit) scope.orgLabel = hit.name
     }
   } catch {
@@ -534,67 +540,84 @@ async function ensurePopularOrgs() {
   }
 }
 
-async function loadOverviewGraph(): Promise<CollaborationOverview | null> {
+async function loadOverviewGraph(options?: {
+  force?: boolean
+}): Promise<CollaborationOverview | null> {
+  const force = options?.force === true
+  const queryFingerprint = scopeKey.value
+  if (!force && inFlightOverviewPromise && inFlightOverviewKey === queryFingerprint) {
+    return inFlightOverviewPromise
+  }
+
   void ensurePopularOrgs()
   const seq = ++overviewReqSeq
   overviewLoading.value = true
   overviewError.value = null
-  const queryFingerprint = scopeKey.value
-  try {
-    const res = await getCollaborationOverview({
-      org_id: scope.orgId ?? undefined,
-      topic_id: scope.topicId ?? undefined,
-      year_from: scope.yearFrom ?? undefined,
-      year_to: scope.yearTo ?? undefined,
-    })
-    if (seq !== overviewReqSeq) return null
-    lastOverviewQueryKey = queryFingerprint
-    overviewResponse.value = res
-    if (lens.value === 'landscape') {
-      selectedNodeId.value = null
-      focusedCommunityId.value = null
-    }
-
-    if (res.nodes.length > 0) {
-      const built = buildOverviewGraph({
-        nodes: res.nodes,
-        edges: res.edges,
+  const promise = (async (): Promise<CollaborationOverview | null> => {
+    try {
+      const res = await getCollaborationOverview({
+        org_id: scope.orgId ?? undefined,
+        topic_id: scope.topicId ?? undefined,
+        year_from: scope.yearFrom ?? undefined,
+        year_to: scope.yearTo ?? undefined,
       })
-      overviewGraphInstance.value = built.graph
-      overviewCommunities.value = built.communities
-      overviewBackboneEdgeCount.value = built.backboneEdgeCount
-      overviewStrictEdgeCount.value = built.strictEdgeCount
-      overviewStrictVisibleNodeCount.value = built.strictVisibleNodeIds.length
-      overviewStrictVisibleIds.value = new Set(built.strictVisibleNodeIds)
-    } else {
+      if (seq !== overviewReqSeq) return null
+      lastOverviewQueryKey = queryFingerprint
+      overviewResponse.value = res
+      if (lens.value === 'landscape') {
+        selectedNodeId.value = null
+        focusedCommunityId.value = null
+      }
+
+      if (res.nodes.length > 0) {
+        const built = buildOverviewGraph({
+          nodes: res.nodes,
+          edges: res.edges,
+        })
+        overviewGraphInstance.value = built.graph
+        overviewCommunities.value = built.communities
+        overviewBackboneEdgeCount.value = built.backboneEdgeCount
+        overviewStrictEdgeCount.value = built.strictEdgeCount
+        overviewStrictVisibleNodeCount.value = built.strictVisibleNodeIds.length
+        overviewStrictVisibleIds.value = new Set(built.strictVisibleNodeIds)
+      } else {
+        overviewGraphInstance.value = null
+        overviewCommunities.value = []
+        overviewBackboneEdgeCount.value = 0
+        overviewStrictEdgeCount.value = 0
+        overviewStrictVisibleNodeCount.value = 0
+        overviewStrictVisibleIds.value = new Set()
+      }
+      graphAttrRevision.value += 1
+      return res
+    } catch (err) {
+      if (seq !== overviewReqSeq) return null
+      overviewError.value = err instanceof PublicApiError ? err : new PublicApiError(userFacingError(err))
+      overviewResponse.value = null
       overviewGraphInstance.value = null
       overviewCommunities.value = []
       overviewBackboneEdgeCount.value = 0
       overviewStrictEdgeCount.value = 0
       overviewStrictVisibleNodeCount.value = 0
       overviewStrictVisibleIds.value = new Set()
+      lastOverviewQueryKey = ''
+      if (lens.value === 'landscape') {
+        selectedNodeId.value = null
+        focusedCommunityId.value = null
+      }
+      return null
+    } finally {
+      if (seq === overviewReqSeq) {
+        overviewLoading.value = false
+        inFlightOverviewKey = ''
+        inFlightOverviewPromise = null
+      }
     }
-    graphAttrRevision.value += 1
-    return res
-  } catch (err) {
-    if (seq !== overviewReqSeq) return null
-    overviewError.value = err instanceof PublicApiError ? err : new PublicApiError(userFacingError(err))
-    overviewResponse.value = null
-    overviewGraphInstance.value = null
-    overviewCommunities.value = []
-    overviewBackboneEdgeCount.value = 0
-    overviewStrictEdgeCount.value = 0
-    overviewStrictVisibleNodeCount.value = 0
-    overviewStrictVisibleIds.value = new Set()
-    lastOverviewQueryKey = ''
-    if (lens.value === 'landscape') {
-      selectedNodeId.value = null
-      focusedCommunityId.value = null
-    }
-    return null
-  } finally {
-    if (seq === overviewReqSeq) overviewLoading.value = false
-  }
+  })()
+
+  inFlightOverviewKey = queryFingerprint
+  inFlightOverviewPromise = promise
+  return promise
 }
 
 function currentPathSignature(path: DirectCollaborationPath): string {
@@ -824,7 +847,7 @@ async function fetchEvidencePage(cursor: string | null) {
         const egoRefreshId =
           centerSelection.value?.id ?? egoResponse.value?.center_scholar.scholar_id
         if (egoRefreshId) {
-          const refreshed = await loadScholarNetwork(egoRefreshId)
+          const refreshed = await loadScholarNetwork(egoRefreshId, { force: true })
           if (seq !== evidenceReqSeq) return
           if (refreshed) {
             const edgeStillExists = refreshed.edges.some(
@@ -847,7 +870,7 @@ async function fetchEvidencePage(cursor: string | null) {
           return
         }
       } else if (evidence.lensOrigin === 'landscape') {
-        const refreshed = await loadOverviewGraph()
+        const refreshed = await loadOverviewGraph({ force: true })
         if (seq !== evidenceReqSeq) return
         if (refreshed) {
           const edgeStillExists = refreshed.edges.some(
@@ -1012,6 +1035,7 @@ function onSwitchLens(nextLens: CoauthorLens) {
   if (nextLens === 'ego') {
     syncUrl()
     if (centerSelection.value) {
+      void ensureFeaturedScholars()
       const expectedKey = `${centerSelection.value.id}|${egoLimit.value}|${scopeKey.value}`
       if (!egoResponse.value || lastEgoQueryKey !== expectedKey) {
         void loadScholarNetwork(centerSelection.value.id)
@@ -1023,6 +1047,7 @@ function onSwitchLens(nextLens: CoauthorLens) {
   }
 
   // nextLens === 'path'
+  void ensureFeaturedScholars()
   if (!fromSelection.value && centerSelection.value) {
     fromSelection.value = { ...centerSelection.value }
   }
@@ -1060,6 +1085,7 @@ function focusScholarInEgo(scholar: ScholarSelection) {
   }
   selectedNodeId.value = null
   focusedCommunityId.value = null
+  void ensureFeaturedScholars()
   void loadScholarNetwork(scholar.id)
 }
 
@@ -1205,6 +1231,7 @@ function onInspectorFindPathFromCenter(target: ScholarSelection) {
   lens.value = 'path'
   selectedNodeId.value = null
   focusedCommunityId.value = null
+  void ensureFeaturedScholars()
   void runDirectPath()
 }
 
@@ -1213,6 +1240,7 @@ function onInspectorSetPathOrigin(origin: ScholarSelection) {
   lens.value = 'path'
   selectedNodeId.value = null
   focusedCommunityId.value = null
+  void ensureFeaturedScholars()
   syncUrl()
 }
 
@@ -1266,37 +1294,50 @@ function onGlobalKeydown(event: KeyboardEvent) {
 }
 
 // ==================== Bootstrap & Deep-Link Hydration ====================
+async function ensureFeaturedScholars(): Promise<ScholarSelection[]> {
+  if (featuredScholars.value.length) return featuredScholars.value
+  try {
+    const candidates = await loadFeaturedScholars(6)
+    if (isUnmounted) return []
+    featuredScholars.value = candidates
+    return candidates
+  } catch {
+    return []
+  }
+}
+
 async function bootstrapDefaultScholar(loadGraph = true) {
   try {
-    const res = await searchScholars({
-      mode: 'scholar',
-      q: '',
-      page_size: 8,
-      data_scope: 'real',
-      sort: 'time',
-    })
+    const candidates = await ensureFeaturedScholars()
     if (isUnmounted) return
-    const candidates = res.results.slice(0, 6).map((s) => ({ id: s.id, name: s.name }))
-    featuredScholars.value = candidates
 
     if (!loadGraph || lens.value !== 'ego' || centerSelection.value || !candidates.length) return
 
     const bootSeq = ++egoReqSeq
+    inFlightEgoKey = ''
+    inFlightEgoPromise = null
     egoLoading.value = true
     try {
       for (const candidate of candidates.slice(0, 4)) {
         if (isUnmounted || lens.value !== 'ego' || bootSeq !== egoReqSeq) return
+        const reqLimit = egoLimit.value
+        const reqScopeKey = scopeKey.value
+        const reqKey = `${candidate.id}|${reqLimit}|${reqScopeKey}`
         try {
           const g = await getScholarCollaboration(candidate.id, {
             year_from: scope.yearFrom ?? undefined,
             year_to: scope.yearTo ?? undefined,
             topic_id: scope.topicId ?? undefined,
             org_id: scope.orgId ?? undefined,
-            limit: egoLimit.value,
+            limit: reqLimit,
           })
           if (isUnmounted || lens.value !== 'ego' || bootSeq !== egoReqSeq) return
+          if (egoLimit.value !== reqLimit || scopeKey.value !== reqScopeKey) {
+            await loadScholarNetwork(candidate.id)
+            return
+          }
           if (g.collaborators.length >= 2) {
-            lastEgoQueryKey = `${candidate.id}|${egoLimit.value}|${scopeKey.value}`
+            lastEgoQueryKey = reqKey
             egoResponse.value = g
             rebuildEgoGraphFromResponse()
             const resolvedCenter: ScholarSelection = {
@@ -1430,14 +1471,17 @@ onMounted(async () => {
     toSelection.value = { id: qTo, name: shortUuid(qTo) }
   }
 
+  // Flush pre-queued watchers (scopeKey, backboneMode) while isBootstrapping is still true
+  await nextTick()
+  if (isUnmounted) return
+
   void hydrateScopeLabelsFromUrl()
 
   if (lens.value === 'landscape') {
     isBootstrapping = false
-    void bootstrapDefaultScholar(false)
     void loadOverviewGraph()
   } else if (lens.value === 'path') {
-    void bootstrapDefaultScholar(false)
+    void ensureFeaturedScholars()
     if (fromSelection.value) {
       const hydratedFrom = await hydrateScholarSelection(fromSelection.value.id)
       if (isUnmounted) return
@@ -1458,7 +1502,7 @@ onMounted(async () => {
   } else {
     isBootstrapping = false
     if (centerSelection.value) {
-      void bootstrapDefaultScholar(false)
+      void ensureFeaturedScholars()
       void loadScholarNetwork(centerSelection.value.id)
     } else {
       void bootstrapDefaultScholar(true)
@@ -1537,7 +1581,7 @@ onBeforeUnmount(() => {
         @focus-scholar="focusScholarInEgo"
         @update:ego-limit="onUpdateEgoLimit"
         @update:ego-color-mode="onUpdateEgoColorMode"
-        @retry-ego="loadScholarNetwork()"
+        @retry-ego="loadScholarNetwork(undefined, { force: true })"
         @hover-node="sidebarHoveredNodeId = $event"
         @select-node="onSidebarSelectNode"
         @open-edge-evidence="openEdgeEvidenceDrawer"
@@ -1554,7 +1598,7 @@ onBeforeUnmount(() => {
         @select-org-chip="onUpdateOrg"
         @toggle-community="onToggleCommunity"
         @clear-community-focus="onClearCommunityFocus"
-        @retry-overview="loadOverviewGraph"
+        @retry-overview="loadOverviewGraph({ force: true })"
       />
 
       <!-- Persistent WebGL Graph Stage -->

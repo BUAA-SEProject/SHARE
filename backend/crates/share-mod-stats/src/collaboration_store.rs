@@ -367,7 +367,7 @@ fn db_error(error: sqlx::Error) -> AppError {
 /// 一次局部查询使用同一个只读快照，保证路径、证据与统计版本一致。
 pub(crate) struct LocalGraph {
     tx: sqlx::Transaction<'static, sqlx::Postgres>,
-    version: i64,
+    pub version: i64,
     years: (Option<i16>, Option<i16>),
     topics: Option<Vec<Uuid>>,
     organizations: Option<Vec<i64>>,
@@ -400,7 +400,7 @@ pub(crate) struct OverviewSeeds {
 
 pub(crate) struct Visibility {
     cutoff_at: DateTime<Utc>,
-    version: i64,
+    pub version: i64,
 }
 
 impl Visibility {
@@ -437,9 +437,13 @@ impl LocalGraph {
         if !valid_years(years.0, years.1) {
             return Err(invalid("年份范围无效"));
         }
-        let mut tx = pool.begin().await.map_err(db_error)?;
-        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            .execute(&mut *tx)
+        // 按实际优先级选择 Outbox 部分索引，并在规划时裁掉不适用的机构分支。
+        let mut tx = pool
+            .begin_with(
+                "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+                 SET LOCAL plan_cache_mode = force_custom_plan;
+                 SET LOCAL jit = off",
+            )
             .await
             .map_err(db_error)?;
         let version = sqlx::query_scalar(
@@ -564,6 +568,9 @@ impl LocalGraph {
     }
 
     pub async fn induced_edges(&mut self, ids: &[Uuid]) -> Result<Vec<GraphEdge>, AppError> {
+        if ids.len() < 2 {
+            return Ok(Vec::new());
+        }
         let rows: Vec<(Uuid, Uuid, i64, Vec<i64>)> =
             sqlx::query_as(include_str!("induced_edges.sql"))
                 .bind(ids)
@@ -586,6 +593,13 @@ impl LocalGraph {
     }
 
     pub async fn overview_seeds(&mut self) -> Result<OverviewSeeds, AppError> {
+        // 全站查询需在内存中按论文去重，再按学者汇总。只在缓存未命中时调整。
+        if self.organizations.is_none() {
+            sqlx::query("SET LOCAL work_mem = '32MB'")
+                .execute(&mut *self.tx)
+                .await
+                .map_err(db_error)?;
+        }
         sqlx::query_as(include_str!("overview_seeds.sql"))
             .bind(self.years.0)
             .bind(self.years.1)

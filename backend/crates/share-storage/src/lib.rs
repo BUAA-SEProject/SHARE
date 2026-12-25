@@ -263,8 +263,11 @@ pub async fn connect_pg_pool(database_url: &str, max_connections: u32) -> Result
     Ok(pool)
 }
 
-/// 空库先创建 Schema v2，所有库均按序幂等补齐 0002–0007 迁移（通过会话级咨询锁串行防冲突）。
+/// 空库先创建 Schema v2，在会话级咨询锁内按序补齐迁移。
 pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
+    const OVERVIEW_INDEXES: &str = include_str!(
+        "../../../../infra/postgres/migrations/0011_coauthor_overview_perf_indexes.sql"
+    );
     let mut conn = pool.acquire().await?;
     sqlx::query("SELECT pg_advisory_lock(7391002)")
         .execute(&mut *conn)
@@ -312,6 +315,7 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
                 include_str!(
                     "../../../../infra/postgres/migrations/0010_collection_estimated_total.sql"
                 ),
+                OVERVIEW_INDEXES,
             ] {
                 sqlx::raw_sql(migration_sql).execute(&mut *conn).await?;
             }
@@ -371,6 +375,20 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
                 ))
                 .execute(&mut *conn)
                 .await?;
+            }
+            let overview_indexes_ready: bool = sqlx::query_scalar(
+                "SELECT count(*) = 4 FROM pg_indexes
+                 WHERE schemaname = current_schema() AND indexname IN (
+                     'ix_outbox_events_visibility_tighten',
+                     'ix_contributions_org_confirmed',
+                     'ix_contributions_paper_author_confirmed',
+                     'ix_contributions_scholar_author_confirmed'
+                 )",
+            )
+            .fetch_one(&mut *conn)
+            .await?;
+            if !overview_indexes_ready {
+                sqlx::raw_sql(OVERVIEW_INDEXES).execute(&mut *conn).await?;
             }
         }
         Ok(())

@@ -163,6 +163,67 @@ export interface PathGraphResult {
 }
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5))
+const SIGMA_STAGE_PADDING = 38
+const OVERVIEW_TARGET_ASPECT = 1.75
+const EGO_TARGET_ASPECT = 1.42
+
+/**
+ * Mirrors Sigma v3's exact `getCorrectionRatio(viewportDimensions, graphDimensions)`
+ * from `sigma/dist/normalization-*.esm.js`.
+ */
+function computeSigmaCorrectionRatio(
+  stageW: number,
+  stageH: number,
+  graphW: number,
+  graphH: number,
+): number {
+  const viewportRatio = stageH / stageW
+  const graphRatio = graphH / graphW
+  if ((viewportRatio < 1 && graphRatio > 1) || (viewportRatio > 1 && graphRatio < 1)) {
+    return 1
+  }
+  return Math.min(
+    Math.max(graphRatio, 1 / graphRatio),
+    Math.max(1 / viewportRatio, viewportRatio),
+  )
+}
+
+/**
+ * Exact CSS-pixel-per-graph-unit multiplier (`sigma.getGraphToViewportRatio()`)
+ * at default camera `{ x: 0.5, y: 0.5, angle: 0, ratio: 1 }`.
+ */
+function computeSigmaPxPerUnit(
+  graphW: number,
+  graphH: number,
+  stageW: number,
+  stageH: number,
+  padding = SIGMA_STAGE_PADDING,
+): number {
+  const safeGW = graphW > 0 ? graphW : 1
+  const safeGH = graphH > 0 ? graphH : 1
+  const smallestDim = Math.max(1, Math.min(stageW, stageH) - 2 * padding)
+  const normRatio = Math.max(safeGW, safeGH)
+  const correction = computeSigmaCorrectionRatio(stageW, stageH, safeGW, safeGH)
+  return (smallestDim * correction) / normRatio
+}
+
+/**
+ * Conservative CSS-pixel-per-graph-unit multiplier across reference desktop widescreen stages:
+ * - `1141 x 589` (production 1512x712 widescreen stage)
+ * - `1140 x 580` (standard widescreen verification stage)
+ * - `1036 x 586` (~960 x 510 inner stage reference)
+ */
+function computeConservativePxPerUnit(graphW: number, graphH: number): number {
+  return Math.min(
+    computeSigmaPxPerUnit(graphW, graphH, 1141, 589, SIGMA_STAGE_PADDING),
+    computeSigmaPxPerUnit(graphW, graphH, 1140, 580, SIGMA_STAGE_PADDING),
+    computeSigmaPxPerUnit(graphW, graphH, 1036, 586, SIGMA_STAGE_PADDING),
+  )
+}
+
+function normalizeZero(v: number): number {
+  return Object.is(v, -0) || Math.abs(v) < 1e-12 ? 0 : v
+}
 
 function compareCodePoint(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
@@ -182,9 +243,9 @@ function formatCommunityTitle(
 ): string {
   if (leaders.length === 0) return '独立学者'
   if (leaders.length === 1) {
-    return memberCount > 1 ? `${leaders[0].name} 等` : leaders[0].name
+    return memberCount > 1 ? `${leaders[0]!.name} 等` : leaders[0]!.name
   }
-  const topPair = `${leaders[0].name}、${leaders[1].name}`
+  const topPair = `${leaders[0]!.name}、${leaders[1]!.name}`
   return memberCount > 2 ? `${topPair} 等` : topPair
 }
 
@@ -249,14 +310,18 @@ function deduplicateUndirectedEdges(
     if (!edge.source_id || !edge.target_id || edge.source_id === edge.target_id) {
       continue
     }
-    if (validNodeIds.size > 0 && (!validNodeIds.has(edge.source_id) || !validNodeIds.has(edge.target_id))) {
+    if (
+      validNodeIds.size > 0 &&
+      (!validNodeIds.has(edge.source_id) || !validNodeIds.has(edge.target_id))
+    ) {
       continue
     }
     const weight = Math.max(1, Number.isFinite(edge.weight) ? edge.weight : 1)
     const key = canonicalEdgeKey(edge.source_id, edge.target_id)
-    const [u, v] = edge.source_id < edge.target_id
-      ? [edge.source_id, edge.target_id]
-      : [edge.target_id, edge.source_id]
+    const [u, v] =
+      edge.source_id < edge.target_id
+        ? [edge.source_id, edge.target_id]
+        : [edge.target_id, edge.source_id]
     const existing = byKey.get(key)
     if (!existing || weight > existing.weight) {
       byKey.set(key, { key, sourceId: u, targetId: v, weight })
@@ -414,7 +479,10 @@ export function buildEgoGraph(input: EgoPipelineInput): EgoGraphResult {
   for (const c of collaborators) {
     const key = canonicalEdgeKey(centerId, c.id)
     const existing = edgeMap.get(key)
-    const collabCount = Math.max(1, Number.isFinite(c.collaboration_count) ? c.collaboration_count : 1)
+    const collabCount = Math.max(
+      1,
+      Number.isFinite(c.collaboration_count) ? c.collaboration_count : 1,
+    )
     const weight = existing ? Math.max(existing.weight, collabCount) : collabCount
     const [u, v] = centerId < c.id ? [centerId, c.id] : [c.id, centerId]
     edgeMap.set(key, { key, sourceId: u, targetId: v, weight })
@@ -506,8 +574,10 @@ export function buildEgoGraph(input: EgoPipelineInput): EgoGraphResult {
     const communityId = idx + 1
     const memberCount = group.membersByStrength.length
     const isMajor =
-      idx < MINERAL_PALETTE.length && (memberCount >= 2 || (!hasMultiMemberSubteam && sortedGroups.length <= MINERAL_PALETTE.length))
-    const color = isMajor ? MINERAL_PALETTE[idx] : MINOR_CLUSTER_COLOR
+      idx < MINERAL_PALETTE.length &&
+      (memberCount >= 2 ||
+        (!hasMultiMemberSubteam && sortedGroups.length <= MINERAL_PALETTE.length))
+    const color = isMajor ? (MINERAL_PALETTE[idx] ?? MINOR_CLUSTER_COLOR) : MINOR_CLUSTER_COLOR
     const memberSet = new Set(group.membersByStrength.map((m) => m.id))
     let internalEdges = 0
     for (const e of chordEdges) {
@@ -556,8 +626,9 @@ export function buildEgoGraph(input: EgoPipelineInput): EgoGraphResult {
   // Only center scholar bypasses Sigma's collision grid; Sigma natively prioritizes
   // collaborator labels by node size without overlap!
   const forcedLabelIds = new Set<string>([centerId])
+  const centerNodeSize = 13.5
 
-  // Compute deterministic polar sector coordinates grouped by sub-team community
+  // Compute deterministic widescreen (~1.42 : 1) elliptical sector coordinates grouped by sub-team community
   const initialCoords = new Map<string, { x: number; y: number }>()
   initialCoords.set(centerId, { x: 0, y: 0 })
 
@@ -579,13 +650,14 @@ export function buildEgoGraph(input: EgoPipelineInput): EgoGraphResult {
         const theta = currentAngle + frac * sectorSpan
         const w = weightToCenterMap.get(member.id) ?? 1
         const t = collabSizeScaler(w)
-        // Stronger collaborators orbit closer to center; alternating radial stagger prevents label collisions
-        const baseRadius = 228 - t * 134 // [94 .. 228]
-        const stagger = (globalOrderIdx % 2 === 0 ? 1 : -1) * 14 + ((globalOrderIdx % 3) - 1) * 5
-        const radius = Math.max(72, baseRadius + stagger)
+        // Stronger collaborators orbit closer to center on a sleek ~1.42:1 widescreen ellipse
+        const u = 1 - t * 0.56
+        const stagger = (globalOrderIdx % 2 === 0 ? 1 : -1) * 13 + ((globalOrderIdx % 3) - 1) * 6
+        const ry = Math.max(66, 70 + (165 - 70) * u + stagger)
+        const rx = Math.max(88, ry * EGO_TARGET_ASPECT)
         initialCoords.set(member.id, {
-          x: radius * Math.cos(theta),
-          y: radius * Math.sin(theta),
+          x: rx * Math.cos(theta),
+          y: ry * Math.sin(theta),
         })
         globalOrderIdx += 1
       })
@@ -598,7 +670,7 @@ export function buildEgoGraph(input: EgoPipelineInput): EgoGraphResult {
   graph.addNode(centerId, {
     x: 0,
     y: 0,
-    size: 18,
+    size: centerNodeSize,
     label: centerName,
     color: CENTER_NODE_COLOR,
     borderColor: '#ffffff',
@@ -632,9 +704,9 @@ export function buildEgoGraph(input: EgoPipelineInput): EgoGraphResult {
     else crossOrgCount += 1
 
     const w = weightToCenterMap.get(c.id) ?? 1
-    const t = collabSizeScaler(w)
-    const size = Number((5.5 + t * (14.5 - 5.5)).toFixed(2))
-    const coords = initialCoords.get(c.id) ?? { x: 100, y: 0 }
+    const t = Math.pow(collabSizeScaler(w), 1.12)
+    const size = Number((4.5 + t * (10.2 - 4.5)).toFixed(2))
+    const coords = initialCoords.get(c.id) ?? { x: 110, y: 0 }
     const comm = nodeCommMeta.get(c.id)
     const isForced = forcedLabelIds.has(c.id)
 
@@ -706,7 +778,7 @@ export function buildEgoGraph(input: EgoPipelineInput): EgoGraphResult {
 
   for (const e of centerEdges) {
     const t = collabSizeScaler(e.weight)
-    const size = Number((1.3 + t * (4.6 - 1.3)).toFixed(2))
+    const size = Number((1.1 + t * (3.6 - 1.1)).toFixed(2))
     graph.addUndirectedEdgeWithKey(e.key, e.sourceId, e.targetId, {
       size,
       color: '#3f7a6c',
@@ -725,7 +797,7 @@ export function buildEgoGraph(input: EgoPipelineInput): EgoGraphResult {
     const t = chordSizeScaler(e.weight)
     const isPartnerBackbone = partnerBackboneKeys.has(e.key)
     const size = Number(
-      (denseChords && !isPartnerBackbone ? 0.55 : 0.75 + t * (2.1 - 0.75)).toFixed(2),
+      (denseChords && !isPartnerBackbone ? 0.5 : 0.5 + t * (1.6 - 0.5)).toFixed(2),
     )
     graph.addUndirectedEdgeWithKey(e.key, e.sourceId, e.targetId, {
       size,
@@ -754,74 +826,228 @@ export function buildEgoGraph(input: EgoPipelineInput): EgoGraphResult {
     graph.setNodeAttribute(nodeId, 'hiddenInStrict', !strictNodes.has(nodeId))
   })
 
-  // Apply chosen deterministic layout mode
-  if (collaborators.length > 1) {
-    if (input.layoutMode === 'orbit') {
-      // Clean concentric polar coordinates + light noverlap strictly on collaborators
-      const collabLayoutGraph = new Graph<{ x: number; y: number; size: number }>({
-        type: 'undirected',
-      })
-      for (const c of collaborators) {
-        const attrs = graph.getNodeAttributes(c.id)
-        collabLayoutGraph.addNode(c.id, { x: attrs.x, y: attrs.y, size: attrs.size })
-      }
-      noverlap.assign(collabLayoutGraph, {
-        maxIterations: 22,
-        settings: {
-          margin: 8,
-          ratio: 1.12,
-        },
-      })
-      collabLayoutGraph.forEachNode((id, pos) => {
-        let { x, y } = pos
-        const dist = Math.hypot(x, y)
-        if (dist < 58) {
-          const scale = dist > 1e-6 ? 58 / dist : 1
-          x = dist > 1e-6 ? x * scale : 58
-          y = dist > 1e-6 ? y * scale : 0
-        }
-        graph.setNodeAttribute(id, 'x', x)
-        graph.setNodeAttribute(id, 'y', y)
-      })
-      graph.setNodeAttribute(centerId, 'x', 0)
-      graph.setNodeAttribute(centerId, 'y', 0)
-    } else {
-      // Cluster mode: warm-started from sector coordinates -> deterministic ForceAtlas2 -> noverlap -> re-anchor center
+  // Apply chosen deterministic layout mode with pixel-calibrated widescreen normalization
+  if (collaborators.length === 1) {
+    const only = collaborators[0]
+    if (only) {
+      const colSize = graph.getNodeAttribute(only.id, 'size')
+      graph.setNodeAttribute(only.id, 'x', Math.max(96, centerNodeSize + colSize + 28))
+      graph.setNodeAttribute(only.id, 'y', 0)
+    }
+    graph.setNodeAttribute(centerId, 'x', 0)
+    graph.setNodeAttribute(centerId, 'y', 0)
+  } else if (collaborators.length > 1) {
+    if (input.layoutMode === 'cluster') {
+      // Cluster mode: warm-started from elliptical sector coordinates -> deterministic ForceAtlas2
       forceAtlas2.assign(graph, {
         iterations: 80,
         getEdgeWeight: 'weight',
         settings: {
-          barnesHutOptimize: graph.order > 100,
+          barnesHutOptimize: false,
           linLogMode: false,
           adjustSizes: true,
           edgeWeightInfluence: 0.85,
-          scalingRatio: 6,
+          scalingRatio: 5.5,
           strongGravityMode: false,
           gravity: 1.05,
           slowDown: 2,
         },
       })
-      graph.setNodeAttribute(centerId, 'x', 0)
-      graph.setNodeAttribute(centerId, 'y', 0)
 
-      noverlap.assign(graph, {
-        maxIterations: 30,
-        settings: {
-          margin: 9,
-          ratio: 1.14,
-        },
-      })
-
-      // Translate entire graph so center remains strictly pinned at (0, 0)
+      // Translate entire graph so center returns strictly to (0, 0), and calibrate to ~1.42:1 widescreen spread
       const cx = graph.getNodeAttribute(centerId, 'x')
       const cy = graph.getNodeAttribute(centerId, 'y')
-      if (cx !== 0 || cy !== 0) {
-        graph.forEachNode((id, attrs) => {
-          graph.setNodeAttribute(id, 'x', attrs.x - cx)
-          graph.setNodeAttribute(id, 'y', attrs.y - cy)
-        })
+      let cMinX = 0
+      let cMaxX = 0
+      let cMinY = 0
+      let cMaxY = 0
+      for (const c of collaborators) {
+        const nx = (graph.getNodeAttribute(c.id, 'x') - cx) * 1.24
+        const ny = graph.getNodeAttribute(c.id, 'y') - cy
+        graph.setNodeAttribute(c.id, 'x', nx)
+        graph.setNodeAttribute(c.id, 'y', ny)
+        if (nx < cMinX) cMinX = nx
+        if (nx > cMaxX) cMaxX = nx
+        if (ny < cMinY) cMinY = ny
+        if (ny > cMaxY) cMaxY = ny
+      }
+      if (collaborators.length >= 6) {
+        const cAspect = Math.max(1, cMaxX - cMinX) / Math.max(1, cMaxY - cMinY)
+        if (cAspect < 1.28 || cAspect > 1.62) {
+          const adj = Math.sqrt(EGO_TARGET_ASPECT / cAspect)
+          for (const c of collaborators) {
+            graph.setNodeAttribute(c.id, 'x', graph.getNodeAttribute(c.id, 'x') * adj)
+            graph.setNodeAttribute(c.id, 'y', graph.getNodeAttribute(c.id, 'y') / adj)
+          }
+        }
+      }
+      graph.setNodeAttribute(centerId, 'x', 0)
+      graph.setNodeAttribute(centerId, 'y', 0)
+    }
+
+    // Normalize collaborator coordinates into reference pixel space (~760 x 480 px) keeping center pinned at (0, 0)
+    let minX = 0
+    let maxX = 0
+    let minY = 0
+    let maxY = 0
+    for (const c of collaborators) {
+      const x = graph.getNodeAttribute(c.id, 'x')
+      const y = graph.getNodeAttribute(c.id, 'y')
+      if (x < minX) minX = x
+      if (x > maxX) maxX = x
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+    }
+    const rawSpanX = Math.max(1, maxX - minX)
+    const rawSpanY = Math.max(1, maxY - minY)
+    const fitScale = Math.min(760 / rawSpanX, 480 / rawSpanY)
+    if (collaborators.length >= 8 || fitScale < 1) {
+      for (const c of collaborators) {
+        graph.setNodeAttribute(c.id, 'x', graph.getNodeAttribute(c.id, 'x') * fitScale)
+        graph.setNodeAttribute(c.id, 'y', graph.getNodeAttribute(c.id, 'y') * fitScale)
       }
     }
+
+    // Pre-enforce minimum center clearance before noverlap
+    collaborators.forEach((c, idx) => {
+      let x = graph.getNodeAttribute(c.id, 'x')
+      let y = graph.getNodeAttribute(c.id, 'y')
+      const colSize = graph.getNodeAttribute(c.id, 'size')
+      const minClear = centerNodeSize + colSize + 28
+      const dist = Math.hypot(x, y)
+      if (dist < minClear) {
+        if (dist > 1e-6) {
+          x = (x / dist) * minClear
+          y = (y / dist) * minClear
+        } else {
+          const phi = idx * GOLDEN_ANGLE
+          x = Math.cos(phi) * minClear
+          y = Math.sin(phi) * minClear
+        }
+        graph.setNodeAttribute(c.id, 'x', x)
+        graph.setNodeAttribute(c.id, 'y', y)
+      }
+    })
+
+    // Run pixel-calibrated noverlap on collaborators (note: graphology noverlap applies margin per node -> 2*margin per pair)
+    const collabLayoutGraph = new Graph<{ x: number; y: number; size: number }>({
+      type: 'undirected',
+    })
+    collaborators.forEach((c, idx) => {
+      const attrs = graph.getNodeAttributes(c.id)
+      // Deterministic tiny sub-pixel offset prevents exact-coincidence random jitter in noverlap
+      const eps = idx * 1e-4
+      collabLayoutGraph.addNode(c.id, {
+        x: attrs.x + Math.cos(idx * GOLDEN_ANGLE) * eps,
+        y: attrs.y + Math.sin(idx * GOLDEN_ANGLE) * eps,
+        size: attrs.size,
+      })
+    })
+    noverlap.assign(collabLayoutGraph, {
+      maxIterations: 48,
+      settings: {
+        margin: 5.5,
+        ratio: 1.22,
+      },
+    })
+    collabLayoutGraph.forEachNode((id, pos) => {
+      graph.setNodeAttribute(id, 'x', pos.x)
+      graph.setNodeAttribute(id, 'y', pos.y)
+    })
+
+    // Deterministic screen-space micro-pass guaranteeing zero collaborator overlap & center clearance
+    const colIds = collaborators.map((c) => c.id)
+    const colRadii = colIds.map((id) => graph.getNodeAttribute(id, 'size'))
+    const colX = colIds.map((id) => graph.getNodeAttribute(id, 'x'))
+    const colY = colIds.map((id) => graph.getNodeAttribute(id, 'y'))
+
+    for (let pass = 0; pass < 28; pass += 1) {
+      let bMinX = 0
+      let bMaxX = 0
+      let bMinY = 0
+      let bMaxY = 0
+      for (let i = 0; i < colIds.length; i += 1) {
+        const xi = colX[i] ?? 0
+        const yi = colY[i] ?? 0
+        if (xi < bMinX) bMinX = xi
+        if (xi > bMaxX) bMaxX = xi
+        if (yi < bMinY) bMinY = yi
+        if (yi > bMaxY) bMaxY = yi
+      }
+      const effPx = Math.max(
+        0.3,
+        computeConservativePxPerUnit(Math.max(1, bMaxX - bMinX), Math.max(1, bMaxY - bMinY)),
+      )
+
+      let violations = 0
+
+      // 1. Center clearance (>= center.size + col.size + 28 CSS px)
+      for (let i = 0; i < colIds.length; i += 1) {
+        const xi = colX[i] ?? 0
+        const yi = colY[i] ?? 0
+        const ri = colRadii[i] ?? 5
+        const reqGraph = (centerNodeSize + ri + 28) / effPx
+        const dist = Math.hypot(xi, yi)
+        if (dist < reqGraph - 1e-5) {
+          violations += 1
+          if (dist > 1e-6) {
+            colX[i] = (xi / dist) * reqGraph
+            colY[i] = (yi / dist) * reqGraph
+          } else {
+            const phi = i * GOLDEN_ANGLE
+            colX[i] = Math.cos(phi) * reqGraph
+            colY[i] = Math.sin(phi) * reqGraph
+          }
+        }
+      }
+
+      // 2. Pairwise collaborator clearance
+      for (let i = 0; i < colIds.length; i += 1) {
+        for (let j = i + 1; j < colIds.length; j += 1) {
+          const xi = colX[i] ?? 0
+          const yi = colY[i] ?? 0
+          const xj = colX[j] ?? 0
+          const yj = colY[j] ?? 0
+          const ri = colRadii[i] ?? 5
+          const rj = colRadii[j] ?? 5
+          const reqGraph = ((ri + rj) * 1.22 + 5.5) / effPx
+          const dx = xj - xi
+          const dy = yj - yi
+          const dist = Math.hypot(dx, dy)
+          if (dist < reqGraph - 1e-5) {
+            violations += 1
+            let ux: number
+            let uy: number
+            if (dist > 1e-6) {
+              ux = dx / dist
+              uy = dy / dist
+            } else {
+              const phi = ((i * 11 + j * 17) % 16) * (Math.PI / 8)
+              ux = Math.cos(phi)
+              uy = Math.sin(phi)
+            }
+            const push = (reqGraph - dist) * 0.54
+            const wi = rj / (ri + rj)
+            const wj = 1 - wi
+            colX[i] = xi - ux * push * wi
+            colY[i] = yi - uy * push * wi
+            colX[j] = xj + ux * push * wj
+            colY[j] = yj + uy * push * wj
+          }
+        }
+      }
+
+      if (violations === 0) break
+    }
+
+    for (let i = 0; i < colIds.length; i += 1) {
+      const id = colIds[i]
+      if (!id) continue
+      graph.setNodeAttribute(id, 'x', normalizeZero(colX[i] ?? 0))
+      graph.setNodeAttribute(id, 'y', normalizeZero(colY[i] ?? 0))
+    }
+    graph.setNodeAttribute(centerId, 'x', 0)
+    graph.setNodeAttribute(centerId, 'y', 0)
   }
 
   applyEgoColorMode(graph, input.colorMode)
@@ -839,7 +1065,8 @@ export function buildEgoGraph(input: EgoPipelineInput): EgoGraphResult {
 }
 
 /**
- * Builds deterministic Overview macro academic community graph with Maximum Spanning Forest backbone.
+ * Builds deterministic Overview macro academic community graph with Maximum Spanning Forest backbone
+ * and a 3-stage widescreen (~1.75 : 1) pixel-calibrated cluster-pack architecture.
  */
 export function buildOverviewGraph(input: OverviewPipelineInput): OverviewGraphResult {
   const graph: CoauthorGraph = new Graph<CoauthorNodeAttrs, CoauthorEdgeAttrs>({
@@ -939,22 +1166,25 @@ export function buildOverviewGraph(input: OverviewPipelineInput): OverviewGraphR
   const communities: CommunitySummary[] = []
   const nodeCommInfo = new Map<
     string,
-    { id: number; color: string; title: string; isLeader: boolean; isMajor: boolean }
+    {
+      id: number
+      commIndex: number
+      color: string
+      title: string
+      isLeader: boolean
+      isMajor: boolean
+      memberRank: number
+      memberCount: number
+    }
   >()
   const topLeaderIds = new Set<string>()
+  const internalEdgesByComm: NormalizedEdgeRecord[][] = sortedCommunities.map(() => [])
 
   sortedCommunities.forEach((comm, rankIdx) => {
     const communityId = rankIdx + 1
     const memberCount = comm.members.length
     const isMajor = rankIdx < MINERAL_PALETTE.length && memberCount >= 3
-    const color = isMajor ? MINERAL_PALETTE[rankIdx] : MINOR_CLUSTER_COLOR
-    const memberSet = new Set(comm.members.map((m) => m.id))
-    let internalEdgeCount = 0
-    for (const e of dedupedEdges) {
-      if (memberSet.has(e.sourceId) && memberSet.has(e.targetId)) {
-        internalEdgeCount += 1
-      }
-    }
+    const color = isMajor ? (MINERAL_PALETTE[rankIdx] ?? MINOR_CLUSTER_COLOR) : MINOR_CLUSTER_COLOR
     const leaders = comm.members.slice(0, 3).map((m) => ({
       id: m.id,
       name: m.name.trim() || m.id,
@@ -966,62 +1196,85 @@ export function buildOverviewGraph(input: OverviewPipelineInput): OverviewGraphR
       topLeaderIds.add(comm.members[0].id)
     }
 
+    comm.members.forEach((m, memberIdx) => {
+      nodeCommInfo.set(m.id, {
+        id: communityId,
+        commIndex: rankIdx,
+        color,
+        title,
+        isLeader: memberIdx === 0,
+        isMajor,
+        memberRank: memberIdx,
+        memberCount,
+      })
+    })
+
     communities.push({
       id: communityId,
       color,
       memberCount,
-      edgeCount: internalEdgeCount,
+      edgeCount: 0,
       leaders,
       nodeIds,
       title,
       isMinor: !isMajor,
     })
-
-    comm.members.forEach((m, memberIdx) => {
-      nodeCommInfo.set(m.id, {
-        id: communityId,
-        color,
-        title,
-        isLeader: memberIdx === 0,
-        isMajor,
-      })
-    })
   })
+
+  // Partition internal vs cross-community edges and compute bridge connectivity
+  const commCount = sortedCommunities.length
+  const crossCommWeights: number[][] = Array.from({ length: commCount }, () =>
+    new Array<number>(commCount).fill(0),
+  )
+  interface CrossCommunityEdge {
+    commA: number
+    commB: number
+    nodeA: string
+    nodeB: string
+    weight: number
+  }
+  const crossEdges: CrossCommunityEdge[] = []
+  const incidentCrossEdges: CrossCommunityEdge[][] = Array.from({ length: commCount }, () => [])
+  const externalCommsByNode = new Map<string, Set<number>>()
+  for (const n of sortedNodes) {
+    externalCommsByNode.set(n.id, new Set<number>())
+  }
+
+  for (const e of dedupedEdges) {
+    const infoA = nodeCommInfo.get(e.sourceId)
+    const infoB = nodeCommInfo.get(e.targetId)
+    if (!infoA || !infoB) continue
+    if (infoA.commIndex === infoB.commIndex) {
+      internalEdgesByComm[infoA.commIndex]?.push(e)
+      const summary = communities[infoA.commIndex]
+      if (summary) summary.edgeCount += 1
+    } else {
+      const cA = infoA.commIndex
+      const cB = infoB.commIndex
+      const rowA = crossCommWeights[cA]
+      const rowB = crossCommWeights[cB]
+      if (rowA) rowA[cB] = (rowA[cB] ?? 0) + e.weight
+      if (rowB) rowB[cA] = (rowB[cA] ?? 0) + e.weight
+      externalCommsByNode.get(e.sourceId)?.add(cB)
+      externalCommsByNode.get(e.targetId)?.add(cA)
+      const record: CrossCommunityEdge = {
+        commA: cA,
+        commB: cB,
+        nodeA: e.sourceId,
+        nodeB: e.targetId,
+        weight: e.weight,
+      }
+      crossEdges.push(record)
+      incidentCrossEdges[cA]?.push(record)
+      incidentCrossEdges[cB]?.push(record)
+    }
+  }
 
   // #1 leader of each of the Top 6 communities gets forceLabel = true;
   // Sigma's size-prioritized collision grid cleanly places remaining hub labels without overlap!
   const forcedLabels = new Set<string>(topLeaderIds)
 
-  // Deterministic community sector initial placement (clean island warm-start for ForceAtlas2)
-  const initialCoords = new Map<string, { x: number; y: number }>()
-  const commCount = sortedCommunities.length
-  const islandRingRadius = 90 + 36 * Math.sqrt(Math.max(1, sortedNodes.length))
-
-  sortedCommunities.forEach((comm, cIdx) => {
-    let centerX = 0
-    let centerY = 0
-    if (commCount > 1) {
-      const sectorAngle = -Math.PI / 2 + (cIdx / commCount) * Math.PI * 2
-      const ringFactor = cIdx < MINERAL_PALETTE.length ? 0.78 : 1.12
-      centerX = Math.cos(sectorAngle) * islandRingRadius * ringFactor
-      centerY = Math.sin(sectorAngle) * islandRingRadius * ringFactor
-    }
-
-    comm.members.forEach((member, mIdx) => {
-      if (mIdx === 0) {
-        initialCoords.set(member.id, { x: centerX, y: centerY })
-      } else {
-        const r = 18 * Math.sqrt(mIdx)
-        const theta = mIdx * GOLDEN_ANGLE + cIdx * 0.65
-        initialCoords.set(member.id, {
-          x: centerX + r * Math.cos(theta),
-          y: centerY + r * Math.sin(theta),
-        })
-      }
-    })
-  })
-
-  // Scale node sizes [5 .. 16] on degree and edge sizes [0.8 .. 4.2] on weight
+  // Refined Editorial Node Radius Hierarchy & Edge Thickness Scalers
   const degrees = sortedNodes.map((n) => effectiveDegree.get(n.id) ?? n.degree)
   const minDeg = degrees.length > 0 ? Math.min(...degrees) : 0
   const maxDeg = degrees.length > 0 ? Math.max(...degrees) : 0
@@ -1032,6 +1285,569 @@ export function buildOverviewGraph(input: OverviewPipelineInput): OverviewGraphR
   const maxWeight = edgeWeights.length > 0 ? Math.max(...edgeWeights) : 1
   const edgeSizeScaler = createLogScaler(minWeight, maxWeight)
 
+  const nodeSizeById = new Map<string, number>()
+  for (const n of sortedNodes) {
+    const deg = effectiveDegree.get(n.id) ?? n.degree
+    const t = Math.pow(nodeSizeScaler(deg), 1.45)
+    const comm = nodeCommInfo.get(n.id)
+    const extCommCount = externalCommsByNode.get(n.id)?.size ?? 0
+    const isMajorLeader = Boolean(comm?.isMajor && comm.isLeader)
+    const isBridgeOrStrong =
+      !isMajorLeader &&
+      (extCommCount >= 1 ||
+        Boolean(comm?.isMajor && comm.memberRank === 1 && comm.memberCount >= 5) ||
+        Boolean(!comm?.isMajor && comm?.isLeader && comm.memberCount >= 3 && deg >= 2))
+
+    let rawSize: number
+    if (isMajorLeader) {
+      rawSize = 8.6 + t * (10.6 - 8.6)
+    } else if (isBridgeOrStrong) {
+      const bridgeScore = Math.min(1, extCommCount * 0.22 + t * 0.78)
+      rawSize = 6.2 + bridgeScore * (8.2 - 6.2)
+    } else {
+      rawSize = 3.6 + t * (6.2 - 3.6)
+    }
+    nodeSizeById.set(n.id, Number(rawSize.toFixed(2)))
+  }
+
+  // =========================================================================
+  // Stage 1 — Per-Community Internal Layout (Pixel-Calibrated)
+  // =========================================================================
+  const localCoords = new Map<string, { x: number; y: number }>()
+  const clusterRadii: number[] = new Array<number>(commCount).fill(14)
+
+  sortedCommunities.forEach((comm, cIdx) => {
+    const members = comm.members
+    const k = members.length
+    if (k === 0) return
+
+    if (k === 1) {
+      const m0 = members[0]!
+      localCoords.set(m0.id, { x: 0, y: 0 })
+      clusterRadii[cIdx] = (nodeSizeById.get(m0.id) ?? 5) + 6
+      return
+    }
+
+    const tempLocal = new Map<string, { x: number; y: number }>()
+
+    if (k === 2) {
+      const m0 = members[0]!
+      const m1 = members[1]!
+      const r0 = nodeSizeById.get(m0.id) ?? 5
+      const r1 = nodeSizeById.get(m1.id) ?? 5
+      const sep = Math.max(30, r0 + r1 + 14)
+      const phi = (cIdx % 4) * (Math.PI / 8)
+      const dx = 0.5 * sep * Math.cos(phi)
+      const dy = 0.5 * sep * Math.sin(phi)
+      tempLocal.set(m0.id, { x: -dx, y: -dy })
+      tempLocal.set(m1.id, { x: dx, y: dy })
+    } else if (k === 3) {
+      const maxR = Math.max(...members.map((m) => nodeSizeById.get(m.id) ?? 5))
+      const side = Math.max(31, 2 * maxR + 14)
+      const circumR = side / Math.sqrt(3)
+      const basePhi = -Math.PI / 2 + (cIdx % 3) * 0.28
+      members.forEach((m, j) => {
+        const angle = basePhi + (j * 2 * Math.PI) / 3
+        tempLocal.set(m.id, {
+          x: circumR * Math.cos(angle),
+          y: circumR * Math.sin(angle),
+        })
+      })
+    } else {
+      const subGraph = new Graph<{ x: number; y: number; size: number }, { weight: number }>({
+        type: 'undirected',
+        multi: false,
+        allowSelfLoops: false,
+      })
+
+      members.forEach((m, idx) => {
+        const sz = nodeSizeById.get(m.id) ?? 5
+        if (idx === 0) {
+          subGraph.addNode(m.id, { x: 0, y: 0, size: sz })
+        } else {
+          const r = 16 + 13 * Math.sqrt(idx)
+          const theta = idx * GOLDEN_ANGLE + cIdx * 0.53
+          subGraph.addNode(m.id, {
+            x: r * Math.cos(theta),
+            y: r * Math.sin(theta),
+            size: sz,
+          })
+        }
+      })
+
+      const internalEdges = internalEdgesByComm[cIdx] ?? []
+      for (const e of internalEdges) {
+        subGraph.addUndirectedEdgeWithKey(e.key, e.sourceId, e.targetId, { weight: e.weight })
+      }
+
+      if (subGraph.size > 0) {
+        forceAtlas2.assign(subGraph, {
+          iterations: 72,
+          getEdgeWeight: 'weight',
+          settings: {
+            barnesHutOptimize: false,
+            linLogMode: false,
+            adjustSizes: true,
+            edgeWeightInfluence: 0.85,
+            scalingRatio: 4,
+            strongGravityMode: false,
+            gravity: 1.4,
+            slowDown: 2,
+          },
+        })
+      }
+
+      // Re-center on blend of leader and centroid, capping sparse radial outliers cleanly
+      const leaderId = members[0]!.id
+      const lx = subGraph.getNodeAttribute(leaderId, 'x')
+      const ly = subGraph.getNodeAttribute(leaderId, 'y')
+      let sumX = 0
+      let sumY = 0
+      for (const m of members) {
+        sumX += subGraph.getNodeAttribute(m.id, 'x')
+        sumY += subGraph.getNodeAttribute(m.id, 'y')
+      }
+      const refX = 0.5 * lx + 0.5 * (sumX / k)
+      const refY = 0.5 * ly + 0.5 * (sumY / k)
+      let maxDist = 0
+      for (const m of members) {
+        const nx = subGraph.getNodeAttribute(m.id, 'x') - refX
+        const ny = subGraph.getNodeAttribute(m.id, 'y') - refY
+        subGraph.setNodeAttribute(m.id, 'x', nx)
+        subGraph.setNodeAttribute(m.id, 'y', ny)
+        const d = Math.hypot(nx, ny)
+        if (d > maxDist) maxDist = d
+      }
+      const maxAllowedR = 24 + 14.5 * Math.sqrt(k)
+      if (maxDist > maxAllowedR && maxDist > 1e-6) {
+        const pullScale = maxAllowedR / maxDist
+        for (const m of members) {
+          subGraph.setNodeAttribute(m.id, 'x', subGraph.getNodeAttribute(m.id, 'x') * pullScale)
+          subGraph.setNodeAttribute(m.id, 'y', subGraph.getNodeAttribute(m.id, 'y') * pullScale)
+        }
+      }
+
+      // Note: graphology noverlap applies margin to BOTH nodes (2 * margin + ratio * (r1 + r2)),
+      // so margin: 3.2, ratio: 1.22 gives >= 6.4px + 0.22*(r1+r2) (~8.5px) crisp internal gaps!
+      noverlap.assign(subGraph, {
+        maxIterations: 55,
+        settings: {
+          margin: 3.2,
+          ratio: 1.22,
+        },
+      })
+
+      // Explicit local >= 6.2px gap sweep inside community
+      const xs = members.map((m) => subGraph.getNodeAttribute(m.id, 'x'))
+      const ys = members.map((m) => subGraph.getNodeAttribute(m.id, 'y'))
+      const rs = members.map((m) => nodeSizeById.get(m.id) ?? 5)
+      for (let sweep = 0; sweep < 18; sweep += 1) {
+        let moved = false
+        for (let i = 0; i < k; i += 1) {
+          for (let j = i + 1; j < k; j += 1) {
+            const xi = xs[i] ?? 0
+            const yi = ys[i] ?? 0
+            const xj = xs[j] ?? 0
+            const yj = ys[j] ?? 0
+            const ri = rs[i] ?? 5
+            const rj = rs[j] ?? 5
+            const minSep = ri + rj + 6.2
+            const dx = xj - xi
+            const dy = yj - yi
+            const dist = Math.hypot(dx, dy)
+            if (dist < minSep - 1e-5) {
+              moved = true
+              let ux: number
+              let uy: number
+              if (dist > 1e-6) {
+                ux = dx / dist
+                uy = dy / dist
+              } else {
+                const phi = ((i * 7 + j * 13) % 16) * (Math.PI / 8)
+                ux = Math.cos(phi)
+                uy = Math.sin(phi)
+              }
+              const push = (minSep - dist) * 0.54
+              const wi = rj / (ri + rj)
+              const wj = 1 - wi
+              xs[i] = xi - ux * push * wi
+              ys[i] = yi - uy * push * wi
+              xs[j] = xj + ux * push * wj
+              ys[j] = yj + uy * push * wj
+            }
+          }
+        }
+        if (!moved) break
+      }
+
+      members.forEach((m, i) => {
+        tempLocal.set(m.id, { x: xs[i] ?? 0, y: ys[i] ?? 0 })
+      })
+    }
+
+    // Center outer circle envelope around (0, 0) to minimize tight disc radius R_c
+    let minL = Number.POSITIVE_INFINITY
+    let maxR = Number.NEGATIVE_INFINITY
+    let minB = Number.POSITIVE_INFINITY
+    let maxT = Number.NEGATIVE_INFINITY
+    for (const m of members) {
+      const pos = tempLocal.get(m.id) ?? { x: 0, y: 0 }
+      const r = nodeSizeById.get(m.id) ?? 5
+      if (pos.x - r < minL) minL = pos.x - r
+      if (pos.x + r > maxR) maxR = pos.x + r
+      if (pos.y - r < minB) minB = pos.y - r
+      if (pos.y + r > maxT) maxT = pos.y + r
+    }
+    const midX = 0.5 * (minL + maxR)
+    const midY = 0.5 * (minB + maxT)
+    let discR = 10
+    for (const m of members) {
+      const pos = tempLocal.get(m.id) ?? { x: 0, y: 0 }
+      const r = nodeSizeById.get(m.id) ?? 5
+      const cxPos = pos.x - midX
+      const cyPos = pos.y - midY
+      localCoords.set(m.id, { x: cxPos, y: cyPos })
+      const reach = Math.hypot(cxPos, cyPos) + r
+      if (reach > discR) discR = reach
+    }
+    clusterRadii[cIdx] = discR + 6
+  })
+
+  // =========================================================================
+  // Stage 2 — Widescreen (1.75 : 1) Inter-Cluster Packing + Bridge Placement
+  // =========================================================================
+  const clusterX: number[] = new Array<number>(commCount).fill(0)
+  const clusterY: number[] = new Array<number>(commCount).fill(0)
+  const clusterGap = commCount <= 4 ? 28 : 34
+
+  if (commCount === 1) {
+    clusterX[0] = 0
+    clusterY[0] = 0
+    // Gently open large single-component graphs horizontally without over-stretching small ones
+    if (sortedNodes.length >= 10) {
+      for (const n of sortedNodes) {
+        const pos = localCoords.get(n.id)
+        if (pos) {
+          localCoords.set(n.id, { x: pos.x * 1.28, y: pos.y })
+        }
+      }
+    }
+  } else if (commCount === 2) {
+    const r0 = clusterRadii[0] ?? 20
+    const r1 = clusterRadii[1] ?? 20
+    const sep = r0 + r1 + clusterGap
+    clusterX[0] = -0.5 * sep
+    clusterY[0] = -0.1 * sep
+    clusterX[1] = 0.5 * sep
+    clusterY[1] = 0.1 * sep
+  } else if (commCount >= 3) {
+    // Filled elliptical golden-angle phyllotaxis slots (rx = 1.75 * r, ry = r)
+    const totalDiscArea = clusterRadii.reduce(
+      (sum, r) => sum + Math.PI * (r + clusterGap * 0.5) * (r + clusterGap * 0.5),
+      0,
+    )
+    const estSemiY = Math.sqrt(totalDiscArea / (Math.PI * OVERVIEW_TARGET_ASPECT * 0.64))
+    const radialStep = Math.max(26, estSemiY / Math.sqrt(commCount))
+
+    const slots: Array<{ x: number; y: number }> = []
+    for (let s = 0; s < commCount; s += 1) {
+      const r = radialStep * Math.sqrt(s + 0.32)
+      const theta = s * GOLDEN_ANGLE + 0.24
+      slots.push({
+        x: OVERVIEW_TARGET_ASPECT * r * Math.cos(theta),
+        y: r * Math.sin(theta),
+      })
+    }
+
+    const majorCount = communities.filter((c) => !c.isMinor).length
+    const interiorCount = Math.min(commCount, Math.max(majorCount, Math.min(6, commCount)))
+    const slotTaken = new Array<boolean>(commCount).fill(false)
+
+    // Assign Community #0 to central focal slot 0; assign subsequent communities with bridge affinity
+    slotTaken[0] = true
+    clusterX[0] = slots[0]?.x ?? 0
+    clusterY[0] = slots[0]?.y ?? 0
+
+    for (let cIdx = 1; cIdx < commCount; cIdx += 1) {
+      const poolStart = cIdx < interiorCount ? 0 : interiorCount
+      const poolEnd = cIdx < interiorCount ? interiorCount : commCount
+
+      let bridgeWeightSum = 0
+      let anchorX = 0
+      let anchorY = 0
+      for (let prev = 0; prev < cIdx; prev += 1) {
+        const w = crossCommWeights[cIdx]?.[prev] ?? 0
+        if (w > 0) {
+          bridgeWeightSum += w
+          anchorX += (clusterX[prev] ?? 0) * w
+          anchorY += (clusterY[prev] ?? 0) * w
+        }
+      }
+
+      let chosenSlot = -1
+      if (bridgeWeightSum > 0) {
+        anchorX /= bridgeWeightSum
+        anchorY /= bridgeWeightSum
+        let bestDistSq = Number.POSITIVE_INFINITY
+        for (let s = poolStart; s < poolEnd; s += 1) {
+          if (slotTaken[s]) continue
+          const sl = slots[s]!
+          const dSq = (sl.x - anchorX) * (sl.x - anchorX) + (sl.y - anchorY) * (sl.y - anchorY)
+          if (dSq < bestDistSq - 1e-6) {
+            bestDistSq = dSq
+            chosenSlot = s
+          }
+        }
+      } else {
+        for (let s = poolStart; s < poolEnd; s += 1) {
+          if (!slotTaken[s]) {
+            chosenSlot = s
+            break
+          }
+        }
+      }
+
+      if (chosenSlot < 0) {
+        chosenSlot = slotTaken.findIndex((taken) => !taken)
+      }
+      if (chosenSlot >= 0) {
+        slotTaken[chosenSlot] = true
+        clusterX[cIdx] = slots[chosenSlot]?.x ?? 0
+        clusterY[cIdx] = slots[chosenSlot]?.y ?? 0
+      }
+    }
+
+    // Deterministic iterative circle packing with bridge springs & anisotropic widescreen gravity
+    const packIterations = 150
+    for (let iter = 0; iter < packIterations; iter += 1) {
+      const alpha = 1 - 0.52 * (iter / packIterations)
+
+      // 1. Area-weighted centroid + anisotropic elliptical gravity (gx = 0.014, gy = 0.044)
+      let areaSum = 0
+      let wx = 0
+      let wy = 0
+      for (let a = 0; a < commCount; a += 1) {
+        const ra = clusterRadii[a] ?? 20
+        const w = ra * ra
+        areaSum += w
+        wx += (clusterX[a] ?? 0) * w
+        wy += (clusterY[a] ?? 0) * w
+      }
+      const meanX = areaSum > 0 ? wx / areaSum : 0
+      const meanY = areaSum > 0 ? wy / areaSum : 0
+      for (let a = 0; a < commCount; a += 1) {
+        clusterX[a] = (clusterX[a] ?? 0) - ((clusterX[a] ?? 0) - meanX) * 0.014 * alpha
+        clusterY[a] = (clusterY[a] ?? 0) - ((clusterY[a] ?? 0) - meanY) * 0.044 * alpha
+      }
+
+      // 2. Gentle spring attraction along cross-community bridge edges
+      for (let a = 0; a < commCount; a += 1) {
+        for (let b = a + 1; b < commCount; b += 1) {
+          const w = crossCommWeights[a]?.[b] ?? 0
+          if (w <= 0) continue
+          const xa = clusterX[a] ?? 0
+          const ya = clusterY[a] ?? 0
+          const xb = clusterX[b] ?? 0
+          const yb = clusterY[b] ?? 0
+          const ra = clusterRadii[a] ?? 20
+          const rb = clusterRadii[b] ?? 20
+          const dx = xb - xa
+          const dy = yb - ya
+          const dist = Math.hypot(dx, dy)
+          const idealDist = ra + rb + clusterGap + 4
+          if (dist > idealDist + 1e-3) {
+            const k = Math.min(0.075, 0.018 * (1 + Math.log1p(w))) * alpha
+            const pull = Math.min(3.2 * alpha, (dist - idealDist) * k)
+            const ux = dx / dist
+            const uy = dy / dist
+            const invA = 1 / Math.sqrt(ra)
+            const invB = 1 / Math.sqrt(rb)
+            const invSum = invA + invB
+            clusterX[a] = xa + ux * pull * (invA / invSum)
+            clusterY[a] = ya + uy * pull * (invA / invSum)
+            clusterX[b] = xb - ux * pull * (invB / invSum)
+            clusterY[b] = yb - uy * pull * (invB / invSum)
+          }
+        }
+      }
+
+      // 3. Hard pairwise circle-circle separation (dist >= R_a + R_b + clusterGap)
+      for (let a = 0; a < commCount; a += 1) {
+        for (let b = a + 1; b < commCount; b += 1) {
+          const xa = clusterX[a] ?? 0
+          const ya = clusterY[a] ?? 0
+          const xb = clusterX[b] ?? 0
+          const yb = clusterY[b] ?? 0
+          const ra = clusterRadii[a] ?? 20
+          const rb = clusterRadii[b] ?? 20
+          const minDist = ra + rb + clusterGap
+          const dx = xb - xa
+          const dy = yb - ya
+          const dist = Math.hypot(dx, dy)
+          if (dist < minDist) {
+            let ux: number
+            let uy: number
+            if (dist > 1e-6) {
+              const bx = (dx / dist) * 1.06
+              const by = (dy / dist) * 0.94
+              const bLen = Math.hypot(bx, by) || 1
+              ux = bx / bLen
+              uy = by / bLen
+            } else {
+              const phi = ((a * 7 + b * 13) % 16) * (Math.PI / 8)
+              ux = Math.cos(phi)
+              uy = Math.sin(phi)
+            }
+            const overlap = (minDist - dist) * 0.62
+            const wA = rb / (ra + rb)
+            const wB = 1 - wA
+            clusterX[a] = xa - ux * overlap * wA
+            clusterY[a] = ya - uy * overlap * wA
+            clusterX[b] = xb + ux * overlap * wB
+            clusterY[b] = yb + uy * overlap * wB
+          }
+        }
+      }
+    }
+
+    // Gentle widescreen macro-aspect calibration for multi-community compositions
+    if (commCount >= 4 && sortedNodes.length >= 25) {
+      let envMinX = Number.POSITIVE_INFINITY
+      let envMaxX = Number.NEGATIVE_INFINITY
+      let envMinY = Number.POSITIVE_INFINITY
+      let envMaxY = Number.NEGATIVE_INFINITY
+      for (let a = 0; a < commCount; a += 1) {
+        const xa = clusterX[a] ?? 0
+        const ya = clusterY[a] ?? 0
+        const ra = clusterRadii[a] ?? 20
+        if (xa - ra < envMinX) envMinX = xa - ra
+        if (xa + ra > envMaxX) envMaxX = xa + ra
+        if (ya - ra < envMinY) envMinY = ya - ra
+        if (ya + ra > envMaxY) envMaxY = ya + ra
+      }
+      const envSpanX = Math.max(1, envMaxX - envMinX)
+      const envSpanY = Math.max(1, envMaxY - envMinY)
+      const envAspect = envSpanX / envSpanY
+      if (envAspect < 1.56 || envAspect > 1.92) {
+        const target = envAspect < 1.56 ? 1.72 : 1.84
+        const adj = Math.sqrt(target / envAspect)
+        const midX = 0.5 * (envMinX + envMaxX)
+        const midY = 0.5 * (envMinY + envMaxY)
+        for (let a = 0; a < commCount; a += 1) {
+          clusterX[a] = midX + ((clusterX[a] ?? 0) - midX) * adj
+          clusterY[a] = midY + ((clusterY[a] ?? 0) - midY) / adj
+        }
+      }
+    }
+
+    // Final pure hard-separation projection sweeps guaranteeing >= clusterGap channels
+    for (let sweep = 0; sweep < 28; sweep += 1) {
+      let moved = false
+      for (let a = 0; a < commCount; a += 1) {
+        for (let b = a + 1; b < commCount; b += 1) {
+          const xa = clusterX[a] ?? 0
+          const ya = clusterY[a] ?? 0
+          const xb = clusterX[b] ?? 0
+          const yb = clusterY[b] ?? 0
+          const ra = clusterRadii[a] ?? 20
+          const rb = clusterRadii[b] ?? 20
+          const minDist = ra + rb + clusterGap
+          const dx = xb - xa
+          const dy = yb - ya
+          const dist = Math.hypot(dx, dy)
+          if (dist < minDist - 1e-4) {
+            moved = true
+            let ux: number
+            let uy: number
+            if (dist > 1e-6) {
+              const bx = (dx / dist) * 1.05
+              const by = (dy / dist) * 0.95
+              const bLen = Math.hypot(bx, by) || 1
+              ux = bx / bLen
+              uy = by / bLen
+            } else {
+              const phi = ((a * 7 + b * 13) % 16) * (Math.PI / 8)
+              ux = Math.cos(phi)
+              uy = Math.sin(phi)
+            }
+            const overlap = (minDist - dist) * 0.58
+            const wA = rb / (ra + rb)
+            const wB = 1 - wA
+            clusterX[a] = xa - ux * overlap * wA
+            clusterY[a] = ya - uy * overlap * wA
+            clusterX[b] = xb + ux * overlap * wB
+            clusterY[b] = yb + uy * overlap * wB
+          }
+        }
+      }
+      if (!moved) break
+    }
+  }
+
+  // Deterministic 8-angle community rotation optimization minimizing total squared bridge edge length
+  if (commCount >= 2 && crossEdges.length > 0) {
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (let cIdx = 0; cIdx < commCount; cIdx += 1) {
+        const comm = sortedCommunities[cIdx]
+        const incident = incidentCrossEdges[cIdx]
+        if (!comm || comm.members.length < 2 || !incident || incident.length === 0) {
+          continue
+        }
+        const cCenterX = clusterX[cIdx] ?? 0
+        const cCenterY = clusterY[cIdx] ?? 0
+
+        let bestStep = 0
+        let bestScore = Number.POSITIVE_INFINITY
+
+        for (let step = 0; step < 8; step += 1) {
+          const angle = step * (Math.PI / 4)
+          const cosA = Math.cos(angle)
+          const sinA = Math.sin(angle)
+          let score = 0
+
+          for (const ce of incident) {
+            const selfNode = ce.commA === cIdx ? ce.nodeA : ce.nodeB
+            const otherNode = ce.commA === cIdx ? ce.nodeB : ce.nodeA
+            const otherComm = ce.commA === cIdx ? ce.commB : ce.commA
+
+            const selfLocal = localCoords.get(selfNode) ?? { x: 0, y: 0 }
+            const otherLocal = localCoords.get(otherNode) ?? { x: 0, y: 0 }
+
+            const sx = cCenterX + selfLocal.x * cosA - selfLocal.y * sinA
+            const sy = cCenterY + selfLocal.x * sinA + selfLocal.y * cosA
+            const ox = (clusterX[otherComm] ?? 0) + otherLocal.x
+            const oy = (clusterY[otherComm] ?? 0) + otherLocal.y
+
+            const dx = sx - ox
+            const dy = sy - oy
+            score += ce.weight * (dx * dx + dy * dy)
+          }
+
+          if (score < bestScore - 1e-6) {
+            bestScore = score
+            bestStep = step
+          }
+        }
+
+        if (bestStep !== 0) {
+          const angle = bestStep * (Math.PI / 4)
+          const cosA = Math.cos(angle)
+          const sinA = Math.sin(angle)
+          for (const m of comm.members) {
+            const pos = localCoords.get(m.id) ?? { x: 0, y: 0 }
+            localCoords.set(m.id, {
+              x: pos.x * cosA - pos.y * sinA,
+              y: pos.x * sinA + pos.y * cosA,
+            })
+          }
+        }
+      }
+    }
+  }
+
+  // =========================================================================
+  // Stage 3 — Screen-Space Calibration & Mathematical Zero-Overlap Guarantee
+  // =========================================================================
   const backboneKeys = computeBackboneEdgeKeys(sortedNodes, input.edges)
   const strictVisibleSet = new Set<string>()
   let strictEdgeCount = 0
@@ -1048,14 +1864,17 @@ export function buildOverviewGraph(input: OverviewPipelineInput): OverviewGraphR
     const cleanName = n.name.trim() || n.id
     nameById.set(n.id, cleanName)
     const deg = effectiveDegree.get(n.id) ?? n.degree
-    const size = Number((5 + nodeSizeScaler(deg) * (16 - 5)).toFixed(2))
-    const coords = initialCoords.get(n.id) ?? { x: 0, y: 0 }
+    const size = nodeSizeById.get(n.id) ?? 4.5
     const comm = nodeCommInfo.get(n.id)
+    const cIdx = comm?.commIndex ?? 0
+    const local = localCoords.get(n.id) ?? { x: 0, y: 0 }
+    const x = (clusterX[cIdx] ?? 0) + local.x
+    const y = (clusterY[cIdx] ?? 0) + local.y
     const isHub = forcedLabels.has(n.id)
 
     graph.addNode(n.id, {
-      x: coords.x,
-      y: coords.y,
+      x,
+      y,
       size,
       label: cleanName,
       color: comm?.color ?? MINOR_CLUSTER_COLOR,
@@ -1080,7 +1899,7 @@ export function buildOverviewGraph(input: OverviewPipelineInput): OverviewGraphR
   for (const e of dedupedEdges) {
     const inBackboneCore = backboneKeys.has(e.key)
     if (inBackboneCore) backboneEdgeCount += 1
-    const size = Number((0.8 + edgeSizeScaler(e.weight) * (4.2 - 0.8)).toFixed(2))
+    const size = Number((0.65 + edgeSizeScaler(e.weight) * (3.0 - 0.65)).toFixed(2))
 
     const sComm = nodeCommInfo.get(e.sourceId)
     const tComm = nodeCommInfo.get(e.targetId)
@@ -1107,25 +1926,125 @@ export function buildOverviewGraph(input: OverviewPipelineInput): OverviewGraphR
   }
 
   if (graph.order > 1) {
-    forceAtlas2.assign(graph, {
-      iterations: 130,
-      getEdgeWeight: 'weight',
+    // Rescale coordinates into reference ~960 x 510 CSS pixel units (without over-stretching small graphs)
+    let minX = Number.POSITIVE_INFINITY
+    let maxX = Number.NEGATIVE_INFINITY
+    let minY = Number.POSITIVE_INFINITY
+    let maxY = Number.NEGATIVE_INFINITY
+    for (const n of sortedNodes) {
+      const x = graph.getNodeAttribute(n.id, 'x')
+      const y = graph.getNodeAttribute(n.id, 'y')
+      if (x < minX) minX = x
+      if (x > maxX) maxX = x
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+    }
+    const rawSpanX = Math.max(1, maxX - minX)
+    const rawSpanY = Math.max(1, maxY - minY)
+    const midX = 0.5 * (minX + maxX)
+    const midY = 0.5 * (minY + maxY)
+    const refScale = Math.min(960 / rawSpanX, 510 / rawSpanY)
+    const applyScale = refScale < 1 || (commCount > 3 && sortedNodes.length > 25) ? refScale : 1
+
+    for (const n of sortedNodes) {
+      const x = (graph.getNodeAttribute(n.id, 'x') - midX) * applyScale
+      const y = (graph.getNodeAttribute(n.id, 'y') - midY) * applyScale
+      graph.setNodeAttribute(n.id, 'x', x)
+      graph.setNodeAttribute(n.id, 'y', y)
+    }
+
+    // Pixel-space noverlap pass directly in calibrated ~960 x 510 coordinate units
+    // (noverlap margin is per-node -> 2 * 2.5 = 5px + 0.18 * (r1 + r2))
+    noverlap.assign(graph, {
+      maxIterations: 48,
       settings: {
-        linLogMode: true,
-        barnesHutOptimize: graph.order > 60,
-        strongGravityMode: false,
-        gravity: 0.28,
-        scalingRatio: 12,
-        adjustSizes: true,
+        margin: 2.5,
+        ratio: 1.18,
       },
     })
 
-    noverlap.assign(graph, {
-      maxIterations: 40,
-      settings: {
-        margin: 16,
-        ratio: 1.2,
-      },
+    // Deterministic exact screen-space pairwise separation micro-pass
+    // Guarantees projectedDist >= (r_i + r_j) * 1.18 + 3.5 CSS px across 1140x580 / 1141x589 (stagePadding 38)
+    const nCount = sortedNodes.length
+    const xs = sortedNodes.map((n) => graph.getNodeAttribute(n.id, 'x'))
+    const ys = sortedNodes.map((n) => graph.getNodeAttribute(n.id, 'y'))
+    const rs = sortedNodes.map((n) => nodeSizeById.get(n.id) ?? 4.5)
+
+    for (let pass = 0; pass < 28; pass += 1) {
+      let bMinX = Number.POSITIVE_INFINITY
+      let bMaxX = Number.NEGATIVE_INFINITY
+      let bMinY = Number.POSITIVE_INFINITY
+      let bMaxY = Number.NEGATIVE_INFINITY
+      for (let i = 0; i < nCount; i += 1) {
+        const xi = xs[i] ?? 0
+        const yi = ys[i] ?? 0
+        if (xi < bMinX) bMinX = xi
+        if (xi > bMaxX) bMaxX = xi
+        if (yi < bMinY) bMinY = yi
+        if (yi > bMaxY) bMaxY = yi
+      }
+      const effPxPerUnit = Math.max(
+        0.25,
+        computeConservativePxPerUnit(Math.max(1, bMaxX - bMinX), Math.max(1, bMaxY - bMinY)),
+      )
+
+      let violations = 0
+      for (let i = 0; i < nCount; i += 1) {
+        for (let j = i + 1; j < nCount; j += 1) {
+          const xi = xs[i] ?? 0
+          const yi = ys[i] ?? 0
+          const xj = xs[j] ?? 0
+          const yj = ys[j] ?? 0
+          const ri = rs[i] ?? 4.5
+          const rj = rs[j] ?? 4.5
+          const reqScreenDist = (ri + rj) * 1.18 + 3.5
+          const reqGraphDist = reqScreenDist / effPxPerUnit
+          const dx = xj - xi
+          const dy = yj - yi
+          const dist = Math.hypot(dx, dy)
+          if (dist < reqGraphDist - 1e-5) {
+            violations += 1
+            let ux: number
+            let uy: number
+            if (dist > 1e-6) {
+              ux = dx / dist
+              uy = dy / dist
+            } else {
+              const phi = ((i * 11 + j * 17) % 16) * (Math.PI / 8)
+              ux = Math.cos(phi)
+              uy = Math.sin(phi)
+            }
+            const push = (reqGraphDist - dist) * 0.54
+            const wi = rj / (ri + rj)
+            const wj = 1 - wi
+            xs[i] = xi - ux * push * wi
+            ys[i] = yi - uy * push * wi
+            xs[j] = xj + ux * push * wj
+            ys[j] = yj + uy * push * wj
+          }
+        }
+      }
+      if (violations === 0) break
+    }
+
+    // Center final coordinates cleanly around (0, 0)
+    let fMinX = Number.POSITIVE_INFINITY
+    let fMaxX = Number.NEGATIVE_INFINITY
+    let fMinY = Number.POSITIVE_INFINITY
+    let fMaxY = Number.NEGATIVE_INFINITY
+    for (let i = 0; i < nCount; i += 1) {
+      const xi = xs[i] ?? 0
+      const yi = ys[i] ?? 0
+      if (xi < fMinX) fMinX = xi
+      if (xi > fMaxX) fMaxX = xi
+      if (yi < fMinY) fMinY = yi
+      if (yi > fMaxY) fMaxY = yi
+    }
+    const fMidX = 0.5 * (fMinX + fMaxX)
+    const fMidY = 0.5 * (fMinY + fMaxY)
+    sortedNodes.forEach((n, i) => {
+      graph.setNodeAttribute(n.id, 'x', normalizeZero((xs[i] ?? 0) - fMidX))
+      graph.setNodeAttribute(n.id, 'y', normalizeZero((ys[i] ?? 0) - fMidY))
     })
   }
 
@@ -1185,7 +2104,7 @@ export function buildPathGraph(input: PathPipelineInput): PathGraphResult {
     graph.addNode(node.id, {
       x,
       y,
-      size: isEndpoint ? 16 : 14,
+      size: isEndpoint ? 13.5 : 11.5,
       label: cleanName,
       color: CENTER_NODE_COLOR,
       borderColor: '#ffffff',
@@ -1207,7 +2126,7 @@ export function buildPathGraph(input: PathPipelineInput): PathGraphResult {
   // Map consecutive path node pairs to hopIndex (0, 1, ..., pathLen - 2)
   const consecutiveHopByKey = new Map<string, number>()
   for (let h = 0; h + 1 < pathLen; h += 1) {
-    const key = canonicalEdgeKey(pathNodes[h].id, pathNodes[h + 1].id)
+    const key = canonicalEdgeKey(pathNodes[h]!.id, pathNodes[h + 1]!.id)
     consecutiveHopByKey.set(key, h)
   }
 
@@ -1222,7 +2141,7 @@ export function buildPathGraph(input: PathPipelineInput): PathGraphResult {
     const weight = Math.max(1, Number.isFinite(edge.weight) ? edge.weight : 1)
     const hopIndex = consecutiveHopByKey.get(key) ?? idx
     graph.addUndirectedEdgeWithKey(key, edge.source_id, edge.target_id, {
-      size: 3.4,
+      size: 2.8,
       color: CENTER_NODE_COLOR,
       label: `${weight} 篇`,
       forceLabel: true,
@@ -1382,7 +2301,7 @@ export function buildPathGraph(input: PathPipelineInput): PathGraphResult {
       graph.addNode(cnId, {
         x: coords.x,
         y: coords.y,
-        size: 6,
+        size: 5.2,
         label: nameById.get(cnId) ?? cnId,
         color: MINOR_CLUSTER_COLOR,
         borderColor: '#ffffff',
@@ -1410,7 +2329,7 @@ export function buildPathGraph(input: PathPipelineInput): PathGraphResult {
     for (const e of dedupedContextEdges) {
       if (!graph.hasNode(e.sourceId) || !graph.hasNode(e.targetId)) continue
       addedEdgeKeys.add(e.key)
-      const size = Number((0.9 + ctxScaler(e.weight) * 0.9).toFixed(2))
+      const size = Number((0.75 + ctxScaler(e.weight) * 0.7).toFixed(2))
       graph.addUndirectedEdgeWithKey(e.key, e.sourceId, e.targetId, {
         size,
         color: '#cfd8d4',

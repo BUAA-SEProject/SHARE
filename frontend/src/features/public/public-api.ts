@@ -14,11 +14,13 @@ import type {
   ErrorResponse,
   GraphQuery,
   GraphResult,
+  OrganizationOption,
   OrganizationPage,
   PathResult,
   ScholarCollaborationGraph,
   ScholarDetailResponse,
   ScholarSearchResult,
+  ScholarSelection,
   SearchQuery,
   StatisticsQuery,
   StatisticsResult,
@@ -295,4 +297,108 @@ export function loadTopicCatalog(): Promise<TopicOption[]> {
       })
   }
   return topicCatalogRequest
+}
+
+const SESSION_CACHE_TTL_MS = 5 * 60 * 1000
+
+interface SessionCacheEntry<T> {
+  data?: T
+  expiresAt: number
+  pending?: Promise<T>
+}
+
+const popularOrganizationsCache = new Map<number, SessionCacheEntry<OrganizationOption[]>>()
+
+/**
+ * 读取热门机构排行（按机构论文数），失败或为空时回退至机构目录前 N 项；
+ * 内置并发请求合并与 5 分钟会话缓存，出错时清除缓存以便后续重试。
+ */
+export function loadPopularOrganizations(topN = 8): Promise<OrganizationOption[]> {
+  const now = Date.now()
+  const existing = popularOrganizationsCache.get(topN)
+  if (existing?.data && existing.expiresAt > now) {
+    return Promise.resolve(existing.data)
+  }
+  if (existing?.pending) {
+    return existing.pending
+  }
+
+  const pending = (async (): Promise<OrganizationOption[]> => {
+    try {
+      const stats = await getStatistics({
+        statistic: 'institution_ranking',
+        type: 'paper',
+        institution_role: 'affiliation',
+        data_scope: 'real',
+        top_n: topN,
+      })
+      const ranked = stats.rows
+        .filter(
+          (r): r is Extract<typeof r, { kind: 'institution_ranking' }> =>
+            r.kind === 'institution_ranking',
+        )
+        .map((r) => ({ id: r.organization_id, name: r.name }))
+      if (ranked.length > 0) {
+        popularOrganizationsCache.set(topN, {
+          data: ranked,
+          expiresAt: Date.now() + SESSION_CACHE_TTL_MS,
+        })
+        return ranked
+      }
+    } catch {
+      // Fallback to organization directory below
+    }
+
+    const page = await searchOrganizations('', topN)
+    const items = page.items.map((o) => ({ id: o.id, name: o.name }))
+    if (items.length > 0) {
+      popularOrganizationsCache.set(topN, {
+        data: items,
+        expiresAt: Date.now() + SESSION_CACHE_TTL_MS,
+      })
+    } else {
+      popularOrganizationsCache.delete(topN)
+    }
+    return items
+  })().catch((error) => {
+    popularOrganizationsCache.delete(topN)
+    throw error
+  })
+
+  popularOrganizationsCache.set(topN, {
+    expiresAt: 0,
+    pending,
+  })
+  return pending
+}
+
+const featuredScholarsInFlight = new Map<number, Promise<ScholarSelection[]>>()
+
+/**
+ * 读取合著工作台推荐学者列表；
+ * 仅合并并发在途请求，不跨页面长时缓存公开学者身份，确保隐藏学者即时不可见（DI21）。
+ */
+export function loadFeaturedScholars(limit = 6): Promise<ScholarSelection[]> {
+  const existing = featuredScholarsInFlight.get(limit)
+  if (existing) {
+    return existing
+  }
+
+  const pageSize = Math.max(8, limit)
+  const pending = searchScholars({
+    mode: 'scholar',
+    q: '',
+    page_size: pageSize,
+    data_scope: 'real',
+    sort: 'time',
+  })
+    .then((res) => res.results.slice(0, limit).map((s) => ({ id: s.id, name: s.name })))
+    .finally(() => {
+      if (featuredScholarsInFlight.get(limit) === pending) {
+        featuredScholarsInFlight.delete(limit)
+      }
+    })
+
+  featuredScholarsInFlight.set(limit, pending)
+  return pending
 }

@@ -6,10 +6,13 @@ use std::{
 
 use axum::{
     Extension, Json, Router,
+    body::Bytes,
     extract::{
         Path, Query, State,
         rejection::{JsonRejection, PathRejection, QueryRejection},
     },
+    http::header,
+    response::IntoResponse,
     routing::{get, post},
 };
 use chrono::{DateTime, TimeDelta, Utc};
@@ -32,6 +35,7 @@ use crate::{
 const MAX_DISPLAY_NODES: usize = 200;
 const MAX_DISPLAY_EDGES: usize = 800;
 const SNAPSHOT_LIFETIME: TimeDelta = TimeDelta::minutes(10);
+const OVERVIEW_CAPACITY: usize = 64;
 /// Memory for issued snapshots. Beyond it the oldest ones expire early.
 const SNAPSHOT_CAPACITY: usize = 256 * 1024 * 1024;
 const MAX_BROWSER_INTEGER: u128 = (1 << 53) - 1;
@@ -74,7 +78,7 @@ struct DirectPathRequest {
     max_hops: Option<u8>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct OverviewQuery {
     org_id: Option<Uuid>,
@@ -82,6 +86,20 @@ struct OverviewQuery {
     year_from: Option<i16>,
     year_to: Option<i16>,
 }
+
+#[derive(PartialEq, Eq)]
+struct OverviewKey {
+    query: OverviewQuery,
+    graph_version: i64,
+    visibility_version: i64,
+}
+
+struct CachedOverview {
+    snapshot_id: i64,
+    body: Bytes,
+}
+
+type OverviewSlot = Arc<tokio::sync::Mutex<Option<CachedOverview>>>;
 
 impl OverviewQuery {
     fn filters(&self) -> GraphFilters {
@@ -100,11 +118,27 @@ async fn collaboration_overview(
     State(state): State<AppState>,
     Extension(snapshots): Extension<Snapshots>,
     query: Result<Query<OverviewQuery>, QueryRejection>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<impl IntoResponse, AppError> {
     let Query(q) = query.map_err(|_| invalid("合作概览查询参数无效"))?;
     let graph =
         LocalGraph::open(&state.pool, (q.year_from, q.year_to), q.topic_id, q.org_id).await?;
     let (mut graph, visibility) = graph.visibility(&state.pool, None).await?;
+    let slot = snapshots.overview_slot(OverviewKey {
+        query: q,
+        graph_version: graph.version,
+        visibility_version: visibility.version,
+    })?;
+    // 同一版本和筛选条件只计算一次，其他查询无需等待。
+    let mut cached = slot.lock().await;
+    let headers = [(header::CONTENT_TYPE, "application/json")];
+    if let Some(entry) = cached.as_ref()
+        && snapshots.is_live(entry.snapshot_id)?
+    {
+        let body = entry.body.clone();
+        drop(cached);
+        graph.finish().await?;
+        return Ok((headers, body));
+    }
     let seeds = graph.overview_seeds().await?;
     let (mut ids, required) = overview_selection(&seeds.candidates);
     let mut edges = graph.induced_edges(&ids).await?;
@@ -133,7 +167,12 @@ async fn collaboration_overview(
     response["eligible_scholar_count"] = json!(seeds.eligible_scholar_count);
     response["displayed_nodes"] = json!(people.len());
     response["displayed_edges"] = json!(snapshot.graph.network.edges.len());
-    Ok(Json(response))
+    let body = Bytes::from(serde_json::to_vec(&response).map_err(|_| snapshot_error())?);
+    *cached = Some(CachedOverview {
+        snapshot_id: snapshot.version,
+        body: body.clone(),
+    });
+    Ok((headers, body))
 }
 
 fn evidence_network(snapshot: &Snapshot, nodes: Vec<Value>) -> Value {
@@ -252,6 +291,7 @@ struct Snapshots(Arc<Mutex<SnapshotStore>>);
 
 struct SnapshotStore {
     by_version: HashMap<i64, Arc<Snapshot>>,
+    overviews: VecDeque<(OverviewKey, OverviewSlot)>,
     /// Oldest first, which is also the order in which they expire.
     issued: VecDeque<Arc<Snapshot>>,
     /// The number of snapshots using each network, by its address.
@@ -340,6 +380,7 @@ impl Snapshots {
     fn with_capacity(capacity: usize) -> Self {
         Self(Arc::new(Mutex::new(SnapshotStore {
             by_version: HashMap::new(),
+            overviews: VecDeque::new(),
             issued: VecDeque::new(),
             users: HashMap::new(),
             bytes: 0,
@@ -349,6 +390,29 @@ impl Snapshots {
 
     fn store(&self) -> Result<MutexGuard<'_, SnapshotStore>, AppError> {
         self.0.lock().map_err(|_| snapshot_error())
+    }
+
+    fn overview_slot(&self, key: OverviewKey) -> Result<OverviewSlot, AppError> {
+        let mut store = self.store()?;
+        if let Some((_, slot)) = store.overviews.iter().find(|(k, _)| *k == key) {
+            return Ok(slot.clone());
+        }
+        if store.overviews.len() == OVERVIEW_CAPACITY {
+            store.overviews.pop_front();
+        }
+        let slot = OverviewSlot::default();
+        store.overviews.push_back((key, slot.clone()));
+        Ok(slot)
+    }
+
+    fn is_live(&self, version: i64) -> Result<bool, AppError> {
+        let mut store = self.store()?;
+        let now = Utc::now();
+        store.expire(now);
+        Ok(store
+            .by_version
+            .get(&version)
+            .is_some_and(|s| s.expires_at > now + TimeDelta::minutes(2)))
     }
 
     fn insert(
@@ -792,6 +856,33 @@ mod tests {
     }
 
     #[test]
+    fn overview_slots_separate_versions_and_evict_in_order() {
+        let snapshots = Snapshots::default();
+        let slot = |graph_version, visibility_version| {
+            snapshots
+                .overview_slot(OverviewKey {
+                    query: serde_json::from_value(json!({"year_from": 2020})).unwrap(),
+                    graph_version,
+                    visibility_version,
+                })
+                .unwrap()
+        };
+        let first = slot(1, 0);
+        assert!(Arc::ptr_eq(&first, &slot(1, 0)));
+        let tightened = slot(1, 1);
+        assert!(!Arc::ptr_eq(&first, &tightened));
+        for version in 2..=OVERVIEW_CAPACITY as i64 {
+            assert!(!Arc::ptr_eq(&first, &slot(version, 0)));
+        }
+        assert_eq!(
+            snapshots.store().unwrap().overviews.len(),
+            OVERVIEW_CAPACITY
+        );
+        assert!(Arc::ptr_eq(&tightened, &slot(1, 1)));
+        assert!(!Arc::ptr_eq(&first, &slot(1, 0)));
+    }
+
+    #[test]
     fn repeated_queries_share_one_network() {
         let snapshots = Snapshots::default();
         let first = snapshots
@@ -841,6 +932,8 @@ mod tests {
             }
         ));
         assert!(readable(&issued[4]).is_ok());
+        assert!(!snapshots.is_live(issued[0].version).unwrap());
+        assert!(snapshots.is_live(issued[4].version).unwrap());
         assert!(snapshots.store().unwrap().bytes <= 3_000);
 
         // The answer being returned is kept even when it alone exceeds the limit.
@@ -864,5 +957,7 @@ mod tests {
         store.expire(snapshot.expires_at);
         assert!(store.by_version.is_empty() && store.users.is_empty());
         assert_eq!(store.bytes, 0);
+        drop(store);
+        assert!(!snapshots.is_live(snapshot.version).unwrap());
     }
 }
