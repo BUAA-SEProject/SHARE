@@ -253,7 +253,9 @@ pub(super) async fn apply_merge_tx(
     target: Uuid,
     other: Uuid,
 ) -> Result<Uuid> {
-    Ok(apply_merge_tx_with_run(tx, d, target, other, None).await?.0)
+    Ok(apply_merge_tx_with_run(tx, d, target, other, None, false)
+        .await?
+        .0)
 }
 
 pub(super) async fn apply_merge_tx_with_run(
@@ -262,6 +264,7 @@ pub(super) async fn apply_merge_tx_with_run(
     target: Uuid,
     other: Uuid,
     run_id: Option<i64>,
+    allow_overlap: bool,
 ) -> Result<(Uuid, RunDelta)> {
     let rows = people(tx, &[target, other]).await?;
     let mut kept = rows
@@ -272,23 +275,50 @@ pub(super) async fn apply_merge_tx_with_run(
     let key = kept["id"].as_i64().ok_or_else(conflict)?;
     let keys: Vec<_> = rows.iter().map(|r| r["id"].as_i64().unwrap()).collect();
     check_ownership(tx, &keys, key).await?;
-    let blocked:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM disambiguation_exclusions WHERE pair_kind IN ('scholar_pair','scholar_merge')
- AND primary_scholar_id=ANY($1) AND secondary_scholar_id=ANY($1))
- OR EXISTS(SELECT FROM contributions WHERE scholar_id=ANY($1) AND status='confirmed' GROUP BY achievement_id HAVING count(DISTINCT scholar_id)>1)")
- .bind(&keys).fetch_one(&mut **tx).await.map_err(db)?;
     let ids = orcids(&rows);
-    if blocked || ids.len() > 1 || aliases(kept["name"].as_str().unwrap(), &rows).len() > 20 {
-        return Err(conflict());
-    }
-    if d.actor.is_none()
-        && name_key::names_hard_conflict(
-            rows[0]["name"].as_str().unwrap(),
-            rows[1]["name"].as_str().unwrap(),
+    if d.actor.is_none() {
+        let excluded_pair: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM disambiguation_exclusions WHERE pair_kind IN ('scholar_pair','scholar_merge')
+             AND primary_scholar_id=ANY($1) AND secondary_scholar_id=ANY($1))",
         )
-    {
-        return Err(conflict());
+        .bind(&keys)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(db)?;
+        let overlap_blocked: bool = if allow_overlap {
+            // 允许同 ORCID 经复核折叠同角色重复署名，但若同一成果上角色不同仍阻止自动合并。
+            sqlx::query_scalar(
+                "SELECT EXISTS(SELECT FROM contributions WHERE scholar_id=ANY($1) AND status='confirmed'
+                 GROUP BY achievement_id HAVING count(DISTINCT scholar_id)>1 AND count(DISTINCT role_code)>1)",
+            )
+            .bind(&keys)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(db)?
+        } else {
+            sqlx::query_scalar(
+                "SELECT EXISTS(SELECT FROM contributions WHERE scholar_id=ANY($1) AND status='confirmed'
+                 GROUP BY achievement_id HAVING count(DISTINCT scholar_id)>1)",
+            )
+            .bind(&keys)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(db)?
+        };
+        if excluded_pair
+            || overlap_blocked
+            || ids.len() > 1
+            || aliases(kept["name"].as_str().unwrap(), &rows).len() > 20
+            || name_key::names_hard_conflict(
+                rows[0]["name"].as_str().unwrap(),
+                rows[1]["name"].as_str().unwrap(),
+            )
+        {
+            return Err(conflict());
+        }
     }
-    if let Some(id) = ids.first()
+    if ids.len() == 1
+        && let Some(id) = ids.first()
         && (rows.iter().any(|s| !s["orcid"].is_null())
             || rows
                 .iter()

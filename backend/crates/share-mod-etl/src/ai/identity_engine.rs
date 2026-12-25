@@ -225,6 +225,7 @@ pub struct Pair {
     pub evidence: Option<Score>,
     pub review: Option<Review>,
     pub answer: Answer,
+    pub allow_overlap: bool,
 }
 #[derive(Debug, Default, Serialize, Clone)]
 pub struct Score {
@@ -294,6 +295,12 @@ fn protection(a: &Scholar, b: &Scholar) -> Option<Review> {
 pub(super) fn merge_guard(a: &Scholar, b: &Scholar) -> Option<Review> {
     conflict(a, b).or_else(|| protection(a, b))
 }
+pub(super) fn merge_guard_allow_overlap(a: &Scholar, b: &Scholar) -> Option<Review> {
+    if a.orcids().union(&b.orcids()).count() > 1 || a.names().any(|n| b.conflicts(n)) {
+        return Some(Review::Identity);
+    }
+    protection(a, b)
+}
 pub fn plan_global_orcid_merges(people: &[Scholar]) -> Vec<Pair> {
     let mut groups = BTreeMap::<_, Vec<&Scholar>>::new();
     for s in people.iter().filter(|s| s.active()) {
@@ -344,6 +351,7 @@ pub fn plan_global_orcid_merges(people: &[Scholar]) -> Vec<Pair> {
                         evidence: None,
                         review,
                         answer: rule("同一数据范围内的规范 ORCID 一致"),
+                        allow_overlap: false,
                     });
                 }
                 if review.is_none() {
@@ -702,6 +710,7 @@ impl Block {
                                 }),
                                 review: Some(Review::Identity),
                                 answer: rule("存在不同来源 ORCID 但合作团队高度重合，建议人工核查多 ORCID 分身"),
+                                allow_overlap: false,
                             });
                         }
                     }
@@ -787,6 +796,7 @@ impl Block {
                 }),
                 review,
                 answer,
+                allow_overlap: false,
             });
             if review.is_some() {
                 continue;
@@ -924,15 +934,10 @@ impl Block {
             llm_sig: None,
         };
         let mut ranked = vec![];
-        let mut occupied = false;
         for s in people {
             match self.candidate(group, s, linked) {
                 Ok(true) => {}
-                Ok(false) => continue,
-                Err(Review::Mapping) => {
-                    occupied = true;
-                    continue;
-                }
+                Ok(false) | Err(Review::Mapping) => continue,
                 Err(review) => {
                     out.review = Some(review);
                     continue;
@@ -958,7 +963,7 @@ impl Block {
         out.scores = ranked.iter().map(|(_, s)| s.clone()).collect();
         if first.blocked
             || first.mapped.len() > 1
-            || ranked.is_empty() && (occupied || !first.mapped.is_empty())
+            || ranked.is_empty() && !first.mapped.is_empty()
         {
             out.review.get_or_insert(Review::Mapping);
         }
@@ -972,10 +977,7 @@ impl Block {
                 .count()
         };
         let strong = |s: &Score| s.confirmed >= 1 || raw_non_initial(s) >= 2;
-        if out.scores.iter().filter(|s| strong(s)).count() > 1 {
-            out.review = Some(Review::Competition);
-            return Ok(out);
-        }
+        let strong_competition = out.scores.iter().filter(|s| strong(s)).count() > 1;
         let top = &out.scores[0];
         let top_sim = top.similarity.max(top.local);
         let has_vec = !v.is_empty()
@@ -993,7 +995,8 @@ impl Block {
                         .count()
                         >= 2
             });
-        let top_strong_auto = single_credit_strong
+        let top_strong_auto = !strong_competition
+            && single_credit_strong
             && if has_vec {
                 (top.confirmed >= 2 && top_sim >= 0.35)
                     || (top.confirmed >= 1 && top_sim >= 0.45)
@@ -1036,6 +1039,9 @@ impl Block {
                 .collect();
             // 全部有效候选均为已绑定/争议受保护学者时无法自动归属，留给门户自认领，省去无效 LLM 调用。
             if finalists.iter().all(|(_, (s, _))| s.protected()) {
+                if strong_competition {
+                    out.review = Some(Review::Competition);
+                }
                 return Ok(out);
             }
             let cluster_key = format!(
@@ -1047,6 +1053,9 @@ impl Block {
                 .get(&cluster_key)
                 .is_some_and(|prev| prev == &llm_sig)
             {
+                if strong_competition {
+                    out.review = Some(Review::Competition);
+                }
                 out.llm_sig = Some(llm_sig);
                 return Ok(out);
             }
@@ -1083,17 +1092,26 @@ impl Block {
                 )
                 .await?;
             let Some(winner) = answer.choice.checked_sub(1).and_then(|i| catalog.get(i)) else {
+                if strong_competition {
+                    out.review = Some(Review::Competition);
+                }
                 out.llm_sig = Some(llm_sig);
                 return Ok(out);
             };
             let Some((choice, _)) = finalists.into_iter().find(|(_, (s, _))| s.id == winner.id)
             else {
+                if strong_competition {
+                    out.review = Some(Review::Competition);
+                }
                 out.llm_sig = Some(llm_sig);
                 return Ok(out);
             };
             if answer.confidence < settings.link_min
-                || guard && (choice != 0 || answer.confidence < 0.88)
+                || (guard || strong_competition) && (choice != 0 || answer.confidence < 0.88)
             {
+                if strong_competition {
+                    out.review = Some(Review::Competition);
+                }
                 out.llm_sig = Some(llm_sig);
                 return Ok(out);
             }

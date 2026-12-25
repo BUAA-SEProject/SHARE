@@ -776,10 +776,32 @@ async fn raw_teams_filtering_and_competition() {
     assert_eq!(p.links[0].target, Some(b.people[1].public_id));
     assert_eq!(p.links[0].scores[0].id, b.people[1].public_id);
     b.people[0].team = b.people[1].team.clone();
-    assert_eq!(
-        b.solve(&m, &settings()).await.unwrap().links[0].review,
-        Some(Review::Competition)
-    );
+    // 强竞争先交给 LLM 审：模型无法区分（choice=0 或置信度 <0.88）才兜底人工 Competition；
+    // 若模型清晰选出第 1 候选且置信度 >=0.88 则自动落库。
+    let p_tie = b
+        .solve(
+            &Probe {
+                choice: 0,
+                ..Default::default()
+            },
+            &settings(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(p_tie.links[0].review, Some(Review::Competition));
+    let p_win = b
+        .solve(
+            &Probe {
+                choice: 1,
+                confidence: Some(0.92),
+                ..Default::default()
+            },
+            &settings(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(p_win.links[0].review, None);
+    assert_eq!(p_win.links[0].target, Some(b.people[0].public_id));
     b.credits[0].excluded.insert(1);
     b.people[1].bound = true;
     assert_eq!(
@@ -792,7 +814,13 @@ async fn raw_teams_filtering_and_competition() {
             .scores
             .is_empty()
     );
+    // 无外部映射的纯同篇占坑不再产出 0 候选 Mapping 人工单；显式来源映射占坑仍保留 Mapping 复核。
     b.people[1].works.insert(10);
+    assert_eq!(
+        b.solve(&m, &settings()).await.unwrap().links[0].review,
+        None
+    );
+    b.credits[0].mapped.insert(2);
     assert_eq!(
         b.solve(&m, &settings()).await.unwrap().links[0].review,
         Some(Review::Mapping)
@@ -1237,4 +1265,140 @@ async fn cost_reduction_db_gates_no_self_dirty_and_llm_memo() {
     assert_eq!(dirty_after, 0, "自动归属提交后不应自标脏导致整桶立即重跑");
     assert_eq!(linked, 1);
     assert_eq!(run_linked, 1);
+}
+
+#[tokio::test]
+async fn orcid_overlap_mapping_review_enables_fold_merge() {
+    let mut a = scholar(1, "Canqing Yu");
+    let mut b = scholar(2, "Canqing Yu");
+    a.orcid = Some("0000-0002-0019-0014".into());
+    b.observed.insert("0000-0002-0019-0014".into());
+    a.works = [1, 3].into();
+    b.works = [1, 4].into();
+    let works = block().works;
+    let pair = plan_global_orcid_merges(&[a.clone(), b.clone()])
+        .pop()
+        .unwrap();
+    assert_eq!(pair.review, Some(Review::Mapping));
+    let m = Probe {
+        choice: 1,
+        confidence: Some(0.95),
+        ..Default::default()
+    };
+    let outcome = runner::review_identity(&m, pair, &a, &b, &works, 0.90)
+        .await
+        .unwrap();
+    let runner::IdentityOutcome::Pair(resolved) = outcome else {
+        panic!("预期返回可折叠合并的 Pair");
+    };
+    assert_eq!(resolved.review, None);
+    assert!(resolved.allow_overlap);
+    assert_eq!(m.requests.lock().unwrap()[0]["shared_works"], 1);
+}
+
+#[tokio::test]
+#[ignore = "需要已应用 0009 的独立 PostgreSQL 测试库"]
+async fn human_merge_handles_overlap_exclusion_and_dual_orcid_with_undo() {
+    use crate::scholar_tx::undo::{UndoResult, undo_decision_tx};
+    let pool = governance_pool().await;
+    sqlx::raw_sql("
+        INSERT INTO scholars(name,normalized_name,orcid,publication_status) VALUES
+          ('Canqing Yu','canqing yu','0000-0002-0019-0014','published'),
+          ('Canqing Yu','canqing yu',NULL,'published'),
+          ('Zhili Zhang','zhili zhang','0000-0002-6709-9506','published'),
+          ('Zhili Zhang','zhili zhang','0000-0002-5866-5828','published');
+        INSERT INTO achievements(type,title,normalized_title,publication_status) VALUES
+          ('paper','重叠论文','重叠论文','published'),
+          ('paper','独有论文','独有论文','published');
+        -- 学者1与学者2在同一篇论文重叠且同为 author，另加一条历史 system_ai 排除记录
+        INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,status) VALUES
+          (1,1,'Canqing Yu','author','confirmed'),
+          (1,2,'Canqing Yu','author','confirmed'),
+          (2,2,'Canqing Yu','author','confirmed');
+        INSERT INTO disambiguation_exclusions(pair_kind,primary_scholar_id,secondary_scholar_id,reason,source_kind)
+          VALUES ('scholar_pair',1,2,'历史模型误判','system_ai');")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT public_id FROM scholars ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+
+    // 1. 普通自动合并仍禁止重叠论文（allow_overlap=false）
+    let mut tx = pool.begin().await.unwrap();
+    let auto_d = apply::Decision {
+        case_id: None,
+        actor: None,
+        source: "ai",
+        label: "Canqing Yu / Canqing Yu",
+        answer: &Answer::default(),
+    };
+    assert!(
+        apply::apply_merge_tx_with_run(&mut tx, &auto_d, ids[0], ids[1], None, false)
+            .await
+            .is_err()
+    );
+    tx.rollback().await.unwrap();
+
+    // 2. 管理员人工合并放行同篇重叠与历史排除，折叠重叠署名进 contribution_history，并支持完整撤销！
+    let mut tx = pool.begin().await.unwrap();
+    let human_d = apply::Decision {
+        case_id: None,
+        actor: Some(9),
+        source: "human",
+        label: "Canqing Yu / Canqing Yu",
+        answer: &Answer::default(),
+    };
+    let decision = apply::apply_merge_tx(&mut tx, &human_d, ids[0], ids[1])
+        .await
+        .unwrap();
+    let merged_ok: bool = sqlx::query_scalar(
+        "SELECT (SELECT publication_status='merged' AND merged_into_id=1 FROM scholars WHERE id=2)
+         AND (SELECT count(*)=2 FROM contributions WHERE scholar_id=1 AND status='confirmed')
+         AND (SELECT count(*)=1 FROM contribution_history)
+         AND (SELECT count(*)=0 FROM disambiguation_exclusions)",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert!(merged_ok);
+    assert!(matches!(
+        undo_decision_tx(&mut tx, decision, 9, false, "测试撤销")
+            .await
+            .unwrap(),
+        UndoResult::Undone { .. }
+    ));
+    let restored_ok: bool = sqlx::query_scalar(
+        "SELECT (SELECT publication_status='published' FROM scholars WHERE id=2)
+         AND (SELECT count(*)=2 FROM contributions WHERE scholar_id=2 AND status='confirmed')
+         AND (SELECT count(*)=1 FROM disambiguation_exclusions)",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert!(restored_ok);
+    tx.rollback().await.unwrap();
+
+    // 3. 管理员人工合并双 ORCID 分身成功，保留幸存者 ORCID 且清空被吸收者 ORCID
+    let mut tx = pool.begin().await.unwrap();
+    let human_dual = apply::Decision {
+        case_id: None,
+        actor: Some(9),
+        source: "human",
+        label: "Zhili Zhang / Zhili Zhang",
+        answer: &Answer::default(),
+    };
+    apply::apply_merge_tx(&mut tx, &human_dual, ids[2], ids[3])
+        .await
+        .unwrap();
+    let dual_ok: bool = sqlx::query_scalar(
+        "SELECT (SELECT orcid='0000-0002-6709-9506' FROM scholars WHERE id=3)
+         AND (SELECT publication_status='merged' AND orcid IS NULL FROM scholars WHERE id=4)",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert!(dual_ok);
+    tx.rollback().await.unwrap();
 }
