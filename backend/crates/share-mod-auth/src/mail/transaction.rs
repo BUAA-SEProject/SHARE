@@ -10,7 +10,13 @@ use share_storage::{AppConfig, PgTx};
 use sqlx::{Connection, PgPool, Postgres, pool::PoolConnection};
 use std::net::IpAddr;
 use std::ops::AsyncFnOnce;
+use std::time::Duration;
+use tokio::sync::Semaphore;
 use zeroize::Zeroizing;
+
+/// 严格限制含 SMTP 阻塞的邮件事务最大并发数（最多占 4 个 PG 连接），
+/// 防止高并发注册/找回密码或 SMTP 抖动耗尽整个 share-api 32 连接池。
+static MAIL_TX_SLOTS: Semaphore = Semaphore::const_new(4);
 
 /// The staging callback must write its single outcome audit with the supplied permit details.
 /// WithoutMail commits an audited business decision (e.g. duplicate); a staging Err rolls back.
@@ -49,6 +55,14 @@ pub async fn with_token_mail<T>(
     mailer: &impl AuthMailer,
     stage: impl AsyncFnOnce(&mut PgTx<'_>, Value) -> Result<StagedMail<T>, AppError>,
 ) -> Result<T, AppError> {
+    let _mail_slot = tokio::time::timeout(Duration::from_secs(3), MAIL_TX_SLOTS.acquire())
+        .await
+        .map_err(|_| AppError::Unavailable {
+            code: "MAIL_SERVICE_BUSY",
+            message: "邮件服务繁忙，请稍后重试".into(),
+            retryable: true,
+        })?
+        .map_err(|_| delivery_failed())?;
     let mut conn = MailConnection {
         db: db.acquire().await.map_err(storage_error)?,
         retire: false,

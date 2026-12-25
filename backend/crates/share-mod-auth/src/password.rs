@@ -61,7 +61,14 @@ pub(crate) enum PasswordCheck {
 }
 
 pub(crate) async fn verify_password(secret: &str, phc: &str) -> Result<PasswordCheck, AppError> {
-    let slot = HASH_SLOTS.acquire().await.map_err(|_| crypto_failure())?;
+    let slot = tokio::time::timeout(std::time::Duration::from_secs(5), HASH_SLOTS.acquire())
+        .await
+        .map_err(|_| AppError::Unavailable {
+            code: "HASH_CAPACITY",
+            message: "密码服务繁忙".into(),
+            retryable: true,
+        })?
+        .map_err(|_| crypto_failure())?;
     let secret = Zeroizing::new(secret.to_owned());
     let phc = Zeroizing::new(phc.to_owned());
     tokio::task::spawn_blocking(move || {

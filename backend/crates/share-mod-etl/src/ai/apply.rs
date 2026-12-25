@@ -2,7 +2,7 @@
 use super::{identity_engine::Answer, indexer, name_key, runs};
 use crate::scholar_tx::*;
 use serde_json::{Value, json};
-use share_domain::outbox_events::{PRIORITY_NORMAL, PRIORITY_VISIBILITY_TIGHTEN, event_type};
+use share_domain::outbox_events::{PRIORITY_NORMAL, event_type};
 use share_storage::PgTx;
 use sqlx::FromRow;
 use uuid::Uuid;
@@ -157,7 +157,7 @@ async fn link(
         maybe_promote_han_name(tx, key, &han).await?;
     }
     finish_effects(tx, decision).await?;
-    let changed:Vec<Uuid>=sqlx::query_scalar("UPDATE achievements SET version=version+1,updated_at=now() WHERE id=ANY($1) RETURNING public_id")
+    let changed:Vec<Uuid>=sqlx::query_scalar("UPDATE achievements SET version=version+1 WHERE id=ANY($1) RETURNING public_id")
         .bind(&works).fetch_all(&mut **tx).await.map_err(db)?;
     let change = identity_change(&[], &[target], &changed);
     emit_change(
@@ -512,7 +512,7 @@ async fn apply_merge_tx_inner(
         target,
         kept["version"].as_i64().unwrap() + 1,
         event_type::SCHOLAR_MERGED,
-        PRIORITY_VISIBILITY_TIGHTEN,
+        PRIORITY_NORMAL,
         change,
     )
     .await?;

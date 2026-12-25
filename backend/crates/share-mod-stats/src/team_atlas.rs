@@ -1,4 +1,6 @@
 //! 高频切片与实时查询共用同一个只读切片和聚类引擎。
+use std::collections::HashSet;
+
 use chrono::{DateTime, Utc};
 use share_core::{AppError, AppState};
 use sqlx::{PgPool, types::Json};
@@ -6,7 +8,7 @@ use uuid::Uuid;
 
 use crate::{
     collaboration_store::{LocalGraph, cluster_permit, db_error},
-    team_clustering::{Clusters, TeamAtlasPayload, TeamGranularity},
+    team_clustering::{Clusters, MAX_TEAMS, TeamAtlasPayload, TeamGranularity},
 };
 
 pub(crate) fn atlas_key(org: Option<Uuid>) -> String {
@@ -49,8 +51,10 @@ impl LocalGraph {
 
     pub async fn atlas(&mut self, key: &str, visibility: i64) -> Result<Option<Atlas>, AppError> {
         sqlx::query_as(
-            "SELECT graph_version,eligible_scholars,generated_at,payload::text AS payload FROM coauthor_team_atlas
-                        WHERE atlas_key=$1 AND visibility_ver=$2",
+            "SELECT graph_version,eligible_scholars,generated_at,
+                    COALESCE(core_payload, payload)::text AS payload
+             FROM coauthor_team_atlas
+             WHERE atlas_key=$1 AND visibility_ver=$2",
         )
         .bind(key)
         .bind(visibility)
@@ -85,33 +89,69 @@ pub async fn refresh_team_atlases(state: &AppState) -> Result<usize, AppError> {
         .bind(&keys).execute(&mut *tx).await.map_err(db_error)?;
     sqlx::query("DELETE FROM coauthor_team_members WHERE atlas_key LIKE 'org:%' AND atlas_key <> ALL($1::text[])")
         .bind(&keys).execute(&mut *tx).await.map_err(db_error)?;
+    sqlx::query("DELETE FROM coauthor_teams WHERE atlas_key LIKE 'org:%' AND atlas_key <> ALL($1::text[])")
+        .bind(&keys).execute(&mut *tx).await.map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
     let mut updated = 0;
     for org in std::iter::once(None).chain(orgs.into_iter().map(Some)) {
         let key = atlas_key(org);
-        let permit = cluster_permit().await;
-        let graph = LocalGraph::open(pool, (None, None), None, org).await?;
-        let (mut graph, visibility) = graph.visibility(pool, None).await?;
-        let current: Option<(i64, i64)> = sqlx::query_as(
-            "SELECT graph_version, visibility_ver FROM coauthor_team_atlas WHERE atlas_key=$1",
-        )
-        .bind(&key)
-        .fetch_optional(&mut *graph.tx)
-        .await
-        .map_err(db_error)?;
-        if current
-            .is_some_and(|v| v.1 == visibility.version && v >= (graph.version, visibility.version))
-        {
-            graph.finish().await?;
-            continue;
+        match refresh_single_slice(pool, org, &key).await {
+            Ok(changed) => updated += usize::from(changed),
+            Err(err) => {
+                tracing::error!(atlas_key = %key, error = %err, "团队星图切片刷新失败，跳过继续");
+            }
         }
-        let version = graph.version;
-        let clusters = graph
-            .cluster_teams(TeamGranularity::Standard, permit)
-            .await?;
-        updated += usize::from(save(pool, &key, version, visibility.version, clusters).await?);
     }
     Ok(updated)
+}
+
+async fn refresh_single_slice(
+    pool: &PgPool,
+    org: Option<Uuid>,
+    key: &str,
+) -> Result<bool, AppError> {
+    let permit = cluster_permit().await;
+    let graph = LocalGraph::open(pool, (None, None), None, org).await?;
+    let (mut graph, visibility) = graph.visibility(pool, None).await?;
+    let current: Option<(i64, i64, bool)> = sqlx::query_as(
+        "SELECT graph_version, visibility_ver, core_payload IS NOT NULL
+         FROM coauthor_team_atlas WHERE atlas_key=$1",
+    )
+    .bind(key)
+    .fetch_optional(&mut *graph.tx)
+    .await
+    .map_err(db_error)?;
+    if current.is_some_and(|v| {
+        v.2 && v.1 == visibility.version && (v.0, v.1) >= (graph.version, visibility.version)
+    }) {
+        graph.finish().await?;
+        return Ok(false);
+    }
+    let version = graph.version;
+    let clusters = graph
+        .cluster_teams(TeamGranularity::Standard, permit)
+        .await?;
+    save(pool, key, version, visibility.version, clusters).await
+}
+
+fn build_core_payload(full: &TeamAtlasPayload) -> TeamAtlasPayload {
+    let core_teams: Vec<_> = full.teams.iter().take(MAX_TEAMS).cloned().collect();
+    let shown: HashSet<Uuid> = core_teams.iter().map(|t| t.team_id).collect();
+    let core_edges: Vec<_> = full
+        .edges
+        .iter()
+        .filter(|e| shown.contains(&e.source_team_id) && shown.contains(&e.target_team_id))
+        .cloned()
+        .collect();
+    TeamAtlasPayload {
+        teams: core_teams,
+        edges: core_edges,
+        total_edges: full.total_edges,
+        covered_scholar_count: full.covered_scholar_count,
+        real_count: full.real_count,
+        size_histogram: full.size_histogram.clone(),
+        total_teams: Some(full.teams.len()),
+    }
 }
 
 async fn save(
@@ -121,27 +161,68 @@ async fn save(
     visibility: i64,
     clusters: Clusters,
 ) -> Result<bool, AppError> {
+    let core = build_core_payload(&clusters.payload);
     let mut tx = pool.begin().await.map_err(db_error)?;
     let result = sqlx::query(
-        "INSERT INTO coauthor_team_atlas(atlas_key,graph_version,visibility_ver,eligible_scholars,total_teams,payload)
-         VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT(atlas_key) DO UPDATE SET
+        "INSERT INTO coauthor_team_atlas(atlas_key,graph_version,visibility_ver,eligible_scholars,total_teams,payload,core_payload)
+         VALUES ($1,$2,$3,$4,$5,$6,$6) ON CONFLICT(atlas_key) DO UPDATE SET
          graph_version=excluded.graph_version,visibility_ver=excluded.visibility_ver,
          eligible_scholars=excluded.eligible_scholars,total_teams=excluded.total_teams,
-         payload=excluded.payload,generated_at=excluded.generated_at
-         WHERE (coauthor_team_atlas.graph_version, coauthor_team_atlas.visibility_ver) < (excluded.graph_version, excluded.visibility_ver)",
+         payload=excluded.payload,core_payload=excluded.core_payload,generated_at=excluded.generated_at
+         WHERE (coauthor_team_atlas.graph_version, coauthor_team_atlas.visibility_ver) < (excluded.graph_version, excluded.visibility_ver)
+            OR coauthor_team_atlas.core_payload IS NULL",
     )
     .bind(key)
     .bind(version)
     .bind(visibility)
     .bind(clusters.eligible)
     .bind(clusters.payload.teams.len() as i32)
-    .bind(Json(&clusters.payload))
+    .bind(Json(&core))
     .execute(&mut *tx)
     .await
     .map_err(db_error)?;
     if result.rows_affected() == 0 {
         tx.rollback().await.map_err(db_error)?;
         return Ok(false);
+    }
+    sqlx::query("DELETE FROM coauthor_teams WHERE atlas_key=$1")
+        .bind(key)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    let all_teams = clusters.payload.teams;
+    for (offset, chunk) in all_teams.chunks(2_000).enumerate() {
+        let base = (offset * 2_000) as i32;
+        let ids: Vec<Uuid> = chunk.iter().map(|t| t.team_id).collect();
+        let ranks: Vec<i32> = (0..chunk.len()).map(|i| base + i as i32).collect();
+        let titles: Vec<&str> = chunk.iter().map(|t| t.title.as_str()).collect();
+        let topics: Vec<Option<&str>> = chunk
+            .iter()
+            .map(|t| t.primary_topic.as_ref().map(|l| l.name.as_str()))
+            .collect();
+        let orgs: Vec<Option<&str>> = chunk
+            .iter()
+            .map(|t| t.primary_org.as_ref().map(|l| l.name.as_str()))
+            .collect();
+        let cards: Vec<serde_json::Value> = chunk
+            .iter()
+            .map(|t| serde_json::to_value(t).unwrap_or_default())
+            .collect();
+        sqlx::query(
+            "INSERT INTO coauthor_teams
+                (atlas_key,team_id,rank_pos,title,primary_topic_name,primary_org_name,card)
+             SELECT $1,* FROM unnest($2::uuid[],$3::integer[],$4::text[],$5::text[],$6::text[],$7::jsonb[])",
+        )
+        .bind(key)
+        .bind(&ids)
+        .bind(&ranks)
+        .bind(&titles)
+        .bind(&topics)
+        .bind(&orgs)
+        .bind(&cards)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
     }
     sqlx::query("DELETE FROM coauthor_team_members WHERE atlas_key=$1")
         .bind(key)

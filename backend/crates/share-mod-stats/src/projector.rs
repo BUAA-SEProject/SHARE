@@ -140,6 +140,16 @@ impl Impact {
     fn add(&mut self, event: &Event) {
         let payload = &event.payload;
         let change_kind = payload["change_kind"].as_str();
+        // 门户简介/展示排序编辑、认领批准/解绑不改变论文归属与公开可见性，无需重算合著边或统计。
+        if event.object_kind == "scholar"
+            && event.event_type == event_type::SCHOLAR_UPSERTED
+            && matches!(
+                change_kind,
+                Some("profile_edit" | "claim_approved" | "binding_released")
+            )
+        {
+            return;
+        }
         let has_explicit_works = payload["affected_achievement_ids"].is_array();
         let narrow_survivor = has_explicit_works
             && ((event.event_type == event_type::SCHOLAR_MERGED
@@ -276,11 +286,26 @@ async fn refresh(pool: &PgPool) -> Result<usize, sqlx::Error> {
         impact.add(event);
     }
     let bootstrap = current_version.is_none() && pending.is_empty();
-    if bootstrap {
+    let backfill_yearly_totals = if current_version.is_some() && !impact.summaries {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT NOT EXISTS (SELECT 1 FROM stat_yearly_totals)
+                AND EXISTS (SELECT 1 FROM stat_org_yearly)",
+        )
+        .fetch_one(&mut *tx)
+        .await?
+    } else {
+        false
+    };
+    if bootstrap || backfill_yearly_totals {
         impact.summaries = true;
-        impact.full = true;
+        if bootstrap {
+            impact.full = true;
+        }
     }
-    let both = bootstrap || dirty("mixed") || (current_version.is_none() && impact.summaries);
+    let both = bootstrap
+        || backfill_yearly_totals
+        || dirty("mixed")
+        || (current_version.is_none() && impact.summaries);
     let scopes: Vec<_> = ["real", "simulated"]
         .into_iter()
         .filter(|scope| both || dirty(scope))
@@ -347,6 +372,7 @@ async fn rebuild(
 ) -> Result<(), sqlx::Error> {
     if impact.summaries {
         for delete in [
+            "DELETE FROM stat_yearly_totals WHERE data_scope = ANY($1)",
             "DELETE FROM stat_org_yearly WHERE data_scope = ANY($1)",
             "DELETE FROM stat_topic_yearly WHERE data_scope = ANY($1)",
             "DELETE FROM stat_keyword_yearly WHERE data_scope = ANY($1)",

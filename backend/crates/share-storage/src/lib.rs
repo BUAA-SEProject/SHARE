@@ -256,10 +256,29 @@ pub enum StorageError {
 }
 
 pub async fn connect_pg_pool(database_url: &str, max_connections: u32) -> Result<PgPool, StorageError> {
-    let pool = PgPoolOptions::new()
+    connect_pg_pool_with_timeout(database_url, max_connections, None).await
+}
+
+pub async fn connect_pg_pool_with_timeout(
+    database_url: &str,
+    max_connections: u32,
+    statement_timeout_ms: Option<u64>,
+) -> Result<PgPool, StorageError> {
+    let mut opts = PgPoolOptions::new()
         .max_connections(max_connections)
-        .connect(database_url)
-        .await?;
+        .acquire_timeout(std::time::Duration::from_secs(10))
+        .idle_timeout(std::time::Duration::from_secs(300));
+    if let Some(ms) = statement_timeout_ms.filter(|&ms| ms > 0) {
+        opts = opts.after_connect(move |conn, _meta| {
+            Box::pin(async move {
+                sqlx::query(&format!("SET statement_timeout = '{ms}ms'"))
+                    .execute(conn)
+                    .await?;
+                Ok(())
+            })
+        });
+    }
+    let pool = opts.connect(database_url).await?;
     Ok(pool)
 }
 
@@ -274,6 +293,8 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
         include_str!("../../../../infra/postgres/migrations/0013_perf_boost_indexes.sql");
     const WAVE0_HOUSEKEEPING: &str =
         include_str!("../../../../infra/postgres/migrations/0014_wave0_autovacuum_and_housekeeping.sql");
+    const WAVE1_PERF_CORE: &str =
+        include_str!("../../../../infra/postgres/migrations/0015_wave1_perf_core.sql");
     let mut conn = pool.acquire().await?;
     sqlx::query("SELECT pg_advisory_lock(7391002)")
         .execute(&mut *conn)
@@ -325,6 +346,7 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
                 TEAM_ATLAS,
                 PERF_BOOST_INDEXES,
                 WAVE0_HOUSEKEEPING,
+                WAVE1_PERF_CORE,
             ] {
                 sqlx::raw_sql(migration_sql).execute(&mut *conn).await?;
             }
@@ -439,6 +461,29 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
             .await?;
             if !wave0_ready {
                 sqlx::raw_sql(WAVE0_HOUSEKEEPING).execute(&mut *conn).await?;
+            }
+            let wave1_ready: bool = sqlx::query_scalar(
+                "SELECT to_regclass('stat_yearly_totals') IS NOT NULL
+                    AND to_regclass('coauthor_teams') IS NOT NULL
+                    AND to_regclass('achievement_field_owners') IS NOT NULL
+                    AND EXISTS (
+                        SELECT 1 FROM information_schema.columns
+                        WHERE table_schema = current_schema()
+                          AND table_name = 'coauthor_team_atlas'
+                          AND column_name = 'core_payload'
+                    )
+                    AND (SELECT count(*) = 4 FROM pg_indexes
+                         WHERE schemaname = current_schema() AND indexname IN (
+                             'ix_outbox_events_hard_takedown',
+                             'ix_stat_keyword_yearly_topk',
+                             'ix_achievement_orgs_confirmed_nonnull',
+                             'ix_audit_logs_created_id_desc'
+                         ))",
+            )
+            .fetch_one(&mut *conn)
+            .await?;
+            if !wave1_ready {
+                sqlx::raw_sql(WAVE1_PERF_CORE).execute(&mut *conn).await?;
             }
         }
         Ok(())
@@ -907,13 +952,54 @@ pub struct VerifiedSession {
     pub absolute_expires_at: DateTime<Utc>,
 }
 
-/// 核验服务端会话并在有效活动时原子刷新 `last_seen_at` 与 30 分钟空闲滑窗（不超过 `absolute_expires_at`）。
+/// 核验服务端会话并按 5 分钟节流窗口刷新 `last_seen_at` 与 30 分钟空闲滑窗（不超过 `absolute_expires_at`）。
+/// 距离上次刷新未满 5 分钟时走零写锁只读路径，避免轮询与并发读放大 `sessions` 行锁。
 pub async fn lookup_active_session(
     pool: &PgPool,
     raw_cookie_secret: &str,
 ) -> Result<Option<VerifiedSession>, StorageError> {
     let secret_hash = sha256_hex(raw_cookie_secret.as_bytes());
     let row = sqlx::query(
+        r#"
+        SELECT s.public_id AS session_public_id,
+               s.account_id AS account_db_id,
+               a.public_id AS account_public_id,
+               a.is_admin,
+               s.csrf_token_hash,
+               s.idle_expires_at,
+               s.absolute_expires_at,
+               (s.idle_expires_at < LEAST(now() + INTERVAL '25 minutes', s.absolute_expires_at)) AS needs_slide
+        FROM sessions AS s
+        JOIN accounts AS a ON s.account_id = a.id
+        WHERE s.secret_hash = $1
+          AND s.revoked_at IS NULL
+          AND s.idle_expires_at > now()
+          AND s.absolute_expires_at > now()
+          AND a.status = 'active'
+        "#,
+    )
+    .bind(&secret_hash)
+    .fetch_optional(pool)
+    .await?;
+
+    let Some(r) = row else {
+        return Ok(None);
+    };
+
+    let needs_slide: bool = r.get("needs_slide");
+    if !needs_slide {
+        return Ok(Some(VerifiedSession {
+            session_public_id: r.get("session_public_id"),
+            account_db_id: r.get("account_db_id"),
+            account_public_id: AccountId(r.get("account_public_id")),
+            is_admin: r.get("is_admin"),
+            csrf_token_hash: r.get("csrf_token_hash"),
+            idle_expires_at: r.get("idle_expires_at"),
+            absolute_expires_at: r.get("absolute_expires_at"),
+        }));
+    }
+
+    let updated = sqlx::query(
         r#"
         UPDATE sessions AS s
         SET last_seen_at = now(),
@@ -934,18 +1020,18 @@ pub async fn lookup_active_session(
                   s.absolute_expires_at
         "#,
     )
-    .bind(secret_hash)
+    .bind(&secret_hash)
     .fetch_optional(pool)
     .await?;
 
-    Ok(row.map(|r| VerifiedSession {
-        session_public_id: r.get("session_public_id"),
-        account_db_id: r.get("account_db_id"),
-        account_public_id: AccountId(r.get("account_public_id")),
-        is_admin: r.get("is_admin"),
-        csrf_token_hash: r.get("csrf_token_hash"),
-        idle_expires_at: r.get("idle_expires_at"),
-        absolute_expires_at: r.get("absolute_expires_at"),
+    Ok(updated.map(|u| VerifiedSession {
+        session_public_id: u.get("session_public_id"),
+        account_db_id: u.get("account_db_id"),
+        account_public_id: AccountId(u.get("account_public_id")),
+        is_admin: u.get("is_admin"),
+        csrf_token_hash: u.get("csrf_token_hash"),
+        idle_expires_at: u.get("idle_expires_at"),
+        absolute_expires_at: u.get("absolute_expires_at"),
     }))
 }
 

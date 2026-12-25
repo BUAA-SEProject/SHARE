@@ -81,6 +81,7 @@ WITH RECURSIVE selected_topics(id, system, system_version) AS (
     ) ids
     WHERE d.consumer_name = $9 AND d.status <> 'succeeded' AND e.priority = $8
       AND e.object_kind IN ('achievement', 'scholar')
+      AND e.event_type <> 'SCHOLAR_MERGED'
       AND NOT EXISTS (
           SELECT 1 FROM stat_summary_meta receipt WHERE receipt.summary_key = 'stats:event:' || e.id
       )
@@ -133,7 +134,7 @@ SELECT
           ))
     ) AS rebuilding,
     (SELECT COALESCE(max(id), 0) FROM outbox_events
-     WHERE priority = $8 AND object_kind IN ('achievement', 'scholar')) AS visibility_version,
+     WHERE priority = $8 AND object_kind IN ('achievement', 'scholar') AND event_type <> 'SCHOLAR_MERGED') AS visibility_version,
     CURRENT_TIMESTAMP AS cutoff_at
 FROM papers p
 WHERE EXISTS (SELECT 1 FROM authors a JOIN nodes n ON n.internal_id = a.scholar_id WHERE a.achievement_id = p.id)

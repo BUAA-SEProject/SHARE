@@ -39,7 +39,7 @@ pub(crate) struct Paper {
     pub topic: Option<Label>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Leader {
     pub scholar_id: Uuid,
     pub name: String,
@@ -48,7 +48,7 @@ pub(crate) struct Leader {
     pub internal_degree: i32,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct TeamSummary {
     pub team_id: Uuid,
     pub title: String,
@@ -62,7 +62,7 @@ pub(crate) struct TeamSummary {
     pub y: f64,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct TeamEdge {
     pub source_team_id: Uuid,
     pub target_team_id: Uuid,
@@ -70,14 +70,14 @@ pub(crate) struct TeamEdge {
     pub paper_ids: Vec<i64>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct SizeBucket {
     min_size: usize,
     team_count: usize,
     scholar_count: usize,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct TeamAtlasPayload {
     pub teams: Vec<TeamSummary>,
     pub edges: Vec<TeamEdge>,
@@ -85,6 +85,8 @@ pub(crate) struct TeamAtlasPayload {
     pub covered_scholar_count: usize,
     pub real_count: usize,
     pub size_histogram: Vec<SizeBucket>,
+    #[serde(default)]
+    pub total_teams: Option<usize>,
 }
 
 #[derive(Clone, sqlx::FromRow)]
@@ -525,6 +527,7 @@ pub(crate) fn cluster(
         members,
         payload: TeamAtlasPayload {
             covered_scholar_count: teams.iter().map(|t| t.member_count).sum(),
+            total_teams: Some(teams.len()),
             teams,
             edges,
             total_edges,

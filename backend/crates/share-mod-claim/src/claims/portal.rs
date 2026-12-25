@@ -37,6 +37,11 @@ struct ScholarView {
     portal_version: i64,
 }
 
+async fn portal_read(tx: &mut PgTx<'_>, id: ScholarId, account: i64) -> Result<PortalRow, AppError> {
+    sqlx::query_as("SELECT s.id,s.public_id,s.version,s.biography,s.display_topic_ids,s.ordered_achievement_ids,s.name,s.aliases,s.publication_status,s.data_scope,s.updated_at FROM scholars s JOIN ownership_bindings b ON b.scholar_id=s.id AND b.account_id=$2 AND b.status='active' WHERE s.public_id=$1")
+        .bind(id.0).bind(account).fetch_optional(&mut **tx).await.map_err(db)?.ok_or_else(||AppError::Forbidden("需要当前门户的有效绑定".into()))
+}
+
 async fn portal(tx: &mut PgTx<'_>, id: ScholarId, account: i64) -> Result<PortalRow, AppError> {
     sqlx::query_as("SELECT s.id,s.public_id,s.version,s.biography,s.display_topic_ids,s.ordered_achievement_ids,s.name,s.aliases,s.publication_status,s.data_scope,s.updated_at FROM scholars s JOIN ownership_bindings b ON b.scholar_id=s.id AND b.account_id=$2 AND b.status='active' WHERE s.public_id=$1 FOR UPDATE")
         .bind(id.0).bind(account).fetch_optional(&mut **tx).await.map_err(db)?.ok_or_else(||AppError::Forbidden("需要当前门户的有效绑定".into()))
@@ -62,17 +67,22 @@ fn scholar_view(row: PortalRow, source_refs: Vec<Value>, claim_state: String) ->
 async fn source_refs(tx: &mut PgTx<'_>, scholar_id: i64) -> Result<Vec<Value>, AppError> {
     let refs: Option<Value> = sqlx::query_scalar(
         "SELECT jsonb_agg(jsonb_build_object(
-                    'public_url', source.source_url,
-                    'source_name', catalog.name,
-                    'captured_at', source.fetched_at
-                ) ORDER BY source.fetched_at DESC, source.id)
-         FROM source_records source
-         JOIN data_sources catalog ON catalog.id=source.source_id
-         JOIN achievements achievement ON achievement.id=source.achievement_id
-         JOIN contributions contribution ON contribution.achievement_id=achievement.id
-         WHERE contribution.scholar_id=$1 AND contribution.status='confirmed'
-           AND source.quality_status='normalized'
-           AND source.source_url IS NOT NULL AND left(source.source_url,8)='https://'",
+                    'public_url', sub.source_url,
+                    'source_name', sub.source_name,
+                    'captured_at', sub.fetched_at
+                ) ORDER BY sub.fetched_at DESC, sub.id)
+         FROM (
+             SELECT source.id, source.source_url, catalog.name AS source_name, source.fetched_at
+             FROM source_records source
+             JOIN data_sources catalog ON catalog.id=source.source_id
+             JOIN achievements achievement ON achievement.id=source.achievement_id
+             JOIN contributions contribution ON contribution.achievement_id=achievement.id
+             WHERE contribution.scholar_id=$1 AND contribution.status='confirmed'
+               AND source.quality_status='normalized'
+               AND source.source_url IS NOT NULL AND left(source.source_url,8)='https://'
+             ORDER BY source.fetched_at DESC, source.id
+             LIMIT 200
+         ) sub",
     )
     .bind(scholar_id)
     .fetch_one(&mut **tx)
@@ -89,7 +99,7 @@ impl ClaimWriter<'_> {
         tx: &mut PgTx<'_>,
         id: ScholarId,
     ) -> Result<Value, AppError> {
-        let row = portal(tx, id, self.actor.account_db_id).await?;
+        let row = portal_read(tx, id, self.actor.account_db_id).await?;
         let refs = source_refs(tx, row.id).await?;
         Ok(scholar_view(row, refs, "claimed".into()))
     }
@@ -155,7 +165,7 @@ impl ClaimWriter<'_> {
                 object_version: row.version,
                 event_type: event_type::SCHOLAR_UPSERTED,
                 priority: PRIORITY_NORMAL,
-                payload: json!({"data_scope":row.data_scope,"claim_state":"claimed"}),
+                payload: json!({"data_scope":row.data_scope,"claim_state":"claimed","change_kind":"profile_edit"}),
                 consumers: &[
                     share_domain::OutboxConsumer::SearchProjector,
                     share_domain::OutboxConsumer::StatsProjector,
@@ -248,7 +258,7 @@ pub(crate) async fn publish_unclaimed(tx: &mut PgTx<'_>, id: ScholarId) -> Resul
             object_version: version,
             event_type: event_type::SCHOLAR_UPSERTED,
             priority: PRIORITY_NORMAL,
-            payload: json!({"data_scope":scope,"claim_state":"unclaimed"}),
+            payload: json!({"data_scope":scope,"claim_state":"unclaimed","change_kind":"binding_released"}),
             consumers: &[
                 share_domain::OutboxConsumer::SearchProjector,
                 share_domain::OutboxConsumer::StatsProjector,

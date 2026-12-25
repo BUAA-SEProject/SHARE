@@ -1,7 +1,7 @@
 //! SHARE API 服务启动入口（ADR06 / ADR08）。
 
 use share_api::{build_app, build_app_state};
-use share_storage::{AppConfig, connect_pg_pool, ensure_initial_schema};
+use share_storage::{AppConfig, connect_pg_pool_with_timeout, ensure_initial_schema};
 use std::net::SocketAddr;
 use tracing_subscriber::EnvFilter;
 
@@ -19,7 +19,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|value| value.trim().parse::<i64>().ok())
         .unwrap_or(32)
         .clamp(4, 128) as u32;
-    let pool = connect_pg_pool(&config.database_url, max_connections).await?;
+    let statement_timeout_ms = std::env::var("DB_STATEMENT_TIMEOUT_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(30_000);
+    let pool =
+        connect_pg_pool_with_timeout(&config.database_url, max_connections, Some(statement_timeout_ms))
+            .await?;
     ensure_initial_schema(&pool).await?;
 
     let app = build_app(build_app_state(pool, config));

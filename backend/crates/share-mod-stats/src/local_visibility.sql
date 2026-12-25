@@ -13,6 +13,7 @@ WITH changed AS MATERIALIZED (
     ) ids
     WHERE d.consumer_name = $7 AND d.status <> 'succeeded' AND e.priority = $6
       AND e.object_kind IN ('achievement', 'scholar')
+      AND e.event_type <> 'SCHOLAR_MERGED'
       AND NOT EXISTS (
           SELECT 1 FROM stat_summary_meta receipt WHERE receipt.summary_key = 'stats:event:' || e.id
       )
@@ -68,4 +69,4 @@ SELECT EXISTS (
             AND (changed_scholar IS NULL OR bool_or(is_partner AND id = changed_scholar)))
 ) AS rebuilding, CURRENT_TIMESTAMP AS cutoff_at,
 (SELECT COALESCE(max(id), 0) FROM outbox_events
- WHERE priority = $6 AND object_kind IN ('achievement', 'scholar')) AS visibility_version
+ WHERE priority = $6 AND object_kind IN ('achievement', 'scholar') AND event_type <> 'SCHOLAR_MERGED') AS visibility_version

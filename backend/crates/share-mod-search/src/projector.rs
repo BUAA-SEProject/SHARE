@@ -166,51 +166,36 @@ pub async fn run_projector_tick(state: &AppState) -> Result<usize, AppError> {
         .filter(|r| succeeded.contains(&r.get::<i64, _>("id")))
         .collect();
     if !audit_rows.is_empty() {
-        let target_kinds: Vec<String> = audit_rows.iter().map(|r| r.get("object_kind")).collect();
-        let target_ids: Vec<Uuid> = audit_rows.iter().map(|r| r.get("object_public_id")).collect();
-        let versions: Vec<i64> = audit_rows.iter().map(|r| r.get("object_version")).collect();
-        let reasons: Vec<String> = audit_rows.iter().map(|r| r.get("event_type")).collect();
-        let req_ids: Vec<String> = (0..audit_rows.len())
-            .map(|_| format!("search-projector-{}", Uuid::new_v4()))
-            .collect();
+        // 按批写入 1 条汇总审计（DI26/AC31），彻底消除逐条 search_projector_tick 对 audit_logs 的 88% 写放大。
+        let mut event_counts: HashMap<String, usize> = HashMap::new();
+        for row in &audit_rows {
+            let ev: String = row.get("event_type");
+            *event_counts.entry(ev).or_default() += 1;
+        }
+        let batch_req_id = format!("search-projector-{}", Uuid::new_v4());
         let details = json!({
             "consumer": OutboxConsumer::SearchProjector.as_str(),
             "consumer_name": SEARCH_PROJECTOR_CONSUMER,
+            "delivery_count": audit_rows.len(),
+            "event_counts": event_counts,
         });
-        let _keep_type = AuditLogInput {
-            actor_kind: "system",
-            actor_account_db_id: None,
-            operator_id: None,
-            operation_id: "search_projector_tick",
-            target_kind: "",
-            target_public_id: None,
-            result: AuditResult::Succeeded,
-            before_version: None,
-            after_version: None,
-            reason: None,
-            request_id: "",
-            details: details.clone(),
-        };
-        sqlx::query(
-            r#"INSERT INTO audit_logs (
-                   actor_kind, actor_account_id, operator_id, operation_id,
-                   target_kind, target_public_id, result, before_version, after_version,
-                   reason, request_id, details
-               )
-               SELECT 'system', NULL, NULL, 'search_projector_tick',
-                      t.kind, t.pub_id, $6, NULL, t.ver,
-                      t.reason, t.req_id, $7
-               FROM unnest($1::text[], $2::uuid[], $3::bigint[], $4::text[], $5::text[])
-                    AS t(kind, pub_id, ver, reason, req_id)"#,
+        share_storage::record_audit_in_tx(
+            &mut tx,
+            AuditLogInput {
+                actor_kind: "system",
+                actor_account_db_id: None,
+                operator_id: None,
+                operation_id: "search_projector_tick",
+                target_kind: "search_batch",
+                target_public_id: None,
+                result: AuditResult::Succeeded,
+                before_version: None,
+                after_version: None,
+                reason: Some("batch_summary"),
+                request_id: &batch_req_id,
+                details,
+            },
         )
-        .bind(&target_kinds)
-        .bind(&target_ids)
-        .bind(&versions)
-        .bind(&reasons)
-        .bind(&req_ids)
-        .bind(AuditResult::Succeeded.as_str())
-        .bind(&details)
-        .execute(&mut *tx)
         .await
         .map_err(|e| search_backend_unavailable(e.to_string()))?;
     }
@@ -244,6 +229,9 @@ impl Targets {
     ) {
         // 撤销后无法从当前署名反查旧学者，必须保留事件两端的投递依赖。
         let undo = payload["change_kind"] == "identity_undo";
+        let narrow_merge = event == event_type::SCHOLAR_MERGED
+            && payload["change_kind"] == "merge_scholar"
+            && payload["affected_achievement_ids"].is_array();
         for key in [
             "before_scholar_ids",
             "after_scholar_ids",
@@ -251,7 +239,7 @@ impl Targets {
         ] {
             for scholar in payload_ids(&payload[key]) {
                 self.scholars.entry(scholar).or_default().insert(delivery);
-                if undo || event == event_type::SCHOLAR_MERGED {
+                if undo || (event == event_type::SCHOLAR_MERGED && !narrow_merge) {
                     self.changed_visibility
                         .entry(scholar)
                         .or_default()
@@ -264,11 +252,15 @@ impl Targets {
         }
 
         let mut ids = vec![id];
+        let mut narrow_survivor = None;
         if matches!(
             event,
             event_type::ACHIEVEMENT_MERGED | event_type::SCHOLAR_MERGED
         ) {
             let (survivor, absorbed) = merge_targets(id, &payload);
+            if narrow_merge {
+                narrow_survivor = Some(survivor);
+            }
             ids.push(survivor);
             ids.extend(absorbed);
         } else if event == event_type::ACHIEVEMENT_SPLIT {
@@ -282,7 +274,10 @@ impl Targets {
                 self.works.entry(id).or_default().insert(delivery);
             } else if kind == object_kind::SCHOLAR {
                 self.scholars.entry(id).or_default().insert(delivery);
-                if undo || republished || event != event_type::SCHOLAR_UPSERTED {
+                let skip_survivor_fanout = narrow_survivor == Some(id);
+                if !skip_survivor_fanout
+                    && (undo || republished || event != event_type::SCHOLAR_UPSERTED)
+                {
                     self.changed_visibility
                         .entry(id)
                         .or_default()

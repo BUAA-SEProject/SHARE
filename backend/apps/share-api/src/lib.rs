@@ -4,8 +4,9 @@
 
 use axum::{
     Json, Router,
-    extract::State,
-    middleware,
+    extract::{Request, State},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
     routing::get,
 };
 use serde::Serialize;
@@ -15,7 +16,7 @@ use share_core::{
 };
 use share_storage::{AppConfig, CapabilitiesSnapshot};
 use sqlx::PgPool;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 #[derive(Debug, Serialize)]
 struct HealthResponse {
@@ -62,6 +63,23 @@ pub fn build_app_state(pool: PgPool, config: AppConfig) -> AppState {
     AppState::with_tx_services(pool, config, assemble_tx_services())
 }
 
+async fn request_timeout_middleware(req: Request, next: Next) -> Response {
+    let secs = std::env::var("API_REQUEST_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(60);
+    match tokio::time::timeout(Duration::from_secs(secs), next.run(req)).await {
+        Ok(resp) => resp,
+        Err(_) => AppError::Unavailable {
+            code: "REQUEST_TIMEOUT",
+            message: "request timed out".to_string(),
+            retryable: true,
+        }
+        .into_response(),
+    }
+}
+
 /// 构造完整 `/api/v1` Axum Router（供 `main.rs` 启动及集成测试复用）。
 /// 注意：`GET /api/v1/capabilities` 由 `share_mod_auth::router()` 唯一注册，宿主不重复挂载。
 pub fn build_app(state: AppState) -> Router {
@@ -70,9 +88,14 @@ pub fn build_app(state: AppState) -> Router {
         Arc::new(move |request, contact: String, token: String| {
             let config = config.clone();
             async move {
-                if let Err(code) = share_mod_ops::send_withdraw_token(&config, request, &contact, &token).await {
-                    tracing::warn!(code, "隐私异议撤回邮件投递失败");
-                }
+                // 异步投递撤回码邮件，避免 15s SMTP 阻塞 API 工作线程或拖垮连接池。
+                tokio::spawn(async move {
+                    if let Err(code) =
+                        share_mod_ops::send_withdraw_token(&config, request, &contact, &token).await
+                    {
+                        tracing::warn!(code, "隐私异议撤回邮件投递失败");
+                    }
+                });
             }
         });
     let search = share_mod_search::SearchServices::from_app_state(&state);
@@ -89,6 +112,7 @@ pub fn build_app(state: AppState) -> Router {
 
     Router::new()
         .nest("/api/v1", api_v1)
+        .layer(middleware::from_fn(request_timeout_middleware))
         .layer(middleware::from_fn(request_id_and_no_store_middleware))
         .with_state(state)
 }

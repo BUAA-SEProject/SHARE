@@ -12,13 +12,53 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use share_core::{
-    AppError, AppState, RequestContext, extract_idempotency_key,
+    AppError, AppState, ClientIp, RequestContext, extract_idempotency_key,
     tx_handoffs::NotificationEnqueueInput, verify_csrf_header,
 };
 use share_domain::{AccountId, AuditResult, ScholarId, outbox_events::PRIORITY_VISIBILITY_TIGHTEN};
 use share_storage::{AuditLogInput, IdempotencyScope, PgTx, record_audit_in_tx, sha256_hex};
-use std::sync::Arc;
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{Arc, LazyLock, Mutex},
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
+
+static GUEST_PRIVACY_WINDOW: LazyLock<Mutex<HashMap<String, VecDeque<Instant>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn check_guest_privacy_rate_limit(headers: &HeaderMap, client_ip: Option<std::net::IpAddr>) -> Result<()> {
+    let key = headers
+        .get("x-real-ip")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| client_ip.map(|ip| ip.to_canonical().to_string()));
+    let Some(key) = key else {
+        return Ok(());
+    };
+    const MAX_PER_MINUTE: usize = 10;
+    let window = Duration::from_secs(60);
+    let now = Instant::now();
+    let mut map = GUEST_PRIVACY_WINDOW.lock().unwrap_or_else(|e| e.into_inner());
+    if map.len() >= 4096 {
+        map.retain(|_, q| q.back().is_some_and(|t| now.duration_since(*t) < window));
+    }
+    let q = map.entry(key).or_default();
+    while q.front().is_some_and(|t| now.duration_since(*t) >= window) {
+        q.pop_front();
+    }
+    if q.len() >= MAX_PER_MINUTE {
+        let retry = q
+            .front()
+            .map(|t| window.saturating_sub(now.duration_since(*t)).as_secs().max(1))
+            .unwrap_or(60);
+        return Err(AppError::rate_limited("个人信息异议提交过于频繁，请稍后重试", retry));
+    }
+    q.push_back(now);
+    Ok(())
+}
 
 #[async_trait]
 pub trait VerifiedContactMailer: Send + Sync {
@@ -266,10 +306,14 @@ pub async fn submit_privacy_request(
     State(state): State<AppState>,
     Auth(context): Auth,
     headers: HeaderMap,
+    client_ip: Option<Extension<ClientIp>>,
     mailer: Option<Extension<Arc<dyn VerifiedContactMailer>>>,
     StrictJson(input, body): StrictJson<Submit>,
 ) -> Reply {
     let operation = "submit_privacy_request";
+    if context.session.is_none() {
+        check_guest_privacy_rate_limit(&headers, client_ip.and_then(|Extension(ip)| ip.0))?;
+    }
     let contact = contact_email(&input.contact_email)?;
     let actor = Actor::new(&context, &headers, &contact, &body)?;
     check(

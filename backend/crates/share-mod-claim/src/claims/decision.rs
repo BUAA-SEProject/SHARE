@@ -152,7 +152,7 @@ impl ClaimWriter<'_> {
                         object_version: version,
                         event_type: event_type::SCHOLAR_UPSERTED,
                         priority: PRIORITY_NORMAL,
-                        payload: json!({"data_scope":scope,"claim_state":"claimed"}),
+                        payload: json!({"data_scope":scope,"claim_state":"claimed","change_kind":"claim_approved"}),
                         consumers: &[
                             OutboxConsumer::SearchProjector,
                             OutboxConsumer::StatsProjector,

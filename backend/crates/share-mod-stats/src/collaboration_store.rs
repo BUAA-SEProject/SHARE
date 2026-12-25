@@ -15,7 +15,9 @@ use sqlx::{PgPool, types::Json};
 use tokio::sync::{Semaphore, SemaphorePermit};
 use uuid::Uuid;
 
-use crate::team_clustering::{Clusters, Label, Member, Paper, Scholar, TeamGranularity, cluster};
+use crate::team_clustering::{
+    Clusters, Label, Member, Paper, Scholar, TeamGranularity, TeamSummary, cluster,
+};
 use crate::{
     collaboration::{
         MAX_GRAPH_EDGES, MAX_GRAPH_NODES, OVERVIEW_PARTNERS_PER_SEED, OVERVIEW_SEED_CANDIDATES,
@@ -318,7 +320,8 @@ pub(crate) async fn recheck_graph(pool: &PgPool, graph: &GraphData) -> Result<Gr
     .fetch_all(&mut *tx).await.map_err(db_error)?.into_iter().collect();
     let visibility_version = sqlx::query_scalar(
         "SELECT COALESCE(max(id), 0) FROM outbox_events
-         WHERE priority = $1 AND object_kind IN ('achievement', 'scholar')",
+         WHERE priority = $1 AND object_kind IN ('achievement', 'scholar')
+           AND event_type <> 'SCHOLAR_MERGED'",
     )
     .bind(PRIORITY_VISIBILITY_TIGHTEN)
     .fetch_one(&mut *tx)
@@ -810,18 +813,74 @@ impl LocalGraph {
     }
 
     pub async fn matching_teams(&mut self, key: &str, q: &str) -> Result<HashSet<Uuid>, AppError> {
+        let escaped = q
+            .to_lowercase()
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let pattern = format!("%{escaped}%");
         sqlx::query_scalar(
             "SELECT DISTINCT m.team_id FROM coauthor_team_members m
-            JOIN scholars s ON s.id=m.scholar_id WHERE m.atlas_key=$1
-              AND s.publication_status='published' AND s.data_scope='real'
-              AND strpos(lower(s.name),lower($2)) > 0",
+             JOIN scholars s ON s.id=m.scholar_id
+             WHERE m.atlas_key=$1
+               AND s.publication_status='published' AND s.data_scope='real'
+               AND lower(s.name) LIKE $2 ESCAPE '\\'
+             UNION
+             SELECT t.team_id FROM coauthor_teams t
+             WHERE t.atlas_key=$1
+               AND (lower(t.title) LIKE $2 ESCAPE '\\'
+                    OR lower(COALESCE(t.primary_topic_name,'')) LIKE $2 ESCAPE '\\'
+                    OR lower(COALESCE(t.primary_org_name,'')) LIKE $2 ESCAPE '\\')",
         )
         .bind(key)
-        .bind(q)
+        .bind(&pattern)
         .fetch_all(&mut *self.tx)
         .await
         .map(|v| v.into_iter().collect())
         .map_err(db_error)
+    }
+
+    pub async fn team_cards(
+        &mut self,
+        key: &str,
+        ids: &[Uuid],
+        limit: i64,
+    ) -> Result<Vec<TeamSummary>, AppError> {
+        if ids.is_empty() || limit <= 0 {
+            return Ok(Vec::new());
+        }
+        let rows: Vec<(Json<TeamSummary>,)> = sqlx::query_as(
+            "SELECT card FROM coauthor_teams
+             WHERE atlas_key=$1 AND team_id=ANY($2)
+             ORDER BY rank_pos LIMIT $3",
+        )
+        .bind(key)
+        .bind(ids)
+        .bind(limit)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db_error)?;
+        Ok(rows.into_iter().map(|(Json(card),)| card).collect())
+    }
+
+    pub async fn team_titles(
+        &mut self,
+        key: &str,
+        ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, String>, AppError> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT team_id, title FROM coauthor_teams
+             WHERE atlas_key=$1 AND team_id=ANY($2)",
+        )
+        .bind(key)
+        .bind(ids)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db_error)?;
+        Ok(rows.into_iter().collect())
     }
 
     pub async fn team_members(

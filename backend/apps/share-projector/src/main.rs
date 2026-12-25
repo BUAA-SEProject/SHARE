@@ -130,7 +130,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tokio::spawn(worker(
             state.clone(),
             stop.clone(),
-            poll,
+            Duration::from_secs(30),
             Duration::ZERO,
             "claim_maintenance",
             share_mod_claim::run_claim_maintenance_tick,

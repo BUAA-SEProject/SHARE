@@ -16,7 +16,7 @@ use tokio::net::TcpStream;
 use url::Url;
 use zeroize::Zeroizing;
 
-const SMTP_TIMEOUT: Duration = Duration::from_secs(10);
+const SMTP_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(crate) fn channel_unavailable() -> AppError {
     AppError::Unavailable {

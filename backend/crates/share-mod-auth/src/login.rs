@@ -10,7 +10,7 @@ use rate::LoginIp;
 use share_core::AppError;
 use share_domain::AccountId;
 use share_storage::{AppConfig, PgTx, record_audit_in_tx};
-use sqlx::{Connection, FromRow, PgConnection, PgPool};
+use sqlx::{FromRow, PgPool};
 use std::net::IpAddr;
 use uuid::Uuid;
 
@@ -88,14 +88,12 @@ pub(crate) async fn with_verified_login<T>(
     finish: impl AsyncFnOnce(&mut PgTx<'_>, VerifiedLoginAccount) -> Result<(T, Option<Uuid>), AppError>,
 ) -> Result<T, AppError> {
     let bucket = LoginIp::new(&config.app_secret, ip);
-    let mut gate = bucket.admit(db, request_id).await?;
-    let result = verify_admitted(gate.connection(), &bucket, &request, request_id, finish).await;
-    gate.release(&bucket).await?;
-    result
+    let _permit = bucket.admit(db, request_id).await?;
+    verify_admitted(db, &bucket, &request, request_id, finish).await
 }
 
 async fn verify_admitted<T>(
-    conn: &mut PgConnection,
+    db: &PgPool,
     bucket: &LoginIp,
     request: &LoginRequest,
     request_id: &str,
@@ -105,18 +103,18 @@ async fn verify_admitted<T>(
         let snapshot: Option<(i64, String, Option<i64>)> = sqlx::query_as(
             "SELECT id,password_hash,ceil(extract(epoch FROM locked_until - clock_timestamp()))::bigint
              FROM accounts WHERE username_lower=lower($1)")
-            .bind(request.username()).fetch_optional(&mut *conn).await.map_err(storage_error)?;
+            .bind(request.username()).fetch_optional(db).await.map_err(storage_error)?;
         let Some((id, phc, remaining)) = snapshot else {
             verify_password(request.password_for_verification(), DUMMY_PHC).await?;
-            let tx = conn.begin().await.map_err(storage_error)?;
+            let tx = db.begin().await.map_err(storage_error)?;
             return reject(tx, bucket, request_id, "invalid_credentials", invalid()).await;
         };
         if let Some(s) = remaining.filter(|s| *s > 0) {
-            let tx = conn.begin().await.map_err(storage_error)?;
+            let tx = db.begin().await.map_err(storage_error)?;
             return reject(tx, bucket, request_id, "account_locked", locked(s)).await;
         }
         let check = verify_password(request.password_for_verification(), &phc).await?;
-        let mut tx = conn.begin().await.map_err(storage_error)?;
+        let mut tx = db.begin().await.map_err(storage_error)?;
         let current: Option<CurrentAccount> = sqlx::query_as(
             "SELECT id,public_id,username,display_name,email,is_admin,version,created_at,status,
              password_hash,ceil(extract(epoch FROM locked_until - clock_timestamp()))::bigint AS locked_seconds

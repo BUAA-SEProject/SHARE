@@ -207,19 +207,37 @@ impl Choices {
         // Only the last actual selection owns a value. Later observations
         // with equal values corroborate it without taking ownership.
         if old.same_key {
-            let selected:Vec<String>=sqlx::query_scalar(
-              "SELECT field FROM (
-                 SELECT DISTINCT ON (field) field,
-                    s.source_id=f.source_id AND s.source_record_key=f.source_record_key AS owned
-                 FROM audit_logs l CROSS JOIN LATERAL jsonb_array_elements_text(l.details->'fields') AS field
-                 JOIN source_records s ON s.public_id::text=l.details->>'source_record_id'
-                 JOIN source_records f ON f.public_id=$2
-                 WHERE l.target_public_id=$1 AND l.target_kind='achievement'
-                   AND l.operation_id='process_batch' AND l.details->>'actor'='source_worker'
-                 ORDER BY field,l.after_version DESC,l.id DESC
-               ) AS last_selection WHERE owned")
-               .bind(old.public_id).bind(source).fetch_all(&mut **tx).await?;
-            choices.owned.extend(selected);
+            let owned_rows: Vec<(String, bool)> = sqlx::query_as(
+                "SELECT o.field_name,
+                        s.source_id = f.source_id AND s.source_record_key = f.source_record_key AS owned
+                 FROM achievement_field_owners o
+                 JOIN source_records s ON s.public_id = o.source_record_public_id
+                 JOIN source_records f ON f.public_id = $2
+                 WHERE o.achievement_public_id = $1",
+            )
+            .bind(old.public_id)
+            .bind(source)
+            .fetch_all(&mut **tx)
+            .await?;
+            if !owned_rows.is_empty() {
+                choices
+                    .owned
+                    .extend(owned_rows.into_iter().filter(|(_, owned)| *owned).map(|(f, _)| f));
+            } else {
+                let selected:Vec<String>=sqlx::query_scalar(
+                  "SELECT field FROM (
+                     SELECT DISTINCT ON (field) field,
+                        s.source_id=f.source_id AND s.source_record_key=f.source_record_key AS owned
+                     FROM audit_logs l CROSS JOIN LATERAL jsonb_array_elements_text(l.details->'fields') AS field
+                     JOIN source_records s ON s.public_id::text=l.details->>'source_record_id'
+                     JOIN source_records f ON f.public_id=$2
+                     WHERE l.target_public_id=$1 AND l.target_kind='achievement'
+                       AND l.operation_id='process_batch' AND l.details->>'actor'='source_worker'
+                     ORDER BY field,l.after_version DESC,l.id DESC
+                   ) AS last_selection WHERE owned")
+                   .bind(old.public_id).bind(source).fetch_all(&mut **tx).await?;
+                choices.owned.extend(selected);
+            }
         }
         let decisions:Vec<(String,String,Option<bool>)>=sqlx::query_as(
             "SELECT d.field_name,d.value_kind,

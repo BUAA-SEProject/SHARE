@@ -1,30 +1,29 @@
-//! Admission is serialized per pseudonymous IP through the committed outcome audit.
+//! Admission is serialized per pseudonymous IP through a lightweight in-process
+//! mutex + short PostgreSQL rate-limit check so NO database connection or advisory
+//! lock is ever held across CPU-intensive Argon2id verification.
 use crate::account_audit::account_audit;
 use crate::rate_limit::{digest, storage_error};
 use serde_json::{Value, json};
 use share_core::AppError;
 use share_storage::record_audit_in_tx;
-use sqlx::{Connection, PgConnection, PgPool, Postgres, pool::PoolConnection};
-use std::net::IpAddr;
+use sqlx::PgPool;
+use std::{
+    collections::HashMap,
+    net::IpAddr,
+    sync::{Arc, LazyLock, Mutex},
+};
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
+
+static IP_GATES: LazyLock<Mutex<HashMap<i64, Arc<AsyncMutex<()>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub(super) struct LoginIp {
     key: i64,
     hash: String,
 }
 
-// If cancelled (including while awaiting the lock/unlock acknowledgement), never
-// return a PostgreSQL session that might still own an advisory lock to the pool.
-pub(super) struct GateConnection {
-    conn: PoolConnection<Postgres>,
-    session_lock_possible: bool,
-}
-
-impl Drop for GateConnection {
-    fn drop(&mut self) {
-        if self.session_lock_possible {
-            self.conn.close_on_drop();
-        }
-    }
+pub(super) struct IpPermit {
+    _guard: OwnedMutexGuard<()>,
 }
 
 impl LoginIp {
@@ -43,22 +42,26 @@ impl LoginIp {
                "stage":"credentials"})
     }
 
-    pub(super) async fn admit(
-        &self,
-        db: &PgPool,
-        request_id: &str,
-    ) -> Result<GateConnection, AppError> {
-        let mut gate = GateConnection {
-            conn: db.acquire().await.map_err(storage_error)?,
-            session_lock_possible: false,
-        };
-        let mut tx = gate.conn.begin().await.map_err(storage_error)?;
+    fn ip_mutex(&self) -> Arc<AsyncMutex<()>> {
+        let mut map = IP_GATES.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= 4096 {
+            map.retain(|_, lock| Arc::strong_count(lock) > 1);
+        }
+        map.entry(self.key)
+            .or_insert_with(|| Arc::new(AsyncMutex::new(())))
+            .clone()
+    }
+
+    /// Acquire per-IP permit, verify rate limit in a short PG transaction, and
+    /// immediately release the PG connection before Argon2id runs.
+    pub(super) async fn admit(&self, db: &PgPool, request_id: &str) -> Result<IpPermit, AppError> {
+        let guard = self.ip_mutex().lock_owned().await;
+        let mut tx = db.begin().await.map_err(storage_error)?;
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(self.key)
             .execute(&mut *tx)
             .await
             .map_err(storage_error)?;
-        // Fresh READ COMMITTED snapshot and statement time *after* waiting for the key.
         let seconds: Option<i64> = sqlx::query_scalar(
             "SELECT ceil(extract(epoch FROM created_at + interval '1 minute'
                                             - statement_timestamp()))::bigint FROM audit_logs
@@ -87,34 +90,7 @@ impl LoginIp {
                 seconds.max(1) as u64,
             ));
         }
-        // Bridge the transaction-free Argon2 interval on this same connection. No
-        // second checkout, speculative charge, or window between decision and charge.
-        gate.session_lock_possible = true;
-        sqlx::query("SELECT pg_advisory_lock($1)")
-            .bind(self.key)
-            .execute(&mut *tx)
-            .await
-            .map_err(storage_error)?;
         tx.commit().await.map_err(storage_error)?;
-        Ok(gate)
-    }
-}
-
-impl GateConnection {
-    pub(super) fn connection(&mut self) -> &mut PgConnection {
-        &mut self.conn
-    }
-
-    pub(super) async fn release(mut self, bucket: &LoginIp) -> Result<(), AppError> {
-        let released: bool = sqlx::query_scalar("SELECT pg_advisory_unlock($1)")
-            .bind(bucket.key)
-            .fetch_one(&mut *self.conn)
-            .await
-            .map_err(storage_error)?;
-        if !released {
-            return Err(AppError::Internal("无法释放登录限流锁".into()));
-        }
-        self.session_lock_possible = false;
-        Ok(())
+        Ok(IpPermit { _guard: guard })
     }
 }

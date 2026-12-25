@@ -9,6 +9,49 @@ WITH RECURSIVE metadata AS (
       AND NOT EXISTS (
           SELECT 1 FROM stat_summary_meta receipt WHERE receipt.summary_key = 'stats:event:' || e.id
       )
+), projection_ready AS MATERIALIZED (
+    -- 无筛选时仅做 O(1) 索引探针（ix_achievements_published_type_updated），不再全扫 achievements 主表。
+    SELECT cardinality($5::uuid[]) = 0 AND cardinality($6::uuid[]) = 0
+       AND (
+           EXISTS (
+               SELECT 1 FROM stat_yearly_totals yt
+               WHERE ($1 = 'mixed' OR yt.data_scope = $1) AND yt.achievement_type = $2
+           )
+           OR NOT EXISTS (
+               SELECT 1 FROM stat_org_yearly y
+               WHERE ($1 = 'mixed' OR y.data_scope = $1) AND y.achievement_type = $2
+           )
+       )
+       AND EXISTS (
+           SELECT 1 FROM metadata m
+           WHERE m.status = 'ready' AND EXTRACT(YEAR FROM m.cutoff_at) = EXTRACT(YEAR FROM CURRENT_DATE)
+             AND NOT EXISTS (
+                 SELECT 1 FROM achievements a
+                 WHERE a.type = $2 AND ($1 = 'mixed' OR a.data_scope = $1)
+                   AND a.publication_status = 'published'
+                   AND a.updated_at > m.cutoff_at
+             )
+       )
+       AND NOT EXISTS (
+           SELECT 1 FROM pending_events e
+           WHERE $1 = 'mixed' OR (e.payload->>'data_scope') IS NULL
+              OR (e.payload->>'data_scope') NOT IN ('real','simulated') OR (e.payload->>'data_scope') = $1
+       ) AS ready
+), projection_modes AS MATERIALIZED (
+    SELECT ready AND NOT EXISTS (
+               SELECT 1 FROM stat_org_yearly y JOIN organizations o ON o.id = y.organization_id
+               WHERE o.status = 'merged' AND ($1 = 'mixed' OR y.data_scope = $1)
+           ) AS institutions,
+           ready AND $10 = 'topic' AND $11 = 'topic-v1' AND NOT EXISTS (
+               SELECT 1 FROM topics WHERE system <> $10 AND system_version = $11
+           ) AS topics,
+           ready AS keywords
+    FROM projection_ready
+), need_published AS (
+    SELECT NOT (SELECT ready FROM projection_ready)
+        OR NOT (SELECT institutions FROM projection_modes)
+        OR ($8 = 'topic_distribution' AND NOT (SELECT topics FROM projection_modes))
+        OR ($8 = 'keyword_trend' AND NOT (SELECT keywords FROM projection_modes)) AS needed
 ), eligible AS NOT MATERIALIZED (
     SELECT a.id, a.public_id, a.data_scope, a.publication_status, a.statistical_year, a.keywords, a.updated_at,
            CASE WHEN cardinality(keywords) = 0 THEN false
@@ -29,36 +72,14 @@ WITH RECURSIVE metadata AS (
           WHERE pv.achievement_id = a.id AND pv.is_grant AND pv.published_on IS NOT NULL
       ))
 ), unfiltered_years AS MATERIALIZED (
-    -- 多机构、多领域和多关键词都会重复计数。按年一次计算准确的分母、覆盖数和最新更新时间。
+    -- 仅在预聚合不可用且无筛选时回退扫描主表计算年度分母与覆盖数。
     SELECT statistical_year AS year, count(*) AS year_total, count(*) FILTER (WHERE has_keyword) AS covered,
-           count(*) FILTER (WHERE data_scope = 'real') AS real_count, max(updated_at) AS latest
+           count(*) FILTER (WHERE data_scope = 'real') AS real_count
     FROM eligible
-    WHERE publication_status = 'published' AND cardinality($5::uuid[]) = 0 AND cardinality($6::uuid[]) = 0
+    WHERE NOT (SELECT ready FROM projection_ready)
+      AND publication_status = 'published'
+      AND cardinality($5::uuid[]) = 0 AND cardinality($6::uuid[]) = 0
     GROUP BY statistical_year
-), projection_ready AS (
-    SELECT cardinality($5::uuid[]) = 0 AND cardinality($6::uuid[]) = 0
-       AND EXISTS (
-           SELECT 1 FROM metadata m
-           WHERE m.status = 'ready' AND EXTRACT(YEAR FROM m.cutoff_at) = EXTRACT(YEAR FROM CURRENT_DATE)
-             AND NOT EXISTS (
-                 SELECT 1 FROM unfiltered_years WHERE latest > m.cutoff_at
-             )
-       )
-       AND NOT EXISTS (
-           SELECT 1 FROM pending_events e
-           WHERE $1 = 'mixed' OR (e.payload->>'data_scope') IS NULL
-              OR (e.payload->>'data_scope') NOT IN ('real','simulated') OR (e.payload->>'data_scope') = $1
-       ) AS ready
-), projection_modes AS (
-    SELECT ready AND NOT EXISTS (
-               SELECT 1 FROM stat_org_yearly y JOIN organizations o ON o.id = y.organization_id
-               WHERE o.status = 'merged' AND ($1 = 'mixed' OR y.data_scope = $1)
-           ) AS institutions,
-           ready AND $10 = 'topic' AND $11 = 'topic-v1' AND NOT EXISTS (
-               SELECT 1 FROM topics WHERE system <> $10 AND system_version = $11
-           ) AS topics,
-           ready AS keywords
-    FROM projection_ready
 ), organization_path(original_id, current_id, next_id, seen) AS (
     SELECT id, id, merged_into_id, ARRAY[id] FROM organizations
     WHERE cardinality($6::uuid[]) > 0 OR NOT (SELECT institutions FROM projection_modes)
@@ -101,8 +122,19 @@ WITH RECURSIVE metadata AS (
     SELECT id, data_scope, statistical_year, has_keyword,
            CASE WHEN $8 = 'keyword_trend' AND NOT (SELECT keywords FROM projection_modes)
                 THEN keywords END AS keywords
-    FROM candidates WHERE publication_status = 'published'
-), yearly_totals AS (
+    FROM candidates
+    WHERE (SELECT needed FROM need_published) AND publication_status = 'published'
+), yearly_totals AS MATERIALIZED (
+    SELECT NULLIF(yt.stat_year, 0) AS year,
+           sum(yt.year_total)::bigint AS year_total,
+           sum(yt.covered_count)::bigint AS covered,
+           sum(yt.year_total) FILTER (WHERE yt.data_scope = 'real')::bigint AS real_count
+    FROM stat_yearly_totals yt
+    WHERE (SELECT ready FROM projection_ready)
+      AND ($1 = 'mixed' OR yt.data_scope = $1) AND yt.achievement_type = $2
+      AND ($3 IS NULL OR yt.stat_year >= $3) AND ($4 IS NULL OR yt.stat_year BETWEEN 1000 AND $4)
+    GROUP BY NULLIF(yt.stat_year, 0)
+    UNION ALL
     SELECT year, year_total, covered, real_count FROM unfiltered_years
     UNION ALL
     SELECT statistical_year, count(*), count(*) FILTER (WHERE has_keyword),
@@ -184,10 +216,24 @@ WITH RECURSIVE metadata AS (
       AND char_length(btrim(word)) BETWEEN 1 AND 100
     GROUP BY p.statistical_year, btrim(word)
     UNION ALL
+    -- 单一数据域（real / simulated）走 ix_stat_keyword_yearly_topk 按年 LATERAL Top-(N+1) 索引快路径，0 溢盘。
+    SELECT yt.year, topk.normalized_keyword, topk.achievement_count::bigint
+    FROM yearly_totals yt
+    CROSS JOIN LATERAL (
+        SELECT k.normalized_keyword, k.achievement_count
+        FROM stat_keyword_yearly k
+        WHERE k.data_scope = $1 AND k.achievement_type = $2 AND k.stat_year = yt.year
+        ORDER BY k.achievement_count DESC, k.normalized_keyword COLLATE "C"
+        LIMIT $9 + 1
+    ) topk
+    WHERE $8 = 'keyword_trend' AND (SELECT keywords FROM projection_modes)
+      AND $1 <> 'mixed' AND yt.year IS NOT NULL
+    UNION ALL
+    -- mixed 域按年合并 real + simulated。
     SELECT stat_year, normalized_keyword, sum(achievement_count)::bigint
     FROM stat_keyword_yearly y
     WHERE $8 = 'keyword_trend' AND (SELECT keywords FROM projection_modes)
-      AND ($1 = 'mixed' OR y.data_scope = $1) AND y.achievement_type = $2 AND y.stat_year > 0
+      AND $1 = 'mixed' AND y.achievement_type = $2 AND y.stat_year > 0
       AND ($3 IS NULL OR y.stat_year >= $3) AND ($4 IS NULL OR y.stat_year <= $4)
     GROUP BY stat_year, normalized_keyword
 ), keywords AS (

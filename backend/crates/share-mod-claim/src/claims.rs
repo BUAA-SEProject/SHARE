@@ -92,6 +92,25 @@ pub(crate) async fn expire_proofs(
     actor: Option<&VerifiedSession>,
     id: Option<ClaimId>,
 ) -> Result<usize, AppError> {
+    let has_expired: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM claim_applications AS claim
+            WHERE claim.claim_status='pending_review' AND ($1::uuid IS NULL OR claim.public_id=$1)
+              AND ($3::bigint IS NULL OR CASE WHEN $2 AND $1::uuid IS NULL THEN claim.applicant_account_id<>$3 ELSE $2 OR claim.applicant_account_id=$3 END)
+              AND NOT EXISTS (SELECT 1 FROM control_proofs proof WHERE proof.claim_id=claim.id
+                  AND proof.account_id=claim.applicant_account_id AND proof.evidence_version=claim.evidence_version
+                  AND proof.invalidated_at IS NULL AND proof.expires_at>statement_timestamp())
+         )",
+    )
+    .bind(id.map(|claim| claim.0))
+    .bind(actor.is_some_and(|session| session.is_admin))
+    .bind(actor.map(|session| session.account_db_id))
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db)?;
+    if !has_expired {
+        return Ok(0);
+    }
     let expired: Vec<(Uuid,i64)> = sqlx::query_as(
         "UPDATE claim_applications AS claim
          SET claim_status='needs_supplement', control_status='expired', reason='控制证明已过期，请重新验证', version=version+1, updated_at=statement_timestamp()
@@ -153,13 +172,6 @@ pub struct PagePosition {
     pub first_page_total: i64,
 }
 
-#[derive(FromRow)]
-struct PageRow {
-    #[sqlx(flatten)]
-    item: ClaimView,
-    page_total: i64,
-}
-
 pub struct ClaimPage {
     pub items: Vec<ClaimView>,
     pub next: Option<PagePosition>,
@@ -184,19 +196,26 @@ pub async fn list(
     let filter = " WHERE ((NOT $2 AND visible.account_id=$1) OR ($2 AND visible.account_id<>$1)) AND ($3::text IS NULL OR visible.claim_status=$3)";
     let status = status.as_ref().and_then(Value::as_str);
     let first_page_total = after.as_ref().map(|pos| pos.first_page_total);
-    let count = if first_page_total.is_some() {
-        "0::bigint"
+    let computed_total = if let Some(total) = first_page_total {
+        total
     } else {
-        "count(*) OVER ()"
+        sqlx::query_scalar(
+            "SELECT count(*) FROM claim_applications
+             WHERE ((NOT $2 AND applicant_account_id=$1) OR ($2 AND applicant_account_id<>$1))
+               AND ($3::text IS NULL OR claim_status=$3)",
+        )
+        .bind(actor.account_db_id)
+        .bind(actor.is_admin)
+        .bind(status)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(db)?
     };
-    let rows: Vec<PageRow> = sqlx::query_as(&format!("SELECT visible.*, {count} AS page_total FROM ({VIEW}) visible {filter}
+    let mut items: Vec<ClaimView> = sqlx::query_as(&format!("SELECT visible.* FROM ({VIEW}) visible {filter}
         AND ($4::timestamptz IS NULL OR visible.created_at<$4 OR (visible.created_at=$4 AND visible.id>$5))
         ORDER BY visible.created_at DESC,visible.id ASC LIMIT $6"))
         .bind(actor.account_public_id.0).bind(actor.is_admin).bind(status).bind(after.as_ref().map(|pos| pos.created_at)).bind(after.map(|pos| pos.id)).bind(i64::from(size)+1).fetch_all(&mut **tx).await.map_err(db)?;
-    let total = first_page_total
-        .or_else(|| rows.first().map(|row| row.page_total))
-        .unwrap_or_default();
-    let mut items: Vec<_> = rows.into_iter().map(|row| row.item).collect();
+    let total = computed_total;
     let next = if items.len() > usize::from(size) {
         items.pop();
         items.last().map(|item| PagePosition {

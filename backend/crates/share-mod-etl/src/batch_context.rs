@@ -340,36 +340,95 @@ impl BatchContext {
             return Ok(());
         }
         let audits = std::mem::take(&mut self.pending_audits);
-        let mut targets = Vec::with_capacity(audits.len());
-        let mut befores = Vec::with_capacity(audits.len());
-        let mut afters = Vec::with_capacity(audits.len());
-        let mut req_ids = Vec::with_capacity(audits.len());
-        let mut details = Vec::with_capacity(audits.len());
-        for a in audits {
-            targets.push(a.target_public_id);
-            befores.push(a.before_version);
-            afters.push(a.after_version);
-            req_ids.push(a.request_id);
-            details.push(a.details);
+        // 1. 批量维护 O(1) 字段归属表，供同源重入时快速判断字段归属而无需扫描 audit_logs。
+        let mut latest_owners: HashMap<(Uuid, String), (Uuid, i64)> = HashMap::new();
+        let mut created_count = 0usize;
+        let mut updated_count = 0usize;
+        let mut duplicate_risk_count = 0usize;
+        let first_req_id = audits[0].request_id.clone();
+        for a in &audits {
+            if a.before_version.is_some() {
+                updated_count += 1;
+            } else {
+                created_count += 1;
+            }
+            if a.details.get("duplicate_risk").and_then(Value::as_bool) == Some(true) {
+                duplicate_risk_count += 1;
+            }
+            if let Some(source_id) = a
+                .details
+                .get("source_record_id")
+                .and_then(Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok())
+                && let Some(fields) = a.details.get("fields").and_then(Value::as_array)
+            {
+                for field in fields.iter().filter_map(Value::as_str) {
+                    let key = (a.target_public_id, field.to_string());
+                    match latest_owners.get_mut(&key) {
+                        Some(entry) if a.after_version >= entry.1 => {
+                            *entry = (source_id, a.after_version);
+                        }
+                        None => {
+                            latest_owners.insert(key, (source_id, a.after_version));
+                        }
+                        _ => {}
+                    }
+                }
+            }
         }
+        if !latest_owners.is_empty() {
+            let mut ach_ids = Vec::with_capacity(latest_owners.len());
+            let mut field_names = Vec::with_capacity(latest_owners.len());
+            let mut src_ids = Vec::with_capacity(latest_owners.len());
+            let mut versions = Vec::with_capacity(latest_owners.len());
+            for ((ach_id, field), (src_id, ver)) in latest_owners {
+                ach_ids.push(ach_id);
+                field_names.push(field);
+                src_ids.push(src_id);
+                versions.push(ver);
+            }
+            sqlx::query(
+                "INSERT INTO achievement_field_owners (
+                    achievement_public_id, field_name, source_record_public_id, after_version
+                 )
+                 SELECT u.ach_id, u.field_name, u.src_id, u.ver
+                 FROM unnest($1::uuid[], $2::text[], $3::uuid[], $4::bigint[])
+                      AS u(ach_id, field_name, src_id, ver)
+                 ON CONFLICT (achievement_public_id, field_name) DO UPDATE
+                 SET source_record_public_id = EXCLUDED.source_record_public_id,
+                     after_version = EXCLUDED.after_version,
+                     updated_at = now()
+                 WHERE EXCLUDED.after_version >= achievement_field_owners.after_version",
+            )
+            .bind(ach_ids)
+            .bind(field_names)
+            .bind(src_ids)
+            .bind(versions)
+            .execute(&mut **tx)
+            .await?;
+        }
+        // 2. 按批写 1 条成果入库汇总审计（DI26/AC31），避免 100 万数据集产 100 万条重复审计行。
+        let summary = serde_json::json!({
+            "actor": "source_worker",
+            "record_count": audits.len(),
+            "created_count": created_count,
+            "updated_count": updated_count,
+            "duplicate_risk_count": duplicate_risk_count,
+            "rule_version": "sp02-v1",
+        });
         sqlx::query(
             "INSERT INTO audit_logs (
                 actor_kind, actor_account_id, operator_id, operation_id,
                 target_kind, target_public_id, result, before_version, after_version,
                 reason, request_id, details
              )
-             SELECT 'system', NULL, NULL, 'process_batch',
-                    'achievement', u.target, $1, u.before_v, u.after_v,
-                    NULL, u.req_id, u.details
-             FROM unnest($2::uuid[], $3::bigint[], $4::bigint[], $5::text[], $6::jsonb[])
-                  AS u(target, before_v, after_v, req_id, details)",
+             VALUES ('system', NULL, NULL, 'process_batch',
+                     'achievement_batch', NULL, $1, NULL, NULL,
+                     'batch_summary', $2, $3)",
         )
         .bind(AuditResult::Succeeded.as_str())
-        .bind(targets)
-        .bind(befores)
-        .bind(afters)
-        .bind(req_ids)
-        .bind(details)
+        .bind(first_req_id)
+        .bind(summary)
         .execute(&mut **tx)
         .await?;
         Ok(())

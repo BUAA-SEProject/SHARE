@@ -31,7 +31,9 @@ use crate::{
         cluster_permit, edge_key, invalid, load_graph, public_evidence, recheck_graph,
     },
     team_atlas::atlas_key,
-    team_clustering::{MAX_TEAMS, Member, Members, TeamAtlasPayload, TeamGranularity},
+    team_clustering::{
+        MAX_TEAMS, Member, Members, TeamAtlasPayload, TeamGranularity, TeamSummary,
+    },
 };
 
 const MAX_DISPLAY_NODES: usize = 200;
@@ -878,6 +880,7 @@ struct TeamSnapshot {
     payload: TeamAtlasPayload,
     membership: Membership,
     bytes: usize,
+    cached_default_responses: Mutex<HashMap<usize, Bytes>>,
 }
 
 impl TeamSnapshot {
@@ -932,9 +935,16 @@ impl TeamSnapshot {
             }
     }
 
-    fn display(&self, atlas_matches: HashSet<Uuid>, max: usize, q: &str) -> Value {
+    fn display(
+        &self,
+        atlas_matches: HashSet<Uuid>,
+        extra_tail_teams: &[TeamSummary],
+        max: usize,
+        q: &str,
+    ) -> Value {
         let p = &self.payload;
-        let mut selected: Vec<_> = p.teams.iter().take(max).collect();
+        let total_teams = p.total_teams.unwrap_or(p.teams.len());
+        let mut selected: Vec<&TeamSummary> = p.teams.iter().take(max).collect();
         let matched = if q.is_empty() {
             None
         } else {
@@ -949,6 +959,7 @@ impl TeamSnapshot {
                     .collect(),
             };
             let mut ids = Vec::new();
+            let mut seen_ids = HashSet::new();
             for (i, t) in p.teams.iter().enumerate() {
                 if found.contains(&t.team_id)
                     || matches(&t.title)
@@ -959,9 +970,23 @@ impl TeamSnapshot {
                     || t.leaders.iter().any(|m| matches(&m.name))
                 {
                     ids.push(t.team_id);
+                    seen_ids.insert(t.team_id);
                     if i >= max && selected.len() < max + 50 {
                         selected.push(t);
                     }
+                }
+            }
+            for t in extra_tail_teams {
+                if seen_ids.insert(t.team_id) {
+                    ids.push(t.team_id);
+                    if selected.len() < max + 50 {
+                        selected.push(t);
+                    }
+                }
+            }
+            for id in found {
+                if seen_ids.insert(id) {
+                    ids.push(id);
                 }
             }
             Some(ids)
@@ -983,13 +1008,32 @@ impl TeamSnapshot {
         };
         json!({
             "teams":selected,"edges":edges,"granularity":self.key.granularity,"source":source,
-            "filters":self.key.query,"total_teams":p.teams.len(),"displayed_teams":selected.len(),
+            "filters":self.key.query,"total_teams":total_teams,"displayed_teams":selected.len(),
             "total_edges":p.total_edges,"displayed_edges":edges.len(),"eligible_scholar_count":self.eligible,
             "covered_scholar_count":p.covered_scholar_count,"matched_team_ids":matched,"size_histogram":p.size_histogram,
             "data_scope":"real","real_count":p.real_count,"simulated_count":0,"data_version":self.version,
             "snapshot_id":self.version.to_string(),"expires_at":self.expires_at(),
             "generated_at":self.generated_at,"cutoff_at":self.cutoff_at
         })
+    }
+
+    fn display_default_bytes(&self, max: usize) -> Result<Bytes, AppError> {
+        if let Ok(cache) = self.cached_default_responses.lock()
+            && let Some(bytes) = cache.get(&max)
+        {
+            return Ok(bytes.clone());
+        }
+        let body = self.display(HashSet::new(), &[], max, "");
+        let bytes = Bytes::from(
+            serde_json::to_vec(&body).map_err(|e| AppError::Internal(e.to_string()))?,
+        );
+        if let Ok(mut cache) = self.cached_default_responses.lock() {
+            if cache.len() >= 8 {
+                cache.clear();
+            }
+            cache.insert(max, bytes.clone());
+        }
+        Ok(bytes)
     }
 }
 
@@ -1074,7 +1118,7 @@ async fn collaboration_teams(
     State(state): State<AppState>,
     Extension(snapshots): Extension<Snapshots>,
     query: Result<Query<TeamsQuery>, QueryRejection>,
-) -> TeamResult {
+) -> Result<axum::response::Response, TeamError> {
     let Query(q) = query.map_err(|_| invalid_team("团队查询参数无效"))?;
     let max = q.max_teams.unwrap_or(2000);
     let text = q.q.as_deref().unwrap_or_default().trim();
@@ -1111,11 +1155,21 @@ async fn collaboration_teams(
         }
     }
     let mut matches = HashSet::new();
+    let mut extra_tail_teams = Vec::new();
     let snapshot = if let Some(s) = hit {
         if let Membership::Atlas { key, .. } = &s.membership
             && !text.is_empty()
         {
             matches = graph.matching_teams(key, &text.to_lowercase()).await?;
+            let in_core: HashSet<Uuid> = s.payload.teams.iter().map(|t| t.team_id).collect();
+            let missing: Vec<Uuid> = matches
+                .iter()
+                .copied()
+                .filter(|id| !in_core.contains(id))
+                .collect();
+            if !missing.is_empty() {
+                extra_tail_teams = graph.team_cards(key, &missing, 50).await?;
+            }
         }
         graph.finish().await?;
         s
@@ -1126,17 +1180,27 @@ async fn collaboration_teams(
         };
         let (payload, membership, eligible, generated_at) = if let Some(a) = loaded {
             let key = atlas.unwrap();
-            if !text.is_empty() {
-                matches = graph.matching_teams(&key, &text.to_lowercase()).await?;
-            }
-            graph.finish().await?;
             let membership = Membership::Atlas {
-                key,
+                key: key.clone(),
                 version: a.graph_version,
             };
             let eligible = a.eligible_scholars;
             let generated_at = a.generated_at;
-            (a.decode().await?, membership, eligible, generated_at)
+            let decoded = a.decode().await?;
+            if !text.is_empty() {
+                matches = graph.matching_teams(&key, &text.to_lowercase()).await?;
+                let in_core: HashSet<Uuid> = decoded.teams.iter().map(|t| t.team_id).collect();
+                let missing: Vec<Uuid> = matches
+                    .iter()
+                    .copied()
+                    .filter(|id| !in_core.contains(id))
+                    .collect();
+                if !missing.is_empty() {
+                    extra_tail_teams = graph.team_cards(&key, &missing, 50).await?;
+                }
+            }
+            graph.finish().await?;
+            (decoded, membership, eligible, generated_at)
         } else {
             let permit = match CLUSTER_SEMAPHORE.try_acquire() {
                 Ok(permit) => permit,
@@ -1175,12 +1239,23 @@ async fn collaboration_teams(
             payload,
             membership,
             bytes: 0,
+            cached_default_responses: Mutex::new(HashMap::new()),
         })?;
         *cached = Some(s.version);
         s
     };
     drop(cached);
-    Ok(Json(snapshot.display(matches, usize::from(max), text)))
+    if text.is_empty() {
+        let bytes = snapshot.display_default_bytes(usize::from(max))?;
+        return Ok(([(header::CONTENT_TYPE, "application/json")], bytes).into_response());
+    }
+    Ok(Json(snapshot.display(
+        matches,
+        &extra_tail_teams,
+        usize::from(max),
+        text,
+    ))
+    .into_response())
 }
 
 async fn team_detail(
@@ -1202,12 +1277,28 @@ async fn team_detail(
         return Err(expired().into());
     }
     snapshot.check_generation(&mut graph).await?;
-    let team = snapshot
+    let team_owned: TeamSummary = match snapshot
         .payload
         .teams
         .iter()
         .find(|t| t.team_id == team_id)
-        .ok_or_else(|| AppError::NotFound("团队不在快照中".into()))?;
+        .cloned()
+    {
+        Some(t) => t,
+        None => {
+            if let Membership::Atlas { key, .. } = &snapshot.membership {
+                graph
+                    .team_cards(key, &[team_id], 1)
+                    .await?
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| AppError::NotFound("团队不在快照中".into()))?
+            } else {
+                return Err(AppError::NotFound("团队不在快照中".into()).into());
+            }
+        }
+    };
+    let team = &team_owned;
     let (members, key, owners) = match &snapshot.membership {
         Membership::Atlas { key, .. } => (
             graph.team_members(key, team_id, limit).await?,
@@ -1229,16 +1320,32 @@ async fn team_detail(
     let people = graph.people(&ids).await?;
     let edges = graph.induced_edges(&ids).await?;
     let partners = graph.bridges(&internal_ids, team_id, key, owners).await?;
-    graph.finish().await?;
-    let titles: HashMap<_, _> = snapshot
+    let mut titles: HashMap<Uuid, String> = snapshot
         .payload
         .teams
         .iter()
-        .map(|t| (t.team_id, &t.title))
+        .map(|t| (t.team_id, t.title.clone()))
         .collect();
+    if let Some(atlas_key_str) = key {
+        let missing_ids: Vec<Uuid> = partners
+            .values()
+            .flatten()
+            .map(|(id, _)| *id)
+            .filter(|id| !titles.contains_key(id))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        if !missing_ids.is_empty() {
+            titles.extend(graph.team_titles(atlas_key_str, &missing_ids).await?);
+        }
+    }
+    graph.finish().await?;
     let nodes = members.iter().zip(&people).map(|(m, p)| {
         let bridges: Vec<_> = partners.get(&m.scholar_id).into_iter().flatten()
-            .map(|(id, weight)| json!({"team_id":id, "title":titles[id], "weight":weight}))
+            .map(|(id, weight)| {
+                let title = titles.get(id).map(String::as_str).unwrap_or("未命名团队");
+                json!({"team_id":id, "title":title, "weight":weight})
+            })
             .collect();
         json!({
             "id":m.public_id, "name":p.name, "affiliation":p.affiliation, "degree":m.internal_degree,
@@ -1366,6 +1473,7 @@ mod tests {
                         version: 1,
                     },
                     bytes: 0,
+                    cached_default_responses: Mutex::new(HashMap::new()),
                 })
                 .unwrap()
         };

@@ -1,5 +1,12 @@
 WITH RECURSIVE eligible AS MATERIALIZED (
-    SELECT a.id, a.type, a.data_scope, a.statistical_year, a.keywords
+    SELECT a.id, a.type, a.data_scope, a.statistical_year, a.keywords,
+           CASE WHEN cardinality(a.keywords) = 0 THEN false
+                WHEN char_length(btrim(a.keywords[1])) BETWEEN 1 AND 100 THEN true
+                ELSE EXISTS (
+                    SELECT 1 FROM unnest(a.keywords) words(word)
+                    WHERE char_length(btrim(word)) BETWEEN 1 AND 100
+                )
+           END AS has_keyword
     FROM achievements a
     WHERE a.publication_status = 'published' AND a.data_scope = ANY($1::text[])
       AND (a.statistical_year IS NULL OR a.statistical_year <= EXTRACT(YEAR FROM CURRENT_DATE))
@@ -8,6 +15,13 @@ WITH RECURSIVE eligible AS MATERIALIZED (
           SELECT 1 FROM patent_publication_versions pv
           WHERE pv.achievement_id = a.id AND pv.is_grant AND pv.published_on IS NOT NULL
       ))
+), yearly_totals_refresh AS (
+    INSERT INTO stat_yearly_totals
+        (data_scope, achievement_type, stat_year, year_total, covered_count, data_version)
+    SELECT data_scope, type, COALESCE(statistical_year, 0), count(*),
+           count(*) FILTER (WHERE has_keyword), $2
+    FROM eligible
+    GROUP BY data_scope, type, COALESCE(statistical_year, 0)
 ), organization_path(original_id, current_id, next_id, seen) AS (
     SELECT id, id, merged_into_id, ARRAY[id] FROM organizations
     UNION ALL
