@@ -247,15 +247,23 @@ impl RunDelta {
     }
 }
 
+#[derive(Default, Clone, Copy, Debug)]
+pub(super) struct MergeFlags {
+    pub allow_overlap: bool,
+    pub allow_multi_orcid: bool,
+}
+
 pub(super) async fn apply_merge_tx(
     tx: &mut PgTx<'_>,
     d: &Decision<'_>,
     target: Uuid,
     other: Uuid,
 ) -> Result<Uuid> {
-    Ok(apply_merge_tx_with_run(tx, d, target, other, None, false)
-        .await?
-        .0)
+    Ok(
+        apply_merge_tx_with_run(tx, d, target, other, None, MergeFlags::default())
+            .await?
+            .0,
+    )
 }
 
 pub(super) async fn apply_merge_tx_with_run(
@@ -264,7 +272,7 @@ pub(super) async fn apply_merge_tx_with_run(
     target: Uuid,
     other: Uuid,
     run_id: Option<i64>,
-    allow_overlap: bool,
+    flags: MergeFlags,
 ) -> Result<(Uuid, RunDelta)> {
     let rows = people(tx, &[target, other]).await?;
     let mut kept = rows
@@ -285,7 +293,7 @@ pub(super) async fn apply_merge_tx_with_run(
         .fetch_one(&mut **tx)
         .await
         .map_err(db)?;
-        let overlap_blocked: bool = if allow_overlap {
+        let overlap_blocked: bool = if flags.allow_overlap {
             // 允许同 ORCID 经复核折叠同角色重复署名，但若同一成果上角色不同仍阻止自动合并。
             sqlx::query_scalar(
                 "SELECT EXISTS(SELECT FROM contributions WHERE scholar_id=ANY($1) AND status='confirmed'
@@ -307,7 +315,7 @@ pub(super) async fn apply_merge_tx_with_run(
         };
         if excluded_pair
             || overlap_blocked
-            || ids.len() > 1
+            || (!flags.allow_multi_orcid && ids.len() > 1)
             || aliases(kept["name"].as_str().unwrap(), &rows).len() > 20
             || name_key::names_hard_conflict(
                 rows[0]["name"].as_str().unwrap(),

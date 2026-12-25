@@ -346,7 +346,8 @@ async fn load_cached_llm(pool: &PgPool, b: &Bucket) -> Result<HashMap<String, St
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT case_key, candidate_payload->>'llm_sig' FROM governance_cases
          WHERE organization_id IS NOT DISTINCT FROM $1 AND name_key=$2
-           AND case_kind='contribution_micro_cluster' AND state='awaiting_evidence'
+           AND ((case_kind='contribution_micro_cluster' AND state='awaiting_evidence')
+                OR (case_kind='scholar_pair' AND state='needs_human_review'))
            AND candidate_payload ? 'llm_sig'",
     )
     .bind(b.organization_id)
@@ -376,6 +377,9 @@ async fn save_pairs(
             if let Some(rv) = review_version {
                 payload["review_v"] = json!(rv);
             }
+            if let Some(sig) = &p.llm_sig {
+                payload["llm_sig"] = json!(sig);
+            }
             persist(
                 tx,
                 Exception {
@@ -396,7 +400,10 @@ async fn save_pairs(
                 a.public_id,
                 b.public_id,
                 run_id,
-                p.allow_overlap,
+                apply::MergeFlags {
+                    allow_overlap: p.allow_overlap,
+                    allow_multi_orcid: p.allow_multi_orcid,
+                },
             )
             .await?;
             delta.add(d);

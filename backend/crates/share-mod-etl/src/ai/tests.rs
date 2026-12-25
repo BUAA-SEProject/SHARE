@@ -1335,9 +1335,16 @@ async fn human_merge_handles_overlap_exclusion_and_dual_orcid_with_undo() {
         answer: &Answer::default(),
     };
     assert!(
-        apply::apply_merge_tx_with_run(&mut tx, &auto_d, ids[0], ids[1], None, false)
-            .await
-            .is_err()
+        apply::apply_merge_tx_with_run(
+            &mut tx,
+            &auto_d,
+            ids[0],
+            ids[1],
+            None,
+            apply::MergeFlags::default(),
+        )
+        .await
+        .is_err()
     );
     tx.rollback().await.unwrap();
 
@@ -1401,4 +1408,126 @@ async fn human_merge_handles_overlap_exclusion_and_dual_orcid_with_undo() {
     .unwrap();
     assert!(dual_ok);
     tx.rollback().await.unwrap();
+
+    // 4. 自动多 ORCID 合并仅在 allow_multi_orcid=true 时放行并保留主 ORCID，且支持一键撤销
+    let mut tx = pool.begin().await.unwrap();
+    assert!(
+        apply::apply_merge_tx_with_run(
+            &mut tx,
+            &auto_d,
+            ids[2],
+            ids[3],
+            None,
+            apply::MergeFlags::default(),
+        )
+        .await
+        .is_err()
+    );
+    let (auto_dual_dec, _) = apply::apply_merge_tx_with_run(
+        &mut tx,
+        &auto_d,
+        ids[2],
+        ids[3],
+        None,
+        apply::MergeFlags {
+            allow_overlap: false,
+            allow_multi_orcid: true,
+        },
+    )
+    .await
+    .unwrap();
+    let auto_dual_ok: bool = sqlx::query_scalar(
+        "SELECT (SELECT orcid='0000-0002-6709-9506' FROM scholars WHERE id=3)
+         AND (SELECT publication_status='merged' AND orcid IS NULL FROM scholars WHERE id=4)",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert!(auto_dual_ok);
+    assert!(matches!(
+        undo_decision_tx(&mut tx, auto_dual_dec, 9, false, "撤销多ORCID自动合并")
+            .await
+            .unwrap(),
+        UndoResult::Undone { .. }
+    ));
+    let restored_orcid: Option<String> =
+        sqlx::query_scalar("SELECT orcid FROM scholars WHERE id=4")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(restored_orcid.as_deref(), Some("0000-0002-5866-5828"));
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn multi_orcid_cluster_routes_to_llm_linearly_and_caches() {
+    let mut b = block();
+    b.people = vec![
+        scholar(1, "Weichao Zhang"),
+        scholar(2, "Weichao Zhang"),
+        scholar(3, "Weichao Zhang"),
+    ];
+    b.key = parse_name("Weichao Zhang").canonical_key;
+    b.people[0].orcid = Some("0000-0002-6682-6601".into());
+    b.people[0].works = [1, 4, 5].into();
+    b.people[1].orcid = Some("0000-0002-7570-5764".into());
+    b.people[1].works = [2, 6].into();
+    b.people[2].orcid = Some("0000-0003-4994-1779".into());
+    b.people[2].works = [3].into();
+    for s in &mut b.people {
+        s.team.confirmed = [101, 102, 103, 104, 105].into();
+    }
+    let vectors: Vectors = (1..=6).map(|id| (id, vec![1., 0.])).collect();
+
+    // 1. LLM 确认同一人：3 个不同 ORCID 仅需 2 次调用（非 C(3,2)=3），全部向主档案 1 合并并标记 allow_multi_orcid。
+    let m_merge = Probe {
+        choice: 1,
+        confidence: Some(0.95),
+        vectors: vectors.clone(),
+        ..Default::default()
+    };
+    let p = b.solve(&m_merge, &settings()).await.unwrap();
+    assert_eq!(p.pairs.len(), 2);
+    assert!(p.pairs.iter().all(|pair| pair.survivor == 1 && pair.review.is_none() && pair.allow_multi_orcid));
+    assert_eq!(m_merge.requests.lock().unwrap().len(), 2);
+
+    // 2. LLM 明确判非同一人（choice=0, conf=0.80）：0 条人工审核卡片。
+    let m_diff = Probe {
+        choice: 0,
+        confidence: Some(0.80),
+        vectors: vectors.clone(),
+        ..Default::default()
+    };
+    let p_diff = b.solve(&m_diff, &settings()).await.unwrap();
+    assert!(p_diff.pairs.is_empty());
+
+    // 3. LLM 不确定（choice=0, conf=0.50）：仅向主档案 1 产生 2 条线性人工单（非 3 条）并产出 llm_sig，二次命中缓存 0 调用。
+    let m_unc = Probe {
+        choice: 0,
+        confidence: Some(0.50),
+        vectors: vectors.clone(),
+        ..Default::default()
+    };
+    let p_unc = b.solve(&m_unc, &settings()).await.unwrap();
+    assert_eq!(p_unc.pairs.len(), 2);
+    assert!(p_unc.pairs.iter().all(|pair| pair.survivor == 1 && pair.review == Some(Review::Identity) && pair.llm_sig.is_some()));
+    let cache: HashMap<String, String> = p_unc
+        .pairs
+        .iter()
+        .map(|pair| {
+            (
+                format!("pair:{}:{}", pair.survivor.min(pair.absorbed), pair.survivor.max(pair.absorbed)),
+                pair.llm_sig.clone().unwrap(),
+            )
+        })
+        .collect();
+    let m_cached = Probe {
+        choice: 0,
+        confidence: Some(0.50),
+        vectors,
+        ..Default::default()
+    };
+    let p_cached = b.solve_with_cache(&m_cached, &settings(), &cache).await.unwrap();
+    assert_eq!(p_cached.pairs.len(), 2);
+    assert!(m_cached.requests.lock().unwrap().is_empty());
 }
