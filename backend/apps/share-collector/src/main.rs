@@ -70,9 +70,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .max(50);
 
     let config = AppConfig::from_env()?;
-    let pool = connect_pg_pool(&config.database_url, 16).await?;
-    ensure_initial_schema(&pool).await?;
-    let state = build_worker_state(pool, config);
+    let run_ai_once = std::env::args().any(|arg| arg == "--ai-once");
+    // 采集入库与 AI 治理使用独立数据库连接池，避免 16-24 并发治理与并行补录论文互相饿死连接。
+    let etl_pool = connect_pg_pool(&config.database_url, 8).await?;
+    ensure_initial_schema(&etl_pool).await?;
+    let state = build_worker_state(etl_pool, config.clone());
 
     tracing::info!(
         collection_module = share_mod_collection::MODULE_ID,
@@ -82,8 +84,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "share-collector worker started"
     );
 
-    if std::env::args().any(|arg| arg == "--ai-once") {
-        let total = share_mod_etl::run_ai_governance_worker_tick(&state).await?;
+    if run_ai_once {
+        let ai_pool = connect_pg_pool(&config.database_url, 24).await?;
+        let ai_state = build_worker_state(ai_pool, config);
+        let total = share_mod_etl::run_ai_governance_worker_tick(&ai_state).await?;
         tracing::info!(processed_items = total, "自动治理单轮完成");
         return Ok(());
     }
@@ -96,8 +100,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    let ai_pool = connect_pg_pool(&config.database_url, 24).await?;
+    let ai_state = build_worker_state(ai_pool, config);
     let (stop, mut shutdown) = tokio::sync::watch::channel(false);
-    let ai_state = state.clone();
     let delay = Duration::from_millis(poll_ms);
     let ai = tokio::spawn(async move {
         while !*shutdown.borrow() {

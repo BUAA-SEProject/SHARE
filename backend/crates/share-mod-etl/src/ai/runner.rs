@@ -1,16 +1,17 @@
 //! 脏桶领取、快照装载与结果提交。模型调用期间不持有事务。
 use super::{
-    apply, budget::Policy, embedding, identity_engine::*, indexer::CREDIT_ORGS,
+    apply, budget::Policy, embedding, identity_engine::*, indexer, indexer::CREDIT_ORGS,
     name_key::parse_name, runs,
 };
 use crate::scholar_tx::{Result, conflict, db, invalid};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use share_core::AppError;
 use share_storage::PgTx;
 use sqlx::{PgPool, types::Json};
 use std::sync::Arc;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     time::Duration,
 };
 use uuid::Uuid;
@@ -21,25 +22,65 @@ pub(super) const GOVERNANCE_OPTIONS: LlmOptions = LlmOptions {
     max_tokens: 128,
 };
 
+/// 单学者在线补算向量上限：优先复用库内已有（最多 80 篇）缓存向量，已覆盖 >=24 篇的学者不再为新回填论文付费嵌入。
+const FRESH_SCHOLAR_EMBED_CAP: usize = 24;
+/// 单次滑动窗口 tick 最多持续领取的脏桶数，既消除短桶等长桶的同步栅栏，又保证 --ai-once 与周期 global 扫描有界。
+const MAX_BUCKETS_PER_TICK: usize = 256;
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct BatchAnswerRow {
+    id: usize,
+    choice: usize,
+    confidence: f32,
+    reason: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct BatchReply {
+    results: Vec<BatchAnswerRow>,
+}
+
 struct Online {
     pool: PgPool,
     provider: embedding::Provider,
 }
 
+impl Online {
+    async fn embed_budgeted(&self, plan: &EmbedPlan) -> Result<Vectors> {
+        Ok(self
+            .provider
+            .vectors_budgeted(
+                &self.pool,
+                &plan.texts,
+                &plan.required_ids,
+                &plan.scholar_groups,
+                FRESH_SCHOLAR_EMBED_CAP,
+            )
+            .await?
+            .unwrap_or_default())
+    }
+}
+
 struct Preloaded {
     online: Arc<Online>,
     vectors: Arc<Vectors>,
+    prefetched: bool,
 }
 #[async_trait::async_trait]
 impl Models for Preloaded {
     type Error = AppError;
+    fn supports_batch(&self) -> bool {
+        self.online.supports_batch()
+    }
     async fn embed(&self, texts: &HashMap<i64, String>) -> Result<Vectors> {
         let mut out = Vectors::with_capacity(texts.len());
         let mut missing = HashMap::new();
         for (&id, text) in texts {
             if let Some(v) = self.vectors.get(&id) {
                 out.insert(id, v.clone());
-            } else {
+            } else if !self.prefetched {
                 missing.insert(id, text.clone());
             }
         }
@@ -51,10 +92,22 @@ impl Models for Preloaded {
     async fn judge(&self, system: &str, data: Value, opts: &LlmOptions) -> Result<Answer> {
         self.online.judge(system, data, opts).await
     }
+    async fn judge_batch(
+        &self,
+        system: &str,
+        catalog: Value,
+        items: Vec<BatchItem>,
+        opts: &LlmOptions,
+    ) -> Result<HashMap<usize, Answer>> {
+        self.online.judge_batch(system, catalog, items, opts).await
+    }
 }
 #[async_trait::async_trait]
 impl Models for Online {
     type Error = AppError;
+    fn supports_batch(&self) -> bool {
+        true
+    }
     async fn embed(&self, texts: &HashMap<i64, String>) -> Result<Vectors> {
         Ok(self
             .provider
@@ -82,6 +135,75 @@ impl Models for Online {
         answer.completion_tokens = usage.completion;
         Ok(answer)
     }
+    async fn judge_batch(
+        &self,
+        system: &str,
+        catalog: Value,
+        items: Vec<BatchItem>,
+        opts: &LlmOptions,
+    ) -> Result<HashMap<usize, Answer>> {
+        if items.is_empty() {
+            return Ok(HashMap::new());
+        }
+        if !super::budget::llm_allowed_now() {
+            return Err(AppError::Unprocessable {
+                code: "PEAK_HOURS_PAUSED",
+                message: "当前为模型高峰时段，已暂缓 LLM 调用".into(),
+            });
+        }
+        let Some(model) = super::configured_model() else {
+            return Ok(items
+                .into_iter()
+                .map(|item| (item.id, Answer::default()))
+                .collect());
+        };
+        let expected: HashSet<usize> = items.iter().map(|i| i.id).collect();
+        let count = items.len().max(1) as i32;
+        let payload_items: Vec<Value> = items
+            .into_iter()
+            .map(|item| {
+                json!({
+                    "id": item.id,
+                    "scores": item.scores,
+                    "subject": item.subject,
+                })
+            })
+            .collect();
+        let data = json!({
+            "candidates_catalog": catalog,
+            "items": payload_items,
+        });
+        let (reply, usage) = match super::complete_with_options::<BatchReply>(
+            &self.pool, &model, system, data, opts,
+        )
+        .await
+        {
+            Ok(ok) => ok,
+            Err(err) if is_paused(&err) => return Err(err),
+            // 若模型批量响应格式异常，返回空表由调用方自动降级逐条补判，不丢弃整桶。
+            Err(_) => return Ok(HashMap::new()),
+        };
+        let pt_each = (usage.prompt + count - 1) / count;
+        let ct_each = (usage.completion + count - 1) / count;
+        let mut out = HashMap::with_capacity(reply.results.len());
+        for row in reply.results {
+            if !expected.contains(&row.id) || !(0.0..=1.0).contains(&row.confidence) {
+                continue;
+            }
+            out.insert(
+                row.id,
+                Answer {
+                    choice: row.choice,
+                    confidence: row.confidence,
+                    reason: row.reason,
+                    model: Some(model.clone()),
+                    prompt_tokens: pt_each,
+                    completion_tokens: ct_each,
+                },
+            );
+        }
+        Ok(out)
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -94,15 +216,44 @@ struct Bucket {
 }
 
 async fn claim(pool: &PgPool) -> Result<Vec<Bucket>> {
+    // 独立领取咨询锁替代 ai_governance_policy FOR UPDATE，并对齐部分索引 ix_gov_dirty_buckets_claim。
     let mut tx = pool.begin().await.map_err(db)?;
-    let limit:i32=sqlx::query_scalar("SELECT CASE WHEN auto_enabled THEN max_concurrency ELSE 0 END FROM ai_governance_policy WHERE id=1 FOR UPDATE")
- .fetch_one(&mut *tx).await.map_err(db)?;
-    let rows=sqlx::query_as("UPDATE governance_dirty_buckets SET lease_owner=$1,lease_until=now()+interval '5 minutes',claimed_version=evidence_version
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('share_ai_claim:' || current_schema(), 0))")
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    let limit: i32 = sqlx::query_scalar(
+        "SELECT CASE WHEN auto_enabled THEN max_concurrency ELSE 0 END FROM ai_governance_policy WHERE id=1",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
+    if limit <= 0 {
+        tx.commit().await.map_err(db)?;
+        return Ok(vec![]);
+    }
+    // 借 ix_gov_dirty_buckets_active_lease 瞬间回收因进程异常退出而超期的孤儿租约，确保可被部分索引重新领取。
+    sqlx::query(
+        "UPDATE governance_dirty_buckets SET lease_owner=NULL,lease_until=NULL,claimed_version=NULL
+         WHERE lease_until IS NOT NULL AND lease_until<=now()",
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(db)?;
+    let rows = sqlx::query_as(
+        "UPDATE governance_dirty_buckets SET lease_owner=$1,lease_until=now()+interval '5 minutes',claimed_version=evidence_version
  WHERE id IN (SELECT id FROM governance_dirty_buckets WHERE attempts<5
- AND (next_retry_at IS NULL OR next_retry_at<=now()) AND (lease_until IS NULL OR lease_until<=now())
+ AND (claimed_version IS NULL OR claimed_version<evidence_version)
+ AND (next_retry_at IS NULL OR next_retry_at<=now()) AND lease_until IS NULL
  ORDER BY priority_tier ASC,COALESCE(next_retry_at,updated_at) ASC,id ASC
  LIMIT (SELECT greatest(0,$2::bigint-count(*)) FROM governance_dirty_buckets WHERE lease_until>now()) FOR UPDATE SKIP LOCKED)
- RETURNING *").bind(Uuid::new_v4().to_string()).bind(i64::from(limit)).fetch_all(&mut *tx).await.map_err(db)?;
+ RETURNING *",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(i64::from(limit))
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(db)?;
     tx.commit().await.map_err(db)?;
     Ok(rows)
 }
@@ -190,9 +341,32 @@ async fn load(pool: &PgPool, b: &Bucket) -> Result<Block> {
         .name_key
         .strip_prefix("initial:")
         .map(|v| format!("full:{v}%"));
-    let local:Vec<i64>=sqlx::query_scalar("SELECT DISTINCT k.scholar_id FROM scholar_name_keys k JOIN scholar_org_memberships m USING(scholar_id)
- WHERE m.organization_id=ANY($1) AND (k.name_key=$2 OR k.name_key LIKE $3) AND k.key_kind IN ('canonical','initial')")
- .bind(&orgs).bind(&b.name_key).bind(pattern).fetch_all(pool).await.map_err(db)?;
+    let local: Vec<i64> = if let Some(pat) = pattern {
+        sqlx::query_scalar(
+            "SELECT DISTINCT k.scholar_id FROM (
+                SELECT scholar_id FROM scholar_name_keys WHERE name_key=$2 AND key_kind IN ('canonical','initial')
+                UNION
+                SELECT scholar_id FROM scholar_name_keys WHERE name_key LIKE $3 AND key_kind IN ('canonical','initial')
+            ) k JOIN scholar_org_memberships m USING(scholar_id)
+            WHERE m.organization_id=ANY($1)",
+        )
+        .bind(&orgs)
+        .bind(&b.name_key)
+        .bind(pat)
+        .fetch_all(pool)
+        .await
+        .map_err(db)?
+    } else {
+        sqlx::query_scalar(
+            "SELECT DISTINCT k.scholar_id FROM scholar_name_keys k JOIN scholar_org_memberships m USING(scholar_id)
+             WHERE m.organization_id=ANY($1) AND k.name_key=$2 AND k.key_kind IN ('canonical','initial')",
+        )
+        .bind(&orgs)
+        .bind(&b.name_key)
+        .fetch_all(pool)
+        .await
+        .map_err(db)?
+    };
     ids.extend(local);
     let mut people = scholars(pool, &ids).await?;
     let works = load_evidence(pool, &mut people, &mut credits).await?;
@@ -347,7 +521,7 @@ async fn load_cached_llm(pool: &PgPool, b: &Bucket) -> Result<HashMap<String, St
         "SELECT case_key, candidate_payload->>'llm_sig' FROM governance_cases
          WHERE organization_id IS NOT DISTINCT FROM $1 AND name_key=$2
            AND ((case_kind='contribution_micro_cluster' AND state='awaiting_evidence')
-                OR (case_kind='scholar_pair' AND state='needs_human_review'))
+                OR (case_kind='scholar_pair' AND state IN ('needs_human_review','awaiting_evidence')))
            AND candidate_payload ? 'llm_sig'",
     )
     .bind(b.organization_id)
@@ -365,6 +539,7 @@ async fn save_pairs(
     org: Option<i64>,
     run_id: Option<i64>,
     review_version: Option<&str>,
+    mut defer: Option<&mut apply::DeferredIndex>,
 ) -> Result<apply::RunDelta> {
     let mut delta = apply::RunDelta::default();
     for p in pairs {
@@ -394,31 +569,107 @@ async fn save_pairs(
             )
             .await?;
         } else {
-            let (_, d) = apply::apply_merge_tx_with_run(
-                tx,
-                &automatic(&p.answer, &label),
-                a.public_id,
-                b.public_id,
-                run_id,
-                apply::MergeFlags {
-                    allow_overlap: p.allow_overlap,
-                    allow_multi_orcid: p.allow_multi_orcid,
-                },
-            )
-            .await?;
+            let flags = apply::MergeFlags {
+                allow_overlap: p.allow_overlap,
+                allow_multi_orcid: p.allow_multi_orcid,
+            };
+            let (_, d) = if let Some(defer_ref) = defer.as_deref_mut() {
+                apply::apply_merge_tx_deferred(
+                    tx,
+                    &automatic(&p.answer, &label),
+                    a.public_id,
+                    b.public_id,
+                    run_id,
+                    flags,
+                    defer_ref,
+                )
+                .await?
+            } else {
+                apply::apply_merge_tx_with_run(
+                    tx,
+                    &automatic(&p.answer, &label),
+                    a.public_id,
+                    b.public_id,
+                    run_id,
+                    flags,
+                )
+                .await?
+            };
             delta.add(d);
         }
     }
     Ok(delta)
 }
 
+type PendingBuckets = (Vec<(Option<i64>, String)>, Vec<(Option<i64>, String)>);
+
 async fn save(
     tx: &mut PgTx<'_>,
     block: &Block,
     plan: &Plan,
     run_id: Option<i64>,
-) -> Result<apply::RunDelta> {
-    let mut delta = save_pairs(tx, &block.people, &plan.pairs, block.org, run_id, None).await?;
+) -> Result<(apply::RunDelta, PendingBuckets)> {
+    let mut defer = apply::DeferredIndex::default();
+    let mut delta = save_pairs(
+        tx,
+        &block.people,
+        &plan.pairs,
+        block.org,
+        run_id,
+        None,
+        Some(&mut defer),
+    )
+    .await?;
+    // 缓存普通分身合并经 LLM 判否的结果签名，避免同一桶再次唤醒时重调 Flash。
+    for (id_a, id_b, sig) in &plan.rejected_pairs {
+        let Some(a) = block.people.iter().find(|s| s.id == *id_a) else {
+            continue;
+        };
+        let Some(b) = block.people.iter().find(|s| s.id == *id_b) else {
+            continue;
+        };
+        let label = format!("{} / {}", a.name, b.name);
+        let payload = json!({
+            "ids": [a.public_id, b.public_id],
+            "orgs": block.org.into_iter().collect::<Vec<_>>(),
+            "llm_sig": sig,
+        });
+        persist(
+            tx,
+            Exception {
+                org: block.org,
+                key: &block.key,
+                label: &label,
+                review: None,
+                pair: true,
+                members: vec![(a.id, a.public_id, a.version), (b.id, b.public_id, b.version)],
+                payload,
+            },
+        )
+        .await?;
+    }
+    // 按 achievement_id 升序预锁全部待归属成果，消除多桶并发归属交叉锁成果导致的死锁。
+    let mut lock_works: Vec<i64> = plan
+        .links
+        .iter()
+        .filter(|l| l.target.is_some())
+        .flat_map(|l| {
+            block
+                .credits
+                .iter()
+                .filter(|c| l.credits.contains(&c.id))
+                .map(|c| c.work)
+        })
+        .collect();
+    if !lock_works.is_empty() {
+        lock_works.sort_unstable();
+        lock_works.dedup();
+        sqlx::query("SELECT id FROM achievements WHERE id=ANY($1) ORDER BY id FOR UPDATE")
+            .bind(&lock_works)
+            .execute(&mut **tx)
+            .await
+            .map_err(db)?;
+    }
     for link in &plan.links {
         let rows: Vec<_> = block
             .credits
@@ -429,13 +680,14 @@ async fn save(
         let orgs: Vec<_> = first.orgs.iter().copied().collect();
         if let Some(target) = link.target {
             let members: Vec<_> = rows.iter().map(|c| (c.public_id, c.version)).collect();
-            let (_, d) = apply::apply_link_tx_with_run(
+            let (_, d) = apply::apply_link_tx_deferred(
                 tx,
                 &automatic(&link.answer, &first.name),
                 target,
                 &members,
                 &orgs,
                 run_id,
+                &mut defer,
             )
             .await?;
             delta.add(d);
@@ -474,7 +726,17 @@ async fn save(
             .await?;
         }
     }
-    Ok(delta)
+    defer.scholars.sort_unstable();
+    defer.scholars.dedup();
+    defer.works.sort_unstable();
+    defer.works.dedup();
+    let scholar_buckets = indexer::refresh_people_and_collect(tx, &defer.scholars)
+        .await
+        .map_err(db)?;
+    let credit_buckets = indexer::index_work_credits_and_collect(tx, &defer.works)
+        .await
+        .map_err(db)?;
+    Ok((delta, (scholar_buckets, credit_buckets)))
 }
 
 async fn lock_snapshot(tx: &mut PgTx<'_>, people: &[Scholar], policy: &Policy) -> Result<bool> {
@@ -493,6 +755,55 @@ async fn lock_snapshot(tx: &mut PgTx<'_>, people: &[Scholar], policy: &Policy) -
     Ok(versions
         .into_iter()
         .eq(people.iter().map(|s| (s.id, s.version))))
+}
+
+fn is_retryable_db_contention(err: &AppError) -> bool {
+    matches!(err, AppError::Internal(msg) if msg.contains("deadlock detected") || msg.contains("could not serialize access"))
+}
+
+async fn commit_plan_once(
+    pool: &PgPool,
+    b: &Bucket,
+    block: &Block,
+    plan: &Plan,
+    policy: &Policy,
+    run_id: Option<i64>,
+) -> Result<(apply::RunDelta, PendingBuckets)> {
+    let mut tx = pool.begin().await.map_err(db)?;
+    let current = sqlx::query(
+        "SELECT id FROM governance_dirty_buckets WHERE id=$1 AND lease_owner=$2 AND evidence_version=$3 AND lease_until>clock_timestamp() FOR UPDATE",
+    )
+    .bind(b.id)
+    .bind(&b.lease_owner)
+    .bind(b.evidence_version)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db)?;
+    let mut delta = apply::RunDelta::default();
+    let mut pending_buckets = (Vec::new(), Vec::new());
+    if current.is_some() && lock_snapshot(&mut tx, &block.people, policy).await? {
+        let (d, mut buckets) = save(&mut tx, block, plan, run_id).await?;
+        delta = d;
+        // 排除当前正在结算的桶自身，避免事务外入队时自标脏重跑。
+        let not_self = |(org, key): &(Option<i64>, String)| !(*org == b.organization_id && key == &b.name_key);
+        buckets.0.retain(not_self);
+        buckets.1.retain(not_self);
+        pending_buckets = buckets;
+        sqlx::query("DELETE FROM governance_dirty_buckets WHERE id=$1 AND lease_owner=$2")
+            .bind(b.id)
+            .bind(&b.lease_owner)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+    }
+    sqlx::query("UPDATE governance_dirty_buckets SET lease_owner=NULL,lease_until=NULL,claimed_version=NULL WHERE id=$1 AND lease_owner=$2")
+        .bind(b.id)
+        .bind(&b.lease_owner)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    tx.commit().await.map_err(db)?;
+    Ok((delta, pending_buckets))
 }
 
 async fn process_block(
@@ -517,26 +828,35 @@ async fn process_block(
     } else {
         None
     };
-    let mut tx = pool.begin().await.map_err(db)?;
-    let current=sqlx::query("SELECT id FROM governance_dirty_buckets WHERE id=$1 AND lease_owner=$2 AND evidence_version=$3 AND lease_until>clock_timestamp() FOR UPDATE")
- .bind(b.id).bind(&b.lease_owner).bind(b.evidence_version).fetch_optional(&mut *tx).await.map_err(db)?;
-    let mut delta = apply::RunDelta::default();
-    if current.is_some() && lock_snapshot(&mut tx, &block.people, policy).await? {
-        delta = save(&mut tx, block, &plan, run_id).await?;
-        // FOR UPDATE 已确保无外部变更；使用 lease_owner 删除，避免 save() 内部自标脏导致整桶立即重跑第二遍。
-        sqlx::query("DELETE FROM governance_dirty_buckets WHERE id=$1 AND lease_owner=$2")
-            .bind(b.id)
-            .bind(&b.lease_owner)
-            .execute(&mut *tx)
-            .await
-            .map_err(db)?;
+    // 已在事务外完成全部 LLM 计算，遇到偶发死锁/序列化冲突时直接复用 plan 重试提交，避免浪费已付费 Token。
+    let mut attempt = 0u32;
+    let (delta, (scholar_buckets, credit_buckets)) = loop {
+        match commit_plan_once(pool, b, block, &plan, policy, run_id).await {
+            Ok(res) => break res,
+            Err(err) if attempt < 2 && is_retryable_db_contention(&err) => {
+                attempt += 1;
+                tokio::time::sleep(Duration::from_millis(40 * u64::from(attempt))).await;
+            }
+            Err(err) => return Err(err),
+        }
+    };
+    // 事务提交释放行锁后再统一按序唤醒下游脏桶，彻底消除 governance_dirty_buckets 交叉行锁死锁。
+    if !scholar_buckets.is_empty() {
+        let _ = indexer::enqueue_many_pool(pool, &scholar_buckets, "scholar").await;
     }
-    sqlx::query("UPDATE governance_dirty_buckets SET lease_owner=NULL,lease_until=NULL,claimed_version=NULL WHERE id=$1 AND lease_owner=$2")
- .bind(b.id).bind(&b.lease_owner).execute(&mut *tx).await.map_err(db)?;
-    tx.commit().await.map_err(db)?;
+    if !credit_buckets.is_empty() {
+        let _ = indexer::enqueue_many_pool(pool, &credit_buckets, "contribution").await;
+    }
     if let Some(id) = run_id {
-        runs::record_counts(pool, id, delta.decisions, delta.linked, delta.merged, delta.resolved)
-            .await?;
+        runs::record_counts(
+            pool,
+            id,
+            delta.decisions,
+            delta.linked,
+            delta.merged,
+            delta.resolved,
+        )
+        .await?;
     }
     Ok(())
 }
@@ -806,6 +1126,7 @@ async fn global(online: &Online, policy: &Policy) -> Result<usize> {
                     None,
                     run_id,
                     llm_reviewed.then_some(ORCID_REVIEW_VERSION),
+                    None,
                 )
                 .await?;
                 for (a, b) in distinct_pairs {
@@ -846,25 +1167,15 @@ async fn global(online: &Online, policy: &Policy) -> Result<usize> {
     Ok(groups.len())
 }
 
-pub(super) async fn tick(pool: &PgPool) -> Result<usize> {
-    let policy = Policy::read(pool).await?;
-    if !policy.auto_enabled {
-        return Ok(0);
-    }
-    let online = Arc::new(Online {
-        pool: pool.clone(),
-        provider: embedding::Provider::load(),
-    });
-    let n = global(&online, &policy).await?;
-    let rows = claim(pool).await?;
-    let total = n + rows.len();
-    if rows.is_empty() {
-        return Ok(total);
-    }
-    // 先并发装载本批全部已认领桶，汇总跨桶待嵌入文本一次凑满 20 条/批发送，消除 2–4 条零散请求。
+async fn prepare_wave(
+    pool: &PgPool,
+    online: &Arc<Online>,
+    rows: Vec<Bucket>,
+) -> Result<(Vec<(Bucket, Block, HashMap<String, String>)>, Arc<Vectors>, bool)> {
     let mut loaded = Vec::with_capacity(rows.len());
-    let mut all_texts = HashMap::new();
+    let mut combined = EmbedPlan::default();
     let mut paused = false;
+    let peak_blocked = !super::budget::llm_allowed_now();
     let mut load_jobs = tokio::task::JoinSet::new();
     for row in rows {
         let p = pool.clone();
@@ -882,7 +1193,19 @@ pub(super) async fn tick(pool: &PgPool) -> Result<usize> {
             res.map_err(|_| AppError::Internal("治理快照装载中断".into()))?;
         match (block_res, cache_res) {
             (Ok(block), Ok(cached_llm)) => {
-                all_texts.extend(block.embed_texts());
+                // 高峰期禁调 LLM 时，对无规则直通机会的纯 LLM 桶直接退避至闲时，避免预先浪费向量费用。
+                if peak_blocked && !block.has_rule_work() {
+                    let peak_err = AppError::Unprocessable {
+                        code: "PEAK_HOURS_PAUSED",
+                        message: "当前为模型高峰时段，已暂缓 LLM 调用".into(),
+                    };
+                    let _ = release_bucket(pool, &row, &peak_err).await?;
+                    continue;
+                }
+                let plan = block.embed_plan();
+                combined.texts.extend(plan.texts);
+                combined.required_ids.extend(plan.required_ids);
+                combined.scholar_groups.extend(plan.scholar_groups);
                 loaded.push((row, block, cached_llm));
             }
             (Err(err), _) | (_, Err(err)) => {
@@ -890,7 +1213,10 @@ pub(super) async fn tick(pool: &PgPool) -> Result<usize> {
             }
         }
     }
-    let prefetched = if all_texts.is_empty() {
+    if loaded.is_empty() {
+        return Ok((loaded, Arc::new(Vectors::new()), paused));
+    }
+    let prefetched = if combined.texts.is_empty() {
         Arc::new(Vectors::new())
     } else {
         let lease_ids: Vec<i64> = loaded.iter().map(|(b, _, _)| b.id).collect();
@@ -911,7 +1237,7 @@ pub(super) async fn tick(pool: &PgPool) -> Result<usize> {
             }
         };
         let embed_res = tokio::select! {
-            r = online.embed(&all_texts) => r,
+            r = online.embed_budgeted(&combined) => r,
             _ = heartbeat => unreachable!(),
         };
         match embed_res {
@@ -920,20 +1246,74 @@ pub(super) async fn tick(pool: &PgPool) -> Result<usize> {
                 for (b, _, _) in &loaded {
                     paused |= release_bucket(pool, b, &err).await?;
                 }
-                return Ok(if paused { 0 } else { total });
+                return Ok((Vec::new(), Arc::new(Vectors::new()), paused));
             }
         }
     };
-    let models = Arc::new(Preloaded {
-        online,
-        vectors: prefetched,
-    });
-    let mut jobs = tokio::task::JoinSet::new();
-    for (row, block, cached_llm) in loaded {
-        jobs.spawn(run(models.clone(), row, block, cached_llm, policy.clone()));
+    Ok((loaded, prefetched, paused))
+}
+
+pub(super) async fn tick(pool: &PgPool) -> Result<usize> {
+    let policy = Policy::read(pool).await?;
+    if !policy.auto_enabled {
+        return Ok(0);
     }
-    while let Some(r) = jobs.join_next().await {
-        paused |= r.map_err(|_| AppError::Internal("治理任务中断".into()))??;
+    let online = Arc::new(Online {
+        pool: pool.clone(),
+        provider: embedding::Provider::load(),
+    });
+    let n = global(&online, &policy).await?;
+    let mut total = n;
+    let mut claimed_in_tick = 0usize;
+    let mut paused = false;
+    let mut jobs = tokio::task::JoinSet::new();
+
+    // 连续滑动窗口：任意桶完成立刻补领空闲并发槽位，彻底消除 15 个短桶干等 1 个大桶的同步栅栏。
+    loop {
+        if !paused && claimed_in_tick < MAX_BUCKETS_PER_TICK {
+            let rows = claim(pool).await?;
+            if !rows.is_empty() {
+                claimed_in_tick += rows.len();
+                total += rows.len();
+                let (loaded, prefetched, wave_paused) = prepare_wave(pool, &online, rows).await?;
+                paused |= wave_paused;
+                if !loaded.is_empty() {
+                    let models = Arc::new(Preloaded {
+                        online: online.clone(),
+                        vectors: prefetched,
+                        prefetched: true,
+                    });
+                    for (row, block, cached_llm) in loaded {
+                        jobs.spawn(run(models.clone(), row, block, cached_llm, policy.clone()));
+                    }
+                }
+                // 若波次内桶全被高峰跳过且无在途任务，直接继续尝试补领或退出。
+                if jobs.is_empty() && !paused {
+                    continue;
+                }
+            }
+        }
+        let Some(first) = jobs.join_next().await else {
+            break;
+        };
+        paused |= first.map_err(|_| AppError::Internal("治理任务中断".into()))??;
+        // 非阻塞回收同一时刻已完成的其余任务，凑齐一批空闲槽位一次性补领与批量嵌入。
+        while let Some(done) = jobs.try_join_next() {
+            paused |= done.map_err(|_| AppError::Internal("治理任务中断".into()))??;
+        }
+        // 当策略并发较大且仅空出 1 个槽位而仍有多数任务在途时，短暂合并避免 1 桶 1 批零散嵌入。
+        let target_refill = (policy.max_concurrency as usize / 4).max(1);
+        let free_slots = (policy.max_concurrency as usize).saturating_sub(jobs.len());
+        if !paused && claimed_in_tick < MAX_BUCKETS_PER_TICK && free_slots < target_refill {
+            while jobs.len() > (policy.max_concurrency as usize).saturating_sub(target_refill) {
+                match tokio::time::timeout(Duration::from_millis(120), jobs.join_next()).await {
+                    Ok(Some(res)) => {
+                        paused |= res.map_err(|_| AppError::Internal("治理任务中断".into()))??;
+                    }
+                    _ => break,
+                }
+            }
+        }
     }
     Ok(if paused { 0 } else { total })
 }

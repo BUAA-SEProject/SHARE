@@ -63,6 +63,12 @@ impl Counts {
         Ok(())
     }
 
+    pub(super) fn add_outbox_events(&mut self, events: i64) -> Result<(), AppError> {
+        let delta = u64::try_from(events).map_err(|_| storage_error())?;
+        *self.auxiliary.entry("outbox_events").or_default() += delta;
+        Ok(())
+    }
+
     pub(super) fn progress(self, exec: Execution, cursor: Option<String>) -> BatchProgressUpdate {
         BatchProgressUpdate {
             task_id: exec.task_id,

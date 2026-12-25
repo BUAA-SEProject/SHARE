@@ -210,6 +210,7 @@ fn estimate_reserve_nano(
         .saturating_add(out_tokens.max(0).saturating_mul(r.output))
 }
 
+#[cfg(test)]
 fn fits(limit: i64, spent: i64, requested: i64) -> bool {
     requested <= limit - spent
 }
@@ -228,44 +229,48 @@ async fn reserve(
     tokens: i64,
     cost_nano: i64,
 ) -> Result<Reservation> {
+    // 使用独立预算咨询锁替代 ai_governance_policy 行锁，避免被提交事务的 FOR SHARE 阻塞形成 4s+ 锁队。
     let mut tx = pool.begin().await.map_err(db)?;
-    let (limit, fen): (i64, i32) = sqlx::query_as(
-        "SELECT daily_token_limit,daily_cost_limit_fen FROM ai_governance_policy WHERE id=1 FOR UPDATE",
-    )
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(db)?;
-    let (spent, paid_nano): (i64, i64) = sqlx::query_as(
-        "SELECT coalesce(sum(prompt_tokens+completion_tokens+reserved_tokens),0)::bigint,
-        coalesce(sum(cost_nano_cny),0)::bigint FROM ai_usage_daily WHERE usage_date=current_date",
-    )
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(db)?;
-    let limit_nano = i64::from(fen).saturating_mul(NANO_PER_FEN);
-    if !fits(limit, spent, tokens) || !fits(limit_nano, paid_nano, cost_nano) {
-        return Err(share_core::AppError::Unprocessable {
-            code: "BUDGET_EXHAUSTED",
-            message: "每日模型预算已用尽".into(),
-        });
-    }
-    let date = sqlx::query_scalar(
-        "INSERT INTO ai_usage_daily(usage_date,provider_kind,model_name,reserved_tokens,cost_nano_cny,estimated_cost_fen,request_count)
-        VALUES(current_date,$1,$2,$3,$4,(($4+500000)/1000000)::int,1)
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('share_ai_budget:' || current_schema(), 0))")
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    let date: Option<NaiveDate> = sqlx::query_scalar(
+        "WITH policy AS (
+            SELECT daily_token_limit, daily_cost_limit_fen::bigint * $5 AS limit_nano
+            FROM ai_governance_policy WHERE id=1
+        ), spent AS (
+            SELECT coalesce(sum(prompt_tokens+completion_tokens+reserved_tokens),0)::bigint AS tokens,
+                   coalesce(sum(cost_nano_cny),0)::bigint AS paid_nano
+            FROM ai_usage_daily WHERE usage_date=current_date
+        ), allowed AS (
+            SELECT 1 FROM policy p CROSS JOIN spent s
+            WHERE $3 <= p.daily_token_limit - s.tokens AND $4 <= p.limit_nano - s.paid_nano
+        )
+        INSERT INTO ai_usage_daily(usage_date,provider_kind,model_name,reserved_tokens,cost_nano_cny,estimated_cost_fen,request_count)
+        SELECT current_date,$1,$2,$3,$4,(($4+500000)/1000000)::int,1 FROM allowed
         ON CONFLICT(usage_date,provider_kind,model_name) DO UPDATE SET
-        reserved_tokens=ai_usage_daily.reserved_tokens+$3,
-        cost_nano_cny=ai_usage_daily.cost_nano_cny+$4,
-        estimated_cost_fen=((ai_usage_daily.cost_nano_cny+$4+500000)/1000000)::int,
-        request_count=ai_usage_daily.request_count+1,
-        updated_at=now() RETURNING usage_date",
+            reserved_tokens=ai_usage_daily.reserved_tokens+$3,
+            cost_nano_cny=ai_usage_daily.cost_nano_cny+$4,
+            estimated_cost_fen=((ai_usage_daily.cost_nano_cny+$4+500000)/1000000)::int,
+            request_count=ai_usage_daily.request_count+1,
+            updated_at=now()
+        RETURNING usage_date",
     )
     .bind(kind)
     .bind(model)
     .bind(tokens)
     .bind(cost_nano)
-    .fetch_one(&mut *tx)
+    .bind(NANO_PER_FEN)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(db)?;
+    let Some(date) = date else {
+        return Err(share_core::AppError::Unprocessable {
+            code: "BUDGET_EXHAUSTED",
+            message: "每日模型预算已用尽".into(),
+        });
+    };
     tx.commit().await.map_err(db)?;
     Ok(Reservation {
         date,

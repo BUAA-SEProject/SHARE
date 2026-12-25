@@ -249,30 +249,33 @@ async fn apply(
     let n = batch.source_envelopes.len();
     let input = active(tx, exec, seq, false, expected).await?;
     input.check_size(n)?;
-    let ctx = BatchContext::preload(tx, input.id, &batch.source_envelopes)
+    let mut ctx = BatchContext::preload(tx, input.id, &batch.source_envelopes)
         .await
         .map_err(|_| storage_error())?;
     let mut wake_works = Vec::new();
+    let mut outcomes = Vec::with_capacity(n);
     let mut counts = receipt::Counts::default();
     for (source, key) in batch.source_envelopes {
         let kind = source.kind_name();
-        let out = ingest::ingest_in_batch(tx, exec.task_id, source, &key, Some(&ctx))
+        let mut out = ingest::ingest_in_batch(tx, exec.task_id, source, &key, Some(&mut ctx))
             .await
             .map_err(ingest_error)?;
-        // The next observation may change the same object again.
-        let published = events::publish(tx, &out)
-            .await
-            .map_err(|_| storage_error())?;
-        counts.add(kind, &out, published)?;
+        counts.add(kind, &out, 0)?;
         wake_works.extend(out.wake_work);
-        for input in out.reviews {
+        for input in out.reviews.drain(..) {
             state
                 .tx_services
                 .review_case
                 .open_auto_case(tx, input)
                 .await?;
         }
+        outcomes.push(out);
     }
+    ctx.flush_audits(tx).await.map_err(|_| storage_error())?;
+    let published = events::publish_batch(tx, &outcomes)
+        .await
+        .map_err(|_| storage_error())?;
+    counts.add_outbox_events(published)?;
     if !wake_works.is_empty() {
         wake_works.sort_unstable();
         wake_works.dedup();

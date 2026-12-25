@@ -27,11 +27,13 @@ pub(super) enum Identity {
 
 struct Person {
     id: Option<i64>,
+    public_id: Option<Uuid>,
     name: String,
     normalized: String,
     orcid: Option<String>,
     version: i64,
     status: String,
+    direct_published: bool,
 }
 
 #[derive(Default)]
@@ -50,11 +52,13 @@ impl Identities {
             let index = self.people.len();
             self.people.push(Person {
                 id: Some(s.id),
+                public_id: None,
                 name: s.name,
                 normalized: String::new(),
                 orcid: s.orcid,
                 version: s.version,
                 status: s.publication_status,
+                direct_published: false,
             });
             index
         })
@@ -182,11 +186,13 @@ impl Identities {
             }
             self.people.push(Person {
                 id: None,
+                public_id: None,
                 name: p.name.into(),
                 normalized: p.normalized.clone(),
                 orcid,
                 version: 1,
                 status: "candidate".into(),
+                direct_published: false,
             });
             index
         });
@@ -209,9 +215,15 @@ impl Identities {
     }
 
     pub(super) async fn insert(&mut self, tx: &mut PgTx<'_>, record: &Source) -> sqlx::Result<u64> {
+        let mut pub_counts: HashMap<usize, i64> = HashMap::new();
+        for &idx in &self.publications {
+            *pub_counts.entry(idx).or_default() += 1;
+        }
         let mut names = vec![];
         let mut norms = vec![];
         let mut orcids = vec![];
+        let mut statuses = vec![];
+        let mut versions = vec![];
         let mut fresh = vec![];
         for (i, p) in self
             .people
@@ -219,32 +231,52 @@ impl Identities {
             .enumerate()
             .filter(|(_, p)| p.id.is_none())
         {
+            let has_backfill = self.backfills.contains(&i);
+            let pub_n = if has_backfill {
+                0
+            } else {
+                pub_counts.get(&i).copied().unwrap_or(0)
+            };
             names.push(&p.name);
             norms.push(&p.normalized);
-            orcids.push(if self.backfills.contains(&i) {
+            orcids.push(if has_backfill {
                 None
             } else {
                 p.orcid.as_deref()
             });
-            fresh.push(i);
+            statuses.push(if pub_n > 0 { "published" } else { "candidate" });
+            versions.push(1 + pub_n);
+            fresh.push((i, pub_n > 0, 1 + pub_n));
         }
         if !fresh.is_empty() {
-            // 用公共编号关联输入序号，不依赖 RETURNING 的物理顺序。
-            let ids: Vec<i64> = sqlx::query_scalar(
+            // 新学者若随公开成果一并发布，直接以最终状态与版本号落库，避免紧随其后的整表 UPDATE 与双倍索引维护。
+            let inserted: Vec<(i64, Uuid)> = sqlx::query_as(
                 "WITH draft AS MATERIALIZED (
-                    SELECT gen_random_uuid() AS public_id,u.* FROM unnest($1::text[],$2::text[],$3::text[])
-                    WITH ORDINALITY AS u(name,norm,orcid,ord)
+                    SELECT gen_random_uuid() AS public_id,u.* FROM unnest($1::text[],$2::text[],$3::text[],$4::text[],$5::bigint[])
+                    WITH ORDINALITY AS u(name,norm,orcid,status,ver,ord)
                  ), saved AS (
-                    INSERT INTO scholars(public_id,name,normalized_name,orcid,data_scope)
-                    SELECT public_id,name,norm,orcid,$4 FROM draft ORDER BY ord RETURNING id,public_id
+                    INSERT INTO scholars(public_id,name,normalized_name,orcid,data_scope,publication_status,version)
+                    SELECT public_id,name,norm,orcid,$6,status,ver FROM draft ORDER BY ord RETURNING id,public_id
                  )
-                 SELECT id FROM saved JOIN draft USING(public_id) ORDER BY ord")
-                .bind(names).bind(norms).bind(orcids).bind(&record.data_scope).fetch_all(&mut **tx).await?;
-            if ids.len() != fresh.len() {
+                 SELECT saved.id,saved.public_id FROM saved JOIN draft USING(public_id) ORDER BY draft.ord",
+            )
+            .bind(names)
+            .bind(norms)
+            .bind(orcids)
+            .bind(statuses)
+            .bind(versions)
+            .bind(&record.data_scope)
+            .fetch_all(&mut **tx)
+            .await?;
+            if inserted.len() != fresh.len() {
                 return Err(sqlx::Error::RowNotFound);
             }
-            for (&i, id) in fresh.iter().zip(ids) {
-                self.people[i].id = Some(id);
+            for (&(i, direct_pub, ver), (id, public_id)) in fresh.iter().zip(inserted) {
+                let person = &mut self.people[i];
+                person.id = Some(id);
+                person.public_id = Some(public_id);
+                person.version = ver;
+                person.direct_published = direct_pub;
             }
         }
         if !self.new_keys.is_empty() {
@@ -283,24 +315,42 @@ impl Identities {
         if self.publications.is_empty() {
             return Ok(vec![]);
         }
-        let (ids, expected): (Vec<_>, Vec<_>) = self
-            .publications
-            .iter()
-            .map(|&i| (self.id(i), self.people[i].version))
-            .unzip();
-        // 已公开学者新增署名也要推进版本。同一学者的多次推进合并为一次更新。
-        let rows: Vec<(i64,Uuid,i64)> = sqlx::query_as(
-            "UPDATE scholars s SET publication_status='published',version=s.version+u.n,updated_at=now()
-             FROM (SELECT id,expected,count(*) AS n
-                   FROM unnest($1::bigint[],$3::bigint[]) AS x(id,expected) GROUP BY id,expected) u
-             WHERE s.id=u.id AND s.version=u.expected AND s.data_scope=$2
-               AND s.publication_status IN ('candidate','published')
-             RETURNING s.id,s.public_id,s.version",
-        )
-        .bind(ids)
-        .bind(scope)
-        .bind(expected)
-        .fetch_all(&mut **tx).await?;
+        let mut rows: Vec<(i64, Uuid, i64)> = Vec::new();
+        let mut seen_direct = HashSet::new();
+        let mut ids = Vec::new();
+        let mut expected = Vec::new();
+        for &i in &self.publications {
+            let p = &self.people[i];
+            if p.direct_published {
+                if seen_direct.insert(i) {
+                    rows.push((
+                        p.id.ok_or(sqlx::Error::RowNotFound)?,
+                        p.public_id.ok_or(sqlx::Error::RowNotFound)?,
+                        p.version,
+                    ));
+                }
+            } else {
+                ids.push(p.id);
+                expected.push(p.version);
+            }
+        }
+        if !ids.is_empty() {
+            // 已公开学者新增署名也要推进版本。同一学者的多次推进合并为一次更新。
+            let updated: Vec<(i64, Uuid, i64)> = sqlx::query_as(
+                "UPDATE scholars s SET publication_status='published',version=s.version+u.n,updated_at=now()
+                 FROM (SELECT id,expected,count(*) AS n
+                       FROM unnest($1::bigint[],$3::bigint[]) AS x(id,expected) GROUP BY id,expected) u
+                 WHERE s.id=u.id AND s.version=u.expected AND s.data_scope=$2
+                   AND s.publication_status IN ('candidate','published')
+                 RETURNING s.id,s.public_id,s.version",
+            )
+            .bind(ids)
+            .bind(scope)
+            .bind(expected)
+            .fetch_all(&mut **tx)
+            .await?;
+            rows.extend(updated);
+        }
         self.publication_events(rows)
     }
 

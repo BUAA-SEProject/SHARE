@@ -7,11 +7,28 @@ use hmac::{Hmac, Mac};
 use reqwest::{Client, Method, Url, header, redirect};
 use sha2::Sha256;
 use share_storage::{AppConfig, sha256_hex};
-use std::time::Duration;
+use std::{sync::OnceLock, time::Duration};
 
 pub(super) struct Archive {
     config: AppConfig,
     client: Client,
+}
+
+fn shared_s3_client() -> Result<Client, Failure> {
+    static CLIENT: OnceLock<Option<Client>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .no_proxy()
+                .redirect(redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .pool_max_idle_per_host(16)
+                .timeout(Duration::from_secs(30))
+                .build()
+                .ok()
+        })
+        .clone()
+        .ok_or(Failure::Configuration)
 }
 
 fn mac(key: &[u8], value: &str) -> [u8; 32] {
@@ -41,13 +58,7 @@ fn location(endpoint: &str, bucket: &str, key: &str) -> Result<Url, Failure> {
 
 impl Archive {
     pub(super) fn new(config: &AppConfig) -> Result<Self, Failure> {
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .timeout(Duration::from_secs(30))
-            .build()
-            .map_err(|_| Failure::Configuration)?;
+        let client = shared_s3_client()?;
         Ok(Self {
             client,
             config: config.clone(),

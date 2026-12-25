@@ -270,6 +270,8 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
     const OVERVIEW_INDEXES: &str = include_str!(
         "../../../../infra/postgres/migrations/0011_coauthor_overview_perf_indexes.sql"
     );
+    const PERF_BOOST_INDEXES: &str =
+        include_str!("../../../../infra/postgres/migrations/0013_perf_boost_indexes.sql");
     let mut conn = pool.acquire().await?;
     sqlx::query("SELECT pg_advisory_lock(7391002)")
         .execute(&mut *conn)
@@ -319,6 +321,7 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
                 ),
                 OVERVIEW_INDEXES,
                 TEAM_ATLAS,
+                PERF_BOOST_INDEXES,
             ] {
                 sqlx::raw_sql(migration_sql).execute(&mut *conn).await?;
             }
@@ -402,6 +405,23 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
             .await?;
             if !atlas_ready {
                 sqlx::raw_sql(TEAM_ATLAS).execute(&mut *conn).await?;
+            }
+            let perf_boost_ready: bool = sqlx::query_scalar(
+                "SELECT count(*) = 7 FROM pg_indexes
+                 WHERE schemaname = current_schema() AND indexname IN (
+                     'ix_scholar_source_mappings_ext_key',
+                     'ix_scholar_name_keys_pattern',
+                     'ix_gov_dirty_buckets_claim',
+                     'ix_gov_dirty_buckets_active_lease',
+                     'ix_gov_case_members_public',
+                     'ix_disambig_excl_contrib_id',
+                     'ix_gov_cases_org_key_active'
+                 )",
+            )
+            .fetch_one(&mut *conn)
+            .await?;
+            if !perf_boost_ready {
+                sqlx::raw_sql(PERF_BOOST_INDEXES).execute(&mut *conn).await?;
             }
         }
         Ok(())

@@ -1,6 +1,7 @@
 //! 只预取本批共用的登记信息和字典。成果、署名、学者及其版本留在记录保存点内。
 use super::*;
-use crate::{registration::Registration, source::PreparedSource};
+use crate::{details, registration::Registration, source::PreparedSource};
+use share_domain::AuditResult;
 use std::collections::{HashMap, HashSet};
 
 #[derive(FromRow)]
@@ -11,6 +12,30 @@ pub(crate) struct Metadata {
     pub mapping_version: String,
     pub started_at: Option<DateTime<Utc>>,
     pub trusted: bool,
+}
+
+#[derive(FromRow)]
+pub(crate) struct SourceBatchMeta {
+    pub task_id: i64,
+    pub data_scope: String,
+    pub use_basis: String,
+    pub allowed_types: Vec<String>,
+}
+
+#[derive(FromRow)]
+struct PreloadMetaRow {
+    #[sqlx(flatten)]
+    meta: Metadata,
+    #[sqlx(flatten)]
+    source: SourceBatchMeta,
+}
+
+pub(crate) struct PendingAudit {
+    pub target_public_id: Uuid,
+    pub before_version: Option<i64>,
+    pub after_version: i64,
+    pub request_id: String,
+    pub details: Value,
 }
 
 impl Metadata {
@@ -41,8 +66,13 @@ pub(crate) const SOURCE_COLUMNS: &str = "
 
 pub(crate) struct BatchContext {
     pub meta: Metadata,
+    pub source: SourceBatchMeta,
     pub org_cache: HashMap<String, (i64, Uuid)>,
     pub(super) topic_cache: TopicCache,
+    pub existing_source_keys: HashSet<String>,
+    pub existing_dois: HashSet<String>,
+    pub existing_primaries: HashSet<(String, String)>,
+    pub pending_audits: Vec<PendingAudit>,
 }
 
 impl BatchContext {
@@ -51,18 +81,35 @@ impl BatchContext {
         task_id: i64,
         envelopes: &[(PreparedSource, String)],
     ) -> sqlx::Result<Self> {
-        let meta: Metadata = sqlx::query_as(&format!(
-            "SELECT {SOURCE_COLUMNS} FROM collection_tasks t JOIN data_sources d ON d.id=t.source_id
-             WHERE t.id=$1 AND d.status='enabled'"))
+        // 整批一次性获取来源级事务咨询锁，避免 200 条记录逐条重复查任务表并加锁。
+        let row: PreloadMetaRow = sqlx::query_as(&format!(
+            "SELECT {SOURCE_COLUMNS}, t.id AS task_id, t.data_scope, d.use_basis, d.allowed_types,
+                    pg_advisory_xact_lock(hashtextextended('share-mod-etl:source:'||d.id::text,0))
+             FROM collection_tasks t JOIN data_sources d ON d.id=t.source_id
+             WHERE t.id=$1 AND t.status='running' AND d.status='enabled'"
+        ))
         .bind(task_id)
         .fetch_one(&mut **tx)
         .await?;
+        let meta = row.meta;
+        let source_meta = row.source;
         let mut keys = HashSet::new();
         let mut triples = HashSet::new();
+        let mut source_keys = HashSet::new();
+        let mut dois = HashSet::new();
+        let mut primaries: HashSet<(String, String)> = HashSet::new();
         for (source, _) in envelopes {
+            source_keys.insert(source.db_key(&meta.registration.source_code));
             let Some(cleaned) = source.cleaned() else {
                 continue;
             };
+            let draft = details::project(cleaned);
+            if let Some(doi) = draft.doi {
+                dois.insert(doi);
+            }
+            if let Some(primary) = draft.primary {
+                primaries.insert((draft.kind.to_owned(), primary));
+            }
             let raw = source
                 .raw_record()
                 .map_err(|_| sqlx::Error::RowNotFound)?
@@ -105,11 +152,102 @@ impl BatchContext {
             org_cache.extend(rows.into_iter().map(|(k, id, uuid)| (k, (id, uuid))));
         }
         let topic_cache = load_topics(tx, meta.started_at, triples).await?;
+        let existing_source_keys: HashSet<String> = if source_keys.is_empty() {
+            HashSet::new()
+        } else {
+            sqlx::query_scalar(
+                "SELECT DISTINCT source_record_key FROM source_records
+                 WHERE source_id=$1 AND source_record_key=ANY($2)",
+            )
+            .bind(meta.source_id)
+            .bind(source_keys.into_iter().collect::<Vec<_>>())
+            .fetch_all(&mut **tx)
+            .await?
+            .into_iter()
+            .collect()
+        };
+        let existing_dois: HashSet<String> = if dois.is_empty() {
+            HashSet::new()
+        } else {
+            sqlx::query_scalar(
+                "SELECT doi FROM achievements
+                 WHERE data_scope=$1 AND doi=ANY($2)
+                   AND publication_status IN ('pending_review','published','hidden')",
+            )
+            .bind(&source_meta.data_scope)
+            .bind(dois.into_iter().collect::<Vec<_>>())
+            .fetch_all(&mut **tx)
+            .await?
+            .into_iter()
+            .collect()
+        };
+        let existing_primaries: HashSet<(String, String)> = if primaries.is_empty() {
+            HashSet::new()
+        } else {
+            let (types, ids): (Vec<_>, Vec<_>) = primaries.into_iter().unzip();
+            sqlx::query_as(
+                "SELECT a.type,a.primary_identifier FROM unnest($2::text[],$3::text[]) u(t,p)
+                 JOIN achievements a ON a.data_scope=$1 AND a.type=u.t AND a.primary_identifier=u.p
+                 WHERE a.publication_status IN ('pending_review','published','hidden')",
+            )
+            .bind(&source_meta.data_scope)
+            .bind(types)
+            .bind(ids)
+            .fetch_all(&mut **tx)
+            .await?
+            .into_iter()
+            .collect()
+        };
         Ok(Self {
             meta,
+            source: source_meta,
             org_cache,
             topic_cache,
+            existing_source_keys,
+            existing_dois,
+            existing_primaries,
+            pending_audits: Vec::with_capacity(envelopes.len()),
         })
+    }
+
+    pub(crate) async fn flush_audits(&mut self, tx: &mut PgTx<'_>) -> sqlx::Result<()> {
+        if self.pending_audits.is_empty() {
+            return Ok(());
+        }
+        let audits = std::mem::take(&mut self.pending_audits);
+        let mut targets = Vec::with_capacity(audits.len());
+        let mut befores = Vec::with_capacity(audits.len());
+        let mut afters = Vec::with_capacity(audits.len());
+        let mut req_ids = Vec::with_capacity(audits.len());
+        let mut details = Vec::with_capacity(audits.len());
+        for a in audits {
+            targets.push(a.target_public_id);
+            befores.push(a.before_version);
+            afters.push(a.after_version);
+            req_ids.push(a.request_id);
+            details.push(a.details);
+        }
+        sqlx::query(
+            "INSERT INTO audit_logs (
+                actor_kind, actor_account_id, operator_id, operation_id,
+                target_kind, target_public_id, result, before_version, after_version,
+                reason, request_id, details
+             )
+             SELECT 'system', NULL, NULL, 'process_batch',
+                    'achievement', u.target, $1, u.before_v, u.after_v,
+                    NULL, u.req_id, u.details
+             FROM unnest($2::uuid[], $3::bigint[], $4::bigint[], $5::text[], $6::jsonb[])
+                  AS u(target, before_v, after_v, req_id, details)",
+        )
+        .bind(AuditResult::Succeeded.as_str())
+        .bind(targets)
+        .bind(befores)
+        .bind(afters)
+        .bind(req_ids)
+        .bind(details)
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
     }
 }
 

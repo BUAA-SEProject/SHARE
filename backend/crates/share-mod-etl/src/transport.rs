@@ -2,7 +2,9 @@
 //! creates its own query before dispatch. The transport holds no credentials.
 use reqwest::{Client, Url, header, redirect};
 use std::{
+    collections::HashMap,
     net::IpAddr,
+    sync::{Mutex, OnceLock},
     time::{Duration, SystemTime},
 };
 use tokio::time::{Instant, sleep_until};
@@ -149,9 +151,19 @@ pub(crate) async fn post_json(
     .await
 }
 
+const PINNED_CLIENT_TTL: Duration = Duration::from_secs(60);
+
 async fn pinned_client(host: &str, url: &Url) -> Result<Client, FetchError> {
     if url.scheme() != "https" || url.host_str() != Some(host) || url.port().is_some() {
         return Err(FetchError::Unregistered);
+    }
+    static CACHE: OnceLock<Mutex<HashMap<String, (Instant, Client)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some((created, client)) = guard.get(host)
+        && created.elapsed() < PINNED_CLIENT_TTL
+    {
+        return Ok(client.clone());
     }
     let addresses: Vec<_> = tokio::time::timeout(
         Duration::from_secs(10),
@@ -169,15 +181,20 @@ async fn pinned_client(host: &str, url: &Url) -> Result<Client, FetchError> {
     }
     // Bind the HTTPS connection to the addresses just checked. Never send
     // credentials to a redirect target or a machine-configured proxy.
-    Client::builder()
+    let client = Client::builder()
         .https_only(true)
         .no_proxy()
         .redirect(redirect::Policy::none())
         .retry(reqwest::retry::never())
         .resolve_to_addrs(host, &addresses)
+        .pool_max_idle_per_host(4)
         .timeout(Duration::from_secs(30))
         .build()
-        .map_err(|_| FetchError::Unconfigured)
+        .map_err(|_| FetchError::Unconfigured)?;
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(host.to_owned(), (Instant::now(), client.clone()));
+    }
+    Ok(client)
 }
 
 async fn send(request: reqwest::RequestBuilder) -> Result<Vec<u8>, FetchError> {

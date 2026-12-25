@@ -116,7 +116,7 @@ fn shared_http_client() -> Option<&'static reqwest::Client> {
             reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(50))
-                .pool_max_idle_per_host(16)
+                .pool_max_idle_per_host(32)
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .ok()

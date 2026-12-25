@@ -1674,3 +1674,179 @@ async fn chinese_name_promotion_on_link_merge_and_undo() {
     assert_eq!(b_aliases, vec!["张伟".to_owned()]);
     tx.rollback().await.unwrap();
 }
+
+#[derive(Default)]
+struct BatchProbe {
+    vectors: Vectors,
+    omit_ids: std::collections::HashSet<usize>,
+    batch_answers: HashMap<usize, Answer>,
+    fallback_answer: Answer,
+    batch_calls: std::sync::Mutex<Vec<usize>>,
+    single_calls: std::sync::Mutex<usize>,
+}
+
+#[async_trait::async_trait]
+impl Models for BatchProbe {
+    type Error = share_core::AppError;
+    fn supports_batch(&self) -> bool {
+        true
+    }
+    async fn embed(&self, _: &HashMap<i64, String>) -> Result<Vectors, Self::Error> {
+        Ok(self.vectors.clone())
+    }
+    async fn judge(&self, _: &str, _: Value, _: &LlmOptions) -> Result<Answer, Self::Error> {
+        *self.single_calls.lock().unwrap() += 1;
+        Ok(self.fallback_answer.clone())
+    }
+    async fn judge_batch(
+        &self,
+        _: &str,
+        _: Value,
+        items: Vec<BatchItem>,
+        _: &LlmOptions,
+    ) -> Result<HashMap<usize, Answer>, Self::Error> {
+        self.batch_calls.lock().unwrap().push(items.len());
+        let mut out = HashMap::new();
+        for item in items {
+            if self.omit_ids.contains(&item.id) {
+                continue;
+            }
+            let ans = self
+                .batch_answers
+                .get(&item.id)
+                .cloned()
+                .unwrap_or_default();
+            out.insert(item.id, ans);
+        }
+        Ok(out)
+    }
+}
+
+#[tokio::test]
+async fn batched_llm_shares_catalog_respects_work_overlap_and_falls_back() {
+    let mut b = patent();
+    b.people.truncate(1);
+    b.credits.clear();
+    // 4 篇独立专利，共享同一候选目录 -> 合并为 1 次 judge_batch 调用；其中第 3 条漏回自动降级单条补判。
+    for id in [10, 11, 12, 13] {
+        b.credits.push(Credit {
+            id,
+            work: id,
+            name: "王超".into(),
+            orgs: [1].into(),
+            ..Default::default()
+        });
+    }
+    let vectors: Vectors = [(1, vec![1., 0.]), (10, vec![0.9, 0.435]), (11, vec![0.9, 0.435]),
+        (12, vec![0.9, 0.435]), (13, vec![0.9, 0.435])].into();
+    let m = BatchProbe {
+        vectors: vectors.clone(),
+        omit_ids: [3].into(),
+        batch_answers: HashMap::from([
+            (1, Answer { choice: 1, confidence: 0.92, reason: "同方向".into(), ..Default::default() }),
+            (2, Answer { choice: 0, ..Default::default() }),
+            (4, Answer { choice: 1, confidence: 0.89, reason: "同领域".into(), ..Default::default() }),
+        ]),
+        fallback_answer: Answer { choice: 1, confidence: 0.91, reason: "补判命中".into(), ..Default::default() },
+        ..Default::default()
+    };
+    let plan = b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(*m.batch_calls.lock().unwrap(), vec![4]);
+    assert_eq!(*m.single_calls.lock().unwrap(), 1);
+    assert_eq!(plan.links[0].target, Some(b.people[0].public_id));
+    assert_eq!(plan.links[1].target, None);
+    assert!(plan.links[1].llm_sig.is_some());
+    assert_eq!(plan.links[2].target, Some(b.people[0].public_id));
+    assert_eq!(plan.links[3].target, Some(b.people[0].public_id));
+
+    // 同篇重叠的两个待归属署名必须在第二条前结算波次，避免重复归属到同一学者。
+    b.credits.truncate(2);
+    b.credits[1].work = 10;
+    let m_overlap = BatchProbe {
+        vectors,
+        batch_answers: HashMap::from([
+            (1, Answer { choice: 1, confidence: 0.95, reason: "命中".into(), ..Default::default() }),
+        ]),
+        fallback_answer: Answer { choice: 1, confidence: 0.95, reason: "命中".into(), ..Default::default() },
+        ..Default::default()
+    };
+    let p_overlap = b.solve(&m_overlap, &settings()).await.unwrap();
+    assert_eq!(p_overlap.links[0].target, Some(b.people[0].public_id));
+    assert_eq!(p_overlap.links[1].target, None);
+    assert!(m_overlap.batch_calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn cache_first_embedding_respects_required_and_scholar_cap() {
+    use std::collections::HashSet;
+    let cached: HashMap<i64, Vec<f32>> = (1..=30).map(|id| (id, vec![1.0])).collect();
+    // 学者 A 已有 30 篇缓存（>=24），新增 50 篇回填论文应补算 0 篇。
+    let scholar_a: Vec<i64> = (1..=80).collect();
+    // 学者 B 已有 10 篇缓存（1..=10），新增 40 篇未缓存（101..=140），应仅补算 14 篇凑满 24 篇。
+    let mut scholar_b: Vec<i64> = (1..=10).collect();
+    scholar_b.extend(101..=140);
+    // 待消歧成果 999、1000（未缓存）必须全部补算。
+    let required: HashSet<i64> = [999, 1000].into();
+    let mut all_ids: Vec<i64> = (1..=80).chain(101..=140).chain([999, 1000]).collect();
+    all_ids.sort_unstable();
+    let missing = embedding::select_missing_to_fetch(
+        &all_ids,
+        &cached,
+        &required,
+        &[scholar_a, scholar_b],
+        24,
+    );
+    assert!(missing.contains(&999) && missing.contains(&1000));
+    assert!((31..=80).all(|id| !missing.contains(&id)), "已有 >=24 缓存的学者不应补算新论文");
+    let b_added: Vec<i64> = (101..=140).filter(|id| missing.contains(id)).collect();
+    assert_eq!(b_added, (101..=114).collect::<Vec<_>>());
+}
+
+#[test]
+fn embed_plan_prunes_mapped_and_irrelevant_scholars_and_detects_rule_work() {
+    let mut b = patent();
+    // 学者 2 在机构 2，署名在机构 1 且无合作者 -> 学者 2 不是候选，不应拉取其代表作。
+    b.credits[0].orgs = [1].into();
+    let plan = b.embed_plan();
+    assert!(plan.required_ids.contains(&10));
+    assert!(plan.texts.contains_key(&1));
+    assert!(!plan.texts.contains_key(&2));
+    assert!(!b.has_rule_work(), "纯语义灰区桶在高峰期应判定无规则直通机会");
+
+    // 加上硬映射后无需向量，且高峰期具备规则直通机会。
+    b.credits[0].mapped.insert(1);
+    assert!(b.embed_plan().texts.is_empty());
+    assert!(b.has_rule_work());
+}
+
+#[tokio::test]
+async fn rejected_normal_merge_is_cached_by_llm_sig() {
+    let mut b = block();
+    b.people[0].works.extend([3, 4]);
+    let vectors: Vectors = (1..=4).map(|id| (id, vec![1., 0.])).collect();
+    let m1 = Probe {
+        choice: 0,
+        vectors: vectors.clone(),
+        ..Default::default()
+    };
+    let p1 = b.solve(&m1, &settings()).await.unwrap();
+    assert!(p1.pairs.is_empty());
+    assert_eq!(p1.rejected_pairs.len(), 1);
+    assert_eq!(m1.requests.lock().unwrap().len(), 1);
+
+    let (a, c, sig) = &p1.rejected_pairs[0];
+    let cache = HashMap::from([(format!("pair:{a}:{c}"), sig.clone())]);
+    let m2 = Probe {
+        choice: 0,
+        vectors: vectors.clone(),
+        ..Default::default()
+    };
+    let p2 = b.solve_with_cache(&m2, &settings(), &cache).await.unwrap();
+    assert!(p2.pairs.is_empty());
+    assert!(m2.requests.lock().unwrap().is_empty(), "相同证据签名应直接跳过重复 LLM 合并判否");
+
+    // 学者版本推进后缓存失效，重新评估。
+    b.people[0].version += 1;
+    let _ = b.solve_with_cache(&m2, &settings(), &cache).await.unwrap();
+    assert_eq!(m2.requests.lock().unwrap().len(), 1);
+}

@@ -104,7 +104,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var("STATS_COALESCE_MS")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(5000),
+            .unwrap_or(30_000),
     );
     let (shutdown, stop) = watch::channel(false);
     let poll = Duration::from_millis(poll_ms);
@@ -163,7 +163,7 @@ async fn team_atlas_worker(state: AppState, mut stop: watch::Receiver<bool>) {
         .ok()
         .and_then(|value| value.parse().ok())
         .filter(|&secs| secs > 0)
-        .unwrap_or(300);
+        .unwrap_or(900);
     let mut delay = Duration::from_secs(2);
     while !*stop.borrow() {
         tokio::select! {

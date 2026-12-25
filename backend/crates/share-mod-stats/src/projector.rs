@@ -342,12 +342,12 @@ async fn rebuild(
             impact.scholars.sort_unstable();
             impact.scholars.dedup();
             let papers: Vec<uuid::Uuid> = sqlx::query_scalar(
-                "WITH people AS (SELECT id FROM scholars WHERE public_id=ANY($1)),
+                "WITH people AS MATERIALIZED (SELECT id FROM scholars WHERE public_id=ANY($1)),
                  affected AS (
                     SELECT achievement_id FROM contributions WHERE scholar_id IN (SELECT id FROM people)
-                    UNION SELECT achievement_id FROM coauthor_edge_evidences WHERE scholar_a_id IN (SELECT id FROM people)
-                    UNION SELECT achievement_id FROM coauthor_edge_evidences WHERE scholar_b_id IN (SELECT id FROM people)
-                    UNION SELECT achievement_id FROM coauthor_large_paper_authors WHERE scholar_id IN (SELECT id FROM people)
+                    UNION SELECT achievement_id FROM coauthor_edge_evidences WHERE data_scope=ANY($2) AND scholar_a_id IN (SELECT id FROM people)
+                    UNION SELECT achievement_id FROM coauthor_edge_evidences WHERE data_scope=ANY($2) AND scholar_b_id IN (SELECT id FROM people)
+                    UNION SELECT achievement_id FROM coauthor_large_paper_authors WHERE data_scope=ANY($2) AND scholar_id IN (SELECT id FROM people)
                  )
                  SELECT a.public_id FROM achievements a JOIN affected ON affected.achievement_id=a.id
                  WHERE a.type='paper' AND a.data_scope=ANY($2)")

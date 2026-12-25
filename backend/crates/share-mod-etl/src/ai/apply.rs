@@ -108,6 +108,13 @@ async fn credits(
     Ok(rows)
 }
 
+#[derive(Default, Debug)]
+pub(super) struct DeferredIndex {
+    pub scholars: Vec<i64>,
+    pub works: Vec<i64>,
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn link(
     tx: &mut PgTx<'_>,
     decision: i64,
@@ -116,6 +123,7 @@ async fn link(
     (key, target): (i64, Uuid),
     rows: &[Credit],
     reviews: &[Uuid],
+    defer: Option<&mut DeferredIndex>,
 ) -> Result<()> {
     let ids: Vec<_> = rows.iter().map(|c| c.public_id).collect();
     record_effect(tx, decision, "scholar", "link", &[target]).await?;
@@ -172,9 +180,13 @@ async fn link(
         )
         .await?;
     }
-    let refreshed = indexer::wake_works(tx, &works).await.map_err(db)?;
-    if !refreshed.contains(&key) {
-        indexer::changed_people(tx, &[key]).await.map_err(db)?;
+    if let Some(d) = defer {
+        d.scholars.push(key);
+        d.works.extend(&works);
+    } else {
+        indexer::wake_linked_work(tx, key, &works)
+            .await
+            .map_err(db)?;
     }
     Ok(())
 }
@@ -345,6 +357,30 @@ pub(super) async fn apply_merge_tx_with_run(
     run_id: Option<i64>,
     flags: MergeFlags,
 ) -> Result<(Uuid, RunDelta)> {
+    apply_merge_tx_inner(tx, d, target, other, run_id, flags, None).await
+}
+
+pub(super) async fn apply_merge_tx_deferred(
+    tx: &mut PgTx<'_>,
+    d: &Decision<'_>,
+    target: Uuid,
+    other: Uuid,
+    run_id: Option<i64>,
+    flags: MergeFlags,
+    defer: &mut DeferredIndex,
+) -> Result<(Uuid, RunDelta)> {
+    apply_merge_tx_inner(tx, d, target, other, run_id, flags, Some(defer)).await
+}
+
+async fn apply_merge_tx_inner(
+    tx: &mut PgTx<'_>,
+    d: &Decision<'_>,
+    target: Uuid,
+    other: Uuid,
+    run_id: Option<i64>,
+    flags: MergeFlags,
+    defer: Option<&mut DeferredIndex>,
+) -> Result<(Uuid, RunDelta)> {
     let rows = people(tx, &[target, other]).await?;
     let mut kept = rows
         .iter()
@@ -481,7 +517,11 @@ pub(super) async fn apply_merge_tx_with_run(
     )
     .await?;
     resolve_related(tx, decision, "scholar", &[other]).await?;
-    indexer::changed_people(tx, &keys).await.map_err(db)?;
+    if let Some(d) = defer {
+        d.scholars.extend(&keys);
+    } else {
+        indexer::changed_people(tx, &keys).await.map_err(db)?;
+    }
     Ok((public, delta))
 }
 
@@ -504,6 +544,30 @@ pub(super) async fn apply_link_tx_with_run(
     members: &[(Uuid, i64)],
     orgs: &[i64],
     run_id: Option<i64>,
+) -> Result<(Uuid, RunDelta)> {
+    apply_link_tx_inner(tx, d, target, members, orgs, run_id, None).await
+}
+
+pub(super) async fn apply_link_tx_deferred(
+    tx: &mut PgTx<'_>,
+    d: &Decision<'_>,
+    target: Uuid,
+    members: &[(Uuid, i64)],
+    orgs: &[i64],
+    run_id: Option<i64>,
+    defer: &mut DeferredIndex,
+) -> Result<(Uuid, RunDelta)> {
+    apply_link_tx_inner(tx, d, target, members, orgs, run_id, Some(defer)).await
+}
+
+async fn apply_link_tx_inner(
+    tx: &mut PgTx<'_>,
+    d: &Decision<'_>,
+    target: Uuid,
+    members: &[(Uuid, i64)],
+    orgs: &[i64],
+    run_id: Option<i64>,
+    defer: Option<&mut DeferredIndex>,
 ) -> Result<(Uuid, RunDelta)> {
     let people = people(tx, &[target]).await?;
     let kept = &people[0];
@@ -564,7 +628,7 @@ pub(super) async fn apply_link_tx_with_run(
     };
     let summary = json!({"scholar_id":target,"name":kept["name"],"contribution_ids":member_ids,"display_label":d.label});
     let (decision, public) = d.record(tx, "link_contributions", summary, run).await?;
-    link(tx, decision, run, d.source, (key, target), &rows, &reviews).await?;
+    link(tx, decision, run, d.source, (key, target), &rows, &reviews, defer).await?;
     resolve_related(tx, decision, "contribution", &member_ids).await?;
     Ok((public, delta))
 }

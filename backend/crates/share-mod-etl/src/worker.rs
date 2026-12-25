@@ -433,13 +433,15 @@ pub(crate) async fn fill_estimated_total(
     Ok(())
 }
 
-// 按来源最近一次提交的回执限速，切换任务或重启后仍然有效。
+// 按来源最近一次提交的回执限速，切换任务或重启后仍然有效。OpenAlex 持 Key 允许 10 req/s，取消 1s 提交后空等。
 async fn ready(conn: &mut PgConnection, source: i64, adapter: &str) -> Result<bool, AppError> {
     sqlx::query_scalar(
         "SELECT NOT EXISTS(
         SELECT 1 FROM collection_tasks t JOIN collection_batch_receipts r ON r.task_id=t.id
         WHERE t.source_id=$1 AND r.committed_at>clock_timestamp()-
-          CASE WHEN $2='lens_patents' THEN interval '6500 milliseconds' ELSE interval '1 second' END)",
+          CASE WHEN $2='lens_patents' THEN interval '6500 milliseconds'
+               WHEN $2 IN ('openalex','openalex_awards') THEN interval '200 milliseconds'
+               ELSE interval '1 second' END)",
     )
     .bind(source)
     .bind(adapter)

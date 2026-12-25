@@ -14,7 +14,7 @@ use sqlx::FromRow;
 use uuid::Uuid;
 #[path = "batch_context.rs"]
 mod batch_context;
-pub(crate) use batch_context::{BatchContext, Metadata, SOURCE_COLUMNS};
+pub(crate) use batch_context::{BatchContext, Metadata, PendingAudit, SOURCE_COLUMNS};
 use batch_context::{TopicCache, load_topics, topic_key};
 
 #[derive(Default)]

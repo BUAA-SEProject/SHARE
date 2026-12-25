@@ -43,6 +43,7 @@ pub(crate) struct VerifiedLink<'a> {
 
 pub struct Outcome {
     pub(crate) wake_work: Option<i64>,
+    pub(crate) achievement_meta: Option<(String, String, Option<i16>)>,
     pub source_id: Uuid,
     pub published: bool,
     pub disposition: Disposition,
@@ -65,6 +66,7 @@ impl Outcome {
     fn initial(saved: &Saved) -> Self {
         Self {
             wake_work: None,
+            achievement_meta: None,
             source_id: saved.public_id,
             published: false,
             disposition: if saved.duplicate {
@@ -282,13 +284,18 @@ pub(crate) async fn ingest_in_batch(
     task: TaskId,
     source: PreparedSource,
     object_key: &str,
-    ctx: Option<&affiliations::BatchContext>,
+    mut ctx: Option<&mut affiliations::BatchContext>,
 ) -> Result<Outcome, IngestError> {
     let quality = source.quality();
     let raw = source.raw_record().map_err(|_| IngestError::InvalidState)?;
-    let saved = source::save(tx, task, source, object_key)
-        .await
-        .map_err(IngestError::Source)?;
+    let saved = match ctx.as_deref_mut() {
+        Some(batch) => source::store::save_in_batch(tx, source, object_key, batch)
+            .await
+            .map_err(IngestError::Source)?,
+        None => source::save(tx, task, source, object_key)
+            .await
+            .map_err(IngestError::Source)?,
+    };
     let mut out = Outcome::initial(&saved);
     if saved.duplicate {
         return Ok(out);
@@ -309,8 +316,23 @@ pub(crate) async fn ingest_in_batch(
     let raw = raw.ok_or(IngestError::InvalidState)?;
     let scope = evidence::scope_name(raw.data_scope);
     let mut d = details::project(cleaned);
-    let Some(rows) = matching::strong(tx, saved.previous_id, &d, scope).await? else {
-        return out.quarantine(tx, "ambiguous_identity", None, vec![]).await;
+    let skip_strong = ctx.as_deref().is_some_and(|batch| {
+        saved.previous_id.is_none()
+            && d.kind != "award"
+            && !d.doi.as_deref().is_some_and(|v| batch.existing_dois.contains(v))
+            && !d.primary.as_deref().is_some_and(|p| {
+                batch
+                    .existing_primaries
+                    .contains(&(d.kind.to_owned(), p.to_owned()))
+            })
+    });
+    let rows = if skip_strong {
+        Vec::new()
+    } else {
+        let Some(rows) = matching::strong(tx, saved.previous_id, &d, scope).await? else {
+            return out.quarantine(tx, "ambiguous_identity", None, vec![]).await;
+        };
+        rows
     };
     let old = rows.first();
     if rows.len() > 1 {
@@ -326,6 +348,9 @@ pub(crate) async fn ingest_in_batch(
         return out.quarantine(tx, "orphan_supplement", None, vec![]).await;
     }
     let choices = if let Some(row) = old {
+        if let Some(batch) = ctx.as_deref_mut() {
+            batch.flush_audits(tx).await?;
+        }
         let choices = matching::merge(tx, row, saved.public_id, &mut d).await?;
         if !choices.conflicts.is_empty() || (d.review.is_some() && d.kind != "patent") {
             let candidate = conflict(&saved, row, json!(choices.conflicts));
@@ -343,21 +368,134 @@ pub(crate) async fn ingest_in_batch(
         Choices::new(&d)
     };
 
-    let mut sp = tx.begin().await?;
+    // 仅专利与项目存在证据冲突回滚（link 返回 ReviewRequired）；论文与奖项直接复用外层事务，
+    // 消除每批 200 次 SAVEPOINT 引发的 PostgreSQL 64-SubXid 溢出与 SubtransSLRULock 争用。
+    let needs_savepoint = matches!(cleaned, Cleaned::Patent(_) | Cleaned::Project(_));
+    let outcome = if needs_savepoint {
+        let mut sp = tx.begin().await?;
+        match persist_and_attach(
+            &mut sp,
+            task,
+            &saved,
+            cleaned,
+            &raw,
+            scope,
+            old,
+            &d,
+            &choices,
+            ctx.as_deref_mut(),
+            &mut out,
+        )
+        .await?
+        {
+            AttachOutcome::Committed(written, published) => {
+                sp.commit().await?;
+                AttachOutcome::Committed(written, published)
+            }
+            AttachOutcome::ReviewRequired => {
+                sp.rollback().await?;
+                AttachOutcome::ReviewRequired
+            }
+        }
+    } else {
+        persist_and_attach(
+            tx,
+            task,
+            &saved,
+            cleaned,
+            &raw,
+            scope,
+            old,
+            &d,
+            &choices,
+            ctx.as_deref_mut(),
+            &mut out,
+        )
+        .await?
+    };
+
+    let (row, published) = match outcome {
+        AttachOutcome::Committed(row, published) => (row, published),
+        AttachOutcome::ReviewRequired => {
+            let conflicts = old
+                .iter()
+                .map(|r| {
+                    conflict(
+                        &saved,
+                        r,
+                        if d.kind == "project" {
+                            json!(["funding_events"])
+                        } else {
+                            json!(["publication_numbers"])
+                        },
+                    )
+                })
+                .collect();
+            return out
+                .quarantine(tx, "evidence_conflict", old, conflicts)
+                .await;
+        }
+    };
+    if old.is_none()
+        && let Some(batch) = ctx
+    {
+        if let Some(doi) = &d.doi {
+            batch.existing_dois.insert(doi.clone());
+        }
+        if let Some(primary) = &d.primary {
+            batch
+                .existing_primaries
+                .insert((d.kind.to_owned(), primary.clone()));
+        }
+    }
+    out.disposition = if old.is_some() {
+        Disposition::Updated
+    } else {
+        Disposition::New
+    };
+    out.published = published;
+    out.achievement = Some((AchievementId(row.public_id), row.version));
+    out.achievement_meta = Some((
+        scope.to_owned(),
+        d.kind.to_owned(),
+        d.year.and_then(|y| i16::try_from(y).ok()),
+    ));
+    Ok(out)
+}
+
+enum AttachOutcome {
+    Committed(Written, bool),
+    ReviewRequired,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn persist_and_attach(
+    tx: &mut PgTx<'_>,
+    task: TaskId,
+    saved: &Saved,
+    cleaned: &Cleaned,
+    raw: &crate::envelope::SourceRecord,
+    scope: &str,
+    old: Option<&Current>,
+    d: &Draft,
+    choices: &Choices,
+    ctx: Option<&mut affiliations::BatchContext>,
+    out: &mut Outcome,
+) -> Result<AttachOutcome, IngestError> {
     let mut identities = None;
     let mut candidates = vec![];
     if old.is_none() && d.primary.is_none() && d.kind == "paper" && d.year.is_some() {
-        let authors = if let Some(batch) = ctx {
+        let authors = if let Some(batch) = ctx.as_deref() {
             let (authors, loaded) =
-                contributor::mapped_in_batch(&mut sp, &saved, cleaned, &raw, batch).await?;
+                contributor::mapped_in_batch(tx, saved, cleaned, raw, batch).await?;
             identities = Some(loaded);
             authors
         } else {
-            contributor::mapped_authors(&mut sp, saved.public_id, cleaned, &raw).await?
+            contributor::mapped_authors(tx, saved.public_id, cleaned, raw).await?
         };
-        for r in matching::weak(&mut sp, scope, &d, &authors).await? {
+        for r in matching::weak(tx, scope, d, &authors).await? {
             candidates.push(candidate(
-                &saved,
+                saved,
                 r.public_id,
                 r.version,
                 &r.title,
@@ -368,26 +506,9 @@ pub(crate) async fn ingest_in_batch(
     }
 
     let published = old.is_some() || (d.review.is_none() && candidates.is_empty());
-    let row = persist(&mut sp, old, scope, &d, published).await?;
-    if link(&mut sp, saved.public_id, &row, cleaned).await? == Change::ReviewRequired {
-        sp.rollback().await?;
-        let conflicts = old
-            .iter()
-            .map(|r| {
-                conflict(
-                    &saved,
-                    r,
-                    if d.kind == "project" {
-                        json!(["funding_events"])
-                    } else {
-                        json!(["publication_numbers"])
-                    },
-                )
-            })
-            .collect();
-        return out
-            .quarantine(tx, "evidence_conflict", old, conflicts)
-            .await;
+    let row = persist(tx, old, scope, d, published).await?;
+    if link(tx, saved.public_id, &row, cleaned).await? == Change::ReviewRequired {
+        return Ok(AttachOutcome::ReviewRequired);
     }
     if !candidates.is_empty() {
         out.review(
@@ -399,7 +520,7 @@ pub(crate) async fn ingest_in_batch(
     }
     if !choices.frozen_conflicts.is_empty() {
         let candidate = candidate(
-            &saved,
+            saved,
             row.public_id,
             row.version,
             &d.title,
@@ -420,7 +541,7 @@ pub(crate) async fn ingest_in_batch(
         out.review("field_missing", reason, Some(row.public_id), vec![]);
     }
     if !d.supplement {
-        let (relations, authors) = if let Some(batch) = ctx {
+        let (relations, authors) = if let Some(batch) = ctx.as_deref() {
             let link = VerifiedLink {
                 batch,
                 work: row.id,
@@ -429,19 +550,19 @@ pub(crate) async fn ingest_in_batch(
                 published,
             };
             let relations = affiliations::save_with_ctx(
-                &mut sp,
+                tx,
                 saved.public_id,
                 cleaned,
-                &raw,
+                raw,
                 Some(link),
                 old.is_none(),
             )
             .await?;
             let authors = contributor::save_with_ctx(
-                &mut sp,
+                tx,
                 saved.public_id,
                 cleaned,
-                &raw,
+                raw,
                 Some(link),
                 old.is_none(),
                 identities,
@@ -452,8 +573,8 @@ pub(crate) async fn ingest_in_batch(
             }
             (relations, authors)
         } else {
-            let relations = affiliations::save(&mut sp, saved.public_id, cleaned, &raw).await?;
-            let authors = contributor::save(&mut sp, saved.public_id, cleaned, &raw).await?;
+            let relations = affiliations::save(tx, saved.public_id, cleaned, raw).await?;
+            let authors = contributor::save(tx, saved.public_id, cleaned, raw).await?;
             (relations, authors)
         };
         out.organizations = relations.organizations;
@@ -464,16 +585,20 @@ pub(crate) async fn ingest_in_batch(
         out.reviews.extend(relations.reviews);
         out.reviews.extend(authors.reviews);
     }
-    audit(&mut sp, task, &saved, &row, &choices, d.primary.is_none()).await?;
-    sp.commit().await?;
-    out.disposition = if old.is_some() {
-        Disposition::Updated
+    if let Some(batch) = ctx {
+        batch.pending_audits.push(affiliations::PendingAudit {
+            target_public_id: row.public_id,
+            before_version: (row.version > 1).then_some(row.version - 1),
+            after_version: row.version,
+            request_id: task.into_inner().to_string(),
+            details: json!({"actor":"source_worker","source_record_id":saved.public_id,
+                "source_version":saved.content_version,"fields":choices.selected,"rule_version":"sp02-v1",
+                "duplicate_risk":d.primary.is_none()}),
+        });
     } else {
-        Disposition::New
-    };
-    out.published = published;
-    out.achievement = Some((AchievementId(row.public_id), row.version));
-    Ok(out)
+        audit(tx, task, saved, &row, choices, d.primary.is_none()).await?;
+    }
+    Ok(AttachOutcome::Committed(row, published))
 }
 
 #[cfg(test)]
