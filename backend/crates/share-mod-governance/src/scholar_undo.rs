@@ -242,10 +242,35 @@ async fn restore_person(tx: &mut PgTx<'_>, person: &Person, merge: bool) -> Resu
         .await
         .map_err(db)?;
     } else {
+        let before_name = before["name"].as_str().unwrap_or_default();
+        let before_norm = before["normalized_name"].as_str().unwrap_or_default();
+        let after_name = person.after_snapshot["name"].as_str().unwrap_or_default();
+        // 若本次归属曾将学者主名从英文提升为中文，且撤销后该中文名不再有任何已确认署名支撑，则同步还原原主名。
+        if !before_name.is_empty() && !after_name.is_empty() && before_name != after_name {
+            sqlx::query(
+                "UPDATE scholars s SET
+                 name = CASE WHEN s.name=$2 AND NOT EXISTS(
+                     SELECT FROM contributions c WHERE c.scholar_id=s.id AND c.status='confirmed'
+                     AND lower(btrim(c.raw_name))=lower(btrim($2))) THEN $3 ELSE s.name END,
+                 normalized_name = CASE WHEN s.name=$2 AND NOT EXISTS(
+                     SELECT FROM contributions c WHERE c.scholar_id=s.id AND c.status='confirmed'
+                     AND lower(btrim(c.raw_name))=lower(btrim($2))) THEN $4 ELSE s.normalized_name END
+                 WHERE s.id=$1",
+            )
+            .bind(person.id)
+            .bind(after_name)
+            .bind(before_name)
+            .bind(before_norm)
+            .execute(&mut **tx)
+            .await
+            .map_err(db)?;
+        }
         sqlx::query("UPDATE scholars s SET aliases=ARRAY(
-            SELECT alias FROM unnest(s.aliases) alias WHERE $2::jsonb ? alias OR NOT ($3::jsonb ? alias)
-              OR EXISTS(SELECT FROM contributions c WHERE c.scholar_id=s.id AND c.status='confirmed'
-                 AND lower(btrim(c.raw_name))=lower(btrim(alias)))) WHERE s.id=$1")
+            SELECT alias FROM unnest(s.aliases) alias
+            WHERE lower(btrim(alias))<>lower(btrim(s.name))
+              AND ($2::jsonb ? alias OR NOT ($3::jsonb ? alias)
+                OR EXISTS(SELECT FROM contributions c WHERE c.scholar_id=s.id AND c.status='confirmed'
+                   AND lower(btrim(c.raw_name))=lower(btrim(alias))))) WHERE s.id=$1")
             .bind(person.id).bind(&before["aliases"]).bind(&person.after_snapshot["aliases"])
             .execute(&mut **tx).await.map_err(db)?;
     }

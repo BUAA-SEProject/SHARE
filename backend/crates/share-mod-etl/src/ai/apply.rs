@@ -133,14 +133,21 @@ async fn link(
         ai_run_id=$3,resolved_by_kind=CASE WHEN $3::bigint IS NULL THEN 'human' ELSE 'system_ai' END,
         reviewer_account_id=(SELECT actor_account_id FROM governance_decisions WHERE id=$2)
         WHERE public_id=ANY($1)").bind(reviews).bind(decision).bind(run).execute(&mut **tx).await.map_err(db)?;
+    let alias_hint = rows
+        .iter()
+        .find_map(|r| name_key::pure_han_name(&r.raw_name))
+        .unwrap_or_else(|| rows.first().map(|r| r.raw_name.clone()).unwrap_or_default());
     update_linked_scholars(
         tx,
         &[target],
         Some(target),
         rows.iter().any(|r| r.published),
-        "",
+        &alias_hint,
     )
     .await?;
+    if let Some(han) = rows.iter().find_map(|r| name_key::pure_han_name(&r.raw_name)) {
+        maybe_promote_han_name(tx, key, &han).await?;
+    }
     finish_effects(tx, decision).await?;
     let changed:Vec<Uuid>=sqlx::query_scalar("UPDATE achievements SET version=version+1,updated_at=now() WHERE id=ANY($1) RETURNING public_id")
         .bind(&works).fetch_all(&mut **tx).await.map_err(db)?;
@@ -169,6 +176,70 @@ async fn link(
     if !refreshed.contains(&key) {
         indexer::changed_people(tx, &[key]).await.map_err(db)?;
     }
+    Ok(())
+}
+
+/// 若未绑定且无争议的学者当前主名不是纯汉字，且全部已确认署名/别名中存在唯一相容的纯汉字姓名，
+/// 则将中文名提升为主名、原英文/混排名降入别名，确保全站与搜索优先显示中文名。
+async fn maybe_promote_han_name(tx: &mut PgTx<'_>, scholar_id: i64, han: &str) -> Result<()> {
+    let (cur_name, cur_aliases, bound, disputed): (String, Vec<String>, bool, bool) =
+        sqlx::query_as(
+            "SELECT name, aliases,
+             EXISTS(SELECT FROM ownership_bindings WHERE scholar_id=s.id AND status='active'),
+             EXISTS(SELECT FROM ownership_disputes WHERE scholar_id=s.id AND status='open')
+             FROM scholars s WHERE s.id=$1",
+        )
+        .bind(scholar_id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(db)?;
+    if bound
+        || disputed
+        || name_key::pure_han_name(&cur_name).is_some()
+        || !name_key::pure_han_compatible(&cur_name, han)
+    {
+        return Ok(());
+    }
+    let confirmed_names: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT raw_name FROM contributions WHERE scholar_id=$1 AND status='confirmed'",
+    )
+    .bind(scholar_id)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(db)?;
+    let mut hans = std::collections::BTreeSet::new();
+    for raw in confirmed_names.iter().chain(cur_aliases.iter()) {
+        if let Some(h) = name_key::pure_han_name(raw) {
+            hans.insert(h);
+        }
+    }
+    if hans.len() != 1 || !hans.contains(han) {
+        return Ok(());
+    }
+    let mut next_aliases: Vec<String> = cur_aliases
+        .into_iter()
+        .filter(|a| normalize_name(a) != normalize_name(han))
+        .collect();
+    let old_trimmed = cur_name.trim();
+    if !old_trimmed.is_empty()
+        && normalize_name(old_trimmed) != normalize_name(han)
+        && next_aliases.len() < 20
+        && !next_aliases
+            .iter()
+            .any(|a| normalize_name(a) == normalize_name(old_trimmed))
+    {
+        next_aliases.push(old_trimmed.to_owned());
+    }
+    sqlx::query(
+        "UPDATE scholars SET name=$2,normalized_name=$3,aliases=$4,updated_at=now() WHERE id=$1",
+    )
+    .bind(scholar_id)
+    .bind(han)
+    .bind(normalize_name(han))
+    .bind(&next_aliases)
+    .execute(&mut **tx)
+    .await
+    .map_err(db)?;
     Ok(())
 }
 
@@ -355,6 +426,47 @@ pub(super) async fn apply_merge_tx_with_run(
     } else {
         (None, RunDelta::default())
     };
+    // 合并时若幸存者未绑定且当前主名非纯汉字，而参与合并的档案/已确认署名中存在唯一相容的纯汉字名，
+    // 优先将中文名提升为幸存者主名（原英文名由 merge_people 自动降入 aliases，并可完整撤销）。
+    if kept["bound"] != true
+        && let Some(cur_name) = kept["name"].as_str()
+        && name_key::pure_han_name(cur_name).is_none()
+    {
+        let mut hans = std::collections::BTreeSet::new();
+        for row in &rows {
+            if let Some(n) = row["name"].as_str().and_then(name_key::pure_han_name) {
+                hans.insert(n);
+            }
+            for alias in row["aliases"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                if let Some(n) = name_key::pure_han_name(alias) {
+                    hans.insert(n);
+                }
+            }
+        }
+        let confirmed_names: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT raw_name FROM contributions WHERE scholar_id=ANY($1) AND status='confirmed'",
+        )
+        .bind(&keys)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(db)?;
+        for raw in &confirmed_names {
+            if let Some(n) = name_key::pure_han_name(raw) {
+                hans.insert(n);
+            }
+        }
+        if hans.len() == 1 {
+            let han = hans.into_iter().next().unwrap();
+            if name_key::pure_han_compatible(cur_name, &han) {
+                kept["name"] = json!(han);
+            }
+        }
+    }
     let summary = json!({"survivor_id":target,"absorbed_ids":[other],"name":kept["name"],"display_label":d.label});
     let (decision, public) = d.record(tx, "merge_scholar", summary, run).await?;
     let change = merge_people(tx, &mut kept, key, &keys, &rows, decision).await?;

@@ -1531,3 +1531,146 @@ async fn multi_orcid_cluster_routes_to_llm_linearly_and_caches() {
     assert_eq!(p_cached.pairs.len(), 2);
     assert!(m_cached.requests.lock().unwrap().is_empty());
 }
+
+#[test]
+fn pure_han_name_detection_and_compatibility() {
+    assert_eq!(pure_han_name("段海滨").as_deref(), Some("段海滨"));
+    assert_eq!(pure_han_name(" 谭 火彬 ").as_deref(), Some("谭火彬"));
+    assert_eq!(pure_han_name("张"), None);
+    assert_eq!(pure_han_name("Haibin Duan"), None);
+    assert_eq!(pure_han_name("Y. 云 Zheng 郑"), None);
+    assert_eq!(pure_han_name("段海滨(北航)"), None);
+
+    assert!(pure_han_compatible("Haibin Duan", "段海滨"));
+    assert!(pure_han_compatible("Duan Haibin", "段海滨"));
+    assert!(pure_han_compatible("H. Duan", "段海滨"));
+    assert!(pure_han_compatible("Y. 云 Zheng 郑", "郑云"));
+    assert!(!pure_han_compatible("Alice Smith", "段海滨"));
+    assert!(!pure_han_compatible("黄浩", "黄昊"));
+}
+
+#[tokio::test]
+#[ignore = "需要已应用 0009 的独立 PostgreSQL 测试库"]
+async fn chinese_name_promotion_on_link_merge_and_undo() {
+    use crate::scholar_tx::undo::{UndoResult, undo_decision_tx};
+    let pool = governance_pool().await;
+    sqlx::raw_sql("
+        INSERT INTO organizations(canonical_name,normalized_name) VALUES ('北航','北航');
+        INSERT INTO scholars(name,normalized_name,orcid,publication_status) VALUES
+          ('Haibin Duan','haibin duan','0000-0001-1111-1111','published'),
+          ('Huobin Tan','huobin tan','0000-0002-2222-2222','published'),
+          ('谭火彬','谭火彬',NULL,'published'),
+          ('Wei Zhang','wei zhang',NULL,'published');
+        INSERT INTO ownership_bindings(scholar_id,account_id,approved_claim_id) VALUES (4,99,1);
+        INSERT INTO achievements(type,title,normalized_title,publication_status) VALUES
+          ('patent','鸽群优化','鸽群优化','published'),
+          ('paper','论文甲','论文甲','published'),
+          ('paper','论文乙','论文乙','published'),
+          ('patent','绑定学者专利','绑定学者专利','published');
+        INSERT INTO contributions(achievement_id,raw_name,role_code,affiliation_org_id) VALUES
+          (1,'段海滨','inventor',1),
+          (4,'张伟','inventor',1);
+        INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,affiliation_org_id,status) VALUES
+          (2,2,'Huobin Tan','author',1,'confirmed'),
+          (3,3,'谭火彬','author',1,'confirmed');")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let s_ids: Vec<Uuid> = sqlx::query_scalar("SELECT public_id FROM scholars ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    let c_rows: Vec<(Uuid, i64)> =
+        sqlx::query_as("SELECT public_id, version FROM contributions WHERE status='unresolved' ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+
+    // 1. 归属中文专利到英文学者 Haibin Duan -> 自动提升为 段海滨，Haibin Duan 降入 aliases；撤销后完整恢复！
+    let mut tx = pool.begin().await.unwrap();
+    let d_link = apply::Decision {
+        case_id: None,
+        actor: None,
+        source: "ai",
+        label: "段海滨",
+        answer: &Answer::default(),
+    };
+    let link_dec = apply::apply_link_tx(&mut tx, &d_link, s_ids[0], &[c_rows[0]], &[1])
+        .await
+        .unwrap();
+    let (name_after, aliases_after): (String, Vec<String>) =
+        sqlx::query_as("SELECT name, aliases FROM scholars WHERE id=1")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(name_after, "段海滨");
+    assert_eq!(aliases_after, vec!["Haibin Duan".to_owned()]);
+    assert!(matches!(
+        undo_decision_tx(&mut tx, link_dec, 9, false, "测试撤销中文主名提升")
+            .await
+            .unwrap(),
+        UndoResult::Undone { .. }
+    ));
+    let (name_restored, aliases_restored): (String, Vec<String>) =
+        sqlx::query_as("SELECT name, aliases FROM scholars WHERE id=1")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(name_restored, "Haibin Duan");
+    assert!(aliases_restored.is_empty());
+    tx.rollback().await.unwrap();
+
+    // 2. 合并英文幸存者 Huobin Tan + 中文被吸收者 谭火彬 -> 幸存者提升为 谭火彬，aliases 保留 Huobin Tan；撤销后双双恢复！
+    let mut tx = pool.begin().await.unwrap();
+    let d_merge = apply::Decision {
+        case_id: None,
+        actor: None,
+        source: "ai",
+        label: "Huobin Tan / 谭火彬",
+        answer: &Answer::default(),
+    };
+    let merge_dec = apply::apply_merge_tx(&mut tx, &d_merge, s_ids[1], s_ids[2])
+        .await
+        .unwrap();
+    let (m_name, m_aliases): (String, Vec<String>) =
+        sqlx::query_as("SELECT name, aliases FROM scholars WHERE id=2")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(m_name, "谭火彬");
+    assert_eq!(m_aliases, vec!["Huobin Tan".to_owned()]);
+    assert!(matches!(
+        undo_decision_tx(&mut tx, merge_dec, 9, false, "撤销合并")
+            .await
+            .unwrap(),
+        UndoResult::Undone { .. }
+    ));
+    let m_restored: String = sqlx::query_scalar("SELECT name FROM scholars WHERE id=2")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(m_restored, "Huobin Tan");
+    tx.rollback().await.unwrap();
+
+    // 3. 已绑定学者（学者4 Wei Zhang）由人工归属中文专利时，写入中文别名但不覆盖其自定主名。
+    let mut tx = pool.begin().await.unwrap();
+    let d_bound = apply::Decision {
+        case_id: None,
+        actor: Some(9),
+        source: "human",
+        label: "张伟",
+        answer: &Answer::default(),
+    };
+    apply::apply_link_tx(&mut tx, &d_bound, s_ids[3], &[c_rows[1]], &[1])
+        .await
+        .unwrap();
+    let (b_name, b_aliases): (String, Vec<String>) =
+        sqlx::query_as("SELECT name, aliases FROM scholars WHERE id=4")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(b_name, "Wei Zhang");
+    assert_eq!(b_aliases, vec!["张伟".to_owned()]);
+    tx.rollback().await.unwrap();
+}

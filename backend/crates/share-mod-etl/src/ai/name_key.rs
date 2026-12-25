@@ -210,6 +210,41 @@ pub fn names_hard_conflict(a: &str, b: &str) -> bool {
         .zip(parse_name(b).han_name)
         .is_some_and(|(a, b)| a != b)
 }
+
+/// 若输入去除空白后为 2–6 个纯汉字姓名，返回紧凑汉字姓名；否则返回 None。
+pub fn pure_han_name(name: &str) -> Option<String> {
+    let compact: String = name.chars().filter(|c| !c.is_whitespace()).collect();
+    let len = compact.chars().count();
+    if !(2..=6).contains(&len) {
+        return None;
+    }
+    compact
+        .chars()
+        .all(|c| matches!(c, '\u{4e00}'..='\u{9fff}'))
+        .then_some(compact)
+}
+
+/// 判断一个纯汉字姓名是否与学者当前展示名相容（可用于从英文/混排主名提升为中文主名）。
+pub fn pure_han_compatible(current: &str, han: &str) -> bool {
+    let Some(han) = pure_han_name(han) else {
+        return false;
+    };
+    if names_hard_conflict(current, &han) {
+        return false;
+    }
+    if names_orcid_compatible(current, &han) {
+        return true;
+    }
+    // 兼容中英混排主名（如 "Y. 云 Zheng 郑" vs "郑云"）：剥离汉字后与该中文名拼音兼容即放行。
+    let is_han = |c: char| matches!(c, '\u{3400}'..='\u{9fff}');
+    if current.chars().any(is_han) {
+        let stripped = current.replace(is_han, " ");
+        if !stripped.trim().is_empty() && names_orcid_compatible(&stripped, &han) {
+            return true;
+        }
+    }
+    false
+}
 pub fn names_orcid_compatible(a: &str, b: &str) -> bool {
     if names_hard_conflict(a, b) {
         return false;
