@@ -166,12 +166,43 @@ async fn complete_with_options<T: DeserializeOwned>(
         i64::from(opts.max_tokens),
     )
     .await?;
-    let answer = reply["choices"][0]["message"]["content"]
-        .as_str()
-        .and_then(parse_content)
-        .and_then(|v| serde_json::from_value(v).ok())
-        .ok_or_else(invalid)?;
-    Ok((answer, usage))
+    let raw_content = reply["choices"][0]["message"]["content"].as_str();
+    let parsed_value = raw_content.and_then(parse_content);
+    let parsed_typed = parsed_value
+        .as_ref()
+        .map(|v| serde_json::from_value::<T>(v.clone()));
+    match parsed_typed {
+        Some(Ok(answer)) => Ok((answer, usage)),
+        other => {
+            let finish_reason = reply["choices"][0]["finish_reason"]
+                .as_str()
+                .unwrap_or("unknown");
+            let reasoning_tokens = reply["usage"]["completion_tokens_details"]["reasoning_tokens"]
+                .as_u64()
+                .unwrap_or(0);
+            let has_reasoning_content = reply["choices"][0]["message"]["reasoning_content"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty());
+            let parse_err = match other {
+                Some(Err(err)) => err.to_string(),
+                _ if raw_content.is_none() => "missing_content".into(),
+                _ => "invalid_json_object".into(),
+            };
+            tracing::warn!(
+                model,
+                finish_reason,
+                prompt_tokens = usage.prompt,
+                completion_tokens = usage.completion,
+                reasoning_tokens,
+                has_reasoning_content,
+                content_len = raw_content.map_or(0, str::len),
+                max_tokens = opts.max_tokens,
+                parse_err,
+                "模型响应 JSON 解析失败"
+            );
+            Err(invalid())
+        }
+    }
 }
 
 async fn draft<T: DeserializeOwned>(

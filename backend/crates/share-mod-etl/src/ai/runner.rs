@@ -19,7 +19,7 @@ use uuid::Uuid;
 pub(super) const GOVERNANCE_OPTIONS: LlmOptions = LlmOptions {
     thinking_disabled: true,
     reasoning_effort: None,
-    max_tokens: 128,
+    max_tokens: 256,
 };
 
 /// 单学者在线补算向量上限：优先复用库内已有（最多 80 篇）缓存向量，已覆盖 >=16 篇的学者不再为新回填论文付费嵌入
@@ -28,12 +28,26 @@ const FRESH_SCHOLAR_EMBED_CAP: usize = 16;
 /// 单次连续流水线 tick 最多领取的脏桶数，消除每 256 桶排空 16->0 的长尾栅栏，同时保持 --ai-once 有界。
 const MAX_BUCKETS_PER_TICK: usize = 2048;
 
+fn de_opt_usize<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<usize, D::Error> {
+    Ok(Option::<usize>::deserialize(d)?.unwrap_or(0))
+}
+fn de_opt_f32<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<f32, D::Error> {
+    Ok(Option::<f32>::deserialize(d)?.unwrap_or(0.0))
+}
+fn de_opt_string<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct BatchAnswerRow {
+    #[serde(deserialize_with = "de_opt_usize")]
     id: usize,
+    #[serde(deserialize_with = "de_opt_usize")]
     choice: usize,
+    #[serde(deserialize_with = "de_opt_f32")]
     confidence: f32,
+    #[serde(deserialize_with = "de_opt_string")]
     reason: String,
 }
 

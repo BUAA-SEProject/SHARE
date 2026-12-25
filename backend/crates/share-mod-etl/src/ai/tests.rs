@@ -26,6 +26,11 @@ fn builds_completion_url_and_decodes_fenced_json() {
         Some(json!({"decision":"none","confidence":92}))
     );
     assert!(parse_content("无结果").is_none());
+    let parsed_null: identity_engine::Answer =
+        serde_json::from_str(r#"{"choice":null,"confidence":null,"reason":null}"#).unwrap();
+    assert_eq!(parsed_null.choice, 0);
+    assert_eq!(parsed_null.confidence, 0.0);
+    assert!(parsed_null.reason.is_empty());
 }
 
 #[test]
@@ -491,7 +496,7 @@ impl Models for Offline {
     }
     async fn judge(&self, _: &str, _: Value, opts: &LlmOptions) -> Result<Answer, Self::Error> {
         assert!(opts.thinking_disabled);
-        assert_eq!(opts.max_tokens, 128);
+        assert_eq!(opts.max_tokens, 256);
         Ok(Answer {
             choice: 1,
             confidence: self.confidence.expect("规则命中时不应调用模型"),
@@ -600,7 +605,7 @@ impl Models for Probe {
     }
     async fn judge(&self, _: &str, data: Value, opts: &LlmOptions) -> Result<Answer, Self::Error> {
         assert!(opts.thinking_disabled);
-        assert_eq!(opts.max_tokens, 128);
+        assert_eq!(opts.max_tokens, 256);
         self.requests.lock().unwrap().push(data);
         if let Some(code) = self.pause {
             return Err(share_core::AppError::Unprocessable {

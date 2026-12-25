@@ -26,13 +26,25 @@ fn de_choice<'de, D: serde::Deserializer<'de>>(d: D) -> Result<usize, D::Error> 
     Ok(Option::<usize>::deserialize(d)?.unwrap_or(0))
 }
 
+fn de_confidence<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    use serde::Deserialize;
+    Ok(Option::<f32>::deserialize(d)?.unwrap_or(0.0))
+}
+
+fn de_reason<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    use serde::Deserialize;
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
+}
+
 #[derive(Deserialize, Default, Debug, Clone)]
 #[serde(default)]
 pub struct Answer {
     /// 从 1 开始，0 表示不匹配。
     #[serde(deserialize_with = "de_choice")]
     pub choice: usize,
+    #[serde(deserialize_with = "de_confidence")]
     pub confidence: f32,
+    #[serde(deserialize_with = "de_reason")]
     pub reason: String,
     #[serde(skip)]
     pub model: Option<String>,
@@ -1342,7 +1354,7 @@ impl Block {
                     })
                     .collect();
                 let mut batch_opts = settings.options.clone();
-                batch_opts.max_tokens = ((batch_edges.len() as u32) * 56).clamp(128, 512);
+                batch_opts.max_tokens = ((batch_edges.len() as u32) * 80).clamp(256, 768);
                 models.context("merge", batch_edges[0].2);
                 let mut answers = models
                     .judge_merge_batch(
@@ -2071,7 +2083,7 @@ impl Block {
                 })
                 .collect();
             let mut batch_opts = settings.options.clone();
-            batch_opts.max_tokens = ((chunk.len() as u32) * 56).clamp(128, 512);
+            batch_opts.max_tokens = ((chunk.len() as u32) * 80).clamp(256, 768);
             models.context(&chunk[0].1.kind, chunk[0].1.first_id);
             let mut answers = models
                 .judge_batch(

@@ -338,18 +338,58 @@ pub(super) async fn request(
             .await;
         let mut retry = true;
         let mut reply = None;
-        if let Ok(response) = res {
-            let status = response.status();
-            retry = super::should_retry_status(status);
-            if status.is_success() {
-                if let Ok(bytes) = response.bytes().await {
-                    reply = serde_json::from_slice::<Value>(&bytes).ok();
+        let mut status_code: u16 = 0;
+        let mut retry_after_secs: Option<u64> = None;
+        let mut err_summary = String::new();
+        match res {
+            Ok(response) => {
+                let status = response.status();
+                status_code = status.as_u16();
+                retry = super::should_retry_status(status);
+                if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                    retry_after_secs = response
+                        .headers()
+                        .get(reqwest::header::RETRY_AFTER)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|s| s.trim().parse::<u64>().ok())
+                        .map(|s| s.clamp(1, 10));
                 }
-                // HTTP 200 且已完整返回合法 JSON 时供应商已计费，缺 usage 不再盲目重发 3 次。
-                retry = reply.is_none();
+                if let Ok(bytes) = response.bytes().await {
+                    if status.is_success() {
+                        reply = serde_json::from_slice::<Value>(&bytes).ok();
+                        // HTTP 200 且已完整返回合法 JSON 时供应商已计费，缺 usage 不再盲目重发 3 次。
+                        retry = reply.is_none();
+                    } else if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
+                        let code = v["error"]["code"]
+                            .as_str()
+                            .or_else(|| v["error"]["type"].as_str())
+                            .or_else(|| v["code"].as_str())
+                            .unwrap_or("");
+                        let msg = v["error"]["message"]
+                            .as_str()
+                            .or_else(|| v["message"].as_str())
+                            .unwrap_or("");
+                        let combined = if code.is_empty() {
+                            msg.to_owned()
+                        } else {
+                            format!("{code}: {msg}")
+                        };
+                        err_summary = combined.chars().take(160).collect();
+                    }
+                }
+            }
+            Err(err) => {
+                err_summary = if err.is_timeout() {
+                    "request_timeout".into()
+                } else if err.is_connect() {
+                    "connect_error".into()
+                } else {
+                    "transport_error".into()
+                };
             }
         }
         let usage = reply.as_ref().and_then(|v| Usage::parse(kind, &v["usage"]));
+        let has_reply = reply.is_some();
         let actual = usage.unwrap_or_default();
         let actual_nano = usage_cost_nano(kind, model, actual, peak);
         settle(pool, resv, kind, model, actual, actual_nano).await?;
@@ -357,9 +397,26 @@ pub(super) async fn request(
             return Ok((v, u));
         }
         if !retry || attempt == 3 {
+            tracing::warn!(
+                kind,
+                model,
+                attempt,
+                status_code,
+                has_reply,
+                has_usage = usage.is_some(),
+                err_summary,
+                "模型上游请求失败或缺少用量"
+            );
             break;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(500 << attempt)).await;
+        let wait_ms = retry_after_secs
+            .map(|s| s * 1000)
+            .unwrap_or(if status_code == 429 {
+                1000 << attempt
+            } else {
+                500 << attempt
+            });
+        tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
     }
     Err(invalid("模型请求失败或缺少用量"))
 }
