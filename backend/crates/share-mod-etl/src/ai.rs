@@ -130,11 +130,84 @@ pub fn should_retry_status(status: reqwest::StatusCode) -> bool {
         || status.is_server_error()
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LlmOptions {
     pub thinking_disabled: bool,
     pub reasoning_effort: Option<String>,
     pub max_tokens: u32,
+}
+
+impl LlmOptions {
+    pub fn batch_max_tokens(&self, items: usize) -> u32 {
+        let count = u32::try_from(items.max(1)).unwrap_or(1);
+        if self.thinking_disabled {
+            (count * 80).clamp(self.max_tokens.min(256), 768)
+        } else {
+            self.max_tokens.saturating_add(count * 160).clamp(1536, 4096)
+        }
+    }
+}
+
+/// 根据 `AI_THINKING_MODE`（`smart` | `off` | `low` | `medium`，默认 `smart`）与可选 `AI_GOVERNANCE_MAX_TOKENS`
+/// 返回 `(常规治理选项, 高风险身份/多ORCID合并选项)`，支持改 `.env` 后重启热切。
+pub(crate) fn governance_options_from(
+    mode: Option<&str>,
+    max_override: Option<u32>,
+) -> (LlmOptions, LlmOptions) {
+    let off = LlmOptions {
+        thinking_disabled: true,
+        reasoning_effort: None,
+        max_tokens: 256,
+    };
+    let low = LlmOptions {
+        thinking_disabled: false,
+        reasoning_effort: Some("low".into()),
+        max_tokens: 1024,
+    };
+    let medium = LlmOptions {
+        thinking_disabled: false,
+        reasoning_effort: Some("medium".into()),
+        max_tokens: 1536,
+    };
+    let normalized = mode.unwrap_or("smart").trim().to_ascii_lowercase();
+    let (mut standard, mut high_stakes) = match normalized.as_str() {
+        "off" | "disabled" | "none" | "false" | "0" => (off.clone(), off),
+        "low" => (low.clone(), low),
+        "medium" => (medium.clone(), medium),
+        _ => (off, low),
+    };
+    if let Some(cap) = max_override.filter(|&v| v >= 64) {
+        let cap = cap.clamp(64, 8192);
+        standard.max_tokens = cap;
+        high_stakes.max_tokens = cap;
+    }
+    (standard, high_stakes)
+}
+
+pub(crate) fn governance_options() -> (LlmOptions, LlmOptions) {
+    let mode = setting("AI_THINKING_MODE", "AI_THINKING_MODE");
+    let max_override = std::env::var("AI_GOVERNANCE_MAX_TOKENS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok());
+    governance_options_from(mode.as_deref(), max_override)
+}
+
+pub(crate) fn apply_thinking_options(body: &mut Value, base_url: &Url, opts: &LlmOptions) {
+    if opts.thinking_disabled {
+        body["thinking"] = json!({"type":"disabled"});
+        // 官方直连 api.deepseek.com 原生识别 thinking.type=disabled；
+        // 第三方中转/OpenAI 兼容网关（如 sub2api / OpenCode / DashScope）常忽略 thinking 字段，
+        // 需同时附带 enable_thinking=false 与 reasoning_effort="none" 才能真正关闭推理链。
+        let is_official_deepseek = base_url
+            .host_str()
+            .is_some_and(|h| h.eq_ignore_ascii_case("api.deepseek.com"));
+        if !is_official_deepseek {
+            body["enable_thinking"] = json!(false);
+            body["reasoning_effort"] = json!("none");
+        }
+    } else if let Some(effort) = &opts.reasoning_effort {
+        body["reasoning_effort"] = json!(effort);
+    }
 }
 
 async fn complete_with_options<T: DeserializeOwned>(
@@ -151,11 +224,7 @@ async fn complete_with_options<T: DeserializeOwned>(
     let key = setting("AI_API_KEY", "LLM_API_KEY").ok_or_else(invalid)?;
     let mut body = json!({"model":model,"temperature":0.1,"max_tokens":opts.max_tokens,"response_format":{"type":"json_object"},
        "messages":[{"role":"system","content":system},{"role":"user","content":data.to_string()}]});
-    if opts.thinking_disabled {
-        body["thinking"] = json!({"type":"disabled"})
-    } else if let Some(effort) = &opts.reasoning_effort {
-        body["reasoning_effort"] = json!(effort)
-    }
+    apply_thinking_options(&mut body, &url, opts);
     let (reply, usage) = budget::request(
         pool,
         "llm",

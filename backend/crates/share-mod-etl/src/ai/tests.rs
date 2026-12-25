@@ -31,6 +31,51 @@ fn builds_completion_url_and_decodes_fenced_json() {
     assert_eq!(parsed_null.choice, 0);
     assert_eq!(parsed_null.confidence, 0.0);
     assert!(parsed_null.reason.is_empty());
+
+    let opts = LlmOptions {
+        thinking_disabled: true,
+        reasoning_effort: None,
+        max_tokens: 256,
+    };
+    let mut official_body = json!({});
+    apply_thinking_options(
+        &mut official_body,
+        &completion_url("https://api.deepseek.com").unwrap(),
+        &opts,
+    );
+    assert_eq!(official_body["thinking"], json!({"type": "disabled"}));
+    assert!(official_body.get("enable_thinking").is_none());
+    assert!(official_body.get("reasoning_effort").is_none());
+
+    let mut proxy_body = json!({});
+    apply_thinking_options(
+        &mut proxy_body,
+        &completion_url("https://us.bytebridgeapi.com/v1").unwrap(),
+        &opts,
+    );
+    assert_eq!(proxy_body["thinking"], json!({"type": "disabled"}));
+    assert_eq!(proxy_body["enable_thinking"], json!(false));
+    assert_eq!(proxy_body["reasoning_effort"], json!("none"));
+
+    let (smart_std, smart_hi) = governance_options_from(None, None);
+    assert!(smart_std.thinking_disabled && smart_std.max_tokens == 256);
+    assert!(!smart_hi.thinking_disabled && smart_hi.reasoning_effort.as_deref() == Some("low") && smart_hi.max_tokens == 1024);
+    let (off_std, off_hi) = governance_options_from(Some("off"), None);
+    assert!(off_std.thinking_disabled && off_hi.thinking_disabled);
+    let (low_std, low_hi) = governance_options_from(Some("low"), Some(2048));
+    assert!(!low_std.thinking_disabled && low_std.max_tokens == 2048 && low_hi.max_tokens == 2048);
+    assert_eq!(smart_std.batch_max_tokens(6), 480);
+    assert!(low_std.batch_max_tokens(6) >= 2048);
+
+    let mut low_body = json!({});
+    apply_thinking_options(
+        &mut low_body,
+        &completion_url("https://us.bytebridgeapi.com/v1").unwrap(),
+        &smart_hi,
+    );
+    assert!(low_body.get("thinking").is_none());
+    assert!(low_body.get("enable_thinking").is_none());
+    assert_eq!(low_body["reasoning_effort"], json!("low"));
 }
 
 #[test]
@@ -507,6 +552,7 @@ impl Models for Offline {
 fn settings() -> Settings {
     Settings {
         options: runner::GOVERNANCE_OPTIONS,
+        high_stakes_options: None,
         merge_min: 0.9,
         link_min: 0.82,
     }

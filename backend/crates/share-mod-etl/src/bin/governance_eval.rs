@@ -183,6 +183,7 @@ async fn run() -> Result<bool> {
             reasoning_effort: None,
             max_tokens: 768,
         },
+        high_stakes_options: None,
         merge_min,
         link_min,
     });

@@ -111,8 +111,16 @@ pub trait Models: Sync {
 }
 pub struct Settings {
     pub options: LlmOptions,
+    /// 可选高风险身份/多 ORCID 合并专用选项（未设置时回退 `options`）。
+    pub high_stakes_options: Option<LlmOptions>,
     pub merge_min: f32,
     pub link_min: f32,
+}
+
+impl Settings {
+    pub fn high_stakes_options(&self) -> &LlmOptions {
+        self.high_stakes_options.as_ref().unwrap_or(&self.options)
+    }
 }
 
 #[derive(Default, Clone, Debug, Deserialize)]
@@ -1354,7 +1362,7 @@ impl Block {
                     })
                     .collect();
                 let mut batch_opts = settings.options.clone();
-                batch_opts.max_tokens = ((batch_edges.len() as u32) * 80).clamp(256, 768);
+                batch_opts.max_tokens = settings.options.batch_max_tokens(batch_edges.len());
                 models.context("merge", batch_edges[0].2);
                 let mut answers = models
                     .judge_merge_batch(
@@ -1568,7 +1576,7 @@ impl Block {
                     });
                     models.context("merge_multi_orcid", b.id);
                     let answer = models
-                        .judge(MULTI_ORCID_PROMPT, data, &settings.options)
+                        .judge(MULTI_ORCID_PROMPT, data, settings.high_stakes_options())
                         .await?;
                     if answer.choice == 0 && answer.confidence >= 0.70 {
                         rejected_pairs.push((a.id.min(b.id), a.id.max(b.id), sig_distinct));
@@ -2083,7 +2091,7 @@ impl Block {
                 })
                 .collect();
             let mut batch_opts = settings.options.clone();
-            batch_opts.max_tokens = ((chunk.len() as u32) * 80).clamp(256, 768);
+            batch_opts.max_tokens = settings.options.batch_max_tokens(chunk.len());
             models.context(&chunk[0].1.kind, chunk[0].1.first_id);
             let mut answers = models
                 .judge_batch(

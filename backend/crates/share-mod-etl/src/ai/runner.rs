@@ -16,6 +16,7 @@ use std::{
 };
 use uuid::Uuid;
 
+#[cfg(test)]
 pub(super) const GOVERNANCE_OPTIONS: LlmOptions = LlmOptions {
     thinking_disabled: true,
     reasoning_effort: None,
@@ -946,8 +947,10 @@ async fn process_block(
     models: &impl Models<Error = AppError>,
     rule_only: bool,
 ) -> Result<()> {
+    let (options, high_stakes) = super::governance_options();
     let settings = Settings {
-        options: GOVERNANCE_OPTIONS,
+        options,
+        high_stakes_options: Some(high_stakes),
         merge_min: policy.auto_merge_min_confidence,
         link_min: policy.auto_link_min_confidence,
     };
@@ -1065,13 +1068,26 @@ pub(super) enum IdentityOutcome {
     Deferred,
 }
 
+#[cfg(test)]
 pub(super) async fn review_identity(
+    models: &impl Models<Error = AppError>,
+    pair: Pair,
+    a: &Scholar,
+    b: &Scholar,
+    works: &HashMap<i64, Work>,
+    merge_min: f32,
+) -> Result<IdentityOutcome> {
+    review_identity_with_options(models, pair, a, b, works, merge_min, &GOVERNANCE_OPTIONS).await
+}
+
+pub(super) async fn review_identity_with_options(
     models: &impl Models<Error = AppError>,
     mut pair: Pair,
     a: &Scholar,
     b: &Scholar,
     works: &HashMap<i64, Work>,
     merge_min: f32,
+    opts: &LlmOptions,
 ) -> Result<IdentityOutcome> {
     let shared_works = a.works.intersection(&b.works).count();
     let profile = |s: &Scholar| {
@@ -1093,7 +1109,7 @@ pub(super) async fn review_identity(
         "confirmed_coauthors": a.team.confirmed.intersection(&b.team.confirmed).count(),
         "coauthor_overlap": a.team.raw.intersection(&b.team.raw).collect::<Vec<_>>(),
     });
-    let answer = match models.judge(ORCID_PROMPT, data, &GOVERNANCE_OPTIONS).await {
+    let answer = match models.judge(ORCID_PROMPT, data, opts).await {
         Ok(answer) => answer,
         Err(err) if is_paused(&err) => return Ok(IdentityOutcome::Deferred),
         Err(err) => return Err(err),
@@ -1228,8 +1244,15 @@ async fn global(online: &Online, policy: &Policy) -> Result<usize> {
                         continue;
                     }
                     let (a, b) = (find(p.survivor), find(p.absorbed));
-                    match review_identity(
-                        online, p, a, b, &works, policy.auto_merge_min_confidence,
+                    let (_, high_stakes_opts) = super::governance_options();
+                    match review_identity_with_options(
+                        online,
+                        p,
+                        a,
+                        b,
+                        &works,
+                        policy.auto_merge_min_confidence,
+                        &high_stakes_opts,
                     )
                     .await?
                     {
