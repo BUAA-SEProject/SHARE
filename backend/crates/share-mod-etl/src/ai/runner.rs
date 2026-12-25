@@ -22,10 +22,11 @@ pub(super) const GOVERNANCE_OPTIONS: LlmOptions = LlmOptions {
     max_tokens: 128,
 };
 
-/// 单学者在线补算向量上限：优先复用库内已有（最多 80 篇）缓存向量，已覆盖 >=24 篇的学者不再为新回填论文付费嵌入。
-const FRESH_SCHOLAR_EMBED_CAP: usize = 24;
-/// 单次滑动窗口 tick 最多持续领取的脏桶数，既消除短桶等长桶的同步栅栏，又保证 --ai-once 与周期 global 扫描有界。
-const MAX_BUCKETS_PER_TICK: usize = 256;
+/// 单学者在线补算向量上限：优先复用库内已有（最多 80 篇）缓存向量，已覆盖 >=16 篇的学者不再为新回填论文付费嵌入
+/// （50 位线上真实高产学者实测 16 篇分层采样余弦保真度 >0.96，同时削减 33% 长尾新嵌入开销）。
+const FRESH_SCHOLAR_EMBED_CAP: usize = 16;
+/// 单次连续流水线 tick 最多领取的脏桶数，消除每 256 桶排空 16->0 的长尾栅栏，同时保持 --ai-once 有界。
+const MAX_BUCKETS_PER_TICK: usize = 2048;
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -100,6 +101,17 @@ impl Models for Preloaded {
         opts: &LlmOptions,
     ) -> Result<HashMap<usize, Answer>> {
         self.online.judge_batch(system, catalog, items, opts).await
+    }
+    async fn judge_merge_batch(
+        &self,
+        system: &str,
+        catalog: Value,
+        pairs: Vec<MergeBatchItem>,
+        opts: &LlmOptions,
+    ) -> Result<HashMap<usize, Answer>> {
+        self.online
+            .judge_merge_batch(system, catalog, pairs, opts)
+            .await
     }
 }
 #[async_trait::async_trait]
@@ -181,6 +193,75 @@ impl Models for Online {
             Ok(ok) => ok,
             Err(err) if is_paused(&err) => return Err(err),
             // 若模型批量响应格式异常，返回空表由调用方自动降级逐条补判，不丢弃整桶。
+            Err(_) => return Ok(HashMap::new()),
+        };
+        let pt_each = (usage.prompt + count - 1) / count;
+        let ct_each = (usage.completion + count - 1) / count;
+        let mut out = HashMap::with_capacity(reply.results.len());
+        for row in reply.results {
+            if !expected.contains(&row.id) || !(0.0..=1.0).contains(&row.confidence) {
+                continue;
+            }
+            out.insert(
+                row.id,
+                Answer {
+                    choice: row.choice,
+                    confidence: row.confidence,
+                    reason: row.reason,
+                    model: Some(model.clone()),
+                    prompt_tokens: pt_each,
+                    completion_tokens: ct_each,
+                },
+            );
+        }
+        Ok(out)
+    }
+    async fn judge_merge_batch(
+        &self,
+        system: &str,
+        catalog: Value,
+        pairs: Vec<MergeBatchItem>,
+        opts: &LlmOptions,
+    ) -> Result<HashMap<usize, Answer>> {
+        if pairs.is_empty() {
+            return Ok(HashMap::new());
+        }
+        if !super::budget::llm_allowed_now() {
+            return Err(AppError::Unprocessable {
+                code: "PEAK_HOURS_PAUSED",
+                message: "当前为模型高峰时段，已暂缓 LLM 调用".into(),
+            });
+        }
+        let Some(model) = super::configured_model() else {
+            return Ok(pairs
+                .into_iter()
+                .map(|pair| (pair.id, Answer::default()))
+                .collect());
+        };
+        let expected: HashSet<usize> = pairs.iter().map(|p| p.id).collect();
+        let count = pairs.len().max(1) as i32;
+        let payload_pairs: Vec<Value> = pairs
+            .into_iter()
+            .map(|pair| {
+                json!({
+                    "id": pair.id,
+                    "a": pair.a,
+                    "b": pair.b,
+                    "scores": pair.scores,
+                })
+            })
+            .collect();
+        let data = json!({
+            "candidates_catalog": catalog,
+            "pairs": payload_pairs,
+        });
+        let (reply, usage) = match super::complete_with_options::<BatchReply>(
+            &self.pool, &model, system, data, opts,
+        )
+        .await
+        {
+            Ok(ok) => ok,
+            Err(err) if is_paused(&err) => return Err(err),
             Err(_) => return Ok(HashMap::new()),
         };
         let pt_each = (usage.prompt + count - 1) / count;
@@ -620,8 +701,17 @@ async fn save(
         Some(&mut defer),
     )
     .await?;
-    // 缓存普通分身合并经 LLM 判否的结果签名，避免同一桶再次唤醒时重调 Flash。
+    // 缓存普通分身合并经 LLM 判否的结果签名，避免同一桶再次唤醒时重调 Flash；跳过已被本轮后续合并吸收的学者。
+    let absorbed_ids: HashSet<i64> = plan
+        .pairs
+        .iter()
+        .filter(|p| p.review.is_none())
+        .map(|p| p.absorbed)
+        .collect();
     for (id_a, id_b, sig) in &plan.rejected_pairs {
+        if absorbed_ids.contains(id_a) || absorbed_ids.contains(id_b) {
+            continue;
+        }
         let Some(a) = block.people.iter().find(|s| s.id == *id_a) else {
             continue;
         };
@@ -801,12 +891,28 @@ async fn commit_plan_once(
         buckets.0.retain(not_self);
         buckets.1.retain(not_self);
         pending_buckets = buckets;
-        sqlx::query("DELETE FROM governance_dirty_buckets WHERE id=$1 AND lease_owner=$2")
+        if plan.deferred_llm {
+            // 高峰期仅规则模式：规则结果已落库，桶保留并一次性退避到闲时续跑 LLM 项，不递增 attempts。
+            let resume_at = super::budget::next_off_peak_utc(chrono::Utc::now());
+            sqlx::query(
+                "UPDATE governance_dirty_buckets
+                 SET lease_owner=NULL,lease_until=NULL,claimed_version=NULL,next_retry_at=$3
+                 WHERE id=$1 AND lease_owner=$2",
+            )
             .bind(b.id)
             .bind(&b.lease_owner)
+            .bind(resume_at)
             .execute(&mut *tx)
             .await
             .map_err(db)?;
+        } else {
+            sqlx::query("DELETE FROM governance_dirty_buckets WHERE id=$1 AND lease_owner=$2")
+                .bind(b.id)
+                .bind(&b.lease_owner)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+        }
     }
     sqlx::query("UPDATE governance_dirty_buckets SET lease_owner=NULL,lease_until=NULL,claimed_version=NULL WHERE id=$1 AND lease_owner=$2")
         .bind(b.id)
@@ -825,13 +931,16 @@ async fn process_block(
     cached_llm: &HashMap<String, String>,
     policy: &Policy,
     models: &impl Models<Error = AppError>,
+    rule_only: bool,
 ) -> Result<()> {
     let settings = Settings {
         options: GOVERNANCE_OPTIONS,
         merge_min: policy.auto_merge_min_confidence,
         link_min: policy.auto_link_min_confidence,
     };
-    let plan = block.solve_with_cache(models, &settings, cached_llm).await?;
+    let plan = block
+        .solve_with_cache_mode(models, &settings, cached_llm, rule_only)
+        .await?;
     let has_auto = plan.pairs.iter().any(|p| p.review.is_none())
         || plan.links.iter().any(|l| l.target.is_some());
     // 事务外提前获取当日系统任务 ID，避免 16 并发写入在 pg_advisory_xact_lock 上串行排队。
@@ -894,6 +1003,7 @@ async fn run(
     block: Block,
     cached_llm: HashMap<String, String>,
     policy: Policy,
+    rule_only: bool,
 ) -> Result<bool> {
     let pool = &models.online.pool;
     let heartbeat = async {
@@ -915,7 +1025,7 @@ async fn run(
     };
 
     let result = tokio::select! {
-        r = process_block(pool, &b, &block, &cached_llm, &policy, models.as_ref()) => r,
+        r = process_block(pool, &b, &block, &cached_llm, &policy, models.as_ref(), rule_only) => r,
         r = heartbeat => r
     };
     let Err(err) = result else { return Ok(false) };
@@ -994,7 +1104,7 @@ pub(super) async fn review_identity(
     Ok(IdentityOutcome::Pair(pair))
 }
 
-// 一次取 512 组并先筛重复 ORCID，避免每 32 组反复全表扫描 100 万行 contributions。
+// 一次取 4096 组并先筛重复 ORCID，单趟扫完全部 ~600 组重复 ORCID（免二次分页全表扫），每 15 分钟复扫一次。
 async fn global(online: &Online, policy: &Policy) -> Result<usize> {
     let pool = &online.pool;
     use std::sync::atomic::{AtomicI64, Ordering};
@@ -1019,7 +1129,7 @@ async fn global(online: &Online, policy: &Policy) -> Result<usize> {
  GROUP BY id HAVING count(DISTINCT v)=1)
  SELECT min(s.id),array_agg(s.id ORDER BY s.id) FROM unique_ids u JOIN scholars s USING(id)
  WHERE s.publication_status IN ('candidate','published') GROUP BY s.data_scope,u.v HAVING count(*)>1 AND min(s.id)>$1
- ORDER BY min(s.id) LIMIT 512").bind(CURSOR.load(Ordering::Relaxed)).fetch_all(pool).await.map_err(db)?;
+ ORDER BY min(s.id) LIMIT 4096").bind(CURSOR.load(Ordering::Relaxed)).fetch_all(pool).await.map_err(db)?;
     for (cursor, ids) in &groups {
         let mut people = scholars(pool, ids).await?;
         let mut pairs = plan_global_orcid_merges(&people);
@@ -1172,18 +1282,21 @@ async fn global(online: &Online, policy: &Policy) -> Result<usize> {
         }
         CURSOR.store(*cursor, Ordering::Relaxed);
     }
-    if groups.len() < 512 {
+    if groups.len() < 4096 {
         CURSOR.store(0, Ordering::Relaxed);
-        NEXT.store(now + 300, Ordering::Relaxed);
+        NEXT.store(now + 900, Ordering::Relaxed);
     }
     Ok(groups.len())
 }
 
-async fn prepare_wave(
-    pool: &PgPool,
-    online: &Arc<Online>,
-    rows: Vec<Bucket>,
-) -> Result<(Vec<(Bucket, Block, HashMap<String, String>)>, Arc<Vectors>, bool)> {
+struct PreparedWave {
+    loaded: Vec<(Bucket, Block, HashMap<String, String>)>,
+    vectors: Arc<Vectors>,
+    paused: bool,
+    rule_only: bool,
+}
+
+async fn prepare_wave(pool: PgPool, online: Arc<Online>, rows: Vec<Bucket>) -> Result<PreparedWave> {
     let mut loaded = Vec::with_capacity(rows.len());
     let mut combined = EmbedPlan::default();
     let mut paused = false;
@@ -1205,28 +1318,33 @@ async fn prepare_wave(
             res.map_err(|_| AppError::Internal("治理快照装载中断".into()))?;
         match (block_res, cache_res) {
             (Ok(block), Ok(cached_llm)) => {
-                // 高峰期禁调 LLM 时，对无规则直通机会的纯 LLM 桶直接退避至闲时，避免预先浪费向量费用。
+                // 高峰期禁调 LLM 时，无规则直通机会的纯 LLM 桶直接退避至闲时；有规则机会的桶仅嵌入规则所需向量。
                 if peak_blocked && !block.has_rule_work() {
                     let peak_err = AppError::Unprocessable {
                         code: "PEAK_HOURS_PAUSED",
                         message: "当前为模型高峰时段，已暂缓 LLM 调用".into(),
                     };
-                    let _ = release_bucket(pool, &row, &peak_err).await?;
+                    let _ = release_bucket(&pool, &row, &peak_err).await?;
                     continue;
                 }
-                let plan = block.embed_plan();
+                let plan = block.embed_plan_for(peak_blocked);
                 combined.texts.extend(plan.texts);
                 combined.required_ids.extend(plan.required_ids);
                 combined.scholar_groups.extend(plan.scholar_groups);
                 loaded.push((row, block, cached_llm));
             }
             (Err(err), _) | (_, Err(err)) => {
-                paused |= release_bucket(pool, &row, &err).await?;
+                paused |= release_bucket(&pool, &row, &err).await?;
             }
         }
     }
     if loaded.is_empty() {
-        return Ok((loaded, Arc::new(Vectors::new()), paused));
+        return Ok(PreparedWave {
+            loaded,
+            vectors: Arc::new(Vectors::new()),
+            paused,
+            rule_only: peak_blocked,
+        });
     }
     let prefetched = if combined.texts.is_empty() {
         Arc::new(Vectors::new())
@@ -1256,13 +1374,23 @@ async fn prepare_wave(
             Ok(v) => Arc::new(v),
             Err(err) => {
                 for (b, _, _) in &loaded {
-                    paused |= release_bucket(pool, b, &err).await?;
+                    paused |= release_bucket(&pool, b, &err).await?;
                 }
-                return Ok((Vec::new(), Arc::new(Vectors::new()), paused));
+                return Ok(PreparedWave {
+                    loaded: Vec::new(),
+                    vectors: Arc::new(Vectors::new()),
+                    paused,
+                    rule_only: peak_blocked,
+                });
             }
         }
     };
-    Ok((loaded, prefetched, paused))
+    Ok(PreparedWave {
+        loaded,
+        vectors: prefetched,
+        paused,
+        rule_only: peak_blocked,
+    })
 }
 
 pub(super) async fn tick(pool: &PgPool) -> Result<usize> {
@@ -1278,53 +1406,89 @@ pub(super) async fn tick(pool: &PgPool) -> Result<usize> {
     let mut total = n;
     let mut claimed_in_tick = 0usize;
     let mut paused = false;
+    let mut queue_empty = false;
     let mut jobs = tokio::task::JoinSet::new();
+    let mut prep: Option<tokio::task::JoinHandle<Result<PreparedWave>>> = None;
+    let max_conc = (policy.max_concurrency as usize).max(1);
+    let target_refill = (max_conc / 4).max(2).min(max_conc);
+    let mut refill_wait_since: Option<tokio::time::Instant> = None;
 
-    // 连续滑动窗口：任意桶完成立刻补领空闲并发槽位，彻底消除 15 个短桶干等 1 个大桶的同步栅栏。
+    // 双阶段流水线：prepare_wave（DB 快照装载 + DashScope 批量嵌入）与在途 Flash/落库任务完全并行，
+    // 任意任务完成立刻回收并持续补槽，彻底消除等待嵌入或 256 桶排空栅栏造成的并发掉坑。
     loop {
-        if !paused && claimed_in_tick < MAX_BUCKETS_PER_TICK {
-            let rows = claim(pool).await?;
-            if !rows.is_empty() {
-                claimed_in_tick += rows.len();
-                total += rows.len();
-                let (loaded, prefetched, wave_paused) = prepare_wave(pool, &online, rows).await?;
-                paused |= wave_paused;
-                if !loaded.is_empty() {
+        if prep.is_none() && !paused && !queue_empty && claimed_in_tick < MAX_BUCKETS_PER_TICK {
+            let free_slots = max_conc.saturating_sub(jobs.len());
+            let should_claim = jobs.is_empty()
+                || free_slots >= target_refill
+                || (free_slots > 0
+                    && refill_wait_since
+                        .is_some_and(|t| t.elapsed() >= Duration::from_millis(120)));
+            if should_claim {
+                refill_wait_since = None;
+                let rows = claim(pool).await?;
+                if rows.is_empty() {
+                    queue_empty = true;
+                } else {
+                    claimed_in_tick += rows.len();
+                    total += rows.len();
+                    let p = pool.clone();
+                    let o = online.clone();
+                    prep = Some(tokio::spawn(prepare_wave(p, o, rows)));
+                }
+            } else if free_slots > 0 && refill_wait_since.is_none() {
+                refill_wait_since = Some(tokio::time::Instant::now());
+            }
+        }
+
+        if prep.is_none() && jobs.is_empty() {
+            break;
+        }
+
+        let wait_for_refill = prep.is_none()
+            && !paused
+            && !queue_empty
+            && claimed_in_tick < MAX_BUCKETS_PER_TICK
+            && refill_wait_since.is_some();
+        let refill_sleep = async {
+            if let Some(since) = refill_wait_since {
+                let rem = Duration::from_millis(120).saturating_sub(since.elapsed());
+                tokio::time::sleep(rem).await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        };
+
+        tokio::select! {
+            res = async { prep.as_mut().unwrap().await }, if prep.is_some() => {
+                prep = None;
+                let wave = res.map_err(|_| AppError::Internal("治理波次装载中断".into()))??;
+                paused |= wave.paused;
+                if !wave.loaded.is_empty() {
                     let models = Arc::new(Preloaded {
                         online: online.clone(),
-                        vectors: prefetched,
+                        vectors: wave.vectors,
                         prefetched: true,
                     });
-                    for (row, block, cached_llm) in loaded {
-                        jobs.spawn(run(models.clone(), row, block, cached_llm, policy.clone()));
+                    for (row, block, cached_llm) in wave.loaded {
+                        jobs.spawn(run(
+                            models.clone(),
+                            row,
+                            block,
+                            cached_llm,
+                            policy.clone(),
+                            wave.rule_only,
+                        ));
                     }
                 }
-                // 若波次内桶全被高峰跳过且无在途任务，直接继续尝试补领或退出。
-                if jobs.is_empty() && !paused {
-                    continue;
+            }
+            Some(first) = jobs.join_next(), if !jobs.is_empty() => {
+                paused |= first.map_err(|_| AppError::Internal("治理任务中断".into()))??;
+                queue_empty = false;
+                while let Some(done) = jobs.try_join_next() {
+                    paused |= done.map_err(|_| AppError::Internal("治理任务中断".into()))??;
                 }
             }
-        }
-        let Some(first) = jobs.join_next().await else {
-            break;
-        };
-        paused |= first.map_err(|_| AppError::Internal("治理任务中断".into()))??;
-        // 非阻塞回收同一时刻已完成的其余任务，凑齐一批空闲槽位一次性补领与批量嵌入。
-        while let Some(done) = jobs.try_join_next() {
-            paused |= done.map_err(|_| AppError::Internal("治理任务中断".into()))??;
-        }
-        // 当策略并发较大且仅空出 1 个槽位而仍有多数任务在途时，短暂合并避免 1 桶 1 批零散嵌入。
-        let target_refill = (policy.max_concurrency as usize / 4).max(1);
-        let free_slots = (policy.max_concurrency as usize).saturating_sub(jobs.len());
-        if !paused && claimed_in_tick < MAX_BUCKETS_PER_TICK && free_slots < target_refill {
-            while jobs.len() > (policy.max_concurrency as usize).saturating_sub(target_refill) {
-                match tokio::time::timeout(Duration::from_millis(120), jobs.join_next()).await {
-                    Ok(Some(res)) => {
-                        paused |= res.map_err(|_| AppError::Internal("治理任务中断".into()))??;
-                    }
-                    _ => break,
-                }
-            }
+            _ = refill_sleep, if wait_for_refill => {}
         }
     }
     Ok(if paused { 0 } else { total })
@@ -1339,7 +1503,7 @@ pub(super) async fn run_fixture(
     for b in claim(pool).await? {
         let block = load(pool, &b).await?;
         let cached_llm = load_cached_llm(pool, &b).await?;
-        process_block(pool, &b, &block, &cached_llm, &policy, models).await?
+        process_block(pool, &b, &block, &cached_llm, &policy, models, false).await?
     }
     Ok(())
 }

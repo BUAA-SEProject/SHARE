@@ -1850,3 +1850,407 @@ async fn rejected_normal_merge_is_cached_by_llm_sig() {
     let _ = b.solve_with_cache(&m2, &settings(), &cache).await.unwrap();
     assert_eq!(m2.requests.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn multi_orcid_scholar_and_intra_bucket_han_orcid_conflicts_do_not_abort() {
+    // 1. 复现生产 full:fan|rongfei：多 ORCID 合并后学者持有 2 个历史 ORCID，仍应允许归属无 ORCID / 命中其一的署名，同时拒收第 3 个冲突 ORCID。
+    let mut s1 = scholar(1, "Rongfei Fan");
+    s1.orcid = Some("0000-0001-8782-0615".into());
+    s1.observed.insert("0000-0001-8782-0615".into());
+    s1.observed.insert("0000-0002-6441-9711".into());
+    s1.team.confirmed.extend([101, 102]);
+    let mut b = Block {
+        org: Some(1),
+        key: parse_name("Rongfei Fan").canonical_key,
+        people: vec![s1],
+        works: (1..=15)
+            .map(|id| (id, Work { id, kind: "paper".into(), ..Default::default() }))
+            .collect(),
+        credits: vec![
+            Credit {
+                id: 10,
+                work: 10,
+                name: "范戎飞".into(),
+                orgs: [1].into(),
+                orcid: None,
+                team: Team { confirmed: [101, 102].into(), raw: Default::default() },
+                ..Default::default()
+            },
+            Credit {
+                id: 11,
+                work: 11,
+                name: "Rongfei Fan".into(),
+                orgs: [1].into(),
+                orcid: Some("0000-0002-6441-9711".into()),
+                team: Team { confirmed: [101, 102].into(), raw: Default::default() },
+                ..Default::default()
+            },
+            Credit {
+                id: 12,
+                work: 12,
+                name: "Rongfei Fan".into(),
+                orgs: [1].into(),
+                orcid: Some("0000-0003-9999-9999".into()),
+                team: Team { confirmed: [101, 102].into(), raw: Default::default() },
+                ..Default::default()
+            },
+        ],
+    };
+    let m = Offline {
+        vectors: [(1, vec![1., 0.]), (10, vec![1., 0.]), (11, vec![1., 0.]), (12, vec![1., 0.])]
+            .into(),
+        confidence: None,
+    };
+    let plan = b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(plan.links[0].target, Some(b.people[0].public_id));
+    assert_eq!(plan.links[1].target, Some(b.people[0].public_id));
+    assert_eq!(plan.links[2].target, None, "第 3 个冲突 ORCID 必须拦阻");
+
+    // 2. 复现生产 12 个 Tier 0 死桶（full:lan|xuke）：纯英文名学者同桶遇到硬冲突双汉字名 兰旭柯 vs 兰旭珂，
+    // 仅允许第一条归属，第二条退避而不触发事务内中文提权自杀回滚。
+    let mut lan = scholar(2, "Xuke Lan");
+    lan.team.confirmed.extend([201, 202]);
+    b.key = parse_name("Xuke Lan").canonical_key;
+    b.people = vec![lan];
+    b.credits = vec![
+        Credit {
+            id: 20,
+            work: 10,
+            name: "兰旭柯".into(),
+            orgs: [1].into(),
+            team: Team { confirmed: [201, 202].into(), raw: Default::default() },
+            ..Default::default()
+        },
+        Credit {
+            id: 21,
+            work: 11,
+            name: "兰旭珂".into(),
+            orgs: [1].into(),
+            team: Team { confirmed: [201, 202].into(), raw: Default::default() },
+            ..Default::default()
+        },
+        Credit {
+            id: 22,
+            work: 12,
+            name: "兰旭柯".into(),
+            orgs: [1].into(),
+            team: Team { confirmed: [201, 202].into(), raw: Default::default() },
+            ..Default::default()
+        },
+    ];
+    let lan_plan = b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(lan_plan.links[0].target, Some(b.people[0].public_id));
+    assert_eq!(lan_plan.links[1].target, None, "同桶硬冲突汉字名 兰旭珂 不可重复归属到同一学者");
+    assert_eq!(lan_plan.links[2].target, Some(b.people[0].public_id));
+
+    // 3. 复现生产 full:zhang|rongqiao：无 ORCID 学者同桶遇到两个不同 ORCID 署名，仅第一条归属，第二条退避。
+    let mut zhang = scholar(3, "Rongqiao Zhang");
+    zhang.team.confirmed.extend([301, 302]);
+    b.key = parse_name("Rongqiao Zhang").canonical_key;
+    b.people = vec![zhang];
+    b.credits = vec![
+        Credit {
+            id: 30,
+            work: 10,
+            name: "Rongqiao Zhang".into(),
+            orgs: [1].into(),
+            orcid: Some("0000-0002-6948-6745".into()),
+            team: Team { confirmed: [301, 302].into(), raw: Default::default() },
+            ..Default::default()
+        },
+        Credit {
+            id: 31,
+            work: 11,
+            name: "Rongqiao Zhang".into(),
+            orgs: [1].into(),
+            orcid: Some("0009-0006-7202-6623".into()),
+            team: Team { confirmed: [301, 302].into(), raw: Default::default() },
+            ..Default::default()
+        },
+        Credit {
+            id: 32,
+            work: 12,
+            name: "张荣侨".into(),
+            orgs: [1].into(),
+            orcid: None,
+            team: Team { confirmed: [301, 302].into(), raw: Default::default() },
+            ..Default::default()
+        },
+    ];
+    let zhang_plan = b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(zhang_plan.links[0].target, Some(b.people[0].public_id));
+    assert_eq!(zhang_plan.links[1].target, None, "同桶第二条冲突 ORCID 不可归属到无 ORCID 学者");
+    assert_eq!(zhang_plan.links[2].target, Some(b.people[0].public_id));
+}
+
+#[tokio::test]
+async fn large_bucket_greedy_catalog_union_and_merge_batching_and_peak_rule_only() {
+    #[derive(Default)]
+    struct MultiBatchProbe {
+        vectors: Vectors,
+        link_batches: std::sync::Mutex<Vec<(usize, usize)>>,
+        merge_batches: std::sync::Mutex<Vec<(usize, usize)>>,
+        single_calls: std::sync::Mutex<usize>,
+        merge_answers: HashMap<usize, Answer>,
+    }
+    #[async_trait::async_trait]
+    impl Models for MultiBatchProbe {
+        type Error = share_core::AppError;
+        fn supports_batch(&self) -> bool {
+            true
+        }
+        async fn embed(&self, _: &HashMap<i64, String>) -> Result<Vectors, Self::Error> {
+            Ok(self.vectors.clone())
+        }
+        async fn judge(&self, _: &str, _: Value, _: &LlmOptions) -> Result<Answer, Self::Error> {
+            *self.single_calls.lock().unwrap() += 1;
+            Ok(Answer::default())
+        }
+        async fn judge_batch(
+            &self,
+            _: &str,
+            catalog: Value,
+            items: Vec<BatchItem>,
+            _: &LlmOptions,
+        ) -> Result<HashMap<usize, Answer>, Self::Error> {
+            self.link_batches
+                .lock()
+                .unwrap()
+                .push((catalog.as_array().unwrap().len(), items.len()));
+            Ok(items
+                .into_iter()
+                .map(|i| {
+                    let top_idx = i.scores[0]["idx"].as_u64().unwrap() as usize;
+                    (
+                        i.id,
+                        Answer {
+                            choice: top_idx,
+                            confidence: 0.92,
+                            reason: "批量命中".into(),
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect())
+        }
+        async fn judge_merge_batch(
+            &self,
+            _: &str,
+            catalog: Value,
+            pairs: Vec<MergeBatchItem>,
+            _: &LlmOptions,
+        ) -> Result<HashMap<usize, Answer>, Self::Error> {
+            self.merge_batches
+                .lock()
+                .unwrap()
+                .push((catalog.as_array().unwrap().len(), pairs.len()));
+            Ok(pairs
+                .into_iter()
+                .map(|p| {
+                    (
+                        p.id,
+                        self.merge_answers.get(&p.id).cloned().unwrap_or_default(),
+                    )
+                })
+                .collect())
+        }
+    }
+
+    // 1. >5 学者大桶（7 位学者）下 3 条待归属专利各自 top-5 候选不完全相同，贪心并集应合并为 1 次 judge_batch。
+    let mut b = Block {
+        org: None,
+        key: parse_name("王超").canonical_key,
+        people: (1..=7).map(|id| scholar(id, "王超")).collect(),
+        works: (1..=20)
+            .map(|id| {
+                (
+                    id,
+                    Work {
+                        id,
+                        kind: if id <= 7 { "paper" } else { "award" }.into(),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect(),
+        credits: vec![],
+    };
+    let mut vectors: Vectors = HashMap::new();
+    for id in 1..=7 {
+        let angle = (id as f32) * 0.12;
+        vectors.insert(id, vec![angle.cos(), angle.sin()]);
+    }
+    for (cid, work, angle) in [(10, 10, 0.12_f32), (11, 11, 0.48), (12, 12, 0.84)] {
+        vectors.insert(work, vec![angle.cos(), angle.sin()]);
+        b.credits.push(Credit {
+            id: cid,
+            work,
+            name: "王超".into(),
+            orgs: [1].into(),
+            ..Default::default()
+        });
+    }
+    let m = MultiBatchProbe {
+        vectors: vectors.clone(),
+        ..Default::default()
+    };
+    let plan = b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(*m.link_batches.lock().unwrap(), vec![(7, 3)]);
+    assert_eq!(*m.single_calls.lock().unwrap(), 0);
+    assert!(plan.links.iter().all(|l| l.target.is_some()));
+
+    // 2. 多学者合并桶（4 位多篇学者，6 条候选边）应批量打包为 1 次 judge_merge_batch 并在判否后全部写入 rejected_pairs。
+    let mut mb = Block {
+        org: Some(1),
+        key: parse_name("王超").canonical_key,
+        people: (1..=4)
+            .map(|id| {
+                let mut s = scholar(id, "王超");
+                s.works = [id, id + 10].into();
+                s
+            })
+            .collect(),
+        works: (1..=20)
+            .map(|id| (id, Work { id, kind: "paper".into(), ..Default::default() }))
+            .collect(),
+        credits: vec![],
+    };
+    let mv: Vectors = (1..=20).map(|id| (id, vec![1., 0.])).collect();
+    let mm = MultiBatchProbe {
+        vectors: mv.clone(),
+        ..Default::default()
+    };
+    let mp = mb.solve(&mm, &settings()).await.unwrap();
+    assert_eq!(*mm.merge_batches.lock().unwrap(), vec![(4, 6)]);
+    assert_eq!(*mm.single_calls.lock().unwrap(), 0);
+    assert_eq!(mp.rejected_pairs.len(), 6);
+
+    // 3. 高峰期 rule_only 模式：混合桶（1 条规则直通 + 1 条需 LLM 灰区）仅嵌入规则项、提交规则项并置 deferred_llm=true，0 LLM 调用。
+    mb.people.truncate(2);
+    mb.people[0].works = [1].into();
+    mb.people[1].works = [2].into();
+    mb.people[0].team.confirmed.insert(900);
+    mb.credits = vec![
+        Credit {
+            id: 50,
+            work: 10,
+            name: "王超".into(),
+            orgs: [1].into(),
+            team: Team { confirmed: [900].into(), raw: Default::default() },
+            ..Default::default()
+        },
+        Credit {
+            id: 51,
+            work: 11,
+            name: "王超".into(),
+            orgs: [1].into(),
+            ..Default::default()
+        },
+    ];
+    let rule_plan = mb.embed_plan_for(true);
+    assert!(rule_plan.required_ids.contains(&10));
+    assert!(!rule_plan.required_ids.contains(&11), "高峰期不应为纯 LLM 署名付费嵌入");
+    let peak_probe = MultiBatchProbe {
+        vectors: mv,
+        ..Default::default()
+    };
+    let res = mb
+        .solve_with_cache_mode(&peak_probe, &settings(), &HashMap::new(), true)
+        .await
+        .unwrap();
+    assert!(res.deferred_llm);
+    assert_eq!(res.links.len(), 1);
+    assert_eq!(res.links[0].target, Some(mb.people[0].public_id));
+    assert!(peak_probe.link_batches.lock().unwrap().is_empty());
+    assert_eq!(*peak_probe.single_calls.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+#[ignore = "需要已应用 0009 的独立 PostgreSQL 测试库"]
+async fn db_apply_link_succeeds_on_multi_orcid_merged_scholar_and_rejects_third_orcid() {
+    let pool = governance_pool().await;
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO organizations(canonical_name,normalized_name) VALUES ('甲大学','甲大学');
+         INSERT INTO scholars(name,normalized_name,publication_status,orcid) VALUES
+           ('Rongfei Fan','rongfei fan','published','0000-0001-8782-0615'),
+           ('Rongfei Fan','rongfei fan','published',NULL);
+         INSERT INTO achievements(type,title,normalized_title,publication_status) VALUES
+           ('paper','p1','p1','published'),
+           ('paper','p2','p2','published'),
+           ('patent','pat1','pat1','published'),
+           ('paper','p3','p3','published'),
+           ('paper','p4','p4','published');
+         INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,status,evidence) VALUES
+           (1,1,'Rongfei Fan','author','confirmed','[{\"orcid\":\"0000-0001-8782-0615\"}]'::jsonb),
+           (2,2,'Rongfei Fan','author','confirmed','[{\"orcid\":\"0000-0002-6441-9711\"}]'::jsonb);
+         INSERT INTO contributions(achievement_id,raw_name,role_code,status,evidence) VALUES
+           (3,'范戎飞','inventor','unresolved','[]'::jsonb),
+           (4,'Rongfei Fan','author','unresolved','[{\"orcid\":\"0000-0002-6441-9711\"}]'::jsonb),
+           (5,'Rongfei Fan','author','unresolved','[{\"orcid\":\"0000-0003-9999-9999\"}]'::jsonb);",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let s_ids: Vec<Uuid> = sqlx::query_scalar("SELECT public_id FROM scholars ORDER BY id")
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+    let c_rows: Vec<(Uuid, i64)> = sqlx::query_as(
+        "SELECT public_id, version FROM contributions WHERE status='unresolved' ORDER BY id",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    let d_merge = apply::Decision {
+        case_id: None,
+        actor: None,
+        source: "ai",
+        label: "Rongfei Fan / Rongfei Fan",
+        answer: &Answer {
+            choice: 1,
+            confidence: 0.95,
+            reason: "多 ORCID 合并".into(),
+            ..Default::default()
+        },
+    };
+    apply::apply_merge_tx_with_run(
+        &mut tx,
+        &d_merge,
+        s_ids[0],
+        s_ids[1],
+        None,
+        apply::MergeFlags {
+            allow_overlap: false,
+            allow_multi_orcid: true,
+        },
+    )
+    .await
+    .unwrap();
+
+    // 合并后幸存者同时持有两个观测 ORCID：无 ORCID 专利与命中已有 ORCID 的论文均须正常归属成功。
+    let d_link = apply::Decision {
+        case_id: None,
+        actor: None,
+        source: "ai",
+        label: "范戎飞",
+        answer: &Answer {
+            choice: 1,
+            confidence: 0.93,
+            reason: "同领域".into(),
+            ..Default::default()
+        },
+    };
+    apply::apply_link_tx(&mut tx, &d_link, s_ids[0], &[c_rows[0]], &[1])
+        .await
+        .expect("多 ORCID 学者应允许归属无 ORCID 专利");
+    apply::apply_link_tx(&mut tx, &d_link, s_ids[0], &[c_rows[1]], &[1])
+        .await
+        .expect("多 ORCID 学者应允许归属命中已有 ORCID 的论文");
+    let third = apply::apply_link_tx(&mut tx, &d_link, s_ids[0], &[c_rows[2]], &[1]).await;
+    assert!(
+        third.is_err(),
+        "第 3 个与学者已有集合冲突的 ORCID 必须继续拦阻"
+    );
+    tx.rollback().await.unwrap();
+}

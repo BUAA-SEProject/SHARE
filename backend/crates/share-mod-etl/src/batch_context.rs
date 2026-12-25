@@ -38,6 +38,29 @@ pub(crate) struct PendingAudit {
     pub details: Value,
 }
 
+#[derive(Clone)]
+pub(crate) struct CachedScholar {
+    pub id: i64,
+    pub public_id: Option<Uuid>,
+    pub version: i64,
+    pub name: String,
+    pub publication_status: String,
+    pub orcid: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum CachedKey {
+    Linked(i64),
+    Blocked,
+}
+
+#[derive(Default)]
+pub(crate) struct BatchScholarCache {
+    pub scholars: HashMap<i64, CachedScholar>,
+    pub keys: HashMap<String, CachedKey>,
+    pub orcids: HashMap<String, i64>,
+}
+
 impl Metadata {
     pub fn trusts(&self, raw: &SourceRecord) -> bool {
         self.trusted
@@ -72,6 +95,7 @@ pub(crate) struct BatchContext {
     pub existing_source_keys: HashSet<String>,
     pub existing_dois: HashSet<String>,
     pub existing_primaries: HashSet<(String, String)>,
+    pub scholar_cache: BatchScholarCache,
     pub pending_audits: Vec<PendingAudit>,
 }
 
@@ -98,6 +122,8 @@ impl BatchContext {
         let mut source_keys = HashSet::new();
         let mut dois = HashSet::new();
         let mut primaries: HashSet<(String, String)> = HashSet::new();
+        let mut author_keys: HashSet<String> = HashSet::new();
+        let mut author_orcids: HashSet<String> = HashSet::new();
         for (source, _) in envelopes {
             source_keys.insert(source.db_key(&meta.registration.source_code));
             let Some(cleaned) = source.cleaned() else {
@@ -121,9 +147,28 @@ impl BatchContext {
                 }
             };
             if let Cleaned::Paper(p) = cleaned {
-                for item in p.authors.iter().flat_map(|p| &p.institutions) {
-                    for key in item.source_id.iter().chain(&item.ror) {
-                        collect(key);
+                for author in &p.authors {
+                    if let Some(akey) = author.source_author_key.as_deref()
+                        && !crate::contributor::ambiguous(&author.normalized_name)
+                    {
+                        author_keys.insert(external_key(
+                            "author",
+                            &meta.registration.source_code,
+                            &raw,
+                            akey,
+                        ));
+                        if let Some(orcid) = author
+                            .orcid
+                            .as_deref()
+                            .and_then(crate::paper::normalize_orcid)
+                        {
+                            author_orcids.insert(orcid);
+                        }
+                    }
+                    for item in &author.institutions {
+                        for key in item.source_id.iter().chain(&item.ror) {
+                            collect(key);
+                        }
                     }
                 }
             } else {
@@ -198,6 +243,85 @@ impl BatchContext {
             .into_iter()
             .collect()
         };
+        #[derive(FromRow)]
+        struct PreloadedScholarRow {
+            id: i64,
+            public_id: Uuid,
+            version: i64,
+            name: String,
+            publication_status: String,
+            orcid: Option<String>,
+            same_scope: bool,
+        }
+        // 整批一次性按 scholars.id 升序预锁并加载全部已有作者映射与 ORCID 学者：
+        // 将 200 篇 × 2 次逐篇查询压为 2 次批量查询，并彻底消除与并行 AI 治理的学者乱序死锁。
+        let mut scholar_cache = BatchScholarCache::default();
+        if !author_keys.is_empty() || !author_orcids.is_empty() {
+            let ak_vec: Vec<String> = author_keys.into_iter().collect();
+            let ao_vec: Vec<String> = author_orcids.into_iter().collect();
+            let locked_scholars: Vec<PreloadedScholarRow> = sqlx::query_as(
+                "WITH target_ids AS (
+                    SELECT scholar_id AS id FROM scholar_source_mappings
+                    WHERE source_id=$1 AND external_author_key=ANY($2)
+                    UNION
+                    SELECT id FROM scholars
+                    WHERE data_scope=$3 AND orcid=ANY($4)
+                 )
+                 SELECT s.id, s.public_id, s.version, s.name, s.publication_status, s.orcid,
+                        s.data_scope=$3 AS same_scope
+                 FROM scholars s JOIN target_ids t ON t.id=s.id
+                 ORDER BY s.id FOR NO KEY UPDATE OF s",
+            )
+            .bind(meta.source_id)
+            .bind(&ak_vec)
+            .bind(&source_meta.data_scope)
+            .bind(&ao_vec)
+            .fetch_all(&mut **tx)
+            .await?;
+            for row in locked_scholars {
+                if row.same_scope
+                    && let Some(ref o) = row.orcid
+                {
+                    scholar_cache.orcids.insert(o.clone(), row.id);
+                }
+                scholar_cache.scholars.insert(
+                    row.id,
+                    CachedScholar {
+                        id: row.id,
+                        public_id: Some(row.public_id),
+                        version: row.version,
+                        name: row.name,
+                        publication_status: row.publication_status,
+                        orcid: row.orcid,
+                    },
+                );
+            }
+            if !ak_vec.is_empty() {
+                let locked_mappings: Vec<(String, i64, bool)> = sqlx::query_as(
+                    "SELECT m.external_author_key, m.scholar_id,
+                            m.status='active' AND s.data_scope=$3
+                            AND s.publication_status IN ('candidate','published') AS usable
+                     FROM scholar_source_mappings m JOIN scholars s ON s.id=m.scholar_id
+                     WHERE m.source_id=$1 AND m.external_author_key=ANY($2)
+                     ORDER BY m.scholar_id, m.external_author_key FOR NO KEY UPDATE OF m",
+                )
+                .bind(meta.source_id)
+                .bind(&ak_vec)
+                .bind(&source_meta.data_scope)
+                .fetch_all(&mut **tx)
+                .await?;
+                for (ext_key, scholar_id, usable) in locked_mappings {
+                    scholar_cache.keys.insert(
+                        ext_key,
+                        if usable {
+                            CachedKey::Linked(scholar_id)
+                        } else {
+                            CachedKey::Blocked
+                        },
+                    );
+                }
+            }
+        }
         Ok(Self {
             meta,
             source: source_meta,
@@ -206,6 +330,7 @@ impl BatchContext {
             existing_source_keys,
             existing_dois,
             existing_primaries,
+            scholar_cache,
             pending_audits: Vec::with_capacity(envelopes.len()),
         })
     }

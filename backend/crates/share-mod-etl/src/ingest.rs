@@ -38,7 +38,6 @@ pub(crate) struct VerifiedLink<'a> {
     pub work: i64,
     pub target: Uuid,
     pub content_version: i32,
-    pub published: bool,
 }
 
 pub struct Outcome {
@@ -479,13 +478,13 @@ async fn persist_and_attach(
     old: Option<&Current>,
     d: &Draft,
     choices: &Choices,
-    ctx: Option<&mut affiliations::BatchContext>,
+    mut ctx: Option<&mut affiliations::BatchContext>,
     out: &mut Outcome,
 ) -> Result<AttachOutcome, IngestError> {
     let mut identities = None;
     let mut candidates = vec![];
     if old.is_none() && d.primary.is_none() && d.kind == "paper" && d.year.is_some() {
-        let authors = if let Some(batch) = ctx.as_deref() {
+        let authors = if let Some(batch) = ctx.as_deref_mut() {
             let (authors, loaded) =
                 contributor::mapped_in_batch(tx, saved, cleaned, raw, batch).await?;
             identities = Some(loaded);
@@ -541,29 +540,31 @@ async fn persist_and_attach(
         out.review("field_missing", reason, Some(row.public_id), vec![]);
     }
     if !d.supplement {
-        let (relations, authors) = if let Some(batch) = ctx.as_deref() {
-            let link = VerifiedLink {
-                batch,
-                work: row.id,
-                target: row.public_id,
-                content_version: saved.content_version,
-                published,
+        let (relations, authors) = if let Some(batch) = ctx.as_deref_mut() {
+            let relations = {
+                let link = VerifiedLink {
+                    batch,
+                    work: row.id,
+                    target: row.public_id,
+                    content_version: saved.content_version,
+                };
+                affiliations::save_with_ctx(
+                    tx,
+                    saved.public_id,
+                    cleaned,
+                    raw,
+                    Some(link),
+                    old.is_none(),
+                )
+                .await?
             };
-            let relations = affiliations::save_with_ctx(
-                tx,
-                saved.public_id,
-                cleaned,
-                raw,
-                Some(link),
-                old.is_none(),
-            )
-            .await?;
             let authors = contributor::save_with_ctx(
                 tx,
                 saved.public_id,
                 cleaned,
                 raw,
-                Some(link),
+                Some((row.id, saved.content_version, published)),
+                Some(batch),
                 old.is_none(),
                 identities,
             )

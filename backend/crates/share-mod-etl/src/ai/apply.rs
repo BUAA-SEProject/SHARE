@@ -579,14 +579,18 @@ async fn apply_link_tx_inner(
         }
     }
     let rows = credits(tx, members, key, orgs).await?;
-    let mut ids = orcids(&people);
-    ids.extend(
-        rows.iter()
-            .flat_map(|r| &r.orcids)
-            .filter_map(|s| crate::paper::normalize_orcid(s)),
-    );
+    let scholar_orcids = orcids(&people);
+    let credit_orcids: std::collections::BTreeSet<String> = rows
+        .iter()
+        .flat_map(|r| &r.orcids)
+        .filter_map(|s| crate::paper::normalize_orcid(s))
+        .collect();
+    // 经多 ORCID 合并核准的学者可能已持有多个历史观测 ORCID；仅当待归属署名自身含多个 ORCID
+    // 或引入与学者已有集合冲突的新 ORCID 时才拦阻，避免误杀无 ORCID 署名。
+    let orcid_conflict = credit_orcids.len() > 1
+        || (!scholar_orcids.is_empty() && !credit_orcids.is_subset(&scholar_orcids));
     let mut seen = std::collections::HashSet::new();
-    if ids.len() > 1
+    if orcid_conflict
         || rows.iter().any(|r| {
             kept["data_scope"] != r.data_scope
                 || r.excluded

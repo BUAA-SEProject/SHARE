@@ -3,7 +3,6 @@ use crate::{
     affiliations::{BatchContext, Metadata, SOURCE_COLUMNS, confirmed_org},
     envelope::SourceRecord,
     evidence::scope_name,
-    ingest::VerifiedLink,
     normalize::normalize,
     paper::Institution,
     source::Cleaned,
@@ -285,7 +284,7 @@ pub(crate) async fn mapped_in_batch(
     saved: &crate::source::Saved,
     cleaned: &Cleaned,
     raw: &SourceRecord,
-    batch: &BatchContext,
+    batch: &mut BatchContext,
 ) -> sqlx::Result<(Vec<i64>, identities::Identities)> {
     let record = Source::new(
         saved.public_id,
@@ -294,7 +293,17 @@ pub(crate) async fn mapped_in_batch(
         &batch.meta,
         raw,
     );
-    weak_identities(tx, &record, cleaned, raw).await
+    let people = bylines(&record, cleaned, raw).2;
+    let mut identities = Identities::load_from_cache(&batch.scholar_cache, &people);
+    let mut ids = BTreeSet::new();
+    for p in &people {
+        if let Identity::Linked(index) = identities.resolve(tx, &record, p, None).await? {
+            ids.extend(identities.id(index));
+        }
+    }
+    identities.flush_backfills(tx).await?;
+    identities.sync_to_cache(&mut batch.scholar_cache);
+    Ok((ids.into_iter().collect(), identities))
 }
 
 async fn weak_identities(
@@ -375,42 +384,127 @@ struct Profile {
     topics: Vec<i64>,
 }
 
+struct PaperReviewSignals {
+    peers: Ids,
+    topics: Ids,
+}
+
+async fn load_paper_signals(tx: &mut PgTx<'_>, work: i64) -> sqlx::Result<PaperReviewSignals> {
+    let peers: Vec<i64> = sqlx::query_scalar(
+        "SELECT s.id FROM contributions c JOIN achievements a ON a.id=c.achievement_id
+         JOIN scholars s ON c.scholar_id=s.id AND s.data_scope=a.data_scope AND s.publication_status='published'
+         WHERE a.id=$1 AND a.type='paper' AND c.role_code='author' AND c.status='confirmed'",
+    )
+    .bind(work)
+    .fetch_all(&mut **tx)
+    .await?;
+    let topics: Vec<i64> = sqlx::query_scalar(
+        "SELECT t.id FROM achievement_classifications ac
+         JOIN topics t ON t.id=ac.topic_id AND t.active AND t.code<>'unclassified'
+         WHERE ac.achievement_id=$1",
+    )
+    .bind(work)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(PaperReviewSignals {
+        peers: Ids::from_iter(peers),
+        topics: Ids::from_iter(topics),
+    })
+}
+
+// 数学等价加速：SP02 权重 N=0.40 + A<=0.25 + C<=0.20 + T<=0.15，要达到 0.60 阈值必须至少命中机构 A 或合作者 C 之一；
+// 先用集合化 matched_ids 过滤候选，再按需聚合 A/C/T，消除 359 位重名学者 × 3 相关子查询的 1.87s 爆炸扫描。
 async fn prior_profiles(
     tx: &mut PgTx<'_>,
     work: i64,
     p: &Byline<'_>,
+    orgs: &[i64],
+    peers: &[i64],
+    has_topics: bool,
 ) -> Result<Vec<Profile>, sqlx::Error> {
+    let has_orgs = !orgs.is_empty();
+    let has_peers = !peers.is_empty();
+    if !has_orgs && !has_peers {
+        return Ok(vec![]);
+    }
     sqlx::query_as(
-        "WITH candidates AS (
+        "WITH candidates AS MATERIALIZED (
             SELECT s.id,s.public_id,s.version,s.name,s.data_scope,a.statistical_year
             FROM scholars s JOIN achievements a ON a.id=$1 AND a.data_scope=s.data_scope
             WHERE s.publication_status='published' AND s.normalized_name=$2
-              AND NOT EXISTS (SELECT 1 FROM contributions x WHERE x.achievement_id=a.id
+              AND NOT EXISTS (SELECT 1 FROM contributions x WHERE x.achievement_id=$1
                   AND x.scholar_id=s.id AND x.status IN ('confirmed','rejected'))
-         ), history AS (
-            SELECT p.id,c.achievement_id,c.affiliation_org_id,a.type,
-                p.statistical_year=a.statistical_year AS contemporaneous
-            FROM candidates p JOIN contributions c ON c.scholar_id=p.id AND c.status='confirmed'
+         ), peers_works AS MATERIALIZED (
+            SELECT DISTINCT c.achievement_id
+            FROM contributions c
+            WHERE $6 AND c.scholar_id=ANY($4::bigint[])
+              AND c.status='confirmed' AND c.role_code='author' AND c.achievement_id<>$1
+         ), matched_ids AS MATERIALIZED (
+            SELECT DISTINCT p.id
+            FROM candidates p
+            JOIN contributions c ON c.scholar_id=p.id AND c.status='confirmed'
             JOIN achievements a ON a.id=c.achievement_id AND a.publication_status='published'
                 AND a.data_scope=p.data_scope AND a.id<>$1
+            WHERE $5 AND p.statistical_year=a.statistical_year AND c.affiliation_org_id=ANY($3::bigint[])
+            UNION
+            SELECT DISTINCT p.id
+            FROM candidates p
+            JOIN contributions c ON c.scholar_id=p.id AND c.status='confirmed'
+            JOIN peers_works pw ON pw.achievement_id=c.achievement_id
+            JOIN achievements a ON a.id=c.achievement_id AND a.publication_status='published'
+                AND a.data_scope=p.data_scope AND a.type='paper'
+            WHERE $6
+         ), history AS MATERIALIZED (
+            SELECT p.id,p.data_scope,c.achievement_id,c.affiliation_org_id,a.type,
+                p.statistical_year=a.statistical_year AS contemporaneous
+            FROM candidates p JOIN matched_ids m ON m.id=p.id
+            JOIN contributions c ON c.scholar_id=p.id AND c.status='confirmed'
+            JOIN achievements a ON a.id=c.achievement_id AND a.publication_status='published'
+                AND a.data_scope=p.data_scope AND a.id<>$1
+         ), affs AS (
+            SELECT h.id,array_agg(DISTINCT o.id) AS ids
+            FROM history h JOIN organizations o ON h.affiliation_org_id=o.id
+            WHERE $5 AND h.contemporaneous AND o.status='active'
+            GROUP BY h.id
+         ), coauths AS (
+            SELECT h.id,array_agg(DISTINCT other.id) AS ids
+            FROM history h
+            JOIN contributions c ON c.achievement_id=h.achievement_id
+              AND c.status='confirmed' AND c.role_code='author'
+            JOIN scholars other ON other.id=c.scholar_id AND other.publication_status='published'
+              AND other.data_scope=h.data_scope AND other.id<>h.id
+            WHERE $6 AND h.type='paper'
+            GROUP BY h.id
+         ), tops AS (
+            SELECT h.id,array_agg(DISTINCT t.id) AS ids
+            FROM history h
+            JOIN achievement_classifications ac ON ac.achievement_id=h.achievement_id
+            JOIN topics t ON t.id=ac.topic_id AND t.active AND t.code<>'unclassified'
+            WHERE $7
+            GROUP BY h.id
          )
          SELECT p.public_id,p.version,p.name,
-            ARRAY(SELECT DISTINCT o.id FROM history h JOIN organizations o ON h.affiliation_org_id=o.id
-                WHERE h.id=p.id AND h.contemporaneous AND o.status='active') AS affiliations,
-            ARRAY(SELECT DISTINCT other.id FROM history h
-                JOIN contributions c ON c.achievement_id=h.achievement_id
-                  AND c.status='confirmed' AND c.role_code='author'
-                JOIN scholars other ON other.id=c.scholar_id AND other.publication_status='published'
-                  AND other.data_scope=p.data_scope AND other.id<>p.id
-                WHERE h.id=p.id AND h.type='paper') AS coauthors,
-            ARRAY(SELECT DISTINCT t.id FROM history h
-                JOIN achievement_classifications ac ON ac.achievement_id=h.achievement_id
-                JOIN topics t ON t.id=ac.topic_id AND t.active AND t.code<>'unclassified'
-                WHERE h.id=p.id) AS topics
-         FROM candidates p ORDER BY p.public_id")
-        .bind(work).bind(&p.normalized).fetch_all(&mut **tx).await
+            COALESCE(a.ids,'{}'::bigint[]) AS affiliations,
+            COALESCE(co.ids,'{}'::bigint[]) AS coauthors,
+            COALESCE(tp.ids,'{}'::bigint[]) AS topics
+         FROM candidates p JOIN matched_ids m ON m.id=p.id
+         LEFT JOIN affs a ON a.id=p.id
+         LEFT JOIN coauths co ON co.id=p.id
+         LEFT JOIN tops tp ON tp.id=p.id
+         ORDER BY p.public_id",
+    )
+    .bind(work)
+    .bind(&p.normalized)
+    .bind(orgs)
+    .bind(peers)
+    .bind(has_orgs)
+    .bind(has_peers)
+    .bind(has_topics)
+    .fetch_all(&mut **tx)
+    .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn review(
     tx: &mut PgTx<'_>,
     record: &Source,
@@ -419,41 +513,51 @@ async fn review(
     orgs: Ids,
     id: Uuid,
     blocked: bool,
+    signals_cache: Option<&mut Option<PaperReviewSignals>>,
 ) -> Result<Option<AutoReviewCaseInput>, sqlx::Error> {
-    let profiles = if blocked || ambiguous(&person.normalized) {
-        vec![]
-    } else {
-        prior_profiles(tx, work, person).await?
-    };
     let mut ranked = Vec::new();
-    if !profiles.is_empty() {
-        let peers:Vec<i64>=sqlx::query_scalar(
-            "SELECT s.id FROM contributions c JOIN achievements a ON a.id=c.achievement_id
-             JOIN scholars s ON c.scholar_id=s.id AND s.data_scope=a.data_scope AND s.publication_status='published'
-             WHERE a.id=$1 AND a.type='paper' AND c.role_code='author' AND c.status='confirmed'")
-            .bind(work).fetch_all(&mut **tx).await?;
-        let topics: Vec<i64> = sqlx::query_scalar(
-            "SELECT t.id FROM achievement_classifications ac
-             JOIN topics t ON t.id=ac.topic_id AND t.active AND t.code<>'unclassified'
-             WHERE ac.achievement_id=$1",
-        )
-        .bind(work)
-        .fetch_all(&mut **tx)
-        .await?;
-        let peers = Ids::from_iter(peers);
-        let topics = Ids::from_iter(topics);
-        for profile in profiles {
-            let score = rank(
-                similarity(&orgs, &Ids::from_iter(profile.affiliations)),
-                similarity(&peers, &Ids::from_iter(profile.coauthors)),
-                similarity(&topics, &Ids::from_iter(profile.topics)),
-            );
-            if score.score >= 0.60 {
-                ranked.push((score.score,json!({
-                    "target_type":"scholar","target_id":profile.public_id,"version":profile.version,
-                    "display_name":profile.name,"matched_fields":score.matched,"conflicting_fields":score.conflicts,
-                    "evidence":record.evidence(&score.explanation)
-                })));
+    if !blocked && !ambiguous(&person.normalized) {
+        let owned_signals;
+        let signals: &PaperReviewSignals = match signals_cache {
+            Some(slot) => {
+                if slot.is_none() {
+                    *slot = Some(load_paper_signals(tx, work).await?);
+                }
+                slot.as_ref().unwrap()
+            }
+            None => {
+                owned_signals = load_paper_signals(tx, work).await?;
+                &owned_signals
+            }
+        };
+        if !orgs.is_empty() || !signals.peers.is_empty() {
+            let org_vec: Vec<i64> = orgs.iter().copied().collect();
+            let peer_vec: Vec<i64> = signals.peers.iter().copied().collect();
+            let profiles = prior_profiles(
+                tx,
+                work,
+                person,
+                &org_vec,
+                &peer_vec,
+                !signals.topics.is_empty(),
+            )
+            .await?;
+            for profile in profiles {
+                let score = rank(
+                    similarity(&orgs, &Ids::from_iter(profile.affiliations)),
+                    similarity(&signals.peers, &Ids::from_iter(profile.coauthors)),
+                    similarity(&signals.topics, &Ids::from_iter(profile.topics)),
+                );
+                if score.score >= 0.60 {
+                    ranked.push((
+                        score.score,
+                        json!({
+                            "target_type":"scholar","target_id":profile.public_id,"version":profile.version,
+                            "display_name":profile.name,"matched_fields":score.matched,"conflicting_fields":score.conflicts,
+                            "evidence":record.evidence(&score.explanation)
+                        }),
+                    ));
+                }
             }
         }
     }
@@ -568,6 +672,7 @@ async fn corroborate(
                 Ids::new(),
                 old.public_id,
                 true,
+                None,
             )
             .await?;
             result.reviews.extend(case);
@@ -650,7 +755,7 @@ pub async fn save(
     cleaned: &Cleaned,
     raw: &SourceRecord,
 ) -> Result<Contributions, sqlx::Error> {
-    save_with_ctx(tx, source, cleaned, raw, None, false, None).await
+    save_with_ctx(tx, source, cleaned, raw, None, None, false, None).await
 }
 
 struct Credit<'a> {
@@ -721,24 +826,28 @@ async fn insert_credits(
     Ok(ids)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn save_with_ctx(
     tx: &mut PgTx<'_>,
     source: Uuid,
     cleaned: &Cleaned,
     raw: &SourceRecord,
-    ctx: Option<VerifiedLink<'_>>,
+    work_link: Option<(i64, i32, bool)>,
+    mut batch: Option<&mut BatchContext>,
     is_new_achievement: bool,
     loaded: Option<Identities>,
 ) -> sqlx::Result<Contributions> {
-    let record = match ctx {
-        Some(v) => Source::new(source, v.content_version, Some(v.work), &v.batch.meta, raw),
-        None => context(tx, source, cleaned, raw).await?,
+    let record = match (work_link, batch.as_deref()) {
+        (Some((work, content_version, _)), Some(b)) => {
+            Source::new(source, content_version, Some(work), &b.meta, raw)
+        }
+        _ => context(tx, source, cleaned, raw).await?,
     };
     let work = record.achievement_id.ok_or(sqlx::Error::RowNotFound)?;
     let (kind, role, people) = bylines(&record, cleaned, raw);
-    let published: bool = match ctx {
-        Some(v) => v.published,
-        None => {
+    let published: bool = match work_link {
+        Some((_, _, p)) if batch.is_some() => p,
+        _ => {
             sqlx::query_scalar(
                 "SELECT publication_status='published' FROM achievements
              WHERE id=$1 AND type=$2 AND data_scope=$3
@@ -760,9 +869,10 @@ pub(crate) async fn save_with_ctx(
     } else {
         prior(tx, work, role, &people, &record).await?
     };
-    let mut identities = match loaded {
-        Some(loaded) => loaded,
-        None => Identities::load(tx, &record, &people).await?,
+    let mut identities = match (loaded, batch.as_deref()) {
+        (Some(loaded), _) => loaded,
+        (None, Some(b)) => Identities::load_from_cache(&b.scholar_cache, &people),
+        (None, None) => Identities::load(tx, &record, &people).await?,
     };
     let mut pending = HashSet::new();
     let mut credits = Vec::new();
@@ -793,7 +903,7 @@ pub(crate) async fn save_with_ctx(
             continue;
         }
         let (affiliation, org, orgs) =
-            organizations(tx, &record, raw, person.affiliations, ctx.map(|v| v.batch)).await?;
+            organizations(tx, &record, raw, person.affiliations, batch.as_deref()).await?;
         let identity = identities
             .resolve(tx, &record, &person, Some(&orgs))
             .await?;
@@ -812,6 +922,10 @@ pub(crate) async fn save_with_ctx(
     let ids = insert_credits(tx, work, role, &record, raw, &identities, &credits).await?;
     result.contributions = ids.len() as u64;
     result.published = identities.publish_all(tx, &record.data_scope).await?;
+    if let Some(b) = batch.as_deref_mut() {
+        identities.sync_to_cache(&mut b.scholar_cache);
+    }
+    let mut paper_signals: Option<PaperReviewSignals> = None;
     for (c, id) in credits.into_iter().zip(ids) {
         if !matches!(c.identity, Identity::Linked(_)) {
             result.reviews.extend(
@@ -823,12 +937,13 @@ pub(crate) async fn save_with_ctx(
                     c.orgs,
                     id,
                     c.identity == Identity::Blocked,
+                    Some(&mut paper_signals),
                 )
                 .await?,
             );
         }
     }
-    if ctx.is_none() && (result.contributions > 0 || !result.published.is_empty()) {
+    if batch.is_none() && (result.contributions > 0 || !result.published.is_empty()) {
         crate::ai::indexer::wake_works(tx, &[work]).await?;
     }
     Ok(result)

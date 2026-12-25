@@ -22,7 +22,7 @@ fn shared_s3_client() -> Result<Client, Failure> {
                 .no_proxy()
                 .redirect(redirect::Policy::none())
                 .retry(reqwest::retry::never())
-                .pool_max_idle_per_host(16)
+                .pool_max_idle_per_host(32)
                 .timeout(Duration::from_secs(30))
                 .build()
                 .ok()

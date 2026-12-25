@@ -285,12 +285,31 @@ pub(crate) async fn wake_linked_work(
 }
 
 pub(crate) async fn wake_works(tx: &mut PgTx<'_>, works: &[i64]) -> sqlx::Result<Vec<i64>> {
-    let people:Vec<i64>=sqlx::query_scalar("SELECT DISTINCT scholar_id FROM contributions WHERE achievement_id=ANY($1) AND status='confirmed'")
- .bind(works).fetch_all(&mut **tx).await?;
-    changed_people(tx, &people).await?;
-    let credits=sqlx::query_as("SELECT id,raw_name FROM contributions WHERE achievement_id=ANY($1) AND status='unresolved' AND scholar_id IS NULL")
- .bind(works).fetch_all(&mut **tx).await?;
-    index_credits(tx, credits, true).await?;
+    let people: Vec<i64> = sqlx::query_scalar(
+        "SELECT DISTINCT scholar_id FROM contributions WHERE achievement_id=ANY($1) AND status='confirmed'",
+    )
+    .bind(works)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut buckets = refresh_people_and_collect(tx, &people).await?;
+    let credits = sqlx::query_as(
+        "SELECT id,raw_name FROM contributions WHERE achievement_id=ANY($1) AND status='unresolved' AND scholar_id IS NULL",
+    )
+    .bind(works)
+    .fetch_all(&mut **tx)
+    .await?;
+    let credit_buckets = index_credits_collect(tx, credits).await?;
+    let reason = if buckets.is_empty() {
+        "contribution"
+    } else {
+        "scholar"
+    };
+    buckets.extend(credit_buckets);
+    if !buckets.is_empty() {
+        buckets.sort_unstable();
+        buckets.dedup();
+        queue(tx, &buckets, reason, true).await?;
+    }
     Ok(people)
 }
 

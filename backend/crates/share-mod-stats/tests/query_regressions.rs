@@ -1635,3 +1635,106 @@ async fn stats_projector_commits_under_concurrent_scholar_no_key_update() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn scholar_merge_and_link_skip_rewriting_untouched_survivor_papers() {
+    with_scratch_database(|pool| async move {
+        use outbox_events::{event_type, object_kind};
+        // s1 (survivor) 与 s3 合著 p1；s2 (absorbed) 与 s3 合著 p2；s4 为候选学者与 s3 合著 p3。
+        sqlx::raw_sql(
+            "INSERT INTO scholars (public_id, name, normalized_name, publication_status)
+             VALUES ('00000000-0000-0000-0000-000000000001', 's1', 's1', 'published'),
+                    ('00000000-0000-0000-0000-000000000002', 's2', 's2', 'published'),
+                    ('00000000-0000-0000-0000-000000000003', 's3', 's3', 'published'),
+                    ('00000000-0000-0000-0000-000000000004', 's4', 's4', 'candidate');
+             INSERT INTO achievements (public_id, type, title, normalized_title, statistical_year, publication_status)
+             VALUES ('00000000-0000-0000-0000-000000000101', 'paper', 'p1', 'p1', 2024, 'published'),
+                    ('00000000-0000-0000-0000-000000000102', 'paper', 'p2', 'p2', 2024, 'published'),
+                    ('00000000-0000-0000-0000-000000000103', 'paper', 'p3', 'p3', 2024, 'published');
+             INSERT INTO contributions (achievement_id, scholar_id, raw_name, role_code, status)
+             VALUES (1, 1, 's1', 'author', 'confirmed'), (1, 3, 's3', 'author', 'confirmed'),
+                    (2, 2, 's2', 'author', 'confirmed'), (2, 3, 's3', 'author', 'confirmed'),
+                    (3, 4, 's4', 'author', 'confirmed'), (3, 3, 's3', 'author', 'confirmed');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let state = AppState::new(pool.clone(), AppConfig::from_env().unwrap());
+        share_mod_stats::run_projector_tick(&state).await.unwrap();
+
+        let p1_ctid_before: String = sqlx::query_scalar(
+            "SELECT ctid::text FROM coauthor_edge_evidences WHERE achievement_id = 1",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+        // 模拟 s2 合并进 s1（仅转移 p2）：s1 的旧论文 p1 不应被删除重写（ctid 保持不变），而 p2 应迁移至 (s1, s3)。
+        publish(
+            &pool,
+            "UPDATE contributions SET scholar_id = 1 WHERE achievement_id = 2 AND scholar_id = 2;
+             UPDATE scholars SET publication_status = 'merged', merged_into_id = 1, version = version + 1 WHERE id = 2;
+             UPDATE scholars SET version = version + 1 WHERE id = 1;",
+            object_kind::SCHOLAR,
+            event_type::SCHOLAR_MERGED,
+            id(1),
+            json!({
+                "data_scope": "real",
+                "change_kind": "merge_scholar",
+                "survivor_id": id(1),
+                "absorbed_ids": [id(2)],
+                "before_scholar_ids": [id(1), id(2)],
+                "after_scholar_ids": [id(1)],
+                "affected_scholar_ids": [id(1), id(2)],
+                "affected_achievement_ids": [id(0x102)]
+            }),
+        )
+        .await;
+        share_mod_stats::run_projector_tick(&state).await.unwrap();
+
+        let p1_ctid_after: String = sqlx::query_scalar(
+            "SELECT ctid::text FROM coauthor_edge_evidences WHERE achievement_id = 1",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            p1_ctid_before, p1_ctid_after,
+            "合并幸存者未变动的旧论文 p1 不应被重写"
+        );
+        let p2_edge: (i64, i64) = sqlx::query_as(
+            "SELECT scholar_a_id, scholar_b_id FROM coauthor_edge_evidences WHERE achievement_id = 2",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(p2_edge, (1, 3), "被吸收学者转移的论文 p2 必须更新至幸存者 s1");
+
+        // 模拟候选学者 s4 因关联成果由 candidate 升为 published（尚无合著行）：partial_people 必须自动兜底展开其历史论文 p3。
+        publish(
+            &pool,
+            "UPDATE scholars SET publication_status = 'published', version = version + 1 WHERE id = 4;",
+            object_kind::SCHOLAR,
+            event_type::SCHOLAR_UPSERTED,
+            id(4),
+            json!({
+                "data_scope": "real",
+                "change_kind": "contribution_link",
+                "before_scholar_ids": [],
+                "after_scholar_ids": [id(4)],
+                "affected_scholar_ids": [id(4)],
+                "affected_achievement_ids": []
+            }),
+        )
+        .await;
+        share_mod_stats::run_projector_tick(&state).await.unwrap();
+        let p3_edge: (i64, i64) = sqlx::query_as(
+            "SELECT scholar_a_id, scholar_b_id FROM coauthor_edge_evidences WHERE achievement_id = 3",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(p3_edge, (3, 4), "由 candidate 转为 published 的学者必须补建其历史论文 p3 合著边");
+    })
+    .await;
+}

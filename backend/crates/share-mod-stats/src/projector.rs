@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use share_core::AppError;
@@ -130,16 +131,23 @@ struct Impact {
     full: bool,
     papers: Vec<uuid::Uuid>,
     scholars: Vec<uuid::Uuid>,
+    /// 必须全量展开名下全部论文的学者（下架/拆分/撤销/被吸收方/缺省精确影响列表的事件）。
+    /// 对于已公开且带显式 affected_achievement_ids 的归属/合并幸存者，跳过其未变动旧论文的 10x 写放大。
+    full_expand_scholars: HashSet<uuid::Uuid>,
 }
 
 impl Impact {
     fn add(&mut self, event: &Event) {
         let payload = &event.payload;
+        let change_kind = payload["change_kind"].as_str();
+        let has_explicit_works = payload["affected_achievement_ids"].is_array();
+        let narrow_survivor = has_explicit_works
+            && ((event.event_type == event_type::SCHOLAR_MERGED
+                && change_kind == Some("merge_scholar"))
+                || (event.event_type == event_type::SCHOLAR_UPSERTED
+                    && change_kind == Some("contribution_link")));
         self.summaries |= event.object_kind != "scholar"
-            && !matches!(
-                payload["change_kind"].as_str(),
-                Some("contribution_link" | "identity_undo")
-            );
+            && !matches!(change_kind, Some("contribution_link" | "identity_undo"));
         let ids_from = |key: &str| {
             payload[key]
                 .as_array()
@@ -153,7 +161,12 @@ impl Impact {
             "after_scholar_ids",
             "affected_scholar_ids",
         ] {
-            self.scholars.extend(ids_from(key));
+            for id in ids_from(key) {
+                self.scholars.push(id);
+                if !narrow_survivor {
+                    self.full_expand_scholars.insert(id);
+                }
+            }
         }
         let ids = match event.object_kind.as_str() {
             "achievement" => {
@@ -173,18 +186,27 @@ impl Impact {
             }
         };
         ids.push(event.object_public_id);
+        if event.object_kind == "scholar" && !narrow_survivor {
+            self.full_expand_scholars.insert(event.object_public_id);
+        }
         let (primary, key) = match event.event_type.as_str() {
             event_type::ACHIEVEMENT_MERGED | event_type::SCHOLAR_MERGED => {
                 ("survivor_id", "absorbed_ids")
             }
             event_type::ACHIEVEMENT_SPLIT | "SCHOLAR_SPLIT" => ("original_id", "replacement_ids"),
             event_type::SCHOLAR_UPSERTED | event_type::SCHOLAR_HIDDEN => {
-                self.scholars.extend(ids_from("absorbed_ids"));
+                for id in ids_from("absorbed_ids") {
+                    self.scholars.push(id);
+                    self.full_expand_scholars.insert(id);
+                }
                 if let Some(id) = payload["survivor_id"]
                     .as_str()
                     .and_then(|v| uuid::Uuid::parse_str(v).ok())
                 {
                     self.scholars.push(id);
+                    if !narrow_survivor {
+                        self.full_expand_scholars.insert(id);
+                    }
                 }
                 return;
             }
@@ -199,8 +221,14 @@ impl Impact {
             .and_then(|id| uuid::Uuid::parse_str(id).ok())
         {
             ids.push(id);
+            if event.object_kind == "scholar" && !narrow_survivor {
+                self.full_expand_scholars.insert(id);
+            }
         }
         if let Ok(related) = serde_json::from_value::<Vec<uuid::Uuid>>(payload[key].clone()) {
+            if event.object_kind == "scholar" {
+                self.full_expand_scholars.extend(related.iter().copied());
+            }
             ids.extend(related);
         } else {
             self.full = true;
@@ -347,9 +375,41 @@ async fn rebuild(
         if !impact.scholars.is_empty() {
             impact.scholars.sort_unstable();
             impact.scholars.dedup();
+            let mut full_ids: Vec<uuid::Uuid> =
+                impact.full_expand_scholars.iter().copied().collect();
+            full_ids.sort_unstable();
+            let partial_ids: Vec<uuid::Uuid> = impact
+                .scholars
+                .iter()
+                .copied()
+                .filter(|id| !impact.full_expand_scholars.contains(id))
+                .collect();
+            // 仅对下架/被吸收/拆分等需要全量展开的学者，或刚由 candidate 转 published 尚无合著投影行的学者
+            // 展开其全部论文；已公开的幸存者/归属目标只重算 affected_achievement_ids，消除 10x 无效写放大。
             let papers: Vec<uuid::Uuid> = sqlx::query_scalar(
-                "WITH people AS MATERIALIZED (SELECT id FROM scholars WHERE public_id=ANY($1)),
-                 affected AS (
+                "WITH full_people AS (
+                    SELECT id FROM scholars WHERE public_id=ANY($1::uuid[])
+                 ), partial_people AS (
+                    SELECT s.id FROM scholars s
+                    WHERE s.public_id=ANY($3::uuid[])
+                      AND s.publication_status='published'
+                      AND NOT EXISTS (
+                          SELECT 1 FROM coauthor_edge_evidences e
+                          WHERE e.data_scope=ANY($2) AND e.scholar_a_id=s.id
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM coauthor_edge_evidences e
+                          WHERE e.data_scope=ANY($2) AND e.scholar_b_id=s.id
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM coauthor_large_paper_authors l
+                          WHERE l.data_scope=ANY($2) AND l.scholar_id=s.id
+                      )
+                 ), people AS MATERIALIZED (
+                    SELECT id FROM full_people
+                    UNION
+                    SELECT id FROM partial_people
+                 ), affected AS (
                     SELECT achievement_id FROM contributions WHERE scholar_id IN (SELECT id FROM people)
                     UNION SELECT achievement_id FROM coauthor_edge_evidences WHERE data_scope=ANY($2) AND scholar_a_id IN (SELECT id FROM people)
                     UNION SELECT achievement_id FROM coauthor_edge_evidences WHERE data_scope=ANY($2) AND scholar_b_id IN (SELECT id FROM people)
@@ -357,7 +417,11 @@ async fn rebuild(
                  )
                  SELECT a.public_id FROM achievements a JOIN affected ON affected.achievement_id=a.id
                  WHERE a.type='paper' AND a.data_scope=ANY($2)")
-                .bind(&impact.scholars).bind(&scopes).fetch_all(&mut *tx).await?;
+                .bind(&full_ids)
+                .bind(&scopes)
+                .bind(&partial_ids)
+                .fetch_all(&mut *tx)
+                .await?;
             impact.papers.extend(papers);
         }
         impact.papers.sort_unstable();

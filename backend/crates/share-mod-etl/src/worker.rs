@@ -249,35 +249,37 @@ async fn archive_keys(
     raw: &impl RawStore,
     rows: &[PreparedSource],
 ) -> Result<Vec<String>, Failure> {
-    async fn eight(
-        raw: &impl RawStore,
-        rows: &[PreparedSource],
-    ) -> Result<[Option<String>; 8], Failure> {
-        let put = |i: usize| async move {
-            match rows.get(i) {
-                Some(row) => Ok::<_, Failure>(Some(archive_row(raw, row).await?.0)),
-                None => Ok(None),
-            }
-        };
-        let (a, b, c, d, e, f, g, h) = tokio::try_join!(
-            put(0),
-            put(1),
-            put(2),
-            put(3),
-            put(4),
-            put(5),
-            put(6),
-            put(7)
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    // 16 路连续流式归档，严格遵守并行上限 16、消除分块同步栅栏尾延迟并保留批次行序。
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results = tokio::sync::Mutex::new(vec![String::new(); rows.len()]);
+    let worker = || async {
+        loop {
+            let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(row) = rows.get(idx) else {
+                return Ok::<(), Failure>(());
+            };
+            let (key, _) = archive_row(raw, row).await?;
+            results.lock().await[idx] = key;
+        }
+    };
+    let eight = || async {
+        tokio::try_join!(
+            worker(),
+            worker(),
+            worker(),
+            worker(),
+            worker(),
+            worker(),
+            worker(),
+            worker()
         )?;
-        Ok([a, b, c, d, e, f, g, h])
-    }
-    let mut keys = Vec::with_capacity(rows.len());
-    for chunk in rows.chunks(16) {
-        let (first, second) = chunk.split_at(chunk.len().min(8));
-        let (first, second) = tokio::try_join!(eight(raw, first), eight(raw, second))?;
-        keys.extend(first.into_iter().chain(second).flatten());
-    }
-    Ok(keys)
+        Ok::<(), Failure>(())
+    };
+    tokio::try_join!(eight(), eight())?;
+    Ok(results.into_inner())
 }
 
 impl Task {
@@ -433,21 +435,30 @@ pub(crate) async fn fill_estimated_total(
     Ok(())
 }
 
-// 按来源最近一次提交的回执限速，切换任务或重启后仍然有效。OpenAlex 持 Key 允许 10 req/s，取消 1s 提交后空等。
-async fn ready(conn: &mut PgConnection, source: i64, adapter: &str) -> Result<bool, AppError> {
-    sqlx::query_scalar(
-        "SELECT NOT EXISTS(
-        SELECT 1 FROM collection_tasks t JOIN collection_batch_receipts r ON r.task_id=t.id
-        WHERE t.source_id=$1 AND r.committed_at>clock_timestamp()-
-          CASE WHEN $2='lens_patents' THEN interval '6500 milliseconds'
-               WHEN $2 IN ('openalex','openalex_awards') THEN interval '200 milliseconds'
-               ELSE interval '1 second' END)",
+// 按来源最近一次提交的回执限速，切换任务或重启后仍然有效。OpenAlex 持 Key 允许 10 req/s，
+// 剩余冷却 <=250ms 时直接原地短等，避免返回 0 触发主循环 WORKER_POLL_MS=1000ms 空睡。
+async fn cooldown_remaining(
+    conn: &mut PgConnection,
+    source: i64,
+    adapter: &str,
+) -> Result<std::time::Duration, AppError> {
+    let ms: f64 = sqlx::query_scalar(
+        "SELECT COALESCE(GREATEST(0, EXTRACT(EPOCH FROM (
+            MAX(r.committed_at) + CASE
+                WHEN $2='lens_patents' THEN interval '6500 milliseconds'
+                WHEN $2 IN ('openalex','openalex_awards') THEN interval '200 milliseconds'
+                ELSE interval '1 second' END
+            - clock_timestamp())) * 1000.0), 0)::float8
+         FROM collection_tasks t JOIN collection_batch_receipts r ON r.task_id=t.id
+         WHERE t.source_id=$1
+           AND r.committed_at > clock_timestamp() - interval '10 seconds'",
     )
     .bind(source)
     .bind(adapter)
     .fetch_one(&mut *conn)
     .await
-    .map_err(|_| storage_error())
+    .map_err(|_| storage_error())?;
+    Ok(std::time::Duration::from_millis(ms.ceil() as u64))
 }
 
 async fn run(
@@ -465,11 +476,14 @@ async fn run(
     let Some(task) = snapshot(&mut conn, exec, source).await? else {
         return Ok(0);
     };
-    if task.registration.acquisition_method == "api"
-        && api::pending_lens(&task).is_empty()
-        && !ready(&mut conn, source, task.registration.adapter()).await?
-    {
-        return Ok(0);
+    if task.registration.acquisition_method == "api" && api::pending_lens(&task).is_empty() {
+        let wait = cooldown_remaining(&mut conn, source, task.registration.adapter()).await?;
+        if wait > std::time::Duration::from_millis(250) {
+            return Ok(0);
+        }
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
     }
     let seq = i32::try_from(task.seq).map_err(|_| storage_error())?;
     let input = match task.read(state, &mut conn, exec.task_id, raw).await {
@@ -510,15 +524,50 @@ async fn tick_with(state: &AppState, raw: &impl RawStore) -> Result<usize, AppEr
     .fetch_all(&state.pool)
     .await
     .map_err(|_| storage_error())?;
+    if candidates.len() <= 1 {
+        let mut total = 0;
+        let mut first_error = None;
+        for (id, execution_version, lease_token, source, source_public) in candidates {
+            let exec = Execution {
+                task_id: TaskId(id),
+                execution_version,
+                lease_token,
+            };
+            match run(state, raw, exec, source, source_public).await {
+                Ok(count) => total += count,
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        return first_error.map_or(Ok(total), Err);
+    }
+    // 多活跃数据源并行拉取与入库（各源持独立咨询锁，互不串行阻塞）。
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results: tokio::sync::Mutex<Vec<Option<Result<usize, AppError>>>> =
+        tokio::sync::Mutex::new((0..candidates.len()).map(|_| None).collect());
+    let worker = || async {
+        loop {
+            let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(&(id, execution_version, lease_token, source, source_public)) =
+                candidates.get(idx)
+            else {
+                return;
+            };
+            let exec = Execution {
+                task_id: TaskId(id),
+                execution_version,
+                lease_token,
+            };
+            let outcome = run(state, raw, exec, source, source_public).await;
+            results.lock().await[idx] = Some(outcome);
+        }
+    };
+    tokio::join!(worker(), worker(), worker(), worker());
     let mut total = 0;
     let mut first_error = None;
-    for (id, execution_version, lease_token, source, source_public) in candidates {
-        let exec = Execution {
-            task_id: TaskId(id),
-            execution_version,
-            lease_token,
-        };
-        match run(state, raw, exec, source, source_public).await {
+    for outcome in results.into_inner().into_iter().flatten() {
+        match outcome {
             Ok(count) => total += count,
             Err(error) => {
                 first_error.get_or_insert(error);

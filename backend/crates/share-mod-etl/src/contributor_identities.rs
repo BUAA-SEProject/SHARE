@@ -124,6 +124,97 @@ impl Identities {
         Ok(result)
     }
 
+    /// 批次内零查询加载：复用 BatchContext::preload 已按 scholars.id 升序预锁的全部作者映射与 ORCID 学者。
+    pub(super) fn load_from_cache(
+        cache: &crate::affiliations::BatchScholarCache,
+        people: &[Byline<'_>],
+    ) -> Self {
+        let mut result = Self::default();
+        let mut ids = HashMap::new();
+        for p in people {
+            let Some(key) = &p.key else {
+                continue;
+            };
+            if ambiguous(&p.normalized) {
+                continue;
+            }
+            if let Some(&cached) = cache.keys.get(key) {
+                let identity = match cached {
+                    crate::affiliations::CachedKey::Linked(sid) => {
+                        let s = &cache.scholars[&sid];
+                        let idx = result.remember(
+                            Scholar {
+                                id: s.id,
+                                version: s.version,
+                                name: s.name.clone(),
+                                publication_status: s.publication_status.clone(),
+                                orcid: s.orcid.clone(),
+                            },
+                            &mut ids,
+                        );
+                        if result.people[idx].public_id.is_none() {
+                            result.people[idx].public_id = s.public_id;
+                        }
+                        Identity::Linked(idx)
+                    }
+                    crate::affiliations::CachedKey::Blocked => Identity::Blocked,
+                };
+                result.keys.insert(key.clone(), identity);
+            }
+            if let Some(orcid) = p.orcid.as_ref()
+                && let Some(&sid) = cache.orcids.get(orcid)
+            {
+                let s = &cache.scholars[&sid];
+                let idx = result.remember(
+                    Scholar {
+                        id: s.id,
+                        version: s.version,
+                        name: s.name.clone(),
+                        publication_status: s.publication_status.clone(),
+                        orcid: s.orcid.clone(),
+                    },
+                    &mut ids,
+                );
+                if result.people[idx].public_id.is_none() {
+                    result.people[idx].public_id = s.public_id;
+                }
+                result.owners.insert(orcid.clone(), idx);
+            }
+        }
+        result
+    }
+
+    /// 将本篇新增、补录 ORCID 或推进版本的学者写回批次缓存，供同批后续论文 O(1) 复用。
+    pub(super) fn sync_to_cache(&self, cache: &mut crate::affiliations::BatchScholarCache) {
+        for p in &self.people {
+            let Some(id) = p.id else {
+                continue;
+            };
+            if let Some(ref o) = p.orcid {
+                cache.orcids.insert(o.clone(), id);
+            }
+            let prev_public = cache.scholars.get(&id).and_then(|s| s.public_id);
+            cache.scholars.insert(
+                id,
+                crate::affiliations::CachedScholar {
+                    id,
+                    public_id: p.public_id.or(prev_public),
+                    version: p.version,
+                    name: p.name.clone(),
+                    publication_status: p.status.clone(),
+                    orcid: p.orcid.clone(),
+                },
+            );
+        }
+        for (key, idx) in &self.new_keys {
+            if let Some(id) = self.people[*idx].id {
+                cache
+                    .keys
+                    .insert(key.clone(), crate::affiliations::CachedKey::Linked(id));
+            }
+        }
+    }
+
     fn mapped(&mut self, key: &str, orcid: Option<&str>) -> Option<Identity> {
         let identity = *self.keys.get(key)?;
         if let Identity::Linked(index) = identity
@@ -349,6 +440,13 @@ impl Identities {
             .bind(expected)
             .fetch_all(&mut **tx)
             .await?;
+            for &(id, public_id, ver) in &updated {
+                if let Some(p) = self.people.iter_mut().find(|p| p.id == Some(id)) {
+                    p.public_id = Some(public_id);
+                    p.version = ver;
+                    p.status = "published".into();
+                }
+            }
             rows.extend(updated);
         }
         self.publication_events(rows)
