@@ -1,11 +1,11 @@
 {
   "status": "passed",
-  "operations": 124,
+  "operations": 125,
   "fields": 153,
   "rules": 32,
   "functional_requirements": 16,
   "use_cases": 12,
-  "acceptance_scenarios": 65,
+  "acceptance_scenarios": 66,
   "schemas": 40,
   "schema_examples": 31,
   "scenario_execution": "not_executed; requirements only",

@@ -716,7 +716,15 @@
       "collaborators:object[]",
       "nodes:object[]",
       "edges:object[]",
-      "stats_version:integer"
+      "stats_version:integer",
+      "data_version:integer",
+      "snapshot_id:string",
+      "expires_at:string",
+      "generated_at:string",
+      "cutoff_at:string",
+      "data_scope:string",
+      "real_count:integer",
+      "simulated_count:integer"
     ],
     "DirectCollaborationPath": [
       "found:boolean",
@@ -811,6 +819,23 @@
       "offset:integer",
       "limit:integer",
       "items:AiGovernanceRunItem[]"
+    ],
+    "CollaborationOverview": [
+      "selection:string",
+      "nodes:object[]",
+      "edges:object[]",
+      "displayed_nodes:integer",
+      "displayed_edges:integer",
+      "eligible_scholar_count:integer",
+      "filters:object",
+      "data_scope:string",
+      "real_count:integer",
+      "simulated_count:integer",
+      "data_version:integer",
+      "snapshot_id:string",
+      "expires_at:string",
+      "generated_at:string",
+      "cutoff_at:string"
     ]
   },
   "nested_schemas": {

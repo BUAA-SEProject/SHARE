@@ -314,14 +314,22 @@ export const mockScholars: MockScholar[] = [
   }),
 ]
 
-const scholarById = new Map(mockScholars.map((scholar) => [scholar.public.id, scholar]))
+export const mockScholarById = new Map(mockScholars.map((scholar) => [scholar.public.id, scholar]))
 
 export function mockScholarName(id: string): string {
-  return scholarById.get(id)?.public.name ?? '未知学者'
+  return mockScholarById.get(id)?.public.name ?? '未知学者'
+}
+
+/** 提取主机构显示名（去掉尾部年份括号），供新版协作图谱 Mock 使用。 */
+export function mockScholarAffiliation(id: string): string | null {
+  const label = mockScholarById.get(id)?.affiliationLabels[0]
+  if (!label) return null
+  const cleaned = label.replace(/（[^）]*）\s*$/, '').trim()
+  return cleaned || null
 }
 
 function scholarRef(id: string, role: ScholarRole): ConfirmedScholar {
-  const scholar = scholarById.get(id)
+  const scholar = mockScholarById.get(id)
   if (!scholar) throw new Error(`mock scholar ${id} is missing`)
   return { id, name: scholar.public.name, role }
 }

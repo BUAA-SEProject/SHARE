@@ -295,7 +295,8 @@
         "save_organization",
         "merge_organizations",
         "get_admin_entity_context",
-        "get_admin_organization"
+        "get_admin_organization",
+        "get_collaboration_overview"
       ],
       "cases": [
         "AC12",
@@ -310,7 +311,8 @@
       "operations": [
         "get_collaboration_graph",
         "get_shortest_path",
-        "get_edge_evidence"
+        "get_edge_evidence",
+        "get_collaboration_overview"
       ],
       "cases": [
         "AC12",
@@ -597,12 +599,14 @@
       "get_statistics",
       "get_collaboration_graph",
       "search_organizations",
-      "get_admin_overview"
+      "get_admin_overview",
+      "get_collaboration_overview"
     ],
     "UC11": [
       "get_collaboration_graph",
       "get_shortest_path",
-      "get_edge_evidence"
+      "get_edge_evidence",
+      "get_collaboration_overview"
     ],
     "UC12": [
       "set_account_status",

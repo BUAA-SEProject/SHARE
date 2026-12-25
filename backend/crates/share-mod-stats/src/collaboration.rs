@@ -1,11 +1,70 @@
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use uuid::Uuid;
 
 use share_core::AppError;
 use share_domain::ScholarId;
 
+use crate::collaboration_store::{EdgeKey, GraphEdge, edge_key};
+
 pub(crate) const MAX_GRAPH_NODES: usize = 5_000;
 pub(crate) const MAX_GRAPH_EDGES: usize = 200_000;
+
+pub(crate) const OVERVIEW_MAX_NODES: usize = 240;
+pub(crate) const OVERVIEW_MAX_EDGES: usize = 1_200;
+pub(crate) const OVERVIEW_SEED_CANDIDATES: usize = 48;
+const OVERVIEW_SEEDS: usize = 16;
+pub(crate) const OVERVIEW_PARTNERS_PER_SEED: usize = 14;
+
+pub(crate) type SeedCandidate = (Uuid, Vec<Uuid>);
+
+/// 按活跃度优先选择未覆盖的团队，再按原顺序补足种子。
+pub(crate) fn overview_selection(candidates: &[SeedCandidate]) -> (Vec<Uuid>, HashSet<EdgeKey>) {
+    // 即使各团队没有重叠，所有种子和合作者也都能保留。
+    const { assert!(OVERVIEW_SEEDS * (1 + OVERVIEW_PARTNERS_PER_SEED) <= OVERVIEW_MAX_NODES) }
+    let mut covered = BTreeSet::new();
+    let mut required = HashSet::new();
+    let mut chosen = HashSet::new();
+    for fill in [false, true] {
+        for (seed, partners) in candidates {
+            if chosen.len() == OVERVIEW_SEEDS {
+                break;
+            }
+            if partners.is_empty() || (!fill && covered.contains(seed)) || !chosen.insert(*seed) {
+                continue;
+            }
+            for &partner in partners.iter().take(OVERVIEW_PARTNERS_PER_SEED) {
+                covered.extend([*seed, partner]);
+                required.insert(edge_key(ScholarId(*seed), ScholarId(partner)));
+            }
+        }
+    }
+    (covered.into_iter().collect(), required)
+}
+
+pub(crate) fn cap_overview_edges(
+    edges: &mut Vec<GraphEdge>,
+    required: &HashSet<EdgeKey>,
+) -> HashMap<Uuid, usize> {
+    if edges.len() > OVERVIEW_MAX_EDGES {
+        edges.sort_unstable_by_key(|e| {
+            (
+                !required.contains(&e.key()),
+                std::cmp::Reverse(e.paper_ids.len()),
+                e.key(),
+            )
+        });
+        edges.truncate(OVERVIEW_MAX_EDGES);
+        edges.shrink_to_fit();
+        // 证据查询按无向边的键二分查找。
+        edges.sort_unstable_by_key(GraphEdge::key);
+    }
+    let mut degree = HashMap::new();
+    for e in edges {
+        *degree.entry(e.source_id.0).or_default() += 1;
+        *degree.entry(e.target_id.0).or_default() += 1;
+    }
+    degree
+}
 
 /// The full filtered collaboration graph used for path calculation (DI23).
 pub struct CollaborationGraph {
@@ -249,5 +308,66 @@ mod direct_tests {
         let mut disconnected = DirectSearch::new(a, b);
         assert!(disconnected.advance(vec![]).is_none());
         assert!(disconnected.frontier().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod overview_tests {
+    use super::*;
+
+    fn id(n: u128) -> Uuid {
+        Uuid::from_u128(n)
+    }
+
+    #[test]
+    fn uncovered_teams_come_first_then_covered_seeds_fill_remaining_slots() {
+        let mut candidates = vec![(id(1), vec![id(2)]), (id(2), vec![id(3)])];
+        candidates.extend((4..=18).map(|n| (id(n), vec![id(n + 100)])));
+        let (ids, required) = overview_selection(&candidates);
+        assert_eq!(required.len(), 16);
+        assert!(ids.contains(&id(118)));
+        assert!(!ids.contains(&id(3)));
+        candidates.pop();
+        let (ids, required) = overview_selection(&candidates);
+        assert_eq!(required.len(), 16);
+        assert!(ids.contains(&id(3)));
+        assert!(!ids.contains(&id(118)));
+        assert!(overview_selection(&[(id(1), vec![])]).0.is_empty());
+    }
+
+    #[test]
+    fn overview_cap_keeps_weak_seed_links_and_strongest_other_edges() {
+        let mut edges = Vec::new();
+        let mut required = HashSet::new();
+        for i in 1..=51 {
+            for j in i + 1..=52 {
+                let source_id = ScholarId(id(i));
+                let target_id = ScholarId(id(j));
+                if j == 52 {
+                    required.insert((source_id, target_id));
+                }
+                let weight = if j == 52 {
+                    1
+                } else if i == 50 {
+                    3
+                } else {
+                    2
+                };
+                edges.push(GraphEdge {
+                    source_id,
+                    target_id,
+                    paper_ids: vec![1; weight],
+                    real_count: weight as i64,
+                    simulated_count: 0,
+                });
+            }
+        }
+        let degrees = cap_overview_edges(&mut edges, &required);
+        assert_eq!(edges.len(), 1200);
+        assert_eq!(degrees.len(), 52);
+        assert_eq!(degrees[&id(52)], 51);
+        assert_eq!(degrees.values().sum::<usize>(), 2400);
+        assert!(edges.iter().any(|e| e.paper_ids.len() == 3));
+        assert!(edges.windows(2).all(|pair| pair[0].key() < pair[1].key()));
     }
 }

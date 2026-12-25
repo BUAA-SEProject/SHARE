@@ -1293,6 +1293,27 @@
       "operations": [
         "retry_ai_governance_run"
       ]
+    },
+    {
+      "id": "AC66",
+      "requirements": [
+        "FR12",
+        "FR13"
+      ],
+      "original_acceptance": [
+        "AT12",
+        "AT13"
+      ],
+      "operation": "get_collaboration_overview",
+      "given": "存在多个已发布真实合著聚类且可选指定机构、主题或年份筛选条件",
+      "when": "依次请求合作网络总览 get_collaboration_overview 与学者 1.5 跳子图 get_scholar_collaboration，并使用返回的 data_version 查询边证据 get_edge_evidence",
+      "then": "总览返回 selection=representative_clusters 的骨架子图与完整 EvidenceOnly 快照信封；学者子图包含中心—合作者及合作者—合作者诱导边与同构快照元数据；全图 /collaboration/graph 与 /collaboration/shortest-path 仍保持 DI23 完整性规则",
+      "status": "not_executed",
+      "operations": [
+        "get_collaboration_overview",
+        "get_scholar_collaboration",
+        "get_edge_evidence"
+      ]
     }
   ],
   "revision": "2026-12-01：基线2.2收敛与终审修补（97操作/115字段/60AC）；SP03改精确置顶+加权BM25，DI20明确total为索引查询时刻命中数"

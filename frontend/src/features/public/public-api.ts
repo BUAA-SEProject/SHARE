@@ -8,6 +8,7 @@ import type {
   AchievementDetailResponse,
   AchievementPage,
   AchievementSearchResult,
+  CollaborationOverview,
   DataScope,
   DirectCollaborationPath,
   ErrorResponse,
@@ -147,6 +148,7 @@ export async function getScholarCollaboration(
     limit?: number
   },
 ): Promise<ScholarCollaborationGraph> {
+  if (mockEnabled) return (await loadMocks()).mockGetScholarCollaboration(scholarId, params)
   return expectData(() =>
     apiClient.GET('/collaboration/scholars/{scholar_id}', {
       params: {
@@ -166,9 +168,36 @@ export async function findDirectCollaborationPath(body: {
   org_id?: string | null
   max_hops?: number | null
 }): Promise<DirectCollaborationPath> {
+  if (mockEnabled) return (await loadMocks()).mockFindDirectCollaborationPath(body)
   return expectData(() =>
     apiClient.POST('/collaboration/path-direct', {
       body,
+    }),
+  )
+}
+
+export async function getCollaborationOverview(params?: {
+  org_id?: string
+  topic_id?: string
+  year_from?: number
+  year_to?: number
+}): Promise<CollaborationOverview> {
+  if (mockEnabled) {
+    const mocks = (await loadMocks()) as {
+      mockGetCollaborationOverview?: (query?: {
+        org_id?: string
+        topic_id?: string
+        year_from?: number
+        year_to?: number
+      }) => Promise<CollaborationOverview> | CollaborationOverview
+    }
+    if (typeof mocks.mockGetCollaborationOverview === 'function') {
+      return mocks.mockGetCollaborationOverview(params)
+    }
+  }
+  return expectData(() =>
+    apiClient.GET('/collaboration/overview', {
+      params: { query: params },
     }),
   )
 }

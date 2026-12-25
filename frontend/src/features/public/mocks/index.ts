@@ -20,6 +20,8 @@ import type {
   OrganizationRole,
   PathEdge,
   PathResult,
+  Schema,
+  ScholarCollaborationGraph,
   ScholarDetailResponse,
   ScholarSearchResult,
   SearchQuery,
@@ -38,6 +40,8 @@ import {
   mockKeywordCoverage,
   mockOrganizations,
   mockRedirectIds,
+  mockScholarAffiliation,
+  mockScholarById,
   mockScholarIds,
   mockScholarName,
   mockScholarScopeBucket,
@@ -1161,6 +1165,290 @@ export function mockSearchOrganizations(
     next_cursor: offset + pageSize < matched.length ? String(offset + pageSize) : null,
     page_size: pageSize,
     total: matched.length,
+  }
+}
+
+export function mockGetCollaborationOverview(params?: {
+  org_id?: string
+  topic_id?: string
+  year_from?: number
+  year_to?: number
+}): Schema['Resp_CollaborationOverview'] {
+  const query: GraphQuery = {
+    data_scope: 'real',
+    year_from: params?.year_from,
+    year_to: params?.year_to,
+    topic_ids: params?.topic_id ? [params.topic_id] : undefined,
+    organization_ids: params?.org_id ? [params.org_id] : undefined,
+  }
+  validateGraphQuery(query)
+  latestGraphQuery = { ...query }
+  const papers = graphPapers(query)
+  const graph = buildGraph(papers)
+  validateGraphSize(graph)
+
+  const paperCountByScholar = new Map<string, number>()
+  for (const paper of papers) {
+    for (const scholarId of new Set(paper.confirmedScholarIds)) {
+      paperCountByScholar.set(scholarId, (paperCountByScholar.get(scholarId) ?? 0) + 1)
+    }
+  }
+
+  const selectedNodes = [...graph.nodes]
+    .sort((left, right) => {
+      if (right.degree !== left.degree) return right.degree - left.degree
+      const pcDiff = (paperCountByScholar.get(right.id) ?? 0) - (paperCountByScholar.get(left.id) ?? 0)
+      if (pcDiff !== 0) return pcDiff
+      return left.id.localeCompare(right.id)
+    })
+    .slice(0, MAX_DISPLAY_NODES)
+  const selectedIds = new Set(selectedNodes.map((node) => node.id))
+  const edges = graph.edges.filter(
+    (edge) => selectedIds.has(edge.source_id) && selectedIds.has(edge.target_id),
+  )
+
+  return {
+    selection: 'representative_clusters',
+    nodes: selectedNodes.map((node) => ({
+      id: node.id,
+      name: node.name,
+      affiliation: mockScholarAffiliation(node.id),
+      degree: node.degree,
+      paper_count: paperCountByScholar.get(node.id) ?? 0,
+    })),
+    edges: edges.map((edge) => ({
+      source_id: edge.source_id,
+      target_id: edge.target_id,
+      weight: edge.weight,
+    })),
+    displayed_nodes: selectedNodes.length,
+    displayed_edges: edges.length,
+    eligible_scholar_count: graph.nodes.length,
+    filters: {
+      org_id: params?.org_id ?? null,
+      topic_id: params?.topic_id ?? null,
+      year_from: params?.year_from ?? null,
+      year_to: params?.year_to ?? null,
+    },
+    data_scope: 'real',
+    real_count: papers.length,
+    simulated_count: 0,
+    data_version: MOCK_DATA_VERSION,
+    ...snapshotInfo('collaboration-overview'),
+    generated_at: nowIso(),
+    cutoff_at: MOCK_CUTOFF_AT,
+  }
+}
+
+export function mockGetScholarCollaboration(
+  scholarId: string,
+  params?: {
+    year_from?: number
+    year_to?: number
+    topic_id?: string
+    org_id?: string
+    limit?: number
+  },
+): ScholarCollaborationGraph {
+  const scholar = mockScholarById.get(scholarId)
+  if (!scholar) {
+    fail(404, 'HIDDEN_OR_MISSING', '该学者公开门户不可见或不存在。')
+  }
+  const limit = params?.limit ?? 50
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+    fail(422, 'INVALID_INPUT', '合作者数量上限须为 1—200 的整数。')
+  }
+  const query: GraphQuery = {
+    data_scope: 'real',
+    year_from: params?.year_from,
+    year_to: params?.year_to,
+    topic_ids: params?.topic_id ? [params.topic_id] : undefined,
+    organization_ids: params?.org_id ? [params.org_id] : undefined,
+  }
+  validateGraphQuery(query)
+  latestGraphQuery = { ...query }
+  const papers = graphPapers(query)
+  const graph = buildGraph(papers)
+  const centerPapers = papers.filter((paper) => paper.confirmedScholarIds.includes(scholarId))
+
+  const collabStats = new Map<
+    string,
+    { count: number; latestYear: number | null; papers: MockAchievement[] }
+  >()
+  for (const paper of centerPapers) {
+    const year = paper.public.statistical_year
+    for (const coauthorId of new Set(paper.confirmedScholarIds)) {
+      if (coauthorId === scholarId) continue
+      const current = collabStats.get(coauthorId)
+      if (!current) {
+        collabStats.set(coauthorId, { count: 1, latestYear: year, papers: [paper] })
+      } else {
+        current.count += 1
+        if (year !== null && (current.latestYear === null || year > current.latestYear)) {
+          current.latestYear = year
+        }
+        current.papers.push(paper)
+      }
+    }
+  }
+
+  const collaborators = [...collabStats.entries()]
+    .map(([id, stat]) => {
+      const sortedSamples = [...stat.papers].sort((left, right) => {
+        const yearDiff = compareYearDesc(left.public.statistical_year, right.public.statistical_year)
+        return yearDiff !== 0 ? yearDiff : left.public.id.localeCompare(right.public.id)
+      })
+      return {
+        scholar_id: id,
+        name: mockScholarName(id),
+        affiliation: mockScholarAffiliation(id),
+        collaboration_count: stat.count,
+        latest_year: stat.latestYear,
+        sample_achievement_ids: sortedSamples.slice(0, 5).map((paper) => paper.public.id),
+      }
+    })
+    .sort((left, right) => {
+      if (right.collaboration_count !== left.collaboration_count) {
+        return right.collaboration_count - left.collaboration_count
+      }
+      const yearDiff = compareYearDesc(left.latest_year, right.latest_year)
+      if (yearDiff !== 0) return yearDiff
+      return left.scholar_id.localeCompare(right.scholar_id)
+    })
+    .slice(0, limit)
+
+  const selectedIds = new Set<string>([scholarId, ...collaborators.map((c) => c.scholar_id)])
+  const nodes = [
+    { id: scholarId, name: scholar.public.name },
+    ...collaborators.map((c) => ({ id: c.scholar_id, name: c.name })),
+  ]
+  const edges = graph.edges
+    .filter((edge) => selectedIds.has(edge.source_id) && selectedIds.has(edge.target_id))
+    .map((edge) => ({
+      source_id: edge.source_id,
+      target_id: edge.target_id,
+      weight: edge.weight,
+    }))
+
+  return {
+    center_scholar: {
+      scholar_id: scholarId,
+      name: scholar.public.name,
+      affiliation: mockScholarAffiliation(scholarId),
+    },
+    collaborators,
+    nodes,
+    edges,
+    stats_version: MOCK_DATA_VERSION,
+    data_version: MOCK_DATA_VERSION,
+    ...snapshotInfo(`scholar-collaboration-${scholarId}`),
+    generated_at: nowIso(),
+    cutoff_at: MOCK_CUTOFF_AT,
+    data_scope: 'real',
+    real_count: centerPapers.length,
+    simulated_count: 0,
+  }
+}
+
+export function mockFindDirectCollaborationPath(body: {
+  from_scholar_id: string
+  to_scholar_id: string
+  year_from?: number | null
+  year_to?: number | null
+  topic_id?: string | null
+  org_id?: string | null
+  max_hops?: number | null
+}): Schema['Resp_DirectCollaborationPath'] {
+  if (!graphQueryPattern.test(body.from_scholar_id) || !graphQueryPattern.test(body.to_scholar_id)) {
+    fail(422, 'INVALID_INPUT', '起止学者标识格式无效。')
+  }
+  if (body.max_hops !== undefined && body.max_hops !== null) {
+    if (!Number.isInteger(body.max_hops) || body.max_hops < 0 || body.max_hops > 10) {
+      fail(422, 'INVALID_INPUT', '最大跳数须为 0—10 的整数。')
+    }
+  }
+  const query: GraphQuery = {
+    data_scope: 'real',
+    year_from: body.year_from ?? undefined,
+    year_to: body.year_to ?? undefined,
+    topic_ids: body.topic_id ? [body.topic_id] : undefined,
+    organization_ids: body.org_id ? [body.org_id] : undefined,
+  }
+  validateGraphQuery(query)
+  const papers = graphPapers(query)
+  const graph = buildGraph(papers)
+  validateGraphSize(graph)
+
+  const nodeIds = new Set(graph.nodes.map((node) => node.id))
+  if (!nodeIds.has(body.from_scholar_id) || !nodeIds.has(body.to_scholar_id)) {
+    return {
+      found: false,
+      hops: null,
+      path_nodes: [],
+      path_edges: [],
+      stats_version: MOCK_DATA_VERSION,
+      reason: 'endpoint_outside_scope',
+    }
+  }
+
+  const path = shortestPath(body.from_scholar_id, body.to_scholar_id, graph)
+  if (!path) {
+    return {
+      found: false,
+      hops: null,
+      path_nodes: [],
+      path_edges: [],
+      stats_version: MOCK_DATA_VERSION,
+      reason: 'no_path_in_scope',
+    }
+  }
+
+  const hops = Math.max(path.length - 1, 0)
+  if (body.max_hops !== undefined && body.max_hops !== null && hops > body.max_hops) {
+    return {
+      found: false,
+      hops: null,
+      path_nodes: [],
+      path_edges: [],
+      stats_version: MOCK_DATA_VERSION,
+      reason: 'exceeds_max_hops',
+    }
+  }
+
+  const pathNodes = path.map((id) => ({
+    scholar_id: id,
+    name: mockScholarName(id),
+    affiliation: mockScholarAffiliation(id),
+  }))
+
+  const pathEdges: Schema['Resp_DirectCollaborationPath']['path_edges'] = []
+  for (let index = 0; index + 1 < path.length; index += 1) {
+    const sourceId = path[index]
+    const targetId = path[index + 1]
+    const key = pairKey(sourceId, targetId)
+    const edgePapers = [...(graph.edgePapers.get(key) ?? [])].sort((left, right) => {
+      const yearDiff = compareYearDesc(left.public.statistical_year, right.public.statistical_year)
+      return yearDiff !== 0 ? yearDiff : left.public.id.localeCompare(right.public.id)
+    })
+    pathEdges.push({
+      source_id: sourceId,
+      target_id: targetId,
+      weight: edgePapers.length,
+      evidence: edgePapers.map((paper) => ({
+        achievement_id: paper.public.id,
+        title: paper.public.title,
+        statistical_year: paper.public.statistical_year,
+      })),
+    })
+  }
+
+  return {
+    found: true,
+    hops,
+    path_nodes: pathNodes,
+    path_edges: pathEdges,
+    stats_version: MOCK_DATA_VERSION,
+    reason: null,
   }
 }
 

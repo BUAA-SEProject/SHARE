@@ -2221,7 +2221,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 获取学者中心直接合作者与局部合著网络 */
+        /**
+         * 获取学者中心直接合作者与 1.5 跳诱导合著子图
+         * @description 以指定学者为中心返回直接合作者列表、1.5 跳诱导子图（同时包含中心—合作者与合作者—合作者边），以及用于统一边证据分页的 EvidenceOnly 快照元数据（data_version、snapshot_id、expires_at、generated_at、cutoff_at、data_scope、real_count、simulated_count）。不受全图规模门槛阻断。
+         */
         get: operations["get_scholar_collaboration"];
         put?: never;
         post?: never;
@@ -2411,6 +2414,28 @@ export interface paths {
         };
         /** 查询学者绑定状态及当前账号是否为持有人 */
         get: operations["get_scholar_binding_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaboration/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 获取合作网络代表性聚类骨架总览
+         * @description 按可选机构、主题和年份筛选返回代表性合作聚类骨架子图（representative_clusters）及 EvidenceOnly 快照元数据；不改变 /collaboration/graph 与 /collaboration/shortest-path 上既有的 DI23 全图规则。
+         *
+         *     规则：DI21, DI23；异常：422 invalid_input; 503 view_rebuilding
+         */
+        get: operations["get_collaboration_overview"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4217,6 +4242,18 @@ export interface components {
                 weight: number;
             }[];
             stats_version: number;
+            data_version: number;
+            snapshot_id: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            generated_at: string;
+            /** Format: date-time */
+            cutoff_at: string;
+            /** @enum {string} */
+            data_scope: "real";
+            real_count: number;
+            simulated_count: number;
         };
         Resp_DirectCollaborationPath: {
             found: boolean;
@@ -4587,6 +4624,48 @@ export interface components {
         AiBatchDisambiguationResult: {
             candidates: components["schemas"]["AiCandidateResult"][];
             used_llm: boolean;
+        };
+        Resp_CollaborationOverview: {
+            /** @enum {string} */
+            selection: "representative_clusters";
+            nodes: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                affiliation: string | null;
+                degree: number;
+                paper_count: number;
+            }[];
+            edges: {
+                /** Format: uuid */
+                source_id: string;
+                /** Format: uuid */
+                target_id: string;
+                weight: number;
+            }[];
+            displayed_nodes: number;
+            displayed_edges: number;
+            eligible_scholar_count: number;
+            filters: {
+                /** Format: uuid */
+                org_id?: string | null;
+                /** Format: uuid */
+                topic_id?: string | null;
+                year_from?: number | null;
+                year_to?: number | null;
+            };
+            /** @enum {string} */
+            data_scope: "real";
+            real_count: number;
+            simulated_count: number;
+            data_version: number;
+            snapshot_id: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            generated_at: string;
+            /** Format: date-time */
+            cutoff_at: string;
         };
     };
     responses: never;
@@ -9689,6 +9768,42 @@ export interface operations {
                 };
             };
             /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_collaboration_overview: {
+        parameters: {
+            query?: {
+                org_id?: string;
+                topic_id?: string;
+                year_from?: number;
+                year_to?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_CollaborationOverview"];
+                };
+            };
+            /** @description 422 invalid_input; 503 view_rebuilding */
             default: {
                 headers: {
                     [name: string]: unknown;

@@ -3476,9 +3476,10 @@
       "output": "ScholarCollaborationGraph",
       "rules": [
         "DI20",
-        "DI22"
+        "DI22",
+        "DI23"
       ],
-      "success": "以指定学者为中心返回直接合作者列表及局部 1 跳关系子图，不受全图规模门槛阻断",
+      "success": "以指定学者为中心返回直接合作者列表、1.5 跳诱导关系子图（含中心—合作者及合作者—合作者边）及用于统一边证据分页的 EvidenceOnly 快照元数据，不受全图规模门槛阻断",
       "exceptions": "404 not_found; 422 invalid_input; 503 view_rebuilding",
       "mutates": false,
       "required_inputs": [
@@ -3907,6 +3908,40 @@
         "scholar_id"
       ],
       "optional_inputs": []
+    },
+    {
+      "id": "get_collaboration_overview",
+      "requirements": [
+        "FR12",
+        "FR13"
+      ],
+      "use_cases": [
+        "UC10",
+        "UC11"
+      ],
+      "actor": "public",
+      "input_fields": [
+        "org_id",
+        "topic_id",
+        "year_from",
+        "year_to"
+      ],
+      "output": "CollaborationOverview",
+      "rules": [
+        "DI21",
+        "DI23"
+      ],
+      "success": "按可选机构、主题和年份范围返回代表性合作聚类骨架子图（representative_clusters）及 EvidenceOnly 快照信封元数据，不影响 /collaboration/graph 与 /collaboration/shortest-path 的 DI23 全图规则",
+      "exceptions": "422 invalid_input; 503 view_rebuilding",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [
+        "org_id",
+        "topic_id",
+        "year_from",
+        "year_to"
+      ],
+      "conditional_inputs": []
     }
   ],
   "version": "2.2"

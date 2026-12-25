@@ -1,17 +1,17 @@
 -- 每条证据只存一次，按两个端点分别查找当前学者的合作者。
 WITH local_edges AS (
     SELECT src.public_id AS source_id, dst.public_id AS target_id,
-           a.public_id AS achievement_id, a.statistical_year, a.title
+           a.id AS paper_id, a.public_id AS achievement_id, a.statistical_year, a.title
     FROM unnest($1::uuid[]) WITH ORDINALITY frontier(id, pos)
     JOIN scholars src ON src.public_id = frontier.id
     CROSS JOIN LATERAL (
-        SELECT scholar_b_id AS partner_id, achievement_id, topic_ids
+        SELECT scholar_b_id AS partner_id, achievement_id
         FROM coauthor_edge_evidences WHERE data_scope = 'real' AND scholar_a_id = src.id
         UNION ALL
-        SELECT scholar_a_id, achievement_id, topic_ids
+        SELECT scholar_a_id, achievement_id
         FROM coauthor_edge_evidences WHERE data_scope = 'real' AND scholar_b_id = src.id
         UNION ALL
-        SELECT partner.scholar_id, own.achievement_id, own.topic_ids
+        SELECT partner.scholar_id, own.achievement_id
         FROM coauthor_large_paper_authors own
         JOIN coauthor_large_paper_authors partner ON partner.achievement_id = own.achievement_id
                                                 AND partner.scholar_id <> own.scholar_id
@@ -24,7 +24,11 @@ WITH local_edges AS (
       AND src.data_scope = 'real' AND dst.data_scope = 'real' AND a.data_scope = 'real'
       AND ($2::smallint IS NULL OR a.statistical_year >= $2)
       AND ($3::smallint IS NULL OR a.statistical_year <= $3)
-      AND ($4::uuid[] IS NULL OR e.topic_ids && $4)
+      AND ($4::uuid[] IS NULL OR EXISTS (
+          SELECT 1 FROM achievement_classifications ac
+          JOIN topics t ON t.id = ac.topic_id
+          WHERE ac.achievement_id = a.id AND t.public_id = ANY($4)
+      ))
       AND ($6::uuid[] IS NULL OR dst.public_id = ($6::uuid[])[frontier.pos::integer])
       AND EXISTS (
           SELECT 1 FROM contributions own

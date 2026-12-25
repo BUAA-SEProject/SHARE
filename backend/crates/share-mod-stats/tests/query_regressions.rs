@@ -169,6 +169,18 @@ async fn check_filters(pool: PgPool) {
     let app = app(state);
     let expected = json!([id(1), id(2), id(3)]);
 
+    let overview = get_json(
+        &app,
+        format!(
+            "/api/v1/collaboration/overview?topic_id={}&org_id={}",
+            id(0x300),
+            id(0x201)
+        ),
+    )
+    .await;
+    assert_eq!(overview["eligible_scholar_count"], 3);
+    assert_eq!(overview["displayed_edges"], 2);
+
     let mut failures = Vec::new();
     for (case, filters) in [
         ("parent topic", json!({"topic_ids": [id(0x300)]})),
@@ -519,6 +531,18 @@ async fn check_graph_limits(pool: PgPool) {
     let state = AppState::new(pool, AppConfig::from_env().unwrap());
     share_mod_stats::run_projector_tick(&state).await.unwrap();
     let app = app(state);
+    let overview = get_json(&app, "/api/v1/collaboration/overview".into()).await;
+    assert_eq!(overview["eligible_scholar_count"], 5001);
+    assert_eq!(overview["real_count"], 1);
+    assert!(
+        overview["displayed_nodes"]
+            .as_u64()
+            .is_some_and(|n| (2..=240).contains(&n))
+    );
+    let solo = get_json(&app, "/api/v1/collaboration/overview?year_to=2010".into()).await;
+    assert_eq!(solo["eligible_scholar_count"], 5001);
+    assert_eq!(solo["nodes"], json!([]));
+    assert_eq!(solo["edges"], json!([]));
     for year in [2010, 2020] {
         let filters = json!({"year_from": year, "year_to": year});
         for (status, error) in [
@@ -876,6 +900,20 @@ async fn check_hybrid_papers(pool: PgPool) {
     .await;
     assert_eq!(local["collaborators"].as_array().unwrap().len(), 50);
     assert_eq!(local["collaborators"][0]["collaboration_count"], 2);
+    assert_eq!(local["real_count"], 2);
+    assert_eq!(local["edges"].as_array().unwrap().len(), 1275);
+    let evidence = get_json(
+        &app,
+        format!(
+            "/api/v1/collaboration/edges/{}/{}/evidence?data_version={}",
+            id(2),
+            id(3),
+            local["data_version"]
+        ),
+    )
+    .await;
+    assert_eq!(evidence["items"][0]["id"], json!(id(0x101)));
+    assert_eq!(evidence["items"][1]["id"], json!(id(0x102)));
     let direct = json!({"from_scholar_id":id(51),"to_scholar_id":id(1)});
     let (status, path) = post(&app, "/api/v1/collaboration/path-direct", direct).await;
     assert_eq!(status, StatusCode::OK, "{path}");
@@ -952,4 +990,127 @@ async fn get_json(app: &axum::Router, uri: String) -> Value {
     let body: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
     body
+}
+
+#[tokio::test]
+async fn induced_neighborhood_and_overview_share_edge_evidence_only() {
+    with_scratch_database(check_evidence_networks).await;
+}
+
+async fn check_evidence_networks(pool: PgPool) {
+    // 中心学者编号大于两个合作者。另有一对合作者和一位独著学者。
+    sqlx::raw_sql(
+        "INSERT INTO scholars (public_id, name, normalized_name, publication_status)
+         SELECT ('00000000-0000-0000-0000-' || lpad(to_hex(i),12,'0'))::uuid, 's'||i, 's'||i, 'published'
+         FROM generate_series(1,6) i ORDER BY i DESC;
+         INSERT INTO organizations (public_id, canonical_name, normalized_name)
+         VALUES ('00000000-0000-0000-0000-000000000201', '甲大学', '甲大学');
+         INSERT INTO achievements (public_id, type, title, normalized_title, statistical_year, publication_status)
+         SELECT ('00000000-0000-0000-0000-000000000' || code)::uuid, 'paper', title, title, yr, 'published'
+         FROM (VALUES ('101','ab',2024), ('102','ac',2024), ('103','bc',2024),
+                      ('104','ab-old',2023), ('105','de',2024), ('106','f',2024)) p(code,title,yr);
+         INSERT INTO contributions (achievement_id, scholar_id, raw_name, role_code, status, affiliation_org_id)
+         SELECT a.id, s.id, s.name, 'author', 'confirmed', CASE WHEN a.title IN ('ab','ac') THEN o.id END
+         FROM (VALUES ('ab',3),('ab',1),('ac',3),('ac',2),('bc',1),('bc',2),('ab-old',3),
+                      ('ab-old',1),('de',4),('de',5),('f',6)) t(title,n)
+         JOIN achievements a ON a.title=t.title JOIN scholars s ON s.name='s'||t.n
+         CROSS JOIN organizations o",
+    ).execute(&pool).await.unwrap();
+    let state = AppState::new(pool.clone(), AppConfig::from_env().unwrap());
+    share_mod_stats::run_projector_tick(&state).await.unwrap();
+    let app = app(state.clone());
+    let [a, b, c] = [3, 1, 2].map(id);
+    let ego_url = format!("/api/v1/collaboration/scholars/{a}");
+    let overview_url = "/api/v1/collaboration/overview";
+    let ego = get_json(&app, ego_url.clone()).await;
+    assert_eq!(ego["real_count"], 4);
+    assert_eq!(ego["collaborators"][0]["collaboration_count"], 2);
+    assert_eq!(
+        ego["edges"],
+        json!([
+            {"source_id": b, "target_id": c, "weight": 1},
+            {"source_id": b, "target_id": a, "weight": 2},
+            {"source_id": c, "target_id": a, "weight": 1}
+        ])
+    );
+    let scoped = get_json(&app, format!("{ego_url}?org_id={}", id(0x201))).await;
+    assert_eq!(scoped["collaborators"][0]["collaboration_count"], 1);
+    assert_eq!(scoped["edges"][1]["weight"], 1);
+    assert_eq!(scoped["real_count"], 3);
+
+    let overview = get_json(&app, overview_url.into()).await;
+    assert_eq!(overview["selection"], "representative_clusters");
+    assert_eq!(overview["eligible_scholar_count"], 6);
+    assert_eq!(overview["displayed_nodes"], 5);
+    assert_eq!(overview["displayed_edges"], 4);
+    assert_eq!(overview["real_count"], 5);
+    for node in overview["nodes"].as_array().unwrap() {
+        let degree = overview["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["source_id"] == node["id"] || e["target_id"] == node["id"])
+            .count();
+        assert!(degree > 0);
+        assert_eq!(node["degree"], degree);
+        if node["id"] == json!(a) {
+            assert_eq!(node["affiliation"], "甲大学");
+            assert_eq!(node["paper_count"], 3);
+        }
+    }
+    for result in [&ego, &overview, &scoped] {
+        let version = result["data_version"].as_i64().unwrap();
+        assert_eq!(result["snapshot_id"], version.to_string());
+        let evidence = get_json(
+            &app,
+            format!("/api/v1/collaboration/edges/{c}/{b}/evidence?data_version={version}"),
+        )
+        .await;
+        assert_eq!(evidence["total"], 1);
+        assert_eq!(evidence["items"][0]["id"], json!(id(0x103)));
+    }
+    for result in [&ego, &overview] {
+        let query = json!({"data_version":result["snapshot_id"]});
+        for (url, body) in [
+            ("graph", json!({"graph_query":query})),
+            (
+                "shortest-path",
+                json!({"source_scholar_id":b, "target_scholar_id":c, "graph_query":query}),
+            ),
+        ] {
+            let (status, error) = post(&app, &format!("/api/v1/collaboration/{url}"), body).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{error}");
+            assert_eq!(error["code"], "QUERY_CHANGED");
+        }
+    }
+
+    publish(
+        &pool,
+        "UPDATE achievements SET publication_status='hidden' WHERE title='bc'",
+        outbox_events::object_kind::ACHIEVEMENT,
+        outbox_events::event_type::ACHIEVEMENT_HIDDEN,
+        id(0x103),
+        json!({"data_scope":"real","affected_years":[2024]}),
+    )
+    .await;
+    for url in [ego_url.as_str(), overview_url] {
+        let response = app
+            .clone()
+            .oneshot(Request::builder().uri(url).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap()["code"],
+            "VIEW_REBUILDING"
+        );
+        let prior = get_json(&app, format!("{url}?year_to=2023")).await;
+        assert_eq!(prior["real_count"], 1);
+    }
+    let unrelated = get_json(&app, format!("/api/v1/collaboration/scholars/{}", id(4))).await;
+    assert_eq!(unrelated["real_count"], 1);
+    share_mod_stats::run_projector_tick(&state).await.unwrap();
+    let rebuilt = get_json(&app, ego_url).await;
+    assert_eq!(rebuilt["edges"].as_array().unwrap().len(), 2);
 }

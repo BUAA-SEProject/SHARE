@@ -22,7 +22,7 @@ use share_domain::ScholarId;
 use uuid::Uuid;
 
 use crate::{
-    collaboration::CollaborationGraph,
+    collaboration::{CollaborationGraph, cap_overview_edges, overview_selection},
     collaboration_store::{
         EdgeKey, GraphData, GraphEdge, GraphFilters, LocalGraph, edge_key, invalid, load_graph,
         public_evidence, recheck_graph,
@@ -39,6 +39,9 @@ const CURSOR_CONTEXT: &[u8] = b"share:stats:edge-evidence:v1:";
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
+        .route("/collaboration/overview", get(collaboration_overview))
+        .route("/collaboration/scholars/{scholar_id}", get(scholar_network))
+        .route("/collaboration/path-direct", post(direct_path))
         .route("/collaboration/graph", post(collaboration_graph))
         .route("/collaboration/shortest-path", post(shortest_path))
         .route("/collaboration/path", post(shortest_path))
@@ -51,7 +54,7 @@ pub(crate) fn routes() -> Router<AppState> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct NeighborhoodQuery {
+struct NeighborhoodQuery {
     year_from: Option<i16>,
     year_to: Option<i16>,
     topic_id: Option<Uuid>,
@@ -61,7 +64,7 @@ pub(crate) struct NeighborhoodQuery {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct DirectPathRequest {
+struct DirectPathRequest {
     from_scholar_id: Uuid,
     to_scholar_id: Uuid,
     year_from: Option<i16>,
@@ -71,8 +74,91 @@ pub(crate) struct DirectPathRequest {
     max_hops: Option<u8>,
 }
 
-pub(crate) async fn scholar_network(
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct OverviewQuery {
+    org_id: Option<Uuid>,
+    topic_id: Option<Uuid>,
+    year_from: Option<i16>,
+    year_to: Option<i16>,
+}
+
+impl OverviewQuery {
+    fn filters(&self) -> GraphFilters {
+        GraphFilters {
+            year_from: self.year_from,
+            year_to: self.year_to,
+            topic_ids: self.topic_id.into_iter().collect(),
+            organization_ids: self.org_id.into_iter().collect(),
+            data_scope: share_domain::DataScope::Real,
+            data_version: None,
+        }
+    }
+}
+
+async fn collaboration_overview(
     State(state): State<AppState>,
+    Extension(snapshots): Extension<Snapshots>,
+    query: Result<Query<OverviewQuery>, QueryRejection>,
+) -> Result<Json<Value>, AppError> {
+    let Query(q) = query.map_err(|_| invalid("合作概览查询参数无效"))?;
+    let graph =
+        LocalGraph::open(&state.pool, (q.year_from, q.year_to), q.topic_id, q.org_id).await?;
+    let (mut graph, visibility) = graph.visibility(&state.pool, None).await?;
+    let seeds = graph.overview_seeds().await?;
+    let (mut ids, required) = overview_selection(&seeds.candidates);
+    let mut edges = graph.induced_edges(&ids).await?;
+    let degree = cap_overview_edges(&mut edges, &required);
+    ids.retain(|id| degree.contains_key(id));
+    let people = graph.people(&ids).await?;
+    graph.finish().await?;
+
+    let nodes: Vec<_> = people
+        .iter()
+        .map(|p| {
+            json!({
+                "id":p.scholar_id, "name":p.name, "affiliation":p.affiliation,
+                "degree":degree[&p.scholar_id], "paper_count":seeds.paper_counts[&p.scholar_id]
+            })
+        })
+        .collect();
+    let snapshot = snapshots.insert(
+        SnapshotKind::EvidenceOnly,
+        q.filters(),
+        visibility.graph(&people, edges),
+    )?;
+    let mut response = evidence_network(&snapshot, nodes);
+    response["selection"] = json!("representative_clusters");
+    response["filters"] = json!(q);
+    response["eligible_scholar_count"] = json!(seeds.eligible_scholar_count);
+    response["displayed_nodes"] = json!(people.len());
+    response["displayed_edges"] = json!(snapshot.graph.network.edges.len());
+    Ok(Json(response))
+}
+
+fn evidence_network(snapshot: &Snapshot, nodes: Vec<Value>) -> Value {
+    let graph = &snapshot.graph;
+    let edges: Vec<_> = graph
+        .network
+        .edges
+        .iter()
+        .map(|e| {
+            json!({
+                "source_id":e.source_id, "target_id":e.target_id, "weight":e.paper_ids.len()
+            })
+        })
+        .collect();
+    json!({
+        "nodes":nodes, "edges":edges, "data_scope":"real",
+        "real_count":graph.real_count, "simulated_count":graph.simulated_count,
+        "data_version":snapshot.version, "snapshot_id":snapshot.version.to_string(),
+        "expires_at":snapshot.expires_at, "generated_at":snapshot.generated_at, "cutoff_at":graph.cutoff_at
+    })
+}
+
+async fn scholar_network(
+    State(state): State<AppState>,
+    Extension(snapshots): Extension<Snapshots>,
     path: Result<Path<Uuid>, PathRejection>,
     query: Result<Query<NeighborhoodQuery>, QueryRejection>,
 ) -> Result<Json<Value>, AppError> {
@@ -103,22 +189,39 @@ pub(crate) async fn scholar_network(
         .iter()
         .map(|p| json!({"id":p.scholar_id, "name":p.name}))
         .collect();
-    let edges: Vec<_> = partners
-        .iter()
-        .map(|p| {
-            json!({
-                "source_id":center, "target_id":p.scholar_id, "weight":p.collaboration_count
-            })
-        })
-        .collect();
+    let mut edges = graph.induced_edges(&ids).await?;
+    if q.org_id.is_some() {
+        // 中心边沿用合作者排名时按署名机构筛出的论文。其余边只受入选名单限制。
+        for partner in partners {
+            let key = edge_key(ScholarId(center), ScholarId(partner.scholar_id));
+            if let Ok(index) = edges.binary_search_by_key(&key, GraphEdge::key) {
+                edges[index].paper_ids = partner.paper_ids;
+                edges[index].real_count = partner.collaboration_count;
+            }
+        }
+    }
+    let (graph, visibility) = graph.visibility(&state.pool, Some(&ids)).await?;
     let version = graph.finish().await?;
-    Ok(Json(json!({
-        "center_scholar":people[0], "collaborators":collaborators,
-        "nodes":nodes, "edges":edges, "stats_version":version
-    })))
+    let filters = OverviewQuery {
+        org_id: q.org_id,
+        topic_id: q.topic_id,
+        year_from: q.year_from,
+        year_to: q.year_to,
+    }
+    .filters();
+    let snapshot = snapshots.insert(
+        SnapshotKind::EvidenceOnly,
+        filters,
+        visibility.graph(&people, edges),
+    )?;
+    let mut response = evidence_network(&snapshot, nodes);
+    response["center_scholar"] = json!(people[0]);
+    response["collaborators"] = json!(collaborators);
+    response["stats_version"] = json!(version);
+    Ok(Json(response))
 }
 
-pub(crate) async fn direct_path(
+async fn direct_path(
     State(state): State<AppState>,
     input: Result<Json<DirectPathRequest>, JsonRejection>,
 ) -> Result<Json<Value>, AppError> {
@@ -157,7 +260,14 @@ struct SnapshotStore {
     capacity: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SnapshotKind {
+    FullGraph,
+    EvidenceOnly,
+}
+
 struct Snapshot {
+    kind: SnapshotKind,
     version: i64,
     filters: GraphFilters,
     graph: GraphData,
@@ -243,6 +353,7 @@ impl Snapshots {
 
     fn insert(
         &self,
+        kind: SnapshotKind,
         filters: GraphFilters,
         mut graph: GraphData,
     ) -> Result<Arc<Snapshot>, AppError> {
@@ -251,7 +362,7 @@ impl Snapshots {
             .issued
             .iter()
             .rev()
-            .find(|snapshot| snapshot.filters == filters)
+            .find(|snapshot| snapshot.kind == kind && snapshot.filters == filters)
             .map(|snapshot| snapshot.graph.network.clone());
         // Large networks take a while to compare, so this happens outside the lock.
         if let Some(previous) = previous.filter(|previous| *previous == graph.network) {
@@ -268,6 +379,7 @@ impl Snapshots {
             }
         };
         let snapshot = Arc::new(Snapshot {
+            kind,
             version,
             filters,
             graph,
@@ -275,6 +387,14 @@ impl Snapshots {
             expires_at: now + SNAPSHOT_LIFETIME,
         });
         store.push(snapshot.clone());
+        Ok(snapshot)
+    }
+
+    fn full_graph(&self, token: &str, filters: &GraphFilters) -> Result<Arc<Snapshot>, AppError> {
+        let snapshot = self.get(token)?;
+        if snapshot.kind != SnapshotKind::FullGraph || snapshot.filters != *filters {
+            return Err(query_changed());
+        }
         Ok(snapshot)
     }
 
@@ -324,16 +444,13 @@ async fn collaboration_graph(
         input.map_err(|_| invalid("invalid collaboration graph request"))?;
     graph_query.normalize()?;
     if let Some(token) = graph_query.data_version.take() {
-        let snapshot = snapshots.get(&token)?;
-        if snapshot.filters != graph_query {
-            return Err(query_changed());
-        }
+        let snapshot = snapshots.full_graph(&token, &graph_query)?;
         let graph = recheck_graph(&state.pool, &snapshot.graph).await?;
         return Ok(Json(display_graph(&snapshot, &graph, &[])));
     }
 
     let graph = load_graph(&state.pool, &graph_query).await?;
-    let snapshot = snapshots.insert(graph_query, graph)?;
+    let snapshot = snapshots.insert(SnapshotKind::FullGraph, graph_query, graph)?;
     Ok(Json(display_graph(&snapshot, &snapshot.graph, &[])))
 }
 
@@ -355,17 +472,18 @@ async fn shortest_path(
     let source = input.source_scholar_id;
     let target = input.target_scholar_id;
     let (snapshot, refreshed, path) = if let Some(token) = input.graph_query.data_version.take() {
-        let snapshot = snapshots.get(&token)?;
-        if snapshot.filters != input.graph_query {
-            return Err(query_changed());
-        }
+        let snapshot = snapshots.full_graph(&token, &input.graph_query)?;
         let graph = recheck_graph(&state.pool, &snapshot.graph).await?;
         let path = solve(&graph, source, target)?;
         (snapshot, Some(graph), path)
     } else {
         let graph = load_graph(&state.pool, &input.graph_query).await?;
         let path = solve(&graph, source, target)?;
-        (snapshots.insert(input.graph_query, graph)?, None, path)
+        (
+            snapshots.insert(SnapshotKind::FullGraph, input.graph_query, graph)?,
+            None,
+            path,
+        )
     };
     let graph = refreshed.as_ref().unwrap_or(&snapshot.graph);
     let found = path.is_some();
@@ -623,7 +741,9 @@ mod tests {
                 });
             }
         }
-        let snapshot = Snapshots::default().insert(filters(2020), graph).unwrap();
+        let snapshot = Snapshots::default()
+            .insert(SnapshotKind::FullGraph, filters(2020), graph)
+            .unwrap();
         let display = display_graph(&snapshot, &snapshot.graph, &[]);
         assert_eq!(display["total_edges"], 861);
         assert_eq!(display["display_truncated"], true);
@@ -648,15 +768,47 @@ mod tests {
     }
 
     #[test]
+    fn evidence_versions_are_readable_only_for_evidence() {
+        let snapshots = Snapshots::default();
+        let snapshot = snapshots
+            .insert(SnapshotKind::EvidenceOnly, filters(2020), graph("甲"))
+            .unwrap();
+        let token = snapshot.version.to_string();
+        assert!(Arc::ptr_eq(&snapshot, &snapshots.get(&token).unwrap()));
+        assert!(matches!(
+            snapshots.full_graph(&token, &filters(2020)),
+            Err(AppError::Conflict {
+                code: "QUERY_CHANGED",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn overview_rejects_extra_filters() {
+        assert!(serde_json::from_value::<OverviewQuery>(json!({"year_from":2020})).is_ok());
+        assert!(serde_json::from_value::<OverviewQuery>(json!({"limit":10})).is_err());
+        assert!(serde_json::from_value::<NeighborhoodQuery>(json!({"view":"star"})).is_err());
+    }
+
+    #[test]
     fn repeated_queries_share_one_network() {
         let snapshots = Snapshots::default();
-        let first = snapshots.insert(filters(2020), graph("a")).unwrap();
-        let again = snapshots.insert(filters(2020), graph("a")).unwrap();
+        let first = snapshots
+            .insert(SnapshotKind::FullGraph, filters(2020), graph("a"))
+            .unwrap();
+        let again = snapshots
+            .insert(SnapshotKind::FullGraph, filters(2020), graph("a"))
+            .unwrap();
         assert_ne!(first.version, again.version);
         assert!(Arc::ptr_eq(&first.graph.network, &again.graph.network));
 
-        let changed = snapshots.insert(filters(2020), graph("b")).unwrap();
-        let other = snapshots.insert(filters(2021), graph("b")).unwrap();
+        let changed = snapshots
+            .insert(SnapshotKind::FullGraph, filters(2020), graph("b"))
+            .unwrap();
+        let other = snapshots
+            .insert(SnapshotKind::FullGraph, filters(2021), graph("b"))
+            .unwrap();
         assert!(!Arc::ptr_eq(&again.graph.network, &changed.graph.network));
         assert!(!Arc::ptr_eq(&changed.graph.network, &other.graph.network));
         let store = snapshots.store().unwrap();
@@ -673,7 +825,11 @@ mod tests {
         let large = || graph(&"x".repeat(1_000));
         let snapshots = Snapshots::with_capacity(3_000);
         let issued: Vec<_> = (2001..=2005)
-            .map(|year| snapshots.insert(filters(year), large()).unwrap())
+            .map(|year| {
+                snapshots
+                    .insert(SnapshotKind::FullGraph, filters(year), large())
+                    .unwrap()
+            })
             .collect();
         let readable = |snapshot: &Arc<Snapshot>| snapshots.get(&snapshot.version.to_string());
         let expired = readable(&issued[0]).err().unwrap();
@@ -689,7 +845,9 @@ mod tests {
 
         // The answer being returned is kept even when it alone exceeds the limit.
         let huge = graph(&"x".repeat(5_000));
-        let huge = snapshots.insert(filters(2006), huge).unwrap();
+        let huge = snapshots
+            .insert(SnapshotKind::FullGraph, filters(2006), huge)
+            .unwrap();
         assert!(readable(&huge).is_ok());
         assert_eq!(snapshots.store().unwrap().issued.len(), 1);
     }
@@ -697,7 +855,9 @@ mod tests {
     #[test]
     fn expired_snapshots_release_their_memory() {
         let snapshots = Snapshots::default();
-        let snapshot = snapshots.insert(filters(2020), graph("a")).unwrap();
+        let snapshot = snapshots
+            .insert(SnapshotKind::FullGraph, filters(2020), graph("a"))
+            .unwrap();
         let mut store = snapshots.store().unwrap();
         store.expire(snapshot.expires_at - TimeDelta::seconds(1));
         assert_eq!(store.by_version.len(), 1);

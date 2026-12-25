@@ -3,7 +3,7 @@
   "info": {
     "title": "SHARE 学术成果分享平台统一 API 契约",
     "version": "2.3.0",
-    "description": "基于基线 2.2（SRS/SPEC + DI01—DI32 + 124 项逻辑操作）与架构 1.4（ADR08）生成的唯一权威 HTTP 契约。统一采用公开小写 UUID 标识、PostgreSQL 服务端 Cookie 会话 + CSRF Token（由 login/get_session 返回 X-CSRF-Token 头与 csrf_token 字段）、24 小时 Idempotency-Key（16–128 可见 ASCII）与严格未知字段拒绝。"
+    "description": "基于基线 2.2（SRS/SPEC + DI01—DI32 + 125 项逻辑操作）与架构 1.4（ADR08）生成的唯一权威 HTTP 契约。统一采用公开小写 UUID 标识、PostgreSQL 服务端 Cookie 会话 + CSRF Token（由 login/get_session 返回 X-CSRF-Token 头与 csrf_token 字段）、24 小时 Idempotency-Key（16–128 可见 ASCII）与严格未知字段拒绝。"
   },
   "servers": [
     {
@@ -3388,7 +3388,10 @@
             "type": "integer"
           },
           "estimated_total": {
-            "type": ["integer", "null"],
+            "type": [
+              "integer",
+              "null"
+            ],
             "minimum": 0
           },
           "new_count": {
@@ -8336,7 +8339,15 @@
           "collaborators",
           "nodes",
           "edges",
-          "stats_version"
+          "stats_version",
+          "data_version",
+          "snapshot_id",
+          "expires_at",
+          "generated_at",
+          "cutoff_at",
+          "data_scope",
+          "real_count",
+          "simulated_count"
         ],
         "properties": {
           "center_scholar": {
@@ -8449,6 +8460,38 @@
           },
           "stats_version": {
             "type": "integer"
+          },
+          "data_version": {
+            "type": "integer"
+          },
+          "snapshot_id": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cutoff_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "data_scope": {
+            "type": "string",
+            "enum": [
+              "real"
+            ]
+          },
+          "real_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "simulated_count": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -9985,6 +10028,174 @@
             "type": "boolean"
           }
         }
+      },
+      "Resp_CollaborationOverview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "selection",
+          "nodes",
+          "edges",
+          "displayed_nodes",
+          "displayed_edges",
+          "eligible_scholar_count",
+          "filters",
+          "data_scope",
+          "real_count",
+          "simulated_count",
+          "data_version",
+          "snapshot_id",
+          "expires_at",
+          "generated_at",
+          "cutoff_at"
+        ],
+        "properties": {
+          "selection": {
+            "type": "string",
+            "enum": [
+              "representative_clusters"
+            ]
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "name",
+                "affiliation",
+                "degree",
+                "paper_count"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "affiliation": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "degree": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "paper_count": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "source_id",
+                "target_id",
+                "weight"
+              ],
+              "properties": {
+                "source_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "target_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "weight": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "displayed_nodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "displayed_edges": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "eligible_scholar_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "filters": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "org_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "topic_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "year_from": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "year_to": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          },
+          "data_scope": {
+            "type": "string",
+            "enum": [
+              "real"
+            ]
+          },
+          "real_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "simulated_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "data_version": {
+            "type": "integer"
+          },
+          "snapshot_id": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cutoff_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       }
     }
   },
@@ -11376,7 +11587,10 @@
                     "description": "source-specific query, allowed years or registered document URL/file; no arbitrary domains"
                   },
                   "estimated_total": {
-                    "type": ["integer", "null"],
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
                     "minimum": 0
                   },
                   "batch_size": {
@@ -21024,7 +21238,7 @@
         "tags": [
           "07-stats-collaboration"
         ],
-        "summary": "获取学者中心直接合作者与局部合著网络",
+        "summary": "获取学者中心直接合作者与 1.5 跳诱导合著子图",
         "parameters": [
           {
             "name": "scholar_id",
@@ -21101,7 +21315,8 @@
               }
             }
           }
-        }
+        },
+        "description": "以指定学者为中心返回直接合作者列表、1.5 跳诱导子图（同时包含中心—合作者与合作者—合作者边），以及用于统一边证据分页的 EvidenceOnly 快照元数据（data_version、snapshot_id、expires_at、generated_at、cutoff_at、data_scope、real_count、simulated_count）。不受全图规模门槛阻断。"
       }
     },
     "/collaboration/path-direct": {
@@ -22086,6 +22301,102 @@
           },
           "default": {
             "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/collaboration/overview": {
+      "get": {
+        "operationId": "get_collaboration_overview",
+        "tags": [
+          "07-stats-coauthor"
+        ],
+        "summary": "获取合作网络代表性聚类骨架总览",
+        "description": "按可选机构、主题和年份筛选返回代表性合作聚类骨架子图（representative_clusters）及 EvidenceOnly 快照元数据；不改变 /collaboration/graph 与 /collaboration/shortest-path 上既有的 DI23 全图规则。\n\n规则：DI21, DI23；异常：422 invalid_input; 503 view_rebuilding",
+        "x-share-module": "07-stats-coauthor",
+        "x-share-wave": "wave2",
+        "x-share-rules": [
+          "DI21",
+          "DI23"
+        ],
+        "x-share-requirements": [
+          "FR12",
+          "FR13"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "topic_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "year_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "year_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_CollaborationOverview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "422 invalid_input; 503 view_rebuilding",
             "content": {
               "application/json": {
                 "schema": {

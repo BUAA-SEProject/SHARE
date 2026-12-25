@@ -15,7 +15,10 @@ use sqlx::{PgPool, types::Json};
 use uuid::Uuid;
 
 use crate::{
-    collaboration::{MAX_GRAPH_EDGES, MAX_GRAPH_NODES, range_too_large},
+    collaboration::{
+        MAX_GRAPH_EDGES, MAX_GRAPH_NODES, OVERVIEW_PARTNERS_PER_SEED, OVERVIEW_SEED_CANDIDATES,
+        SeedCandidate, range_too_large,
+    },
     projector::view_rebuilding,
 };
 
@@ -383,6 +386,45 @@ pub(crate) struct Partner {
     pub collaboration_count: i64,
     pub latest_year: Option<i16>,
     pub sample_achievement_ids: Vec<Uuid>,
+    pub paper_ids: Vec<i64>,
+}
+
+#[derive(sqlx::FromRow)]
+pub(crate) struct OverviewSeeds {
+    pub eligible_scholar_count: i64,
+    #[sqlx(json)]
+    pub candidates: Vec<SeedCandidate>,
+    #[sqlx(json)]
+    pub paper_counts: HashMap<Uuid, i64>,
+}
+
+pub(crate) struct Visibility {
+    cutoff_at: DateTime<Utc>,
+    version: i64,
+}
+
+impl Visibility {
+    pub fn graph(self, people: &[Person], edges: Vec<GraphEdge>) -> GraphData {
+        let real_count = edges
+            .iter()
+            .flat_map(|e| &e.paper_ids)
+            .collect::<HashSet<_>>()
+            .len() as i64;
+        let nodes = people
+            .iter()
+            .map(|p| GraphNode {
+                id: ScholarId(p.scholar_id),
+                name: p.name.clone(),
+            })
+            .collect();
+        GraphData {
+            network: Arc::new(Network { nodes, edges }),
+            real_count,
+            simulated_count: 0,
+            visibility_version: self.version,
+            cutoff_at: self.cutoff_at,
+        }
+    }
 }
 
 impl LocalGraph {
@@ -504,7 +546,7 @@ impl LocalGraph {
             None,
             &format!(
                 ", papers AS MATERIALIZED (
-                    SELECT DISTINCT target_id, achievement_id, statistical_year FROM local_edges
+                    SELECT DISTINCT target_id, achievement_id, paper_id, statistical_year FROM local_edges
                  ), top_partners AS (
                     SELECT target_id, count(*) AS collaboration_count, max(statistical_year) AS latest_year
                     FROM papers GROUP BY target_id
@@ -512,13 +554,72 @@ impl LocalGraph {
                  )
                  SELECT target_id AS scholar_id, collaboration_count, latest_year,
                         (array_agg(achievement_id ORDER BY statistical_year DESC NULLS LAST, achievement_id))[1:3]
-                            AS sample_achievement_ids
+                            AS sample_achievement_ids, array_agg(paper_id ORDER BY achievement_id) AS paper_ids
                  FROM top_partners JOIN papers USING (target_id)
                  GROUP BY target_id, collaboration_count, latest_year
                  ORDER BY collaboration_count DESC, target_id"
             ),
         )
         .await
+    }
+
+    pub async fn induced_edges(&mut self, ids: &[Uuid]) -> Result<Vec<GraphEdge>, AppError> {
+        let rows: Vec<(Uuid, Uuid, i64, Vec<i64>)> =
+            sqlx::query_as(include_str!("induced_edges.sql"))
+                .bind(ids)
+                .bind(self.years.0)
+                .bind(self.years.1)
+                .bind(&self.topics)
+                .fetch_all(&mut *self.tx)
+                .await
+                .map_err(db_error)?;
+        Ok(rows
+            .into_iter()
+            .map(|(a, b, weight, paper_ids)| GraphEdge {
+                source_id: ScholarId(a),
+                target_id: ScholarId(b),
+                real_count: weight,
+                simulated_count: 0,
+                paper_ids,
+            })
+            .collect())
+    }
+
+    pub async fn overview_seeds(&mut self) -> Result<OverviewSeeds, AppError> {
+        sqlx::query_as(include_str!("overview_seeds.sql"))
+            .bind(self.years.0)
+            .bind(self.years.1)
+            .bind(&self.topics)
+            .bind(&self.organizations)
+            .bind(OVERVIEW_SEED_CANDIDATES as i64)
+            .bind(OVERVIEW_PARTNERS_PER_SEED as i64)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db_error)
+    }
+
+    pub async fn visibility(
+        mut self,
+        pool: &PgPool,
+        selected: Option<&[Uuid]>,
+    ) -> Result<(Self, Visibility), AppError> {
+        let (rebuilding, cutoff_at, version): (bool, _, _) =
+            sqlx::query_as(include_str!("local_visibility.sql"))
+                .bind(self.years.0)
+                .bind(self.years.1)
+                .bind(&self.topics)
+                .bind(&self.organizations)
+                .bind(selected)
+                .bind(PRIORITY_VISIBILITY_TIGHTEN)
+                .bind(OutboxConsumer::StatsProjector.as_str())
+                .fetch_one(&mut *self.tx)
+                .await
+                .map_err(db_error)?;
+        if rebuilding {
+            self.tx.rollback().await.map_err(db_error)?;
+            return Err(view_rebuilding(pool).await);
+        }
+        Ok((self, Visibility { cutoff_at, version }))
     }
 
     pub async fn path(

@@ -1,7 +1,7 @@
 {
   "version": "2.2.0",
-  "total_operations": 124,
-  "http_operations": 121,
+  "total_operations": 125,
+  "http_operations": 122,
   "internal_only_operations": 3,
   "operations": [
     {
@@ -2621,7 +2621,8 @@
       ],
       "rules": [
         "DI20",
-        "DI22"
+        "DI22",
+        "DI23"
       ]
     },
     {
@@ -2933,6 +2934,31 @@
       ],
       "use_cases": [
         "UC07"
+      ]
+    },
+    {
+      "operation_id": "get_collaboration_overview",
+      "module": "07-stats-coauthor",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/collaboration/overview",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "CollaborationOverview",
+      "requirements": [
+        "FR12",
+        "FR13"
+      ],
+      "use_cases": [
+        "UC10",
+        "UC11"
+      ],
+      "rules": [
+        "DI21",
+        "DI23"
       ]
     }
   ]
