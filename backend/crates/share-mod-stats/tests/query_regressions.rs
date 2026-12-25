@@ -1468,6 +1468,11 @@ async fn atlas_refreshes_when_only_simulated_visibility_advances() {
 async fn team_evidence_rechecks_year_topic_and_both_teams_affiliations() {
     with_scratch_database(|pool| async move {
         let app = app(team_fixture(&pool).await);
+        // 第二队只有成员 6 参与 p41。他在队内论文上署名甲大学，两篇合著均未标注机构。
+        sqlx::raw_sql(
+            "DELETE FROM contributions WHERE achievement_id=41 AND scholar_id BETWEEN 7 AND 10;
+             UPDATE contributions SET affiliation_org_id=NULL WHERE scholar_id=6 AND achievement_id IN (41,42)"
+        ).execute(&pool).await.unwrap();
         let (org, topic): (Uuid, Uuid) = sqlx::query_as(
             "SELECT o.public_id, t.public_id FROM organizations o CROSS JOIN topics t"
         ).fetch_one(&pool).await.unwrap();
@@ -1475,6 +1480,9 @@ async fn team_evidence_rechecks_year_topic_and_both_teams_affiliations() {
         let url = format!("/api/v1/collaboration/team-edges/{}/{}/evidence?data_version={}", id(1), id(6), teams["data_version"]);
         let first = get_json(&app, url.clone()).await;
         assert_eq!(first["items"].as_array().unwrap().len(), 2);
+        assert_eq!(first["items"][0]["id"], json!(id(256 + 41)));
+        assert_eq!(first["removed_in_page"], 0);
+        assert_eq!(first["visibility_adjusted"], false);
         assert!(first.get("snapshot_id").is_none() && first.get("expires_at").is_none());
         for (change, removed) in [
             ("UPDATE achievements SET statistical_year=2023 WHERE title='p41'", 1),
@@ -1482,12 +1490,16 @@ async fn team_evidence_rechecks_year_topic_and_both_teams_affiliations() {
             ("UPDATE achievements SET statistical_year=2024 WHERE title='p41';
              DELETE FROM achievement_classifications WHERE achievement_id=41", 1),
             ("INSERT INTO achievement_classifications(achievement_id,topic_id) SELECT 41,id FROM topics;
-             UPDATE contributions SET affiliation_org_id=NULL WHERE scholar_id BETWEEN 6 AND 10", 2),
+             UPDATE contributions SET affiliation_org_id=NULL WHERE scholar_id=6", 1),
+            ("UPDATE contributions SET affiliation_org_id=NULL WHERE scholar_id BETWEEN 7 AND 10", 2),
         ] {
             sqlx::raw_sql(change).execute(&pool).await.unwrap();
             let page = get_json(&app, url.clone()).await;
             assert_eq!(page["removed_in_page"], removed);
             assert_eq!(page["visibility_adjusted"], true);
+            if removed == 1 {
+                assert_eq!(page["items"][0]["id"], json!(id(256 + 42)));
+            }
         }
     }).await;
 }

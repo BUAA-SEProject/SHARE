@@ -197,6 +197,8 @@ export interface CoauthorNodeAttrs {
   size: number
   baseSize?: number
   label: string
+  fullTitle?: string
+  shortLabel?: string
   color: string
   borderColor: string
   borderSize: number
@@ -2786,6 +2788,51 @@ function classifyBridgeDegreeBin(bridgeDegree: number): (typeof BRIDGE_DEGREE_PA
   return BRIDGE_DEGREE_PALETTE[3]
 }
 
+function compactScholarDisplayName(rawName: string, maxChars = 15): string {
+  const clean = rawName.trim().replace(/\s+/g, ' ')
+  if (clean.length <= maxChars) return clean
+  const parts = clean.split(' ')
+  if (parts.length >= 2) {
+    const firstInitialLast = `${parts[0]![0]}. ${parts[parts.length - 1]!}`
+    if (firstInitialLast.length <= maxChars) {
+      return firstInitialLast
+    }
+  }
+  return `${clean.slice(0, maxChars - 1).trimEnd()}…`
+}
+
+/**
+ * Formats a concise canvas-friendly team label (e.g. "吕卫锋 团队" or "Wei Zhang 团队")
+ * so Level 0 labels never collide with 35-character multi-leader strings at overview zoom.
+ */
+export function formatConciseTeamLabel(
+  rawTitle: string,
+  primaryLeaderName?: string | null,
+): string {
+  const cleanTitle = rawTitle.trim()
+  const hasMultiLeaderSep = /[、,，;/]/.test(cleanTitle)
+  if (!hasMultiLeaderSep && cleanTitle.length > 0 && cleanTitle.length <= 16) {
+    return cleanTitle
+  }
+
+  const leader = (primaryLeaderName ?? '').trim()
+  if (leader) {
+    const compactLead = compactScholarDisplayName(leader, 15)
+    return /(?:团队|课题组|Team)$/i.test(compactLead) ? compactLead : `${compactLead} 团队`
+  }
+
+  if (hasMultiLeaderSep) {
+    const firstSeg = (cleanTitle.split(/[、,，;/]/)[0] ?? '')
+      .replace(/\s*(?:等)?(?:研究)?(?:团队|课题组|Team)\s*$/i, '')
+      .trim()
+    if (firstSeg) {
+      return `${compactScholarDisplayName(firstSeg, 15)} 团队`
+    }
+  }
+
+  return cleanTitle.length <= 18 ? cleanTitle : `${cleanTitle.slice(0, 17).trimEnd()}…`
+}
+
 /**
  * Builds Level 0 Team Super-Graph (up to 2,000+ team bubbles & 6,000 cross-team edges)
  * in < 15 ms using precomputed Rust `(x, y)` coordinates, precomputed importance `rankIndex`,
@@ -2983,7 +3030,7 @@ export function buildTeamSuperGraph(input: TeamSuperGraphPipelineInput): TeamSup
 
     const pos = coordsByTeamId.get(t.team_id) ?? { x: 0, y: 0 }
     const isTopFlagship = rankIdx < 8
-    const hasStrongBridge = t.bridge_degree >= 5
+    const shortLabel = formatConciseTeamLabel(cleanTitle, t.leaders?.[0]?.name)
 
     graph.addNode(t.team_id, {
       x: pos.x,
@@ -2991,9 +3038,11 @@ export function buildTeamSuperGraph(input: TeamSuperGraphPipelineInput): TeamSup
       size: baseSize,
       baseSize,
       label: cleanTitle,
+      fullTitle: cleanTitle,
+      shortLabel,
       color: initialColor,
-      borderColor: hasStrongBridge ? '#e9f2ef' : '#ffffff',
-      borderSize: hasStrongBridge ? 0.17 : 0.14,
+      borderColor: '#ffffff',
+      borderSize: 0.11,
       type: 'border',
       forceLabel: isTopFlagship,
       zIndex: isTopFlagship ? 10 : 4,
@@ -3077,10 +3126,13 @@ export function buildTeamSuperGraph(input: TeamSuperGraphPipelineInput): TeamSup
   let backboneEdges = 0
   for (const e of sortedTeamEdges) {
     if (e.inBackbone) backboneEdges += 1
-    const size = Math.round((0.65 + edgeScaler(e.weight) * (3.2 - 0.65)) * 100) / 100
+    const normWeight = edgeScaler(e.weight)
+    const size = e.inBackbone
+      ? Math.round((0.55 + normWeight * (1.45 - 0.55)) * 100) / 100
+      : Math.round((0.35 + normWeight * (0.75 - 0.35)) * 100) / 100
     graph.addUndirectedEdgeWithKey(e.key, e.sourceId, e.targetId, {
       size,
-      color: e.inBackbone ? '#9eb2aa' : '#dce4e0',
+      color: e.inBackbone ? 'rgba(74, 108, 99, 0.22)' : 'rgba(148, 163, 158, 0.08)',
       zIndex: e.inBackbone ? 2 : 1,
       sourceId: e.sourceId,
       targetId: e.targetId,

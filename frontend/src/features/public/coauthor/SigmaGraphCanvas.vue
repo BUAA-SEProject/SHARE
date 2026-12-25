@@ -5,7 +5,7 @@ import { AlertTriangle, Loader2, Minus, Plus, RotateCcw } from '@lucide/vue'
 import Sigma from 'sigma'
 import { NodeBorderProgram } from '@sigma/node-border'
 import type Graph from 'graphology'
-import type { NodeProgramType } from 'sigma/rendering'
+import type { NodeLabelDrawingFunction, NodeProgramType } from 'sigma/rendering'
 import type { Settings } from 'sigma/settings'
 import type { EdgeDisplayData, NodeDisplayData } from 'sigma/types'
 import LoadingBar from '../../../shared/ui/LoadingBar.vue'
@@ -14,6 +14,7 @@ import {
   CENTER_NODE_COLOR,
   CROSS_ORG_COLOR,
   SAME_ORG_COLOR,
+  formatConciseTeamLabel,
   type BackboneMode,
   type ChordMode,
   type CoauthorEdgeAttrs,
@@ -129,6 +130,10 @@ let activeFocusKind: ActiveFocusKind = 'none'
 let focalPrimaryNodeId: string | null = null
 let clampedNodeScale = 1
 let visibleBridgeScholarCount = 0
+let visibleTeamCount = 0
+let autoDensityScale = 1
+let isTeamSuperGraph = false
+let lastIndexedVisibleSignature = ''
 
 const pinnedNodeSet = computed<ReadonlySet<string>>(() => new Set(props.pinnedNodeIds ?? []))
 
@@ -214,11 +219,35 @@ function matchesCategoryKey(data: CoauthorNodeAttrs, key: string): boolean {
 function computeLabelSettings(
   mode: LabelDensityMode,
   order: number,
+  superGraph: boolean,
+  densityScale: number,
 ): {
   labelDensity: number
   labelGridCellSize: number
   labelRenderedSizeThreshold: number
 } {
+  if (superGraph) {
+    if (mode === 'sparse') {
+      return {
+        labelDensity: 0.035,
+        labelGridCellSize: 270,
+        labelRenderedSizeThreshold: Math.max(2.1, Number((9.0 * densityScale).toFixed(2))),
+      }
+    }
+    if (mode === 'dense') {
+      return {
+        labelDensity: 0.18,
+        labelGridCellSize: 120,
+        labelRenderedSizeThreshold: Math.max(1.75, Number((4.2 * densityScale).toFixed(2))),
+      }
+    }
+    return {
+      labelDensity: 0.07,
+      labelGridCellSize: 195,
+      labelRenderedSizeThreshold: Math.max(1.95, Number((6.8 * densityScale).toFixed(2))),
+    }
+  }
+
   const tier = order <= 45 ? 'compact' : order <= 180 ? 'medium' : 'macro'
 
   if (mode === 'sparse') {
@@ -253,7 +282,12 @@ function computeLabelSettings(
 
 function applyLabelDensitySettings(sigma: Sigma<CoauthorNodeAttrs, CoauthorEdgeAttrs>) {
   const order = props.graph?.order ?? 0
-  const next = computeLabelSettings(props.labelDensityMode ?? 'balanced', order)
+  const next = computeLabelSettings(
+    props.labelDensityMode ?? 'balanced',
+    order,
+    isTeamSuperGraph,
+    autoDensityScale,
+  )
   if (sigma.getSetting('labelDensity') !== next.labelDensity) {
     sigma.setSetting('labelDensity', next.labelDensity)
   }
@@ -267,6 +301,37 @@ function applyLabelDensitySettings(sigma: Sigma<CoauthorNodeAttrs, CoauthorEdgeA
 
 const LABEL_FONT = 'Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif'
 
+const drawHaloNodeLabel: NodeLabelDrawingFunction<CoauthorNodeAttrs, CoauthorEdgeAttrs> = (
+  ctx,
+  data,
+  settings,
+) => {
+  if (!data.label) return
+  const size = settings.labelSize
+  const font = settings.labelFont
+  const weight = settings.labelWeight
+  const color = settings.labelColor.attribute
+    ? ((data as Record<string, unknown>)[settings.labelColor.attribute] as string | undefined) ||
+      settings.labelColor.color ||
+      '#111816'
+    : settings.labelColor.color || '#111816'
+
+  const x = data.x + data.size + 3
+  const y = data.y + size / 3
+
+  ctx.font = `${weight} ${size}px ${font}`
+  ctx.save()
+  ctx.lineJoin = 'round'
+  ctx.miterLimit = 2
+  ctx.lineWidth = 3.5
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)'
+  ctx.strokeText(data.label, x, y)
+  ctx.restore()
+
+  ctx.fillStyle = color
+  ctx.fillText(data.label, x, y)
+}
+
 function recomputeInteractionSets() {
   visibleEdgeKeys.clear()
   visibleNodeIds.clear()
@@ -277,6 +342,9 @@ function recomputeInteractionSets() {
   focalPrimaryNodeId = null
   clampedNodeScale = clampNodeScaleValue(props.nodeScale)
   visibleBridgeScholarCount = 0
+  visibleTeamCount = 0
+  autoDensityScale = 1
+  isTeamSuperGraph = false
 
   const graph = props.graph
   if (!graph) {
@@ -325,13 +393,22 @@ function recomputeInteractionSets() {
       if (graph.hasNode(pinnedId)) visibleNodeIds.add(pinnedId)
     }
     graph.forEachNode((nodeId, attrs) => {
-      if (visibleNodeIds.has(nodeId) && attrs.isBridgeScholar) {
-        visibleBridgeScholarCount += 1
+      if (attrs.kind === 'team') {
+        isTeamSuperGraph = true
+      }
+      if (visibleNodeIds.has(nodeId)) {
+        if (attrs.isBridgeScholar) {
+          visibleBridgeScholarCount += 1
+        }
+        if (attrs.kind === 'team') {
+          visibleTeamCount += 1
+        }
       }
     })
   } else {
     graph.forEachNode((nodeId, attrs) => {
       if (attrs.kind === 'team') {
+        isTeamSuperGraph = true
         const isProtected =
           pinned.has(nodeId) ||
           props.selectedNodeId === nodeId ||
@@ -344,6 +421,7 @@ function recomputeInteractionSets() {
             return
           }
         }
+        visibleTeamCount += 1
       }
       visibleNodeIds.add(nodeId)
       if (attrs.isBridgeScholar) {
@@ -380,6 +458,11 @@ function recomputeInteractionSets() {
       visibleEdgeKeys.add(edgeKey)
     })
   }
+
+  autoDensityScale =
+    visibleTeamCount > 0
+      ? Math.max(0.38, Math.min(0.95, Math.sqrt(145 / Math.max(visibleTeamCount, 1))))
+      : 1.0
 
   // Clear stale hovered IDs if a filter change hid the hovered node or edge
   if (hoveredNodeId.value && !visibleNodeIds.has(hoveredNodeId.value)) {
@@ -535,20 +618,35 @@ function reduceNode(
     }
   }
 
+  const isTeam = data.kind === 'team'
   const baseColor = resolveNodeBaseColor(data)
-  const scaledSize = (data.baseSize ?? data.size) * clampedNodeScale
+  const rawBaseSize = data.baseSize ?? data.size
+  const scaledSize = isTeam
+    ? Math.max(1.9, rawBaseSize * autoDensityScale * clampedNodeScale)
+    : rawBaseSize * clampedNodeScale
+  const focalProminentSize = isTeam
+    ? Math.max(scaledSize * 1.16, 5.2)
+    : scaledSize * 1.14
+  const conciseLabel = isTeam
+    ? (data.shortLabel ?? formatConciseTeamLabel(data.label))
+    : data.label
+  const fullLabel = isTeam ? (data.fullTitle ?? data.label) : data.label
+
   const pinned = pinnedNodeSet.value
   const isPinned = pinned.has(node)
   const isSelected = props.selectedNodeId === node
   const isPointerOrSidebarFocal =
     hoveredNodeId.value === node || props.highlightedNodeId === node
-  const bridgeEmphasis = Boolean(props.highlightBridges) && data.kind !== 'team'
+  const bridgeEmphasis = Boolean(props.highlightBridges) && !isTeam
 
   let displayColor = baseColor
   let displayBorderColor = data.borderColor
   let displayBorderSize = data.borderSize
   let displaySize = scaledSize
-  let displayForceLabel = data.forceLabel
+  let displayForceLabel =
+    isTeam && props.labelDensityMode === 'sparse'
+      ? (data.rankIndex ?? 99) < 5
+      : data.forceLabel
   let displayZIndex = data.zIndex ?? 4
 
   if (bridgeEmphasis) {
@@ -570,7 +668,10 @@ function reduceNode(
   if (isPinned) {
     displayBorderColor = '#0b3f33'
     displayBorderSize = Math.max(displayBorderSize ?? 0.14, 0.24)
-    displaySize = Math.max(displaySize, scaledSize * 1.12)
+    displaySize = Math.max(
+      displaySize,
+      isTeam ? Math.max(scaledSize * 1.12, 5.2) : scaledSize * 1.12,
+    )
     displayZIndex = Math.max(displayZIndex, 24)
     if (pinned.size <= 16) {
       displayForceLabel = true
@@ -581,8 +682,9 @@ function reduceNode(
     if (isSelected || isPointerOrSidebarFocal) {
       return {
         ...data,
+        label: fullLabel,
         color: baseColor,
-        size: scaledSize * 1.14,
+        size: focalProminentSize,
         borderColor: '#0b3f33',
         borderSize: Math.max(displayBorderSize ?? 0.16, 0.22),
         highlighted: true,
@@ -592,6 +694,7 @@ function reduceNode(
     }
     return {
       ...data,
+      label: conciseLabel,
       color: displayColor,
       size: displaySize,
       borderColor: displayBorderColor,
@@ -606,8 +709,9 @@ function reduceNode(
     if (activeFocusKind === 'category' || activeFocusKind === 'community') {
       return {
         ...data,
+        label: isPrimary ? fullLabel : conciseLabel,
         color: isPrimary ? baseColor : displayColor,
-        size: isPrimary ? scaledSize * 1.14 : displaySize,
+        size: isPrimary ? focalProminentSize : displaySize,
         borderColor: isPrimary ? '#0b3f33' : displayBorderColor,
         borderSize: isPrimary ? Math.max(displayBorderSize ?? 0.16, 0.22) : displayBorderSize,
         highlighted: isPrimary,
@@ -616,10 +720,12 @@ function reduceNode(
       }
     }
 
+    const neighborSize = isTeam ? Math.max(displaySize, 2.8) : displaySize
     return {
       ...data,
+      label: isPrimary ? fullLabel : conciseLabel,
       color: baseColor,
-      size: isPrimary ? scaledSize * 1.14 : displaySize,
+      size: isPrimary ? focalProminentSize : neighborSize,
       borderColor: isPrimary
         ? '#0b3f33'
         : bridgeEmphasis && data.isBridgeScholar
@@ -636,7 +742,7 @@ function reduceNode(
 
   return {
     ...data,
-    size: scaledSize * 0.94,
+    size: isTeam ? Math.max(1.75, scaledSize * 0.92) : scaledSize * 0.94,
     color: '#dce3e0',
     borderColor: '#eef2f0',
     label: null,
@@ -664,6 +770,17 @@ function reduceEdge(
 
   if (activeEdgeKeys.has(edge)) {
     if (activeFocusKind === 'category' || activeFocusKind === 'community') {
+      if (data.isTeamEdge) {
+        return {
+          ...data,
+          color: (data.inBackbone ?? data.inBackboneCore)
+            ? 'rgba(38, 107, 89, 0.5)'
+            : 'rgba(74, 108, 99, 0.26)',
+          size: Math.min(1.9, Math.max(0.7, data.size * 1.22)),
+          forceLabel: Boolean(data.label),
+          zIndex: 16,
+        }
+      }
       return {
         ...data,
         color: (data.inBackbone ?? data.inBackboneCore) ? '#6f8b81' : '#9bb0a8',
@@ -673,12 +790,39 @@ function reduceEdge(
       }
     }
     const isDirectHover = hoveredEdgeKey.value === edge
+    if (data.isTeamEdge) {
+      const teamNorm = Math.min(1, Math.max(0, (data.size - 0.35) / 1.1))
+      const baseSpotlightWidth = 1.6 + teamNorm * (2.8 - 1.6)
+      return {
+        ...data,
+        color: '#0f5142',
+        size: Number(
+          (isDirectHover
+            ? Math.min(3.0, baseSpotlightWidth * 1.1)
+            : baseSpotlightWidth
+          ).toFixed(2),
+        ),
+        forceLabel: Boolean(data.label),
+        zIndex: 25,
+      }
+    }
     return {
       ...data,
       color: isDirectHover || data.kind === 'path' ? '#0f5142' : '#266b59',
       size: Math.max(1.75, data.size * (isDirectHover ? 1.4 : 1.22)),
       forceLabel: Boolean(data.label),
       zIndex: 25,
+    }
+  }
+
+  if (data.isTeamEdge) {
+    return {
+      ...data,
+      color: 'rgba(160, 174, 169, 0.05)',
+      size: Math.min(data.size, 0.45),
+      label: '',
+      forceLabel: false,
+      zIndex: 0,
     }
   }
 
@@ -694,7 +838,12 @@ function reduceEdge(
 
 function refreshReducers() {
   recomputeInteractionSets()
-  sigmaInstance?.refresh({ skipIndexation: true })
+  if (!sigmaInstance) return
+  applyLabelDensitySettings(sigmaInstance)
+  const nextVisibleSignature = `${visibleNodeIds.size}:${visibleTeamCount}:${clampedNodeScale}`
+  const skipIndexation = nextVisibleSignature === lastIndexedVisibleSignature
+  lastIndexedVisibleSignature = nextVisibleSignature
+  sigmaInstance.refresh({ skipIndexation })
 }
 
 function updateTooltipPosition(x: number, y: number) {
@@ -838,7 +987,10 @@ function mountSigma() {
   const labelSettings = computeLabelSettings(
     props.labelDensityMode ?? 'balanced',
     props.graph.order,
+    isTeamSuperGraph,
+    autoDensityScale,
   )
+  lastIndexedVisibleSignature = `${visibleNodeIds.size}:${visibleTeamCount}:${clampedNodeScale}`
 
   const settings: Partial<Settings<CoauthorNodeAttrs, CoauthorEdgeAttrs>> = {
     defaultNodeType: 'border',
@@ -847,9 +999,11 @@ function mountSigma() {
     },
     defaultNodeColor: '#0f5142',
     defaultEdgeColor: '#c8d3cf',
+    minEdgeThickness: 0.35,
     enableEdgeEvents: true,
     renderLabels: true,
     renderEdgeLabels: props.renderEdgeLabels,
+    defaultDrawNodeLabel: drawHaloNodeLabel,
     labelFont: LABEL_FONT,
     labelSize: 12,
     labelWeight: '500',
@@ -861,7 +1015,7 @@ function mountSigma() {
     edgeLabelSize: 11,
     edgeLabelWeight: '600',
     edgeLabelColor: { color: '#0f5142' },
-    stagePadding: 38,
+    stagePadding: 44,
     minCameraRatio: 0.04,
     maxCameraRatio: 3.5,
     zIndex: true,
@@ -1088,6 +1242,16 @@ function focusNodes(nodeIds: string[]) {
   const cy = (minY + maxY) / 2
 
   if (count === 1) {
+    const targetId = targetIds[0]!
+    const isTeamTarget = graph.getNodeAttribute(targetId, 'kind') === 'team'
+    if (isTeamTarget) {
+      const currentRatio = sigmaInstance.getCamera().getState().ratio
+      const teamRatio = Number.isFinite(currentRatio)
+        ? Math.max(0.22, Math.min(currentRatio, 0.36))
+        : 0.36
+      void sigmaInstance.getCamera().animate({ x: cx, y: cy, ratio: teamRatio }, { duration: 360 })
+      return
+    }
     const singleRatio =
       graph.order > 120
         ? Math.max(0.1, Math.min(0.24, 3.2 / Math.sqrt(graph.order)))
@@ -1301,7 +1465,7 @@ onBeforeUnmount(() => {
             :style="{ backgroundColor: hoveredNodeDisplayColor }"
           />
           <span class="truncate text-[13px] font-semibold text-ink">
-            {{ hoveredNodeAttrs.label }}
+            {{ hoveredNodeAttrs.fullTitle ?? hoveredNodeAttrs.label }}
           </span>
           <span class="tag tag-brand ml-auto h-[18px] shrink-0 px-1.5 text-[10.5px]">
             团队
@@ -1336,7 +1500,7 @@ onBeforeUnmount(() => {
             :style="{ backgroundColor: hoveredNodeDisplayColor }"
           />
           <span class="truncate text-[13px] font-semibold text-ink">
-            {{ hoveredNodeAttrs.label }}
+            {{ hoveredNodeAttrs.fullTitle ?? hoveredNodeAttrs.label }}
           </span>
           <span
             v-if="hoveredNodeAttrs.role === 'center'"

@@ -163,7 +163,7 @@ function parseRange(event: Event): number {
     <!-- Floating Popover Drawer -->
     <div
       v-if="open"
-      class="mt-1.5 flex max-h-[min(74dvh,560px)] w-[332px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[var(--radius-md)] border border-hairline bg-surface/98 shadow-[var(--shadow-float)] backdrop-blur"
+      class="mt-1.5 flex max-h-[min(500px,calc(100vh-268px))] w-[332px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[var(--radius-md)] border border-hairline bg-surface/98 shadow-[var(--shadow-float)] backdrop-blur"
       role="dialog"
       aria-label="图谱参数调优面板"
     >
@@ -195,7 +195,7 @@ function parseRange(event: Event): number {
       </div>
 
       <!-- Scrollable Controls Body -->
-      <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-3.5 py-3 text-[12px]">
+      <div class="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-3.5 py-3 text-[12px]">
         <!-- ==================== LEVEL 0: TEAM SUPER-GRAPH ==================== -->
         <template v-if="mode === 'supergraph'">
           <!-- Clustering Granularity -->

@@ -55,7 +55,19 @@ WHERE a.type = 'paper' AND a.publication_status = 'published' AND a.data_scope =
       SELECT 1 FROM contributions c JOIN scholars s ON s.id = c.scholar_id
       WHERE c.achievement_id = a.id AND c.role_code = 'author' AND c.status = 'confirmed'
         AND s.publication_status = 'published' AND s.data_scope = 'real'
-        AND ($7::bigint[] IS NULL OR c.affiliation_org_id = ANY($7))
+        -- 机构限定学者在当前切片内的入选资格，合著论文本身可以有不同的署名机构。
+        AND ($7::bigint[] IS NULL OR EXISTS (
+            SELECT 1 FROM contributions co JOIN achievements ap ON ap.id = co.achievement_id
+            WHERE co.scholar_id = s.id AND co.role_code = 'author' AND co.status = 'confirmed'
+              AND co.affiliation_org_id = ANY($7)
+              AND ap.type = 'paper' AND ap.publication_status = 'published' AND ap.data_scope = 'real'
+              AND ($4::smallint IS NULL OR ap.statistical_year >= $4)
+              AND ($5::smallint IS NULL OR ap.statistical_year <= $5)
+              AND ($6::uuid[] IS NULL OR EXISTS (
+                  SELECT 1 FROM achievement_classifications ac2 JOIN topics t2 ON t2.id = ac2.topic_id
+                  WHERE ac2.achievement_id = ap.id AND t2.public_id = ANY($6)
+              ))
+        ))
       HAVING bool_or(s.id = ANY($2::bigint[])) AND bool_or(s.id = ANY($3::bigint[]))
   )
 ORDER BY wanted.position

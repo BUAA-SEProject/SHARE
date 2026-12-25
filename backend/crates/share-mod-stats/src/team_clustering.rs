@@ -507,7 +507,7 @@ pub(crate) fn cluster(
     }
     let total_edges = cross.len();
     let edges = prune(&teams, cross, &papers);
-    teams.sort_unstable_by_key(|t| (Reverse(t.member_count), Reverse(t.paper_count), t.team_id));
+    teams.sort_unstable_by_key(team_rank);
     layout(&mut teams, &edges);
     let size_histogram = [2, 5, 10, 20]
         .into_iter()
@@ -542,11 +542,31 @@ fn root(parent: &mut [usize], mut i: usize) -> usize {
     i
 }
 
+pub(crate) const MAX_TEAMS: usize = 3_500;
+const MAX_EDGES: usize = 6_000;
+const CORE_EDGE_CAP: usize = 5_600;
+
+fn team_rank(t: &TeamSummary) -> (Reverse<usize>, Reverse<usize>, Uuid) {
+    (Reverse(t.member_count), Reverse(t.paper_count), t.team_id)
+}
+
 fn prune(
     teams: &[TeamSummary],
     cross: HashMap<(usize, usize), Vec<usize>>,
     papers: &[Paper],
 ) -> Vec<TeamEdge> {
+    // cross 使用聚类下标，按展示排名选出主图，保留原下标直到取完边。
+    let mut tail = vec![false; teams.len()];
+    let cap = if teams.len() > MAX_TEAMS {
+        let mut order: Vec<_> = (0..teams.len()).collect();
+        order.select_nth_unstable_by_key(MAX_TEAMS, |&i| team_rank(&teams[i]));
+        for &i in &order[MAX_TEAMS..] {
+            tail[i] = true;
+        }
+        CORE_EDGE_CAP
+    } else {
+        MAX_EDGES
+    };
     let mut ranked: Vec<_> = cross
         .into_iter()
         .map(|((a, b), papers)| {
@@ -558,40 +578,50 @@ fn prune(
             (a, b, papers)
         })
         .collect();
-    ranked.sort_unstable_by_key(|(a, b, ids)| {
-        (Reverse(ids.len()), teams[*a].team_id, teams[*b].team_id)
+    // 依次处理主图内部、主图到尾部、尾部内部的边，各组按论文数降序排列。
+    ranked.sort_unstable_by_key(|&(a, b, ref ids)| {
+        (
+            tail[a] as u8 + tail[b] as u8,
+            Reverse(ids.len()),
+            teams[a].team_id,
+            teams[b].team_id,
+        )
     });
+    let make_edge = |a: usize, b: usize, mut ids: Vec<usize>, in_backbone| {
+        ids.sort_unstable_by_key(|&p| papers[p].public_id);
+        TeamEdge {
+            source_team_id: teams[a].team_id,
+            target_team_id: teams[b].team_id,
+            in_backbone,
+            paper_ids: ids.into_iter().map(|p| papers[p].id).collect(),
+        }
+    };
     let mut parent: Vec<_> = (0..teams.len()).collect();
     let mut seen = vec![0; teams.len()];
     let mut forest = Vec::new();
     let mut others = Vec::new();
-    for (a, b, mut ids) in ranked {
+    let mut ranked = ranked.into_iter().peekable();
+    while let Some((a, b, ids)) = ranked.next_if(|&(a, b, _)| !tail[a] && !tail[b]) {
         let u = root(&mut parent, a);
         let v = root(&mut parent, b);
         seen[a] += 1;
         seen[b] += 1;
-        ids.sort_unstable_by_key(|&p| papers[p].public_id);
-        let edge = TeamEdge {
-            source_team_id: teams[a].team_id,
-            target_team_id: teams[b].team_id,
-            in_backbone: u != v,
-            paper_ids: ids.into_iter().map(|p| papers[p].id).collect(),
-        };
         if u != v {
             parent[u] = v;
-            forest.push(edge);
-            if forest.len() == 6000 {
-                break;
-            }
-        } else if (seen[a] <= 6 || seen[b] <= 6) && others.len() < 6000 {
-            others.push(edge);
+            forest.push(make_edge(a, b, ids, true));
+        } else if (seen[a] <= 6 || seen[b] <= 6) && others.len() < cap {
+            others.push(make_edge(a, b, ids, false));
         }
     }
-    forest.extend(others.into_iter().take(6000 - forest.len()));
+    forest.extend(others.into_iter().take(cap - forest.len()));
+    forest.extend(
+        ranked
+            .take(MAX_EDGES - forest.len())
+            .map(|(a, b, ids)| make_edge(a, b, ids, false)),
+    );
     forest
 }
 
-pub(crate) const MAX_TEAMS: usize = 3500;
 const GOLDEN_ANGLE: f64 = 2.399963229728653;
 const WIDTH: f64 = 1.75;
 const RADIUS_SQUARE_BUDGET: f64 = 0.42;
@@ -665,7 +695,7 @@ impl Grid {
             d.y = origin.y + y * r;
             d.clamp();
         }
-        // 局部扇区拥挤时，以当前半径的四分之一为步长扫描画布。
+        // 局部拥挤时，以当前半径的四分之一为步长扫描画布。
         let step = d.r / 4.;
         d.y = d.r - 1.;
         while d.y <= 1. - d.r {
@@ -689,6 +719,90 @@ impl Grid {
     fn clear(&mut self) {
         for b in &mut self.buckets {
             b.clear();
+        }
+    }
+
+    fn separate(&mut self, discs: &mut [Disc]) {
+        self.clear();
+        for i in 0..discs.len() {
+            let mut d = discs[i];
+            d.clamp();
+            for row in self.rows(d) {
+                for bucket in &self.buckets[row - 1..=row + 1] {
+                    for &j in bucket {
+                        let p = &mut discs[j];
+                        let dx = d.x - p.x;
+                        let dy = d.y - p.y;
+                        let dist2 = dx * dx + dy * dy;
+                        let target = (d.r + p.r) * 1.02;
+                        if dist2 < target * target {
+                            let shift = 0.5 * (target / dist2.sqrt().max(1e-12) - 1.);
+                            d.x += shift * dx;
+                            d.y += shift * dy;
+                            p.x -= shift * dx;
+                            p.y -= shift * dy;
+                            p.clamp();
+                        }
+                    }
+                }
+            }
+            d.clamp();
+            discs[i] = d;
+            self.insert(i, d);
+        }
+    }
+}
+
+fn seed_continents(teams: &[TeamSummary], discs: &mut [Disc]) {
+    let n = teams.len();
+    let mut orgs = HashMap::new();
+    for org in teams.iter().filter_map(|t| t.primary_org.as_ref()) {
+        *orgs.entry(org.id).or_insert(0usize) += 1;
+    }
+    let by_org = orgs.len() >= 3 && orgs.values().all(|&count| count * 10 < n * 7);
+    let mut groups = HashMap::<_, Vec<usize>>::new();
+    for (i, team) in teams.iter().enumerate() {
+        let label = if by_org {
+            &team.primary_org
+        } else {
+            &team.primary_topic
+        };
+        groups
+            .entry(label.as_ref().map(|l| l.id))
+            .or_default()
+            .push(i);
+    }
+    let mut groups: Vec<_> = groups.into_values().collect();
+    groups.sort_unstable_by_key(|group| (Reverse(group.len()), group[0]));
+
+    // 按团队数分配面积，沿椭圆螺线放置各组中心，再推开相邻组。
+    let scale = 1. / (n as f64).sqrt();
+    let mut centers = Vec::with_capacity(groups.len());
+    let mut offset = 0;
+    for (i, group) in groups.iter().enumerate() {
+        let (y, x) = (i as f64 * GOLDEN_ANGLE).sin_cos();
+        let distance = (offset as f64).sqrt() * scale;
+        centers.push(Disc {
+            x: WIDTH * x * distance,
+            y: y * distance,
+            r: (group.len() as f64).sqrt() * scale,
+        });
+        offset += group.len();
+    }
+    if centers.len() > 1 {
+        let mut grid = Grid::new(2. * centers[0].r);
+        for _ in 0..8 {
+            grid.separate(&mut centers);
+        }
+    }
+
+    // 组内保持展示顺序，大团队靠近中心，其余团队沿费马螺线展开。
+    for (group, center) in groups.iter().zip(centers) {
+        for (local, &i) in group.iter().enumerate() {
+            let (y, x) = (local as f64 * GOLDEN_ANGLE).sin_cos();
+            let r = scale * (local as f64 + 0.5).sqrt();
+            discs[i].x = center.x + x * r;
+            discs[i].y = center.y + y * r;
         }
     }
 }
@@ -721,25 +835,6 @@ fn layout(teams: &mut [TeamSummary], edges: &[TeamEdge]) {
             ))
         })
         .collect();
-    let mut order: Vec<_> = (0..n).collect();
-    order.sort_unstable_by_key(|&i| {
-        let t = &teams[i];
-        (
-            t.primary_topic.as_ref().map(|l| l.id),
-            t.primary_org.as_ref().map(|l| l.id),
-            i,
-        )
-    });
-    // 按极角给相同学科、机构分配相邻扇区。按总圆盘面积缩放半径。
-    let mut seeds: Vec<_> = (0..n)
-        .map(|i| {
-            let angle = (i as f64 * GOLDEN_ANGLE) % std::f64::consts::TAU;
-            let (y, x) = angle.sin_cos();
-            let r = ((i as f64 + 0.5) / n as f64).sqrt() / x.abs().max(y.abs());
-            (angle, x * r, y * r)
-        })
-        .collect();
-    seeds.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let mut discs: Vec<_> = teams
         .iter()
         .map(|t| Disc {
@@ -753,13 +848,11 @@ fn layout(teams: &mut [TeamSummary], edges: &[TeamEdge]) {
         .min(1.)
         .min(0.1 / discs[0].r);
     let mut max_r = 0f64;
-    for (i, (_, x, y)) in order.into_iter().zip(seeds) {
-        let d = &mut discs[i];
+    for d in &mut discs {
         d.r *= scale;
         max_r = max_r.max(d.r);
-        d.x = x * (WIDTH - d.r);
-        d.y = y * (1. - d.r);
     }
+    seed_continents(teams, &mut discs);
     let mut grid = Grid::new(2. * max_r);
     for step in 0..48 {
         if step < 32 {
@@ -772,33 +865,7 @@ fn layout(teams: &mut [TeamSummary], edges: &[TeamEdge]) {
                 discs[b].y += dy;
             }
         }
-        grid.clear();
-        for i in 0..n {
-            let mut d = discs[i];
-            d.clamp();
-            for row in grid.rows(d) {
-                for bucket in &grid.buckets[row - 1..=row + 1] {
-                    for &j in bucket {
-                        let p = &mut discs[j];
-                        let dx = d.x - p.x;
-                        let dy = d.y - p.y;
-                        let dist2 = dx * dx + dy * dy;
-                        let target = (d.r + p.r) * 1.02;
-                        if dist2 < target * target {
-                            let shift = 0.5 * (target / dist2.sqrt().max(1e-12) - 1.);
-                            d.x += shift * dx;
-                            d.y += shift * dy;
-                            p.x -= shift * dx;
-                            p.y -= shift * dy;
-                            p.clamp();
-                        }
-                    }
-                }
-            }
-            d.clamp();
-            discs[i] = d;
-            grid.insert(i, d);
-        }
+        grid.separate(&mut discs);
     }
     // 按半径从大到小固定位置，对残余碰撞沿螺线寻找最近的空位。
     grid.clear();
@@ -1012,8 +1079,92 @@ mod tests {
     }
 
     #[test]
+    fn heavy_tail_preserves_the_displayed_forest_and_bridges() {
+        let mut teams = summaries(5_000);
+        // 聚类下标与展示排名相反。前 2,000 队有一条更强的链和多条横向合作边。
+        teams.reverse();
+        let mut pairs = HashMap::new();
+        let mut link = |a: usize, b: usize, weight: usize| {
+            pairs.insert((4999 - b, 4999 - a), (0..weight).collect());
+        };
+        for i in 0..2000 {
+            for j in i + 1..(i + 5).min(2000) {
+                link(i, j, if j == i + 1 { 2 } else { 1 });
+            }
+        }
+        for i in 3500..5000 {
+            for j in 0..5 {
+                link(j, i, 3);
+            }
+            if i > 3500 {
+                link(i - 1, i, 4);
+            }
+        }
+        let papers: Vec<_> = (0..4).map(|i| paper(i, [])).collect();
+        let edges = prune(&teams, pairs, &papers);
+        assert_eq!(edges.len(), 6_000);
+        for (i, edge) in edges[..1999].iter().enumerate() {
+            assert!(edge.in_backbone);
+            assert_eq!(edge.source_team_id.as_u128(), i as u128);
+            assert_eq!(edge.target_team_id.as_u128(), i as u128 + 1);
+        }
+        assert!(
+            edges[1999..5600]
+                .iter()
+                .all(|e| !e.in_backbone && e.target_team_id.as_u128() < 2000)
+        );
+        for (i, edge) in edges[5600..].iter().enumerate() {
+            assert!(!edge.in_backbone);
+            assert_eq!(edge.source_team_id.as_u128(), 0);
+            assert_eq!(edge.target_team_id.as_u128(), 3500 + i as u128);
+        }
+    }
+
+    #[test]
+    fn layout_groups_by_org_globally_and_topic_within_one_org() {
+        let label = |id| {
+            Some(Label {
+                id: Uuid::from_u128(id),
+                name: String::new(),
+            })
+        };
+        let mut teams = summaries(600);
+        for (i, t) in teams.iter_mut().enumerate() {
+            t.primary_org = label((i % 6) as u128);
+            t.primary_topic = label((i / 6 % 5) as u128);
+        }
+        layout(&mut teams, &[]);
+        let positions: Vec<_> = teams.iter().map(|t| (t.x, t.y)).collect();
+        // 每组围绕排名第一的团队向四个象限展开。
+        for (i, &(x, y)) in positions[..6].iter().enumerate() {
+            let group = positions[i..].iter().step_by(6);
+            for (dx, dy) in [(1., 1.), (1., -1.), (-1., 1.), (-1., -1.)] {
+                assert!(
+                    group
+                        .clone()
+                        .any(|&(a, b)| (a - x) * dx > 0.1 && (b - y) * dy > 0.1)
+                );
+            }
+        }
+        for t in &mut teams {
+            t.primary_topic = t.primary_org.clone();
+            t.primary_org = label(1);
+        }
+        layout(&mut teams, &[]);
+        for (t, original) in teams.iter().zip(positions) {
+            assert_eq!((t.x, t.y), original);
+        }
+    }
+
+    #[test]
     fn layout_bounds_work_for_large_atlases() {
         let mut teams = summaries(60_000);
+        for (i, t) in teams[..MAX_TEAMS].iter_mut().enumerate() {
+            t.primary_org = Some(Label {
+                id: Uuid::from_u128((i % 6) as u128),
+                name: String::new(),
+            });
+        }
         let links = vec![TeamEdge {
             source_team_id: teams[0].team_id,
             target_team_id: teams[3500].team_id,
@@ -1023,10 +1174,12 @@ mod tests {
         let started = std::time::Instant::now();
         layout(&mut teams, &links);
         let elapsed = started.elapsed();
+        let budget_ms = if cfg!(debug_assertions) { 1_000 } else { 150 };
         assert!(
-            elapsed < std::time::Duration::from_millis(150),
+            elapsed < std::time::Duration::from_millis(budget_ms),
             "布局耗时 {elapsed:?}"
         );
+        assert_disjoint(&teams[..MAX_TEAMS]);
         assert!(teams[3500..].iter().all(|t| {
             let r = (t.x / WIDTH).hypot(t.y);
             (0.9..=1.).contains(&r)
@@ -1050,10 +1203,15 @@ mod tests {
         let started = std::time::Instant::now();
         layout(&mut teams, &links);
         let elapsed = started.elapsed();
+        let budget_ms = if cfg!(debug_assertions) { 1_000 } else { 100 };
         assert!(
-            elapsed < std::time::Duration::from_millis(100),
+            elapsed < std::time::Duration::from_millis(budget_ms),
             "布局耗时 {elapsed:?}"
         );
+        assert_disjoint(&teams);
+    }
+
+    fn assert_disjoint(teams: &[TeamSummary]) {
         let radius = |t: &TeamSummary| 0.008 + 0.022 * (t.member_count as f64).ln();
         let scale =
             (RADIUS_SQUARE_BUDGET / teams.iter().map(|t| radius(t).powi(2)).sum::<f64>()).sqrt();

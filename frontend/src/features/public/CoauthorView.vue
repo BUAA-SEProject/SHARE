@@ -206,12 +206,13 @@ const egoError = ref<PublicApiError | null>(null)
 const popularOrgs = ref<Array<{ id: string; name: string }>>([])
 const teamGranularity = ref<CollaborationTeamGranularity>('standard')
 const minTeamSize = ref<number>(2)
-const maxDisplayTeams = ref<number>(600)
+const maxDisplayTeams = ref<number>(260)
 const adaptiveDefaultMinTeamSize = ref<number>(2)
-const adaptiveDefaultMaxDisplayTeams = ref<number>(600)
+const adaptiveDefaultMaxDisplayTeams = ref<number>(260)
+const adaptiveDefaultBackboneOnly = ref<boolean>(true)
 const userTunedSupergraph = ref(false)
 const teamMinEdgeWeight = ref<number>(1)
-const teamBackboneOnly = ref<boolean>(false)
+const teamBackboneOnly = ref<boolean>(true)
 const teamColorMode = ref<TeamColorMode>('auto')
 const teamSearchQuery = ref('')
 const teamSearchLoading = ref(false)
@@ -326,7 +327,7 @@ const isTuningCustomized = computed(() => {
       minTeamSize.value !== adaptiveDefaultMinTeamSize.value ||
       maxDisplayTeams.value !== adaptiveDefaultMaxDisplayTeams.value ||
       teamMinEdgeWeight.value !== 1 ||
-      teamBackboneOnly.value ||
+      teamBackboneOnly.value !== adaptiveDefaultBackboneOnly.value ||
       teamColorMode.value !== 'auto'
     )
   }
@@ -727,27 +728,59 @@ const emptyCanvasText = computed(() => {
   return '请在左侧选择起点与终点学者，查找最短合著关联路径'
 })
 
-// ==================== Smart Adaptive Defaults ====================
-function computeAdaptiveTeamDefaults(totalTeams: number): {
+// ==================== Smart Editorial Initial Defaults ====================
+function computeSmartTeamDefaults(res: CollaborationTeams): {
   minSize: number
   maxDisplay: number
+  backboneOnly: boolean
 } {
-  if (totalTeams <= 300) {
-    return { minSize: 2, maxDisplay: Math.max(totalTeams, 300) }
+  const totalTeams = res.total_teams
+  const displayedEdges = res.displayed_edges
+
+  if (totalTeams <= 220) {
+    return {
+      minSize: 2,
+      maxDisplay: Math.min(2000, Math.max(totalTeams, 220)),
+      backboneOnly: displayedEdges > 600,
+    }
   }
-  if (totalTeams <= 2500) {
-    return { minSize: 5, maxDisplay: 2000 }
+
+  if (scope.orgId !== null || totalTeams <= 5000) {
+    const sortedBuckets = [...(res.size_histogram ?? [])].sort((a, b) => a.min_size - b.min_size)
+    const airyBucket = sortedBuckets.find(
+      (bucket) => bucket.team_count > 0 && bucket.team_count <= 320,
+    )
+    if (airyBucket) {
+      return {
+        minSize: Math.min(50, Math.max(2, airyBucket.min_size)),
+        maxDisplay: Math.min(2000, Math.max(320, totalTeams)),
+        backboneOnly: displayedEdges > 500,
+      }
+    }
+    return {
+      minSize: 20,
+      maxDisplay: 280,
+      backboneOnly: displayedEdges > 500,
+    }
   }
-  return { minSize: 2, maxDisplay: 600 }
+
+  // Global large-scale atlas (e.g. 35,000+ teams): calm 260 flagship teams + MSF corridors
+  return {
+    minSize: 2,
+    maxDisplay: 260,
+    backboneOnly: true,
+  }
 }
 
-function applyAdaptiveDefaults(totalTeams: number, forceApply = false) {
-  const next = computeAdaptiveTeamDefaults(totalTeams)
+function applySmartTeamDefaults(res: CollaborationTeams, forceApply = false) {
+  const next = computeSmartTeamDefaults(res)
   adaptiveDefaultMinTeamSize.value = next.minSize
   adaptiveDefaultMaxDisplayTeams.value = next.maxDisplay
+  adaptiveDefaultBackboneOnly.value = next.backboneOnly
   if (forceApply || !userTunedSupergraph.value) {
     minTeamSize.value = next.minSize
     maxDisplayTeams.value = next.maxDisplay
+    teamBackboneOnly.value = next.backboneOnly
   }
 }
 
@@ -892,7 +925,7 @@ async function loadTeamsSuperGraph(options?: {
     activeTeamSnapshotVersion.value = res.data_version
     extraSearchedTeams.value = []
     extraSearchedEdges.value = []
-    applyAdaptiveDefaults(res.total_teams)
+    applySmartTeamDefaults(res)
     rebuildSuperGraphFromState()
 
     if (!options?.preserveActiveTeam && isLevel0Landscape.value) {
@@ -1841,6 +1874,11 @@ function onUpdateMaxDisplayTeams(val: number) {
   maxDisplayTeams.value = clamped
 }
 
+function onUpdateTeamBackboneOnly(val: boolean) {
+  userTunedSupergraph.value = true
+  teamBackboneOnly.value = val
+}
+
 function onUpdateTeamColorMode(mode: TeamColorMode) {
   if (teamColorMode.value === mode) return
   teamColorMode.value = mode
@@ -1895,14 +1933,15 @@ function onResetTuningDefaults() {
     teamGranularity.value = 'standard'
     userTunedSupergraph.value = false
     teamMinEdgeWeight.value = 1
-    teamBackboneOnly.value = false
     teamColorMode.value = 'auto'
     activeCategoryKey.value = null
     if (granularityChanged) {
       syncUrl()
       void reloadTeamsForGranularityChange()
     } else if (teamsResponse.value) {
-      applyAdaptiveDefaults(teamsResponse.value.total_teams, true)
+      applySmartTeamDefaults(teamsResponse.value, true)
+    } else {
+      teamBackboneOnly.value = adaptiveDefaultBackboneOnly.value
     }
     return
   }
@@ -2579,6 +2618,22 @@ onBeforeUnmount(() => {
                   class="flex flex-wrap items-center gap-2 rounded-[var(--radius-sm)] border border-hairline bg-surface/94 px-3 py-1.5 text-[12px] font-medium text-ink shadow-xs backdrop-blur tabular-nums"
                 >
                   <span>{{ level0ScaleBadgeSummary }}</span>
+                  <button
+                    type="button"
+                    class="inline-flex cursor-pointer items-center rounded-[var(--radius-xs)] border border-brand/30 bg-brand-soft/75 px-1.5 py-0.5 text-[11px] font-semibold text-brand-ink transition-colors hover:border-brand/50 hover:bg-brand-soft"
+                    :title="
+                      teamsResponse && visibleTeamStats.visibleIds.size < teamsResponse.total_teams
+                        ? '打开图谱参数调优，可自由展开更多团队或切换全部跨团连线'
+                        : '打开图谱参数调优'
+                    "
+                    @click="onTuningOpenChange(!tuningOpen)"
+                  >
+                    {{
+                      teamsResponse && visibleTeamStats.visibleIds.size < teamsResponse.total_teams
+                        ? '展开更多 / 调参'
+                        : '调参'
+                    }}
+                  </button>
                   <span
                     v-if="teamsResponse"
                     :class="[
@@ -2712,7 +2767,7 @@ onBeforeUnmount(() => {
                 @update:min-team-size="onUpdateMinTeamSize"
                 @update:max-display-teams="onUpdateMaxDisplayTeams"
                 @update:team-min-edge-weight="teamMinEdgeWeight = $event"
-                @update:team-backbone-only="teamBackboneOnly = $event"
+                @update:team-backbone-only="onUpdateTeamBackboneOnly"
                 @update:team-color-mode="onUpdateTeamColorMode"
                 @update:team-detail-limit="onUpdateTeamDetailLimit"
                 @update:detail-min-edge-weight="detailMinEdgeWeight = $event"
