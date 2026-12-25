@@ -601,8 +601,7 @@ async fn load_cached_llm(pool: &PgPool, b: &Bucket) -> Result<HashMap<String, St
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT case_key, candidate_payload->>'llm_sig' FROM governance_cases
          WHERE organization_id IS NOT DISTINCT FROM $1 AND name_key=$2
-           AND ((case_kind='contribution_micro_cluster' AND state='awaiting_evidence')
-                OR (case_kind='scholar_pair' AND state IN ('needs_human_review','awaiting_evidence')))
+           AND state IN ('needs_human_review','awaiting_evidence')
            AND candidate_payload ? 'llm_sig'",
     )
     .bind(b.organization_id)

@@ -531,14 +531,30 @@ fn block() -> Block {
 async fn constrained_merges_and_high_output() {
     let mut b = block();
     let mut m = Offline {
-        vectors: (1..=30).map(|id| (id, vec![1., 0.])).collect(),
+        vectors: (1..=35).map(|id| (id, vec![1., 0.])).collect(),
         confidence: Some(0.99),
     };
+    // 1+1 无确认合作者不自动合并。
     assert!(b.solve(&m, &settings()).await.unwrap().pairs.is_empty());
+    // 1+1 有 1 位确认合作者且语义 >=0.55 时可经 LLM 确认自动合并。
+    b.people[0].team.confirmed.insert(100);
+    b.people[1].team.confirmed.insert(100);
+    let p_1v1 = b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(p_1v1.pairs.len(), 1);
+    assert_eq!(p_1v1.pairs[0].review, None);
+    b.people[0].team.confirmed.clear();
+    b.people[1].team.confirmed.clear();
+    // 20 篇高产学者 + 1 篇小分身且模型高置信（0.99）允许直接自动合并，不再过度拦截。
     b.people[0].works.extend(3..=21);
+    let p_stub = b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(p_stub.pairs.len(), 1);
+    assert_eq!(p_stub.pairs[0].review, None);
+    // 双方均为 >=10 篇独立高产学者且 0 共同合作者才触发 HighOutput 人工复核。
+    b.people[1].works.extend(22..=30);
     let p = b.solve(&m, &settings()).await.unwrap();
     assert_eq!(p.pairs[0].review, Some(Review::HighOutput));
     b.people[0].works = [1, 4].into();
+    b.people[1].works = [2].into();
     b.people.push(scholar(3, "王潮"));
     for s in &mut b.people {
         s.team.confirmed = [100, 101].into()
@@ -776,8 +792,8 @@ async fn raw_teams_filtering_and_competition() {
     assert_eq!(p.links[0].target, Some(b.people[1].public_id));
     assert_eq!(p.links[0].scores[0].id, b.people[1].public_id);
     b.people[0].team = b.people[1].team.clone();
-    // 强竞争先交给 LLM 审：模型无法区分（choice=0 或置信度 <0.88）才兜底人工 Competition；
-    // 若模型清晰选出第 1 候选且置信度 >=0.88 则自动落库。
+    // 强竞争先交给 LLM 审：模型无法区分（choice=0 或置信度 <0.88）归回 awaiting_evidence（保留 llm_sig 缓存，不污染人工队列）；
+    // 模型高置信 (>=0.88) 选中任意有效候选（含排序第 2 名）均可直接自动落库。
     let p_tie = b
         .solve(
             &Probe {
@@ -788,7 +804,9 @@ async fn raw_teams_filtering_and_competition() {
         )
         .await
         .unwrap();
-    assert_eq!(p_tie.links[0].review, Some(Review::Competition));
+    assert_eq!(p_tie.links[0].review, None);
+    assert_eq!(p_tie.links[0].target, None);
+    assert!(p_tie.links[0].llm_sig.is_some());
     let p_win = b
         .solve(
             &Probe {
@@ -802,6 +820,19 @@ async fn raw_teams_filtering_and_competition() {
         .unwrap();
     assert_eq!(p_win.links[0].review, None);
     assert_eq!(p_win.links[0].target, Some(b.people[0].public_id));
+    let p_win_second = b
+        .solve(
+            &Probe {
+                choice: 2,
+                confidence: Some(0.92),
+                ..Default::default()
+            },
+            &settings(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(p_win_second.links[0].review, None);
+    assert_eq!(p_win_second.links[0].target, Some(b.people[1].public_id));
     b.credits[0].excluded.insert(1);
     b.people[1].bound = true;
     assert_eq!(
@@ -1491,7 +1522,7 @@ async fn multi_orcid_cluster_routes_to_llm_linearly_and_caches() {
     assert!(p.pairs.iter().all(|pair| pair.survivor == 1 && pair.review.is_none() && pair.allow_multi_orcid));
     assert_eq!(m_merge.requests.lock().unwrap().len(), 2);
 
-    // 2. LLM 明确判非同一人（choice=0, conf=0.80）：0 条人工审核卡片。
+    // 2. LLM 明确判非同一人（choice=0, conf=0.80）：0 条人工审核卡片，且写入 rejected_pairs 缓存，二次运行 0 调用。
     let m_diff = Probe {
         choice: 0,
         confidence: Some(0.80),
@@ -1500,8 +1531,25 @@ async fn multi_orcid_cluster_routes_to_llm_linearly_and_caches() {
     };
     let p_diff = b.solve(&m_diff, &settings()).await.unwrap();
     assert!(p_diff.pairs.is_empty());
+    assert!(!p_diff.rejected_pairs.is_empty());
+    let diff_cache: HashMap<String, String> = p_diff
+        .rejected_pairs
+        .iter()
+        .map(|(a, b, sig)| (format!("pair:{}:{}", a.min(b), a.max(b)), sig.clone()))
+        .collect();
+    let m_diff_cached = Probe {
+        choice: 0,
+        confidence: Some(0.80),
+        vectors: vectors.clone(),
+        ..Default::default()
+    };
+    let _ = b
+        .solve_with_cache(&m_diff_cached, &settings(), &diff_cache)
+        .await
+        .unwrap();
+    assert!(m_diff_cached.requests.lock().unwrap().is_empty());
 
-    // 3. LLM 不确定（choice=0, conf=0.50）：仅向主档案 1 产生 2 条线性人工单（非 3 条）并产出 llm_sig，二次命中缓存 0 调用。
+    // 3. LLM 不确定（choice=0, conf=0.50）：不产生人工单，仅向主档案 1 写入 2 条线性 rejected_pairs（awaiting_evidence）并缓存 llm_sig，二次命中缓存 0 调用。
     let m_unc = Probe {
         choice: 0,
         confidence: Some(0.50),
@@ -1509,27 +1557,88 @@ async fn multi_orcid_cluster_routes_to_llm_linearly_and_caches() {
         ..Default::default()
     };
     let p_unc = b.solve(&m_unc, &settings()).await.unwrap();
-    assert_eq!(p_unc.pairs.len(), 2);
-    assert!(p_unc.pairs.iter().all(|pair| pair.survivor == 1 && pair.review == Some(Review::Identity) && pair.llm_sig.is_some()));
+    assert!(p_unc.pairs.is_empty());
+    assert_eq!(p_unc.rejected_pairs.len(), 2);
     let cache: HashMap<String, String> = p_unc
-        .pairs
+        .rejected_pairs
         .iter()
-        .map(|pair| {
-            (
-                format!("pair:{}:{}", pair.survivor.min(pair.absorbed), pair.survivor.max(pair.absorbed)),
-                pair.llm_sig.clone().unwrap(),
-            )
-        })
+        .map(|(a, b, sig)| (format!("pair:{}:{}", a.min(b), a.max(b)), sig.clone()))
         .collect();
     let m_cached = Probe {
         choice: 0,
         confidence: Some(0.50),
-        vectors,
+        vectors: vectors.clone(),
         ..Default::default()
     };
     let p_cached = b.solve_with_cache(&m_cached, &settings(), &cache).await.unwrap();
-    assert_eq!(p_cached.pairs.len(), 2);
+    assert!(p_cached.pairs.is_empty());
     assert!(m_cached.requests.lock().unwrap().is_empty());
+
+    // 4. 放宽后的多 ORCID 小分身/跨语种门禁：
+    //    (a) 共享 2 位确认合作者 + 跨语种中相似度 (0.50 >= 0.45) 可进 LLM 自动合并，且后续署名直接单学者零竞争归属；
+    //    (b) 共享 1 位确认合作者 + 相似度 0.60 (>= 0.55) 的 1 篇小分身也可自动合并；
+    //    (c) 0 共同合作者（如不同学院同名学者）即便高相似度也绝不触发多 ORCID 合并。
+    let mut b_small = block();
+    b_small.people[0].orcid = Some("0000-0001-1111-1111".into());
+    b_small.people[0].works = [1, 3, 4].into();
+    b_small.people[1].orcid = Some("0009-0002-2222-2222".into());
+    b_small.people[1].works = [2].into();
+    b_small.people[0].team.confirmed = [101, 102].into();
+    b_small.people[1].team.confirmed = [101, 102].into();
+    b_small.credits.push(Credit {
+        id: 20,
+        work: 5,
+        name: "王超".into(),
+        orgs: [1].into(),
+        team: Team {
+            confirmed: [101, 102].into(),
+            raw: Default::default(),
+        },
+        ..Default::default()
+    });
+    let mut cross_lang_vecs: Vectors = [1, 3, 4, 5].into_iter().map(|id| (id, vec![1., 0.])).collect();
+    cross_lang_vecs.insert(2, vec![0.5, 0.866]); // cos = 0.50 >= 0.45
+    let m_cross = Probe {
+        choice: 1,
+        confidence: Some(0.95),
+        vectors: cross_lang_vecs,
+        ..Default::default()
+    };
+    let p_cross = b_small.solve(&m_cross, &settings()).await.unwrap();
+    assert_eq!(p_cross.pairs.len(), 1);
+    assert!(p_cross.pairs[0].review.is_none() && p_cross.pairs[0].allow_multi_orcid);
+    assert_eq!(p_cross.links.len(), 1);
+    assert_eq!(p_cross.links[0].target, Some(b_small.people[0].public_id));
+    assert_eq!(p_cross.links[0].review, None);
+
+    // 1 位确认合作者 + sim=0.60
+    b_small.people[0].team.confirmed = [101].into();
+    b_small.people[1].team.confirmed = [101].into();
+    b_small.credits.clear();
+    let mut one_co_vecs: Vectors = [1, 3, 4].into_iter().map(|id| (id, vec![1., 0.])).collect();
+    one_co_vecs.insert(2, vec![0.6, 0.8]); // cos = 0.60 >= 0.55
+    let m_one = Probe {
+        choice: 1,
+        confidence: Some(0.95),
+        vectors: one_co_vecs,
+        ..Default::default()
+    };
+    let p_one = b_small.solve(&m_one, &settings()).await.unwrap();
+    assert_eq!(p_one.pairs.len(), 1);
+    assert!(p_one.pairs[0].review.is_none() && p_one.pairs[0].allow_multi_orcid);
+
+    // 0 共同合作者（不同学院同名学者）：即便向量完全相同也绝不合并、0 LLM 调用。
+    b_small.people[0].team.confirmed.clear();
+    b_small.people[1].team.confirmed.clear();
+    let m_zero = Probe {
+        choice: 1,
+        confidence: Some(0.99),
+        vectors,
+        ..Default::default()
+    };
+    let p_zero = b_small.solve(&m_zero, &settings()).await.unwrap();
+    assert!(p_zero.pairs.is_empty());
+    assert!(m_zero.requests.lock().unwrap().is_empty());
 }
 
 #[test]
