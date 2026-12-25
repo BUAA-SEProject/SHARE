@@ -81,6 +81,68 @@ pub(crate) async fn page(pool: &PgPool, id: Option<Uuid>, query: Page) -> Result
 }
 
 // 复核单要求自动裁决关联真实任务。按日累计已提交的决定，历史任务保持只读。
+pub(super) async fn ensure_daily_run(pool: &PgPool) -> Result<i64> {
+    if let Some(id) = sqlx::query_scalar::<_, i64>(
+        "SELECT id FROM ai_governance_runs WHERE policy_version='v5' AND trigger_source='system'
+         AND created_at>=current_date AND processed_total<max_items ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(db)?
+    {
+        return Ok(id);
+    }
+    let mut tx = pool.begin().await.map_err(db)?;
+    sqlx::query("SELECT pg_advisory_xact_lock(482004)")
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    let id = sqlx::query_scalar(
+        "WITH prior AS (
+            SELECT id FROM ai_governance_runs WHERE policy_version='v5' AND trigger_source='system'
+              AND created_at>=current_date AND processed_total<max_items ORDER BY id DESC LIMIT 1
+        ), added AS (
+            INSERT INTO ai_governance_runs(mode,status,current_phase,policy_version,trigger_source,started_at,finished_at,
+              processed_total,discovered_total,applied_total,linked_contributions,merged_scholars,resolved_review_cases,max_items)
+            SELECT 'apply','completed','completed','v5','system',now(),now(),0,0,0,0,0,0,20000
+            WHERE NOT EXISTS(SELECT FROM prior) RETURNING id
+        )
+        SELECT id FROM prior UNION ALL SELECT id FROM added",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
+    tx.commit().await.map_err(db)?;
+    Ok(id)
+}
+
+pub(super) async fn record_counts(
+    pool: &PgPool,
+    run_id: i64,
+    decisions: i32,
+    linked: i32,
+    merged: i32,
+    resolved: i32,
+) -> Result<()> {
+    if decisions == 0 && linked == 0 && merged == 0 && resolved == 0 {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE ai_governance_runs SET processed_total=processed_total+$2,discovered_total=discovered_total+$2,
+          applied_total=applied_total+$2,linked_contributions=linked_contributions+$3,merged_scholars=merged_scholars+$4,
+          resolved_review_cases=resolved_review_cases+$5,updated_at=now(),finished_at=now() WHERE id=$1",
+    )
+    .bind(run_id)
+    .bind(decisions)
+    .bind(linked)
+    .bind(merged)
+    .bind(resolved)
+    .execute(pool)
+    .await
+    .map_err(db)?;
+    Ok(())
+}
+
 pub(super) async fn progress(
     conn: &mut PgConnection,
     linked: i32,

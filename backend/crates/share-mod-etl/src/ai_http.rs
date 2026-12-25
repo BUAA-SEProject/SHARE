@@ -177,12 +177,32 @@ fn ok(v: Value) -> Reply {
     Ok((StatusCode::OK, Json(v)))
 }
 
+const OVERVIEW_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(20);
+static OVERVIEW_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, Value)>>> =
+    std::sync::OnceLock::new();
+
+fn overview_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, Value)>> {
+    OVERVIEW_CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+fn invalidate_overview_cache() {
+    if let Ok(mut guard) = overview_cache().lock() {
+        *guard = None;
+    }
+}
+
 pub(crate) async fn overview(
     State(s): State<AppState>,
     Extension(r): Extension<RequestId>,
     h: HeaderMap,
 ) -> Reply {
     authorize(&s, r, &h, true, false).await?;
+    if let Ok(guard) = overview_cache().lock()
+        && let Some((at, cached)) = guard.as_ref()
+        && at.elapsed() < OVERVIEW_CACHE_TTL
+    {
+        return ok(cached.clone());
+    }
     let mut data:Value=sqlx::query_scalar("WITH coverage AS (
       SELECT t.kind,count(*) FILTER(WHERE c.status='confirmed') confirmed,count(*) FILTER(WHERE c.status='unresolved') unresolved
       FROM unnest(ARRAY['paper','patent','project','award']) t(kind)
@@ -204,6 +224,9 @@ pub(crate) async fn overview(
     data["llm"] = json!({"configured":model.is_some(),"model":model});
     data["embedding"] = ai::embedding::Provider::load().status();
     data["policy"] = json!(Policy::read(&s.pool).await?);
+    if let Ok(mut guard) = overview_cache().lock() {
+        *guard = Some((std::time::Instant::now(), data.clone()));
+    }
     ok(data)
 }
 
@@ -216,6 +239,7 @@ pub(crate) async fn policy(
     authorize(&s, r, &h, true, true).await?;
     let Json(value) = payload.map_err(map_json_rejection)?;
     value.save(&s.pool).await?;
+    invalidate_overview_cache();
     ok(json!(value))
 }
 
@@ -255,6 +279,7 @@ pub(crate) async fn sweep(
             SWEEP_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
         });
     }
+    invalidate_overview_cache();
     Ok((
         StatusCode::ACCEPTED,
         Json(json!({"started":started,"running":true,"reset":reset})),
@@ -368,6 +393,7 @@ pub(crate) async fn decide(
     )
     .await?;
     tx.commit().await.map_err(db)?;
+    invalidate_overview_cache();
     ok(result)
 }
 
@@ -499,6 +525,7 @@ pub(crate) async fn undo_decision(
                     .map_err(db)?;
             }
             tx.commit().await.map_err(db)?;
+            invalidate_overview_cache();
             ok(
                 json!({"undo_decision_id":undo_decision_id,"restored_contributions":restored_contributions,
                 "restored_scholars":restored_scholars,"affected_achievements":affected_achievements}),
@@ -580,5 +607,6 @@ pub(crate) async fn respond(
     )
     .await?;
     tx.commit().await.map_err(db)?;
+    invalidate_overview_cache();
     ok(result)
 }

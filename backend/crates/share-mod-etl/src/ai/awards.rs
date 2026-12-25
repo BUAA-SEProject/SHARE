@@ -155,7 +155,7 @@ impl ExtractAwardsRequest {
             return Err(invalid_input("来源代码不能超过 64 个字符"));
         }
         let data = json!({"raw_text":self.raw_text,"award_system":self.award_system,"award_year":self.award_year});
-        Ok(super::draft(pool, PROMPT, data, |answer| {
+        Ok(super::draft(pool, PROMPT, data, 2048, |answer| {
             self.preview(answer, Utc::now().year())
         })
         .await)

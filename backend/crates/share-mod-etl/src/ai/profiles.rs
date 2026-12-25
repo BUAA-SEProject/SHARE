@@ -30,6 +30,7 @@ struct Profile {
     orcid: Option<String>,
     organizations: Vec<String>,
     achievements: Vec<Value>,
+    #[serde(skip)]
     coauthors: Vec<String>,
     #[serde(skip)]
     topics: Vec<String>,
@@ -266,10 +267,11 @@ impl DisambiguateRequest {
             let a = profile(pool, Some(id), &[]).await?;
             let signals = a.signals(&b);
             let data = json!({"primary":a,"secondary":b,"signals":signals});
-            let mut result = super::draft(pool, PROMPT, data, |answer: Option<Recommendation>| {
-                a.result(&b, signals, answer)
-            })
-            .await;
+            let mut result =
+                super::draft(pool, PROMPT, data, 512, |answer: Option<Recommendation>| {
+                    a.result(&b, signals, answer)
+                })
+                .await;
             if self.primary_scholar_id.is_some() {
                 return Ok(result);
             }

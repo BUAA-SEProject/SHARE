@@ -231,12 +231,38 @@ async fn resolve_related(tx: &mut PgTx<'_>, decision: i64, kind: &str, ids: &[Uu
     Ok(())
 }
 
+#[derive(Default, Clone, Copy, Debug)]
+pub(super) struct RunDelta {
+    pub decisions: i32,
+    pub linked: i32,
+    pub merged: i32,
+    pub resolved: i32,
+}
+impl RunDelta {
+    pub fn add(&mut self, other: Self) {
+        self.decisions += other.decisions;
+        self.linked += other.linked;
+        self.merged += other.merged;
+        self.resolved += other.resolved;
+    }
+}
+
 pub(super) async fn apply_merge_tx(
     tx: &mut PgTx<'_>,
     d: &Decision<'_>,
     target: Uuid,
     other: Uuid,
 ) -> Result<Uuid> {
+    Ok(apply_merge_tx_with_run(tx, d, target, other, None).await?.0)
+}
+
+pub(super) async fn apply_merge_tx_with_run(
+    tx: &mut PgTx<'_>,
+    d: &Decision<'_>,
+    target: Uuid,
+    other: Uuid,
+    run_id: Option<i64>,
+) -> Result<(Uuid, RunDelta)> {
     let rows = people(tx, &[target, other]).await?;
     let mut kept = rows
         .iter()
@@ -274,10 +300,22 @@ pub(super) async fn apply_merge_tx(
             kept["orcid"] = json!(id)
         }
     }
-    let run = if d.actor.is_none() {
-        Some(runs::progress(tx, 0, 1, 0).await?)
+    let (run, delta) = if d.actor.is_none() {
+        if let Some(id) = run_id {
+            (
+                Some(id),
+                RunDelta {
+                    decisions: 1,
+                    linked: 0,
+                    merged: 1,
+                    resolved: 0,
+                },
+            )
+        } else {
+            (Some(runs::progress(tx, 0, 1, 0).await?), RunDelta::default())
+        }
     } else {
-        None
+        (None, RunDelta::default())
     };
     let summary = json!({"survivor_id":target,"absorbed_ids":[other],"name":kept["name"],"display_label":d.label});
     let (decision, public) = d.record(tx, "merge_scholar", summary, run).await?;
@@ -294,7 +332,7 @@ pub(super) async fn apply_merge_tx(
     .await?;
     resolve_related(tx, decision, "scholar", &[other]).await?;
     indexer::changed_people(tx, &keys).await.map_err(db)?;
-    Ok(public)
+    Ok((public, delta))
 }
 
 pub(super) async fn apply_link_tx(
@@ -304,6 +342,19 @@ pub(super) async fn apply_link_tx(
     members: &[(Uuid, i64)],
     orgs: &[i64],
 ) -> Result<Uuid> {
+    Ok(apply_link_tx_with_run(tx, d, target, members, orgs, None)
+        .await?
+        .0)
+}
+
+pub(super) async fn apply_link_tx_with_run(
+    tx: &mut PgTx<'_>,
+    d: &Decision<'_>,
+    target: Uuid,
+    members: &[(Uuid, i64)],
+    orgs: &[i64],
+    run_id: Option<i64>,
+) -> Result<(Uuid, RunDelta)> {
     let people = people(tx, &[target]).await?;
     let kept = &people[0];
     let key = kept["id"].as_i64().unwrap();
@@ -341,16 +392,31 @@ pub(super) async fn apply_link_tx(
     let reviews:Vec<Uuid>=sqlx::query_scalar("SELECT public_id FROM review_cases WHERE status='open' AND severity IN ('S1','S2')
  AND case_type='identity_unknown' AND submitter_account_id IS NULL AND target_type='contribution' AND target_public_id=ANY($1) FOR UPDATE")
  .bind(&member_ids).fetch_all(&mut **tx).await.map_err(db)?;
-    let run = if d.actor.is_none() {
-        Some(runs::progress(tx, rows.len() as i32, 0, reviews.len() as i32).await?)
+    let (run, delta) = if d.actor.is_none() {
+        if let Some(id) = run_id {
+            (
+                Some(id),
+                RunDelta {
+                    decisions: 1,
+                    linked: rows.len() as i32,
+                    merged: 0,
+                    resolved: reviews.len() as i32,
+                },
+            )
+        } else {
+            (
+                Some(runs::progress(tx, rows.len() as i32, 0, reviews.len() as i32).await?),
+                RunDelta::default(),
+            )
+        }
     } else {
-        None
+        (None, RunDelta::default())
     };
     let summary = json!({"scholar_id":target,"name":kept["name"],"contribution_ids":member_ids,"display_label":d.label});
     let (decision, public) = d.record(tx, "link_contributions", summary, run).await?;
     link(tx, decision, run, d.source, (key, target), &rows, &reviews).await?;
     resolve_related(tx, decision, "contribution", &member_ids).await?;
-    Ok(public)
+    Ok((public, delta))
 }
 
 pub(crate) async fn decide_case_tx(

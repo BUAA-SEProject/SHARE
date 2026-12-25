@@ -178,6 +178,7 @@ async fn draft<T: DeserializeOwned>(
     pool: &sqlx::PgPool,
     system: &str,
     data: Value,
+    max_tokens: u32,
     build: impl FnOnce(Option<T>) -> Value,
 ) -> Value {
     let model = configured_model();
@@ -188,9 +189,9 @@ async fn draft<T: DeserializeOwned>(
             system,
             data,
             &LlmOptions {
-                thinking_disabled: false,
+                thinking_disabled: true,
                 reasoning_effort: None,
-                max_tokens: 4096,
+                max_tokens,
             },
         )
         .await

@@ -48,7 +48,7 @@ async fn queue(
     };
     Ok(sqlx::query(&format!("WITH input AS (SELECT DISTINCT * FROM unnest($1::bigint[],$2::text[]) i(org,k))
  INSERT INTO governance_dirty_buckets(organization_id,name_key,reason,priority_tier)
- SELECT i.org,i.k,$3,CASE WHEN i.k LIKE 'initial:%' THEN 3 WHEN count(m.scholar_id)<=1 THEN 0
+ SELECT i.org,i.k,$3,CASE WHEN i.org IS NULL THEN 4 WHEN i.k LIKE 'initial:%' THEN 3 WHEN count(m.scholar_id)<=1 THEN 0
  WHEN count(m.scholar_id)<=10 THEN 1 ELSE 2 END FROM input i
  LEFT JOIN scholar_name_keys n ON n.name_key=i.k LEFT JOIN scholar_org_memberships m ON m.scholar_id=n.scholar_id AND m.organization_id=i.org
  GROUP BY i.org,i.k ORDER BY 1,2 ON CONFLICT ((coalesce(organization_id,0)),name_key) {action}"))
@@ -134,14 +134,27 @@ pub(crate) async fn changed_people(tx: &mut PgTx<'_>, ids: &[i64]) -> sqlx::Resu
     if ids.is_empty() {
         return Ok(());
     }
-    // 联合申请由最小机构处理。任一申请校的候选变化都要唤醒该机构。
-    let rows=sqlx::query_as(&format!("WITH local AS MATERIALIZED (
+    // 仅入队两类真实有活干的桶：① 同校同键存在 >=2 活跃学者（或首字母键）需评估分身合并；
+    // ② 存在同键待归属署名且其机构（含子机构/联合申请校）命中该学者机构，避免 1 人无待定署名空桶淹没队列。
+    let rows=sqlx::query_as(&format!("WITH RECURSIVE local AS MATERIALIZED (
  SELECT DISTINCT m.organization_id org,k.name_key k FROM scholar_name_keys k JOIN scholar_org_memberships m USING(scholar_id)
- WHERE k.scholar_id=ANY($1))
- SELECT org,k FROM local UNION
- SELECT ({CREDIT_ORGS})[1],l.k FROM local l JOIN contributions c ON c.canonical_name_key=l.k
+ WHERE k.scholar_id=ANY($1)),
+ org_scope(root_org,org) AS (
+ SELECT DISTINCT org,org FROM local
+ UNION SELECT s.root_org,r.child_org_id FROM org_scope s JOIN organization_relations r ON r.parent_org_id=s.org),
+ multi_scholars AS (
+ SELECT l.org,l.k FROM local l WHERE l.k LIKE 'initial:%' OR (
+  SELECT count(DISTINCT k2.scholar_id) FROM scholar_name_keys k2
+  JOIN scholar_org_memberships m2 ON m2.scholar_id=k2.scholar_id AND m2.organization_id=l.org
+  WHERE k2.name_key=l.k AND k2.key_kind IN ('canonical','initial'))>=2),
+ matched_credits AS (
+ SELECT DISTINCT ({CREDIT_ORGS})[1] org,c.canonical_name_key k FROM local l
+ JOIN org_scope os ON os.root_org=l.org
+ JOIN contributions c ON c.canonical_name_key=l.k
  JOIN achievements a ON a.id=c.achievement_id
- WHERE c.status='unresolved' AND c.scholar_id IS NULL AND l.org=ANY(({CREDIT_ORGS})::bigint[])"))
+ WHERE c.status='unresolved' AND c.scholar_id IS NULL AND a.publication_status IN ('published','pending_review')
+  AND os.org=ANY(({CREDIT_ORGS})::bigint[]))
+ SELECT org,k FROM multi_scholars UNION SELECT org,k FROM matched_credits"))
  .bind(ids).fetch_all(&mut **tx).await?;
     queue(tx, &rows, "scholar", true).await?;
     Ok(())
@@ -162,9 +175,27 @@ async fn index_credits(
     sqlx::query("UPDATE contributions c SET canonical_name_key=i.k FROM unnest($1::bigint[],$2::text[]) i(id,k)
  WHERE c.id=i.id AND c.canonical_name_key IS DISTINCT FROM i.k AND c.status='unresolved' AND c.scholar_id IS NULL")
  .bind(&ids).bind(keys).execute(&mut **tx).await?;
-    let rows=sqlx::query_as(&format!("SELECT DISTINCT ({CREDIT_ORGS})[1],c.canonical_name_key
+    // 入队门禁：仅当待归属署名存在硬映射/已验证 ORCID，或在所属机构及其父机构下存在同名候选学者时入队，
+    // 拒收无机构纯外校论文与 0 候选空桶；日后新学者入库时由 changed_people 精确唤醒。
+    let rows=sqlx::query_as(&format!("WITH RECURSIVE pending AS MATERIALIZED (
+ SELECT c.id,c.canonical_name_key k,c.source_author_key,c.evidence,a.data_scope,({CREDIT_ORGS})::bigint[] orgs
  FROM contributions c JOIN achievements a ON a.id=c.achievement_id
- WHERE c.id=ANY($1) AND c.status='unresolved' AND c.scholar_id IS NULL AND a.publication_status IN ('published','pending_review')"))
+ WHERE c.id=ANY($1) AND c.status='unresolved' AND c.scholar_id IS NULL AND a.publication_status IN ('published','pending_review')),
+ credit_orgs(cid,org) AS (
+ SELECT p.id,unnest(p.orgs) FROM pending p
+ UNION SELECT co.cid,r.parent_org_id FROM credit_orgs co JOIN organization_relations r ON r.child_org_id=co.org)
+ SELECT DISTINCT p.orgs[1],p.k FROM pending p
+ WHERE (p.source_author_key IS NOT NULL AND EXISTS(
+   SELECT 1 FROM scholar_source_mappings sm WHERE sm.external_author_key=p.source_author_key))
+  OR (p.evidence->0->>'orcid_verified'='true' AND p.evidence->0->>'orcid' IS NOT NULL AND EXISTS(
+   SELECT 1 FROM scholars s WHERE s.data_scope=p.data_scope AND s.orcid=p.evidence->0->>'orcid'
+    AND s.publication_status IN ('published','candidate')))
+  OR (cardinality(p.orgs)>0 AND EXISTS(
+   SELECT 1 FROM credit_orgs co
+   JOIN scholar_org_memberships m ON m.organization_id=co.org
+   JOIN scholar_name_keys k ON k.scholar_id=m.scholar_id AND k.key_kind IN ('canonical','initial')
+   WHERE co.cid=p.id AND (k.name_key=p.k
+    OR (p.k LIKE 'initial:%' AND k.name_key LIKE 'full:'||substring(p.k from 9)||'%'))))"))
  .bind(ids).fetch_all(&mut **tx).await?;
     queue(tx, &rows, "contribution", live).await
 }

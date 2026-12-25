@@ -491,7 +491,7 @@ impl Models for Offline {
     }
     async fn judge(&self, _: &str, _: Value, opts: &LlmOptions) -> Result<Answer, Self::Error> {
         assert!(opts.thinking_disabled);
-        assert_eq!(opts.max_tokens, 256);
+        assert_eq!(opts.max_tokens, 128);
         Ok(Answer {
             choice: 1,
             confidence: self.confidence.expect("规则命中时不应调用模型"),
@@ -584,7 +584,7 @@ impl Models for Probe {
     }
     async fn judge(&self, _: &str, data: Value, opts: &LlmOptions) -> Result<Answer, Self::Error> {
         assert!(opts.thinking_disabled);
-        assert_eq!(opts.max_tokens, 256);
+        assert_eq!(opts.max_tokens, 128);
         self.requests.lock().unwrap().push(data);
         if let Some(code) = self.pause {
             return Err(share_core::AppError::Unprocessable {
@@ -1003,4 +1003,238 @@ async fn joint_patent_direct_memberships_and_case_free_link() {
  AND NOT EXISTS(SELECT FROM governance_cases)
  AND (SELECT count(*)=2 FROM outbox_events)").fetch_one(&pool).await.unwrap();
     assert!(ok);
+}
+
+#[tokio::test]
+async fn cost_reduction_rules_cluster_cache_protected_and_catalog_cap() {
+    // 1. 联合申请专利 + 高频合作者（>2 次）在余弦 >=0.72 时应聚为一个微簇（只调 1 次 LLM），且 >5 学者桶仅发 top-5 目录。
+    let mut b = patent();
+    b.org = None;
+    b.people = (1..=8).map(|id| scholar(id, "王超")).collect();
+    b.credits.clear();
+    let mut vectors = HashMap::from([(1, vec![1., 0.])]);
+    for id in 2..=8 {
+        vectors.insert(id, vec![0.6, 0.8]);
+    }
+    for (idx, orgs) in [(10, [1, 2].as_slice()), (11, [1, 3].as_slice()), (12, [1].as_slice())] {
+        let mut c = Credit {
+            id: idx,
+            work: idx,
+            name: "王超".into(),
+            orgs: orgs.iter().copied().collect(),
+            ..Default::default()
+        };
+        c.team.add_raw("李四"); // 出现 3 次，旧 freq<=2 逻辑会打碎成 3 次调用
+        b.credits.push(c);
+        vectors.insert(idx, vec![0.95, 0.312]);
+    }
+    let m = Probe {
+        choice: 0,
+        vectors: vectors.clone(),
+        ..Default::default()
+    };
+    let plan = b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(plan.links.len(), 1);
+    assert_eq!(plan.links[0].credits.len(), 3);
+    assert_eq!(m.requests.lock().unwrap().len(), 1);
+    assert_eq!(
+        m.requests.lock().unwrap()[0]["candidates_catalog"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+    let sig = plan.links[0]
+        .llm_sig
+        .clone()
+        .expect("未命中的灰区簇应产出 llm_sig");
+
+    // 2. 证据未变时命中 cached_llm 缓存，0 次新增 LLM 调用；学者版本变更后失效并重新调用。
+    let mut cache = HashMap::from([("cluster:10".to_owned(), sig)]);
+    let m2 = Probe {
+        choice: 0,
+        vectors: vectors.clone(),
+        ..Default::default()
+    };
+    let plan2 = b
+        .solve_with_cache(&m2, &settings(), &cache)
+        .await
+        .unwrap();
+    assert!(m2.requests.lock().unwrap().is_empty());
+    assert!(plan2.links[0].llm_sig.is_some());
+
+    b.people[0].version += 1;
+    let plan3 = b
+        .solve_with_cache(&m2, &settings(), &cache)
+        .await
+        .unwrap();
+    assert_eq!(m2.requests.lock().unwrap().len(), 1);
+    cache.clear();
+    let _ = plan3;
+
+    // 3. 全部有效候选均为受保护（已绑定）学者时跳过 LLM，留待门户自认领。
+    let mut b_prot = patent();
+    b_prot.people.truncate(1);
+    b_prot.people[0].bound = true;
+    let mp = Probe {
+        vectors: HashMap::from([(1, vec![1., 0.]), (10, vec![0.9, 0.435])]),
+        ..Default::default()
+    };
+    let pp = b_prot.solve(&mp, &settings()).await.unwrap();
+    assert!(mp.requests.lock().unwrap().is_empty());
+    assert_eq!(pp.links[0].target, None);
+    assert_eq!(pp.links[0].review, None);
+
+    // 4. 专利纯语义 0.40 跳过 LLM，但项目 0.40 保留 LLM 调用（防单 PI 项目误杀）。
+    let mut b_sim = patent();
+    b_sim.people.truncate(1);
+    let v_040 = HashMap::from([(1, vec![1., 0.]), (10, vec![0.40, 0.9165])]);
+    let ms = Probe {
+        choice: 0,
+        vectors: v_040.clone(),
+        ..Default::default()
+    };
+    b_sim.solve(&ms, &settings()).await.unwrap();
+    assert!(ms.requests.lock().unwrap().is_empty());
+    b_sim.works.get_mut(&10).unwrap().kind = "project".into();
+    b_sim.solve(&ms, &settings()).await.unwrap();
+    assert_eq!(ms.requests.lock().unwrap().len(), 1);
+
+    // 5. 多篇微簇跨篇并集凑够 2 个原始合作者但单篇均不足 2 个时，不得走 0-LLM 自动直通（仍需 LLM 把关）。
+    let mut b_union = patent();
+    b_union.people.truncate(1);
+    b_union.people[0].team.add_raw("合作甲");
+    b_union.people[0].team.add_raw("合作乙");
+    b_union.credits.clear();
+    let mut c1 = Credit {
+        id: 10,
+        work: 10,
+        name: "王超".into(),
+        orgs: [1].into(),
+        ..Default::default()
+    };
+    c1.team.add_raw("共著者");
+    c1.team.add_raw("合作甲");
+    let mut c2 = Credit {
+        id: 11,
+        work: 11,
+        name: "王超".into(),
+        orgs: [1].into(),
+        ..Default::default()
+    };
+    c2.team.add_raw("共著者");
+    c2.team.add_raw("合作乙");
+    b_union.credits = vec![c1, c2];
+    let mu = Probe {
+        choice: 0,
+        vectors: HashMap::from([(1, vec![1., 0.]), (10, vec![0.9, 0.435]), (11, vec![0.9, 0.435])]),
+        ..Default::default()
+    };
+    let pu = b_union.solve(&mu, &settings()).await.unwrap();
+    assert_eq!(pu.links.len(), 1);
+    assert_eq!(mu.requests.lock().unwrap().len(), 1);
+    assert_eq!(pu.links[0].target, None);
+}
+
+#[tokio::test]
+#[ignore = "需要已应用 0009 的独立 PostgreSQL 测试库"]
+async fn cost_reduction_db_gates_no_self_dirty_and_llm_memo() {
+    let pool = governance_pool().await;
+    sqlx::raw_sql("
+        INSERT INTO organizations(canonical_name,normalized_name) VALUES ('甲大学','甲大学');
+        INSERT INTO scholars(name,normalized_name,publication_status) VALUES
+          ('独行者','独行者','published'),
+          ('王超','王超','published');
+        INSERT INTO achievements(type,title,normalized_title,publication_status) VALUES
+          ('paper','论文一','论文一','published'),
+          ('paper','论文二','论文二','published'),
+          ('paper','无机构外校论文','无机构外校论文','published'),
+          ('patent','零候选专利','零候选专利','published'),
+          ('patent','灰区待判专利','灰区待判专利','published');
+        -- 独行者（学者1）与王超（学者2）各有一篇已确认论文
+        INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,affiliation_org_id,status) VALUES
+          (1,1,'独行者','author',1,'confirmed'),
+          (2,2,'王超','author',1,'confirmed');
+        -- 3条未归属署名：无机构外校论文、本校0候选专利、本校有候选（王超）灰区专利
+        INSERT INTO contributions(achievement_id,raw_name,role_code,affiliation_org_id) VALUES
+          (3,'路人甲','author',NULL),
+          (4,'无候选人','inventor',1),
+          (5,'王超','inventor',1);")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // 1. 回填与 changed_people 必须拒收独行者空桶、无机构桶与 0 候选桶，只保留有候选的王超桶。
+    indexer::backfill_governance_index(&pool).await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    indexer::changed_people(&mut tx, &[1]).await.unwrap();
+    tx.commit().await.unwrap();
+    let buckets: Vec<(Option<i64>, String)> =
+        sqlx::query_as("SELECT organization_id, name_key FROM governance_dirty_buckets ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(buckets, vec![(Some(1), "full:wang|chao".to_owned())]);
+
+    // 2. 首次跑灰区专利：调用 1 次 LLM（返回 choice=0），写 awaiting_evidence 并存 llm_sig，桶被干净删除。
+    let m1 = Probe {
+        choice: 0,
+        ..Default::default()
+    };
+    runner::run_fixture(&pool, &m1).await.unwrap();
+    assert_eq!(m1.requests.lock().unwrap().len(), 1);
+    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM governance_dirty_buckets")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(remaining, 0);
+    let has_sig: bool = sqlx::query_scalar(
+        "SELECT count(*)=1 AND bool_and(candidate_payload ? 'llm_sig') FROM governance_cases WHERE state='awaiting_evidence'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(has_sig);
+
+    // 3. 人工重新入队同一个未变脏桶：命中 candidate_payload->'llm_sig' 缓存，0 次新增 LLM 调用。
+    let mut tx = pool.begin().await.unwrap();
+    indexer::enqueue_dirty_bucket(&mut tx, Some(1), "full:wang|chao", "recheck")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let m2 = Probe {
+        choice: 0,
+        ..Default::default()
+    };
+    runner::run_fixture(&pool, &m2).await.unwrap();
+    assert!(m2.requests.lock().unwrap().is_empty());
+
+    // 4. 学者版本递增后缓存失效，LLM 返回命中（choice=1）完成归属，且桶不再自标脏重跑，runs 计数正确累加。
+    sqlx::query("UPDATE scholars SET version=version+1 WHERE id=2")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    indexer::enqueue_dirty_bucket(&mut tx, Some(1), "full:wang|chao", "updated")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let m3 = Probe {
+        choice: 1,
+        confidence: Some(0.95),
+        ..Default::default()
+    };
+    runner::run_fixture(&pool, &m3).await.unwrap();
+    assert_eq!(m3.requests.lock().unwrap().len(), 1);
+    let (dirty_after, linked, run_linked): (i64, i64, i32) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM governance_dirty_buckets),
+                (SELECT count(*) FROM contributions WHERE id=5 AND status='confirmed' AND scholar_id=2),
+                (SELECT coalesce(sum(linked_contributions),0)::int FROM ai_governance_runs WHERE policy_version='v5' AND trigger_source='system')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(dirty_after, 0, "自动归属提交后不应自标脏导致整桶立即重跑");
+    assert_eq!(linked, 1);
+    assert_eq!(run_linked, 1);
 }

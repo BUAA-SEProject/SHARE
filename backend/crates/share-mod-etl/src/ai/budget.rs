@@ -115,6 +115,23 @@ pub(crate) fn llm_allowed_now() -> bool {
         || !is_cn_peak(Utc::now())
 }
 
+/// 若当前处于 DeepSeek 高峰时段，返回本段高峰结束（12:00 或 18:00 CST）对应的 UTC 时间，
+/// 供调度器一次性退避到闲时，避免高峰期间每 5 分钟空转。
+pub(crate) fn next_off_peak_utc(utc_now: chrono::DateTime<Utc>) -> chrono::DateTime<Utc> {
+    if !is_cn_peak(utc_now) {
+        return utc_now;
+    }
+    let cst = FixedOffset::east_opt(8 * 3600).expect("valid +08:00 offset");
+    let local = utc_now.with_timezone(&cst);
+    let resume_hour = if local.hour() < 12 { 12 } else { 18 };
+    local
+        .date_naive()
+        .and_hms_opt(resume_hour, 0, 0)
+        .and_then(|naive| naive.and_local_timezone(cst).single())
+        .map(|dt| dt.with_timezone(&Utc))
+        .unwrap_or(utc_now + chrono::Duration::minutes(30))
+}
+
 /// 官方模型刊例单价（单位：nano_cny / token，即 元/百万Token × 100）：
 /// - 阿里云百炼 `qwen3.7-text-embedding`：输入 ¥0.50 / 百万 Token（输出不计费）
 /// - DeepSeek `deepseek-flash`（DeepSeek-V4.1-Flash）：
@@ -299,7 +316,8 @@ pub(super) async fn request(
     out_est: i64,
 ) -> Result<(Value, Usage)> {
     let client = super::shared_http_client().ok_or_else(|| invalid("无法初始化模型客户端"))?;
-    let input_est = (body.len() as i64).max(1);
+    // JSON + UTF-8 中文按约 3 字节/Token 预估，避免 1 字节=1 Token 导致预扣虚高 3 倍。
+    let input_est = ((body.len() as i64 + 2) / 3).max(1);
 
     let tokens = input_est + out_est;
     for attempt in 0..=3 {
@@ -319,10 +337,11 @@ pub(super) async fn request(
             let status = response.status();
             retry = super::should_retry_status(status);
             if status.is_success() {
-                retry = true;
                 if let Ok(bytes) = response.bytes().await {
                     reply = serde_json::from_slice::<Value>(&bytes).ok();
                 }
+                // HTTP 200 且已完整返回合法 JSON 时供应商已计费，缺 usage 不再盲目重发 3 次。
+                retry = reply.is_none();
             }
         }
         let usage = reply.as_ref().and_then(|v| Usage::parse(kind, &v["usage"]));
@@ -495,4 +514,17 @@ fn holiday_and_weekend_are_off_peak() {
     assert!(is_cn_peak(
         Utc.with_ymd_and_hms(2026, 10, 8, 2, 0, 0).unwrap()
     ));
+    // 2026-10-08 10:15 CST (02:15 UTC) -> 12:00 CST (04:00 UTC)
+    assert_eq!(
+        next_off_peak_utc(Utc.with_ymd_and_hms(2026, 10, 8, 2, 15, 0).unwrap()),
+        Utc.with_ymd_and_hms(2026, 10, 8, 4, 0, 0).unwrap()
+    );
+    // 2026-10-08 15:30 CST (07:30 UTC) -> 18:00 CST (10:00 UTC)
+    assert_eq!(
+        next_off_peak_utc(Utc.with_ymd_and_hms(2026, 10, 8, 7, 30, 0).unwrap()),
+        Utc.with_ymd_and_hms(2026, 10, 8, 10, 0, 0).unwrap()
+    );
+    // 闲时原样返回
+    let off = Utc.with_ymd_and_hms(2026, 10, 8, 4, 30, 0).unwrap();
+    assert_eq!(next_off_peak_utc(off), off);
 }

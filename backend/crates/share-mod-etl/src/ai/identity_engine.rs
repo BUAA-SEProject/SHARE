@@ -242,6 +242,7 @@ pub struct Attribution {
     pub target: Option<Uuid>,
     pub review: Option<Review>,
     pub answer: Answer,
+    pub llm_sig: Option<String>,
 }
 #[derive(Default)]
 pub struct Plan {
@@ -414,6 +415,37 @@ fn match_score(idx: usize, score: &Score) -> Value {
     })
 }
 
+const LLM_SIG_VERSION: &str = "v1";
+
+fn cluster_llm_sig(
+    kind: &str,
+    works: &[i64],
+    all_works: &HashMap<i64, Work>,
+    finalists: &[(usize, &(&Scholar, Score))],
+) -> String {
+    let mut work_keys: Vec<_> = works
+        .iter()
+        .map(|id| (*id, all_works.get(id).map(Work::brief).unwrap_or_default()))
+        .collect();
+    work_keys.sort_unstable_by_key(|(id, _)| *id);
+    let cand_keys: Vec<_> = finalists
+        .iter()
+        .map(|(_, (s, score))| {
+            json!([
+                s.public_id,
+                s.version,
+                s.works.len(),
+                score.confirmed,
+                score.coauthor_overlap,
+                (score.similarity * 1000.0).round() as i32,
+                (score.local * 1000.0).round() as i32,
+            ])
+        })
+        .collect();
+    let payload = json!([LLM_SIG_VERSION, kind, work_keys, cand_keys]).to_string();
+    share_storage::sha256_hex(payload.as_bytes())
+}
+
 impl Block {
     fn static_profile(&self, idx: usize, s: &Scholar) -> Value {
         let years = s.works.iter().filter_map(|id| self.works.get(id)?.year);
@@ -431,11 +463,8 @@ impl Block {
             "sample_papers": titles,
         })
     }
-    pub async fn solve<M: Models>(
-        &self,
-        models: &M,
-        settings: &Settings,
-    ) -> Result<Plan, M::Error> {
+
+    fn active_people(&self) -> Vec<Scholar> {
         let mut people: Vec<_> = self.people.iter().filter(|s| s.active()).cloned().collect();
         if self.key.starts_with("initial:") {
             let mut team = Team::default();
@@ -452,8 +481,12 @@ impl Block {
                     || self.credits.iter().any(|c| c.mapped.contains(&s.id))
             });
         }
+        people
+    }
+
+    fn needs_vectors(&self, people: &[Scholar]) -> bool {
         if self.credits.is_empty() && people.len() < 2 {
-            return Ok(Plan::default());
+            return false;
         }
         let needs_cluster = people.iter().enumerate().any(|(i, a)| {
             people[..i].iter().any(|b| {
@@ -469,13 +502,53 @@ impl Block {
                         && a.team.confirmed.intersection(&b.team.confirmed).count() >= 5)
             })
         });
-        let mut linked = HashMap::<i64, Ids>::new();
-        let needs_link = self.credits.iter().any(|c| {
+        if needs_cluster {
+            return true;
+        }
+        let linked = HashMap::<i64, Ids>::new();
+        self.credits.iter().any(|c| {
             c.mapped.is_empty()
                 && !c.blocked
-                && people.iter().any(|s| self.candidate(&[c], s, &linked) == Ok(true))
-        });
-        let vectors = if needs_cluster || needs_link {
+                && people
+                    .iter()
+                    .any(|s| self.candidate(&[c], s, &linked) == Ok(true))
+        })
+    }
+
+    /// 供调度器在跨桶批处理阶段一次性聚合待计算向量文本，避免逐小桶零散调用 Embedding API。
+    pub fn embed_texts(&self) -> HashMap<i64, String> {
+        let people = self.active_people();
+        if !self.needs_vectors(&people) {
+            return HashMap::new();
+        }
+        people
+            .iter()
+            .flat_map(|s| sample(&s.works, &self.works, SAMPLE_LIMIT))
+            .chain(self.credits.iter().map(|c| c.work))
+            .filter_map(|id| self.works.get(&id).map(|w| (id, w.text())))
+            .collect()
+    }
+
+    pub async fn solve<M: Models>(
+        &self,
+        models: &M,
+        settings: &Settings,
+    ) -> Result<Plan, M::Error> {
+        self.solve_with_cache(models, settings, &HashMap::new())
+            .await
+    }
+
+    pub async fn solve_with_cache<M: Models>(
+        &self,
+        models: &M,
+        settings: &Settings,
+        cached_llm: &HashMap<String, String>,
+    ) -> Result<Plan, M::Error> {
+        let mut people = self.active_people();
+        if self.credits.is_empty() && people.len() < 2 {
+            return Ok(Plan::default());
+        }
+        let vectors = if self.needs_vectors(&people) {
             let texts = people
                 .iter()
                 .flat_map(|s| sample(&s.works, &self.works, SAMPLE_LIMIT))
@@ -486,6 +559,7 @@ impl Block {
         } else {
             Vectors::new()
         };
+        let mut linked = HashMap::<i64, Ids>::new();
         let pairs = self
             .cluster(&mut people, &vectors, models, settings)
             .await?;
@@ -503,7 +577,9 @@ impl Block {
         }
         for group in self.micro_clusters(&credits, &vectors) {
             let link = self
-                .attribute(&group, &people, &linked, &vectors, models, settings)
+                .attribute(
+                    &group, &people, &linked, &vectors, models, settings, cached_llm,
+                )
                 .await?;
             if let Some(s) = people.iter().find(|s| Some(s.public_id) == link.target) {
                 for c in group {
@@ -741,16 +817,11 @@ impl Block {
     }
 
     fn micro_clusters<'a>(&self, credits: &'a [Credit], v: &Vectors) -> Vec<Vec<&'a Credit>> {
-        let mut freq = HashMap::new();
-        for c in credits {
-            for name in &c.team.raw {
-                *freq.entry(name).or_insert(0) += 1
-            }
-        }
         let compatible = |a: &Credit, b: &Credit| {
+            let same_or_shared_org = a.orgs == b.orgs || !a.orgs.is_disjoint(&b.orgs);
             if a.scope != b.scope
                 || a.work == b.work
-                || a.orgs != b.orgs
+                || !same_or_shared_org
                 || a.mapped != b.mapped
                 || a.excluded != b.excluded
                 || a.orcid != b.orcid
@@ -761,7 +832,8 @@ impl Block {
                 return false;
             }
             let x = &self.works[&a.work];
-            if x.kind != self.works[&b.work].kind || !matches!(x.kind.as_str(), "patent" | "award")
+            if x.kind != self.works[&b.work].kind
+                || !matches!(x.kind.as_str(), "patent" | "award" | "project")
             {
                 return false;
             }
@@ -770,13 +842,14 @@ impl Block {
                 return false;
             };
             shared.next().is_some()
-                || (freq[first] <= 2 && similarities(&[a.work], &[b.work], v).0 >= 0.90)
+                || (!first.starts_with("initial:")
+                    && similarities(&[a.work], &[b.work], v).0 >= 0.72)
         };
         let mut groups: Vec<Vec<&Credit>> = vec![];
         for c in credits {
             if let Some(g) = groups
                 .iter_mut()
-                .find(|g| g.iter().all(|b| compatible(c, b)))
+                .find(|g| g.len() < 20 && g.iter().all(|b| compatible(c, b)))
             {
                 g.push(c)
             } else {
@@ -824,6 +897,7 @@ impl Block {
         }))
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn attribute<M: Models>(
         &self,
         group: &[&Credit],
@@ -832,6 +906,7 @@ impl Block {
         v: &Vectors,
         models: &M,
         settings: &Settings,
+        cached_llm: &HashMap<String, String>,
     ) -> Result<Attribution, M::Error> {
         let first = group[0];
         let kind = &self.works[&first.work].kind;
@@ -846,6 +921,7 @@ impl Block {
             scores: vec![],
             review: None,
             answer: Answer::default(),
+            llm_sig: None,
         };
         let mut ranked = vec![];
         let mut occupied = false;
@@ -905,13 +981,26 @@ impl Block {
         let has_vec = !v.is_empty()
             && works.iter().any(|id| v.contains_key(id))
             && ranked[0].0.works.iter().any(|id| v.contains_key(id));
-        let top_strong_auto = if has_vec {
-            (top.confirmed >= 2 && top_sim >= 0.35)
-                || (top.confirmed >= 1 && top_sim >= 0.45)
-                || (raw_non_initial(top) >= 2 && top_sim >= 0.50)
-        } else {
-            strong(top)
-        };
+        // 多项微簇的 0-LLM 自动直通须至少有一篇单成果独立满足强合作者条件，避免跨篇并集抬高触发自动直通。
+        let single_credit_strong = group.len() == 1
+            || group.iter().any(|c| {
+                let s = ranked[0].0;
+                !c.team.confirmed.is_disjoint(&s.team.confirmed)
+                    || c.team
+                        .raw
+                        .intersection(&s.team.raw)
+                        .filter(|key| !key.starts_with("initial:"))
+                        .count()
+                        >= 2
+            });
+        let top_strong_auto = single_credit_strong
+            && if has_vec {
+                (top.confirmed >= 2 && top_sim >= 0.35)
+                    || (top.confirmed >= 1 && top_sim >= 0.45)
+                    || (raw_non_initial(top) >= 2 && top_sim >= 0.50)
+            } else {
+                strong(top)
+            };
         let guard = ranked.len() >= 2
             && matches!(kind.as_str(), "patent" | "project")
             && out
@@ -929,7 +1018,8 @@ impl Block {
             if guard && top_sim < out.scores[1].similarity.max(out.scores[1].local) + 0.08 {
                 return Ok(out);
             }
-            if has_vec && top.confirmed == 0 && top.coauthor_overlap.is_empty() && top_sim < 0.35 {
+            let sim_floor = if kind == "patent" { 0.42 } else { 0.35 };
+            if has_vec && top.confirmed == 0 && top.coauthor_overlap.is_empty() && top_sim < sim_floor {
                 return Ok(out);
             }
             let finalists: Vec<_> = ranked
@@ -944,8 +1034,24 @@ impl Block {
                 })
                 .take(5)
                 .collect();
-            // 小桶的目录与本次署名、分数和排序无关，序列化后可复用整个前缀。
-            let mut catalog: Vec<_> = if people.len() <= 20 {
+            // 全部有效候选均为已绑定/争议受保护学者时无法自动归属，留给门户自认领，省去无效 LLM 调用。
+            if finalists.iter().all(|(_, (s, _))| s.protected()) {
+                return Ok(out);
+            }
+            let cluster_key = format!(
+                "cluster:{}",
+                out.credits.iter().min().copied().unwrap_or(first.id)
+            );
+            let llm_sig = cluster_llm_sig(kind, &works, &self.works, &finalists);
+            if cached_llm
+                .get(&cluster_key)
+                .is_some_and(|prev| prev == &llm_sig)
+            {
+                out.llm_sig = Some(llm_sig);
+                return Ok(out);
+            }
+            // 仅当桶内学者 <=5 人时保留稳定目录前缀复用缓存，大桶统一只发有效 top-5 finalists 瘦身提示词。
+            let mut catalog: Vec<_> = if people.len() <= 5 {
                 people.iter().collect()
             } else {
                 finalists.iter().map(|(_, (s, _))| *s).collect()
@@ -977,15 +1083,18 @@ impl Block {
                 )
                 .await?;
             let Some(winner) = answer.choice.checked_sub(1).and_then(|i| catalog.get(i)) else {
+                out.llm_sig = Some(llm_sig);
                 return Ok(out);
             };
             let Some((choice, _)) = finalists.into_iter().find(|(_, (s, _))| s.id == winner.id)
             else {
+                out.llm_sig = Some(llm_sig);
                 return Ok(out);
             };
             if answer.confidence < settings.link_min
                 || guard && (choice != 0 || answer.confidence < 0.88)
             {
+                out.llm_sig = Some(llm_sig);
                 return Ok(out);
             }
             out.answer = answer;
