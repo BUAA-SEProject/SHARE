@@ -365,8 +365,13 @@ async fn scholars(pool: &PgPool, ids: &[i64]) -> Result<Vec<Scholar>> {
  'keys',ARRAY(SELECT name_key FROM scholar_name_keys WHERE scholar_id=s.id AND key_kind IN ('canonical','initial')),
  'orgs',ARRAY(SELECT organization_id FROM scholar_org_memberships WHERE scholar_id=s.id),
  'organizations',ARRAY(SELECT o.canonical_name FROM scholar_org_memberships m JOIN organizations o ON o.id=m.organization_id WHERE m.scholar_id=s.id ORDER BY o.id),
- 'excluded',ARRAY(SELECT CASE WHEN primary_scholar_id=s.id THEN secondary_scholar_id ELSE primary_scholar_id END
- FROM disambiguation_exclusions WHERE pair_kind IN ('scholar_pair','scholar_merge') AND secondary_scholar_id IS NOT NULL AND s.id IN (primary_scholar_id,secondary_scholar_id)))
+ 'excluded',ARRAY(
+   SELECT secondary_scholar_id FROM disambiguation_exclusions
+   WHERE pair_kind IN ('scholar_pair','scholar_merge') AND secondary_scholar_id IS NOT NULL AND primary_scholar_id=s.id
+   UNION
+   SELECT primary_scholar_id FROM disambiguation_exclusions
+   WHERE pair_kind IN ('scholar_pair','scholar_merge') AND secondary_scholar_id IS NOT NULL AND secondary_scholar_id=s.id
+ ))
  FROM scholars s WHERE s.id=ANY($1) AND publication_status IN ('candidate','published') ORDER BY s.id")
  .bind(ids).fetch_all(pool).await.map_err(db)?;
     Ok(rows.into_iter().map(|s| s.0).collect())

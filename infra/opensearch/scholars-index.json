@@ -1,7 +1,9 @@
 {
   "settings": {
-    "number_of_shards": 1,
+    "number_of_shards": 2,
     "number_of_replicas": 0,
+    "refresh_interval": "5s",
+    "index.translog.durability": "async",
     "analysis": {
       "filter": {
         "share_cjk_pairs": {
@@ -46,11 +48,10 @@
         "properties": {
           "achievement_id": { "type": "keyword" },
           "type": { "type": "keyword" },
-          "title": { "type": "text", "analyzer": "share_cjk" },
+          "title": { "type": "keyword", "index": false, "doc_values": false },
           "statistical_year": { "type": "short" },
           "topic_ids": { "type": "keyword" },
-          "affiliation_org_id": { "type": "keyword" },
-          "organization_ids": { "type": "keyword" }
+          "affiliation_org_id": { "type": "keyword" }
         }
       },
       "source_version": { "type": "long" },

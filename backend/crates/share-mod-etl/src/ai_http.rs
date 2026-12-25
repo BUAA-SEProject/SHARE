@@ -674,7 +674,7 @@ pub(crate) async fn suggested(
     let actor = authorize(&s, r, &h, false, false).await?;
     let items:Vec<Value>=sqlx::query_scalar(&format!("{SUGGESTIONS} SELECT jsonb_build_object('id',g.public_id,
        'scholar_id',e.scholar,'name',g.display_label,'organization_name',o.canonical_name,'works',{WORKS})
-       FROM eligible e JOIN governance_cases g ON g.id=e.case_id JOIN organizations o ON o.id=g.organization_id ORDER BY g.priority_score DESC,g.id"))
+       FROM eligible e JOIN governance_cases g ON g.id=e.case_id JOIN organizations o ON o.id=g.organization_id ORDER BY g.priority_score DESC,g.id LIMIT 100"))
         .bind(actor).bind(None::<Uuid>).fetch_all(&s.pool).await.map_err(db)?;
     ok(json!({"items":items}))
 }

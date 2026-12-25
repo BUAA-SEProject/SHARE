@@ -31,5 +31,6 @@ SELECT d.id,
        END AS rebuild_scope,
        e.object_kind,
        e.object_public_id,
+       e.object_version,
        e.event_type, e.payload
 FROM due d JOIN outbox_events e ON e.id = d.outbox_event_id

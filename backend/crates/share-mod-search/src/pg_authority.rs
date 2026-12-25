@@ -243,7 +243,7 @@ impl AuthorityStore for PgAuthorityStore {
         let split: Option<Vec<Uuid>> = row.try_get("split_into_ids").ok().flatten();
         let status = achievement_status(&status_raw, rep, split.clone());
 
-        let authors = sqlx::query(
+        let authors_fut = sqlx::query(
             r#"
             SELECT c.raw_name, s.public_id AS scholar_id, c.role_code,
                    s.name AS canonical_name, o.canonical_name AS affiliation_name
@@ -256,9 +256,40 @@ impl AuthorityStore for PgAuthorityStore {
             "#,
         )
         .bind(db_id)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(map_db)?;
+        .fetch_all(&self.pool);
+
+        let orgs_fut = sqlx::query(
+            r#"
+            SELECT ao.role_code, ao.raw_organization_name, o.public_id AS org_public_id
+            FROM achievement_organizations ao
+            LEFT JOIN organizations o ON o.id = ao.organization_id
+            WHERE ao.achievement_id = $1
+            ORDER BY ao.id
+            "#,
+        )
+        .bind(db_id)
+        .fetch_all(&self.pool);
+
+        let classifications_fut = sqlx::query_scalar::<_, Value>(
+            r#"SELECT jsonb_build_object('system', t.system, 'version', t.system_version,
+                                        'code', t.code, 'name', t.name)
+               FROM achievement_classifications ac JOIN topics t ON t.id = ac.topic_id
+               WHERE ac.achievement_id = $1 ORDER BY ac.id"#,
+        )
+        .bind(db_id)
+        .fetch_all(&self.pool);
+
+        let sources_fut = sqlx::query(
+            r#"SELECT r.source_url, d.name, r.fetched_at
+               FROM source_records r JOIN data_sources d ON d.id = r.source_id
+               WHERE r.achievement_id = $1 ORDER BY r.fetched_at DESC, r.id"#,
+        )
+        .bind(db_id)
+        .fetch_all(&self.pool);
+
+        let (authors, orgs, classifications, sources) =
+            tokio::try_join!(authors_fut, orgs_fut, classifications_fut, sources_fut)
+                .map_err(map_db)?;
 
         let mut authors_display = Vec::new();
         let mut confirmed_scholars = Vec::new();
@@ -278,19 +309,6 @@ impl AuthorityStore for PgAuthorityStore {
             }
         }
 
-        let orgs = sqlx::query(
-            r#"
-            SELECT ao.role_code, ao.raw_organization_name, o.public_id AS org_public_id
-            FROM achievement_organizations ao
-            LEFT JOIN organizations o ON o.id = ao.organization_id
-            WHERE ao.achievement_id = $1
-            ORDER BY ao.id
-            "#,
-        )
-        .bind(db_id)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(map_db)?;
         let organization_relations: Vec<Value> = orgs
             .iter()
             .map(|o| {
@@ -315,26 +333,6 @@ impl AuthorityStore for PgAuthorityStore {
             identifiers.push(json!({"primary_identifier": primary}));
         }
 
-        let classifications: Vec<Value> = sqlx::query_scalar(
-            r#"SELECT jsonb_build_object('system', t.system, 'version', t.system_version,
-                                        'code', t.code, 'name', t.name)
-               FROM achievement_classifications ac JOIN topics t ON t.id = ac.topic_id
-               WHERE ac.achievement_id = $1 ORDER BY ac.id"#,
-        )
-        .bind(db_id)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(map_db)?;
-
-        let sources = sqlx::query(
-            r#"SELECT r.source_url, d.name, r.fetched_at
-               FROM source_records r JOIN data_sources d ON d.id = r.source_id
-               WHERE r.achievement_id = $1 ORDER BY r.fetched_at DESC, r.id"#,
-        )
-        .bind(db_id)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(map_db)?;
         let source_refs: Vec<_> = sources
             .iter()
             .map(|source| {

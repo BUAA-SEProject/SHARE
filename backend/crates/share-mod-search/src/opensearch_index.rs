@@ -838,12 +838,13 @@ impl OpenSearchIndex {
             &self.works_index
         };
         let body = bulk_body(index, docs);
-        let (missing_fields, failed) = self.send_bulk(index, docs, body.clone()).await?;
+        let (missing_fields, failed) = self.send_bulk(index, docs, body).await?;
         if !missing_fields {
             return Ok(failed);
         }
         self.extend_mapping(index).await?;
-        let (_, failed) = self.send_bulk(index, docs, body).await?;
+        let retry_body = bulk_body(index, docs);
+        let (_, failed) = self.send_bulk(index, docs, retry_body).await?;
         Ok(failed)
     }
 

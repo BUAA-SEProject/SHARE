@@ -122,7 +122,7 @@ pub async fn run_projector_tick(state: &AppState) -> Result<usize, AppError> {
         return Ok(0);
     }
 
-    let index = OpenSearchIndex::from_config(&state.config);
+    let index = std::sync::Arc::new(OpenSearchIndex::from_config(&state.config));
     let mut targets = Targets::default();
     for event in &claimed {
         targets.add(
@@ -290,7 +290,7 @@ impl Targets {
     async fn project(
         mut self,
         pool: &sqlx::PgPool,
-        index: &OpenSearchIndex,
+        index: &std::sync::Arc<OpenSearchIndex>,
         failed: &mut HashSet<i64>,
     ) -> Result<(), AppError> {
         let links: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
@@ -327,14 +327,35 @@ impl Targets {
             (true, self.scholars, include_str!("scholar_documents.sql")),
         ] {
             let ids = targets.keys().copied().collect::<Vec<_>>();
-            for chunk in ids.chunks(BATCH_LIMIT as usize) {
-                let docs = sqlx::query_as(sql)
-                    .bind(chunk)
-                    .fetch_all(pool)
-                    .await
-                    .map_err(db_error)?;
-                for id in index.bulk(scholars, &docs).await? {
+            // 最多 4 路并发拉取文档并执行 Bulk 写入，提升投影吞吐而不压垮 OpenSearch。
+            let chunk_size = (BATCH_LIMIT as usize).min(256);
+            let mut join_set = tokio::task::JoinSet::new();
+            let mut iter = ids.chunks(chunk_size).map(|c| c.to_vec());
+            let spawn_next = |set: &mut tokio::task::JoinSet<Result<Vec<Uuid>, AppError>>,
+                              chunk: Vec<Uuid>| {
+                let pool = pool.clone();
+                let index = std::sync::Arc::clone(index);
+                set.spawn(async move {
+                    let docs = sqlx::query_as(sql)
+                        .bind(&chunk)
+                        .fetch_all(&pool)
+                        .await
+                        .map_err(db_error)?;
+                    index.bulk(scholars, &docs).await
+                });
+            };
+            for _ in 0..4 {
+                if let Some(chunk) = iter.next() {
+                    spawn_next(&mut join_set, chunk);
+                }
+            }
+            while let Some(joined) = join_set.join_next().await {
+                let res = joined.map_err(|e| search_backend_unavailable(e.to_string()))??;
+                for id in res {
                     failed.extend(&targets[&id]);
+                }
+                if let Some(chunk) = iter.next() {
+                    spawn_next(&mut join_set, chunk);
                 }
             }
         }

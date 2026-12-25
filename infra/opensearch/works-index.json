@@ -1,7 +1,9 @@
 {
   "settings": {
-    "number_of_shards": 1,
+    "number_of_shards": 2,
     "number_of_replicas": 0,
+    "refresh_interval": "5s",
+    "index.translog.durability": "async",
     "analysis": {
       "filter": {
         "share_cjk_pairs": {
@@ -43,8 +45,7 @@
       "title": { "type": "text", "analyzer": "share_cjk" },
       "keywords": {
         "type": "text",
-        "analyzer": "share_cjk",
-        "fields": { "raw": { "type": "keyword", "normalizer": "share_lower", "ignore_above": 256 } }
+        "analyzer": "share_cjk"
       },
       "author_names": { "type": "text", "analyzer": "share_cjk" },
       "venue": { "type": "text", "analyzer": "share_cjk" },

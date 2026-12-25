@@ -121,6 +121,7 @@ struct Event {
     rebuild_scope: Option<String>,
     object_kind: String,
     object_public_id: uuid::Uuid,
+    object_version: i64,
     event_type: String,
     payload: serde_json::Value,
 }
@@ -128,12 +129,27 @@ struct Event {
 #[derive(Default)]
 struct Impact {
     summaries: bool,
+    full_summaries: bool,
+    summary_achievements: Vec<uuid::Uuid>,
+    summary_years: HashSet<i16>,
+    summary_types: HashSet<String>,
     full: bool,
     papers: Vec<uuid::Uuid>,
     scholars: Vec<uuid::Uuid>,
     /// 必须全量展开名下全部论文的学者（下架/拆分/撤销/被吸收方/缺省精确影响列表的事件）。
     /// 对于已公开且带显式 affected_achievement_ids 的归属/合并幸存者，跳过其未变动旧论文的 10x 写放大。
     full_expand_scholars: HashSet<uuid::Uuid>,
+}
+
+fn skip_coauthor_evidence_writes() -> bool {
+    matches!(
+        std::env::var("SKIP_COAUTHOR_EDGE_EVIDENCE_WRITES")
+            .ok()
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("1" | "true" | "yes" | "on")
+    )
 }
 
 impl Impact {
@@ -158,8 +174,45 @@ impl Impact {
                     event.event_type.as_str(),
                     event_type::SCHOLAR_UPSERTED | event_type::ACHIEVEMENT_UPSERTED
                 ) && change_kind == Some("contribution_link")));
-        self.summaries |= event.object_kind != "scholar"
+        let affects_summaries = event.object_kind != "scholar"
             && !matches!(change_kind, Some("contribution_link" | "identity_undo"));
+        if affects_summaries {
+            self.summaries = true;
+            if event.object_kind == "achievement" {
+                self.summary_achievements.push(event.object_public_id);
+                if let Some(ty) = payload["achievement_type"].as_str() {
+                    self.summary_types.insert(ty.to_string());
+                }
+                if let Some(year) = payload["statistical_year"].as_i64()
+                    && let Ok(y) = i16::try_from(year)
+                {
+                    self.summary_years.insert(y);
+                } else if payload.get("statistical_year").is_some_and(|v| v.is_null()) {
+                    self.summary_years.insert(0);
+                }
+                if let Some(year) = payload["before_statistical_year"].as_i64()
+                    && let Ok(y) = i16::try_from(year)
+                {
+                    self.summary_years.insert(y);
+                } else if payload
+                    .get("before_statistical_year")
+                    .is_some_and(|v| v.is_null())
+                {
+                    self.summary_years.insert(0);
+                }
+                // 新建(v1)、下架(ACHIEVEMENT_HIDDEN)或带旧年份的更新可安全分区重算；
+                // 其他更新/合并/拆分可能跨年迁移，安全回退至全量重算。
+                let safe_partitioned = event.object_version == 1
+                    || event.event_type == event_type::ACHIEVEMENT_HIDDEN
+                    || payload.get("before_statistical_year").is_some();
+                if !safe_partitioned {
+                    self.full_summaries = true;
+                }
+            } else {
+                // organization / topic 等维度变更影响全年份，走全量统计重算。
+                self.full_summaries = true;
+            }
+        }
         let ids_from = |key: &str| {
             payload[key]
                 .as_array()
@@ -298,6 +351,7 @@ async fn refresh(pool: &PgPool) -> Result<usize, sqlx::Error> {
     };
     if bootstrap || backfill_yearly_totals {
         impact.summaries = true;
+        impact.full_summaries = true;
         if bootstrap {
             impact.full = true;
         }
@@ -310,7 +364,8 @@ async fn refresh(pool: &PgPool) -> Result<usize, sqlx::Error> {
         .into_iter()
         .filter(|scope| both || dirty(scope))
         .collect();
-    if impact.summaries
+    if !skip_coauthor_evidence_writes()
+        && impact.summaries
         && !impact.full
         && (!impact.papers.is_empty() || !impact.scholars.is_empty())
     {
@@ -371,104 +426,185 @@ async fn rebuild(
     mut impact: Impact,
 ) -> Result<(), sqlx::Error> {
     if impact.summaries {
-        for delete in [
-            "DELETE FROM stat_yearly_totals WHERE data_scope = ANY($1)",
-            "DELETE FROM stat_org_yearly WHERE data_scope = ANY($1)",
-            "DELETE FROM stat_topic_yearly WHERE data_scope = ANY($1)",
-            "DELETE FROM stat_keyword_yearly WHERE data_scope = ANY($1)",
-        ] {
-            sqlx::query(delete).bind(&scopes).execute(&mut *tx).await?;
-        }
-        sqlx::query(include_str!("rebuild_stats_only.sql"))
-            .bind(&scopes)
-            .bind(version)
-            .execute(&mut *tx)
+        let mut use_full = impact.full_summaries || impact.summary_achievements.is_empty();
+        let mut dirty_types: Vec<String> = Vec::new();
+        let mut dirty_years: Vec<i16> = Vec::new();
+        if !use_full {
+            impact.summary_achievements.sort_unstable();
+            impact.summary_achievements.dedup();
+            let resolved: Vec<(String, i16)> = sqlx::query_as(
+                "SELECT type::text, COALESCE(statistical_year, 0)::smallint
+                 FROM achievements
+                 WHERE public_id = ANY($1::uuid[])",
+            )
+            .bind(&impact.summary_achievements)
+            .fetch_all(&mut *tx)
             .await?;
-    }
-    if impact.full {
-        for delete in [
-            "DELETE FROM coauthor_edge_evidences WHERE data_scope = ANY($1)",
-            "DELETE FROM coauthor_large_paper_authors WHERE data_scope = ANY($1)",
-        ] {
-            sqlx::query(delete).bind(&scopes).execute(&mut *tx).await?;
-        }
-        sqlx::query(concat!(
-            include_str!("rebuild_projection.sql"),
-            include_str!("rebuild_coauthors.sql")
-        ))
-        .bind(&scopes)
-        .execute(&mut *tx)
-        .await?;
-    } else {
-        if !impact.scholars.is_empty() {
-            impact.scholars.sort_unstable();
-            impact.scholars.dedup();
-            let mut full_ids: Vec<uuid::Uuid> =
-                impact.full_expand_scholars.iter().copied().collect();
-            full_ids.sort_unstable();
-            let partial_ids: Vec<uuid::Uuid> = impact
-                .scholars
-                .iter()
-                .copied()
-                .filter(|id| !impact.full_expand_scholars.contains(id))
-                .collect();
-            // 仅对下架/被吸收/拆分等需要全量展开的学者，或刚由 candidate 转 published 尚无合著投影行的学者
-            // 展开其全部论文；已公开的幸存者/归属目标只重算 affected_achievement_ids，消除 10x 无效写放大。
-            let papers: Vec<uuid::Uuid> = sqlx::query_scalar(
-                "WITH full_people AS (
-                    SELECT id FROM scholars WHERE public_id=ANY($1::uuid[])
-                 ), partial_people AS (
-                    SELECT s.id FROM scholars s
-                    WHERE s.public_id=ANY($3::uuid[])
-                      AND s.publication_status='published'
-                      AND NOT EXISTS (
-                          SELECT 1 FROM coauthor_edge_evidences e
-                          WHERE e.data_scope=ANY($2) AND e.scholar_a_id=s.id
-                      )
-                      AND NOT EXISTS (
-                          SELECT 1 FROM coauthor_edge_evidences e
-                          WHERE e.data_scope=ANY($2) AND e.scholar_b_id=s.id
-                      )
-                      AND NOT EXISTS (
-                          SELECT 1 FROM coauthor_large_paper_authors l
-                          WHERE l.data_scope=ANY($2) AND l.scholar_id=s.id
-                      )
-                 ), people AS MATERIALIZED (
-                    SELECT id FROM full_people
-                    UNION
-                    SELECT id FROM partial_people
-                 ), affected AS (
-                    SELECT achievement_id FROM contributions WHERE scholar_id IN (SELECT id FROM people)
-                    UNION SELECT achievement_id FROM coauthor_edge_evidences WHERE data_scope=ANY($2) AND scholar_a_id IN (SELECT id FROM people)
-                    UNION SELECT achievement_id FROM coauthor_edge_evidences WHERE data_scope=ANY($2) AND scholar_b_id IN (SELECT id FROM people)
-                    UNION SELECT achievement_id FROM coauthor_large_paper_authors WHERE data_scope=ANY($2) AND scholar_id IN (SELECT id FROM people)
-                 )
-                 SELECT a.public_id FROM achievements a JOIN affected ON affected.achievement_id=a.id
-                 WHERE a.type='paper' AND a.data_scope=ANY($2)")
-                .bind(&full_ids)
+            for (ty, y) in resolved {
+                impact.summary_types.insert(ty);
+                impact.summary_years.insert(y);
+            }
+            if impact.summary_types.is_empty() || impact.summary_years.is_empty() {
+                use_full = true;
+            } else {
+                dirty_types = impact.summary_types.into_iter().collect();
+                dirty_years = impact.summary_years.into_iter().collect();
+                // 漂移自愈保护：若存在未归并机构或非脏分区总数与权威表不一致（例如手工 SQL 修复），自动回退全量重算。
+                let has_drift: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (
+                         SELECT 1 FROM stat_org_yearly y
+                         JOIN organizations o ON o.id = y.organization_id
+                         WHERE o.status = 'merged' AND y.data_scope = ANY($1)
+                     ) OR (
+                         SELECT count(*) FROM achievements a
+                         WHERE a.publication_status = 'published'
+                           AND a.data_scope = ANY($1)
+                           AND (a.statistical_year IS NULL OR a.statistical_year <= EXTRACT(YEAR FROM CURRENT_DATE))
+                           AND (a.type <> 'award' OR a.type_details->>'release_status' = 'official')
+                           AND (a.type <> 'patent' OR a.type_details->>'granted_on' IS NOT NULL OR EXISTS (
+                               SELECT 1 FROM patent_publication_versions pv
+                               WHERE pv.achievement_id = a.id AND pv.is_grant AND pv.published_on IS NOT NULL
+                           ))
+                           AND NOT (a.type = ANY($2) AND COALESCE(a.statistical_year, 0) = ANY($3))
+                     ) <> COALESCE((
+                         SELECT sum(yt.year_total)::bigint FROM stat_yearly_totals yt
+                         WHERE yt.data_scope = ANY($1)
+                           AND NOT (yt.achievement_type = ANY($2) AND yt.stat_year = ANY($3))
+                     ), 0)",
+                )
                 .bind(&scopes)
-                .bind(&partial_ids)
-                .fetch_all(&mut *tx)
+                .bind(&dirty_types)
+                .bind(&dirty_years)
+                .fetch_one(&mut *tx)
                 .await?;
-            impact.papers.extend(papers);
+                if has_drift {
+                    use_full = true;
+                }
+            }
         }
-        impact.papers.sort_unstable();
-        impact.papers.dedup();
-        for ids in impact.papers.chunks(500) {
-            sqlx::query("DELETE FROM coauthor_edge_evidences
-                WHERE achievement_id IN (SELECT id FROM achievements WHERE public_id=ANY($1) AND data_scope=ANY($2))")
-                .bind(ids).bind(&scopes).execute(&mut *tx).await?;
-            sqlx::query("DELETE FROM coauthor_large_paper_authors
-                WHERE achievement_id IN (SELECT id FROM achievements WHERE public_id=ANY($1) AND data_scope=ANY($2))")
-                .bind(ids).bind(&scopes).execute(&mut *tx).await?;
+        if use_full {
+            for delete in [
+                "DELETE FROM stat_yearly_totals WHERE data_scope = ANY($1)",
+                "DELETE FROM stat_org_yearly WHERE data_scope = ANY($1)",
+                "DELETE FROM stat_topic_yearly WHERE data_scope = ANY($1)",
+                "DELETE FROM stat_keyword_yearly WHERE data_scope = ANY($1)",
+            ] {
+                sqlx::query(delete).bind(&scopes).execute(&mut *tx).await?;
+            }
+            sqlx::query(include_str!("rebuild_stats_only.sql"))
+                .bind(&scopes)
+                .bind(version)
+                .execute(&mut *tx)
+                .await?;
+        } else {
+            for delete in [
+                "DELETE FROM stat_yearly_totals WHERE data_scope = ANY($1) AND achievement_type = ANY($2) AND stat_year = ANY($3)",
+                "DELETE FROM stat_org_yearly WHERE data_scope = ANY($1) AND achievement_type = ANY($2) AND stat_year = ANY($3)",
+                "DELETE FROM stat_topic_yearly WHERE data_scope = ANY($1) AND achievement_type = ANY($2) AND stat_year = ANY($3)",
+                "DELETE FROM stat_keyword_yearly WHERE data_scope = ANY($1) AND achievement_type = ANY($2) AND stat_year = ANY($3)",
+            ] {
+                sqlx::query(delete)
+                    .bind(&scopes)
+                    .bind(&dirty_types)
+                    .bind(&dirty_years)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            sqlx::query(include_str!("rebuild_stats_partitioned.sql"))
+                .bind(&scopes)
+                .bind(version)
+                .bind(&dirty_types)
+                .bind(&dirty_years)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    if !skip_coauthor_evidence_writes() {
+        if impact.full {
+            for delete in [
+                "DELETE FROM coauthor_edge_evidences WHERE data_scope = ANY($1)",
+                "DELETE FROM coauthor_large_paper_authors WHERE data_scope = ANY($1)",
+            ] {
+                sqlx::query(delete).bind(&scopes).execute(&mut *tx).await?;
+            }
             sqlx::query(concat!(
-                include_str!("rebuild_coauthor_subset.sql"),
+                include_str!("rebuild_projection.sql"),
                 include_str!("rebuild_coauthors.sql")
             ))
             .bind(&scopes)
-            .bind(ids)
             .execute(&mut *tx)
             .await?;
+        } else {
+            if !impact.scholars.is_empty() {
+                impact.scholars.sort_unstable();
+                impact.scholars.dedup();
+                let mut full_ids: Vec<uuid::Uuid> =
+                    impact.full_expand_scholars.iter().copied().collect();
+                full_ids.sort_unstable();
+                let partial_ids: Vec<uuid::Uuid> = impact
+                    .scholars
+                    .iter()
+                    .copied()
+                    .filter(|id| !impact.full_expand_scholars.contains(id))
+                    .collect();
+                // 仅对下架/被吸收/拆分等需要全量展开的学者，或刚由 candidate 转 published 尚无合著投影行的学者
+                // 展开其全部论文；已公开的幸存者/归属目标只重算 affected_achievement_ids，消除 10x 无效写放大。
+                let papers: Vec<uuid::Uuid> = sqlx::query_scalar(
+                    "WITH full_people AS (
+                        SELECT id FROM scholars WHERE public_id=ANY($1::uuid[])
+                     ), partial_people AS (
+                        SELECT s.id FROM scholars s
+                        WHERE s.public_id=ANY($3::uuid[])
+                          AND s.publication_status='published'
+                          AND NOT EXISTS (
+                              SELECT 1 FROM coauthor_edge_evidences e
+                              WHERE e.data_scope=ANY($2) AND e.scholar_a_id=s.id
+                          )
+                          AND NOT EXISTS (
+                              SELECT 1 FROM coauthor_edge_evidences e
+                              WHERE e.data_scope=ANY($2) AND e.scholar_b_id=s.id
+                          )
+                          AND NOT EXISTS (
+                              SELECT 1 FROM coauthor_large_paper_authors l
+                              WHERE l.data_scope=ANY($2) AND l.scholar_id=s.id
+                          )
+                     ), people AS MATERIALIZED (
+                        SELECT id FROM full_people
+                        UNION
+                        SELECT id FROM partial_people
+                     ), affected AS (
+                        SELECT achievement_id FROM contributions WHERE scholar_id IN (SELECT id FROM people)
+                        UNION SELECT achievement_id FROM coauthor_edge_evidences WHERE data_scope=ANY($2) AND scholar_a_id IN (SELECT id FROM people)
+                        UNION SELECT achievement_id FROM coauthor_edge_evidences WHERE data_scope=ANY($2) AND scholar_b_id IN (SELECT id FROM people)
+                        UNION SELECT achievement_id FROM coauthor_large_paper_authors WHERE data_scope=ANY($2) AND scholar_id IN (SELECT id FROM people)
+                     )
+                     SELECT a.public_id FROM achievements a JOIN affected ON affected.achievement_id=a.id
+                     WHERE a.type='paper' AND a.data_scope=ANY($2)")
+                    .bind(&full_ids)
+                    .bind(&scopes)
+                    .bind(&partial_ids)
+                    .fetch_all(&mut *tx)
+                    .await?;
+                impact.papers.extend(papers);
+            }
+            impact.papers.sort_unstable();
+            impact.papers.dedup();
+            for ids in impact.papers.chunks(500) {
+                sqlx::query("DELETE FROM coauthor_edge_evidences
+                    WHERE achievement_id IN (SELECT id FROM achievements WHERE public_id=ANY($1) AND data_scope=ANY($2))")
+                    .bind(ids).bind(&scopes).execute(&mut *tx).await?;
+                sqlx::query("DELETE FROM coauthor_large_paper_authors
+                    WHERE achievement_id IN (SELECT id FROM achievements WHERE public_id=ANY($1) AND data_scope=ANY($2))")
+                    .bind(ids).bind(&scopes).execute(&mut *tx).await?;
+                sqlx::query(concat!(
+                    include_str!("rebuild_coauthor_subset.sql"),
+                    include_str!("rebuild_coauthors.sql")
+                ))
+                .bind(&scopes)
+                .bind(ids)
+                .execute(&mut *tx)
+                .await?;
+            }
         }
     }
     scopes.push("mixed");
@@ -502,6 +638,7 @@ mod tests {
             rebuild_scope: Some("real".into()),
             object_kind: kind.into(),
             object_public_id: Uuid::new_v4(),
+            object_version: 1,
             event_type: name.into(),
             payload,
         }

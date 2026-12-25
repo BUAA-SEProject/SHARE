@@ -198,14 +198,14 @@ async fn assemble_achievement_page(
         .map(|h| strip_summary_achievement(&h.summary))
         .collect();
 
-    // PIT 可能仍含刚隐藏的学者。保留原始署名，只移除失效的门户链接。
-    let ids: Vec<_> = results
+    // PIT 可能仍含刚隐藏的学者。保留原始署名，只移除失效的门户链接（去重回查，避免重复学者 ID 放大 SQL）。
+    let unique_ids: HashSet<Uuid> = results
         .iter()
         .filter_map(|r| r["confirmed_scholar_ids"].as_array())
         .flatten()
         .filter_map(public_id)
-        .map(ScholarId)
         .collect();
+    let ids: Vec<_> = unique_ids.into_iter().map(ScholarId).collect();
     if !ids.is_empty() {
         let published: HashSet<_> = services
             .authority

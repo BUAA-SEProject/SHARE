@@ -7,7 +7,20 @@ use hmac::{Hmac, Mac};
 use reqwest::{Client, Method, Url, header, redirect};
 use sha2::Sha256;
 use share_storage::{AppConfig, sha256_hex};
-use std::{sync::OnceLock, time::Duration};
+use std::{
+    collections::VecDeque,
+    sync::{Mutex, OnceLock},
+    time::Duration,
+};
+
+type UploadCache = Mutex<VecDeque<(String, usize, Vec<u8>)>>;
+
+/// 缓存最近 2 份离线上传原始文件（单份上限 20 MiB），避免多批离线导入每批重复从 RustFS 下载 20 MiB。
+static UPLOAD_CACHE: OnceLock<UploadCache> = OnceLock::new();
+
+fn upload_cache() -> &'static UploadCache {
+    UPLOAD_CACHE.get_or_init(|| Mutex::new(VecDeque::with_capacity(2)))
+}
 
 pub(super) struct Archive {
     config: AppConfig,
@@ -178,6 +191,13 @@ impl RawStore for Archive {
         if !(1..=20 * 1024 * 1024).contains(&size) {
             return Err(Failure::Limit);
         }
+        let cacheable = key.starts_with("imports/") || key.starts_with("uploads/");
+        if cacheable
+            && let Ok(cache) = upload_cache().lock()
+            && let Some((_, _, bytes)) = cache.iter().find(|(k, sz, _)| k == key && *sz == size)
+        {
+            return Ok(bytes.clone());
+        }
         let mut response = self.request(Method::GET, key, vec![]).await?;
         if response.content_length().is_some_and(|n| n != size as u64) {
             return Err(Failure::Integrity);
@@ -191,6 +211,13 @@ impl RawStore for Archive {
         }
         if body.len() != size {
             return Err(Failure::Integrity);
+        }
+        if cacheable && let Ok(mut cache) = upload_cache().lock() {
+            cache.retain(|(k, _, _)| k != key);
+            if cache.len() >= 2 {
+                cache.pop_back();
+            }
+            cache.push_front((key.to_owned(), size, body.clone()));
         }
         Ok(body)
     }

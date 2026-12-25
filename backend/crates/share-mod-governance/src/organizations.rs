@@ -328,22 +328,32 @@ async fn related_works(tx: &mut PgTx<'_>, organizations: &[i64]) -> Result<Vec<i
 }
 
 async fn publish_works(tx: &mut PgTx<'_>, affected: &[i64], organizations: &[Uuid]) -> Result<()> {
-    let changes=sqlx::query_as("WITH changed AS (UPDATE achievements SET version=version+1,updated_at=now()
+    let changes: Vec<(Uuid, i64, Value)> = sqlx::query_as("WITH changed AS (UPDATE achievements SET version=version+1,updated_at=now()
         WHERE id=ANY($1) RETURNING public_id,version,publication_status,data_scope,type,statistical_year)
         SELECT public_id,version,jsonb_build_object('data_scope',data_scope,'achievement_type',type,
         'statistical_year',statistical_year,'affected_org_ids',$2::uuid[]) FROM changed WHERE publication_status='published'")
         .bind(affected).bind(organizations).fetch_all(&mut **tx).await.map_err(db)?;
-    for (id, version, payload) in changes {
-        publish_change(
-            tx,
-            Target::Achievement,
-            id,
-            version,
-            share_domain::outbox_events::event_type::ACHIEVEMENT_UPSERTED,
-            PRIORITY_NORMAL,
-            payload,
-        )
-        .await?;
+    if changes.is_empty() {
+        return Ok(());
+    }
+    const CONSUMERS: &[share_domain::OutboxConsumer] = &[
+        share_domain::OutboxConsumer::SearchProjector,
+        share_domain::OutboxConsumer::StatsProjector,
+    ];
+    for chunk in changes.chunks(2_000) {
+        let inputs: Vec<share_storage::OutboxEventInput<'_>> = chunk
+            .iter()
+            .map(|(id, version, payload)| share_storage::OutboxEventInput {
+                object_kind: share_domain::outbox_events::object_kind::ACHIEVEMENT,
+                object_public_id: *id,
+                object_version: *version,
+                event_type: share_domain::outbox_events::event_type::ACHIEVEMENT_UPSERTED,
+                priority: PRIORITY_NORMAL,
+                payload: payload.clone(),
+                consumers: CONSUMERS,
+            })
+            .collect();
+        share_storage::publish_outbox_batch_in_tx(tx, &inputs).await?;
     }
     Ok(())
 }

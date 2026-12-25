@@ -30,6 +30,7 @@ struct Job {
 
 pub(crate) async fn tick(state: &AppState) -> Result<usize, AppError> {
     let mut processed = 0;
+    let mut shared_transport: Option<(Mailbox, AsyncSmtpTransport<Tokio1Executor>)> = None;
     for _ in 0..16 {
         let Some(job) = claim(state).await? else {
             break;
@@ -41,7 +42,33 @@ pub(crate) async fn tick(state: &AppState) -> Result<usize, AppError> {
                 .await
                 .map_err(StorageError::Db)?;
         let outcome = match recipient {
-            Some(email) => send(&state.config, &job, &email).await,
+            Some(email) => {
+                if !state.config.email_channel_ready() {
+                    Err("SMTP_UNAVAILABLE")
+                } else {
+                    if shared_transport.is_none() {
+                        match build_transport(&state.config) {
+                            Ok(built) => shared_transport = Some(built),
+                            Err(code) => {
+                                finish(state, job, Err(code)).await?;
+                                processed += 1;
+                                continue;
+                            }
+                        }
+                    }
+                    let (sender, transport) = shared_transport.as_ref().expect("transport built");
+                    deliver_with_transport(
+                        &state.config,
+                        sender.clone(),
+                        transport,
+                        job.public_id,
+                        &email,
+                        "SHARE 通知",
+                        job.summary.clone(),
+                    )
+                    .await
+                }
+            }
             None => Err("RECIPIENT_DISABLED"),
         };
         finish(state, job, outcome).await?;
@@ -140,13 +167,6 @@ async fn finish(
     Ok(())
 }
 
-async fn send(config: &AppConfig, job: &Job, email: &str) -> Result<(), &'static str> {
-    if !config.email_channel_ready() {
-        return Err("SMTP_UNAVAILABLE");
-    }
-    send_message(config, job.public_id, email, "SHARE 通知", job.summary.clone()).await
-}
-
 pub async fn send_withdraw_token(
     config: &AppConfig,
     request: Uuid,
@@ -222,13 +242,9 @@ fn render_ops_html(subject: &str, body: &str, portal_url: Option<&str>) -> Strin
     )
 }
 
-async fn send_message(
+fn build_transport(
     config: &AppConfig,
-    id: Uuid,
-    email: &str,
-    subject: &str,
-    body: String,
-) -> Result<(), &'static str> {
+) -> Result<(Mailbox, AsyncSmtpTransport<Tokio1Executor>), &'static str> {
     if !matches!(config.app_env.as_str(), "development" | "test")
         && !(config.smtp_tls_enabled && config.smtp_secret_configured)
     {
@@ -243,9 +259,6 @@ async fn send_message(
     if sender.name.is_none() {
         sender.name = Some("SHARE 学术成果共享平台".into());
     }
-    let recipient = email
-        .parse::<Mailbox>()
-        .map_err(|_| "SMTP_INVALID_ADDRESS")?;
     let mut builder = if config.smtp_tls_enabled {
         if port == 465 {
             AsyncSmtpTransport::<Tokio1Executor>::relay(host)
@@ -263,7 +276,25 @@ async fn send_message(
         let username = config.smtp_login_username(sender.email.as_ref());
         builder = builder.credentials(Credentials::new(username, password.clone()));
     }
-    let transport = builder.port(port).timeout(Some(SMTP_TIMEOUT)).build();
+    let transport = builder
+        .port(port)
+        .timeout(Some(SMTP_TIMEOUT))
+        .build();
+    Ok((sender, transport))
+}
+
+async fn deliver_with_transport(
+    config: &AppConfig,
+    sender: Mailbox,
+    transport: &AsyncSmtpTransport<Tokio1Executor>,
+    id: Uuid,
+    email: &str,
+    subject: &str,
+    body: String,
+) -> Result<(), &'static str> {
+    let recipient = email
+        .parse::<Mailbox>()
+        .map_err(|_| "SMTP_INVALID_ADDRESS")?;
     let html_body = render_ops_html(subject, &body, config.public_base_url.as_deref());
     let message = Message::builder()
         .from(sender)
@@ -278,4 +309,15 @@ async fn send_message(
         Ok(Err(_)) => Err("SMTP_UNAVAILABLE"),
         Err(_) => Err("SMTP_TIMEOUT"),
     }
+}
+
+async fn send_message(
+    config: &AppConfig,
+    id: Uuid,
+    email: &str,
+    subject: &str,
+    body: String,
+) -> Result<(), &'static str> {
+    let (sender, transport) = build_transport(config)?;
+    deliver_with_transport(config, sender, &transport, id, email, subject, body).await
 }
