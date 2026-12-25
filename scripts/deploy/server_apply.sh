@@ -16,6 +16,8 @@ echo "    frontend=${APPLY_FRONTEND} backend=${APPLY_BACKEND} migrations=${APPLY
 mkdir -p "${APP_DIR}/.rollback" "${APP_DIR}/infra/postgres/migrations"
 
 if [ "${APPLY_MIGRATIONS}" = "true" ] && [ -d "${STAGE_DIR}/migrations" ]; then
+  echo "==> Stopping background workers before SQL migrations to avoid DDL deadlocks"
+  sudo systemctl stop share-collector share-projector || true
   echo "==> Syncing SQL migrations and applying incremental (0002+) files"
   cp -f "${STAGE_DIR}"/migrations/*.sql "${APP_DIR}/infra/postgres/migrations/"
   PG_CTR=$(docker ps --format "{{.Names}}" | grep -i postgres | head -n1 || true)
@@ -30,6 +32,9 @@ if [ "${APPLY_MIGRATIONS}" = "true" ] && [ -d "${STAGE_DIR}/migrations" ]; then
     done
   else
     echo "WARN: Postgres container not found; skipping SQL migrations"
+  fi
+  if [ "${APPLY_BACKEND}" != "true" ]; then
+    sudo systemctl start share-collector share-projector
   fi
 fi
 
