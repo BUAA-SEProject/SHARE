@@ -1,7 +1,7 @@
 # Change Proposal: `04-search-projection` — OpenSearch 检索投影、精准置顶加权 BM25、PIT 分页与逐页可见性核对
 
 - **所属波次**：`wave1`
-- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../docs/dev/contracts/operation-routing.json)）
+- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../../docs/dev/contracts/operation-routing.json)）
 - **涉及需求与规则**：FR：`FR06, FR07, FR08`；DI：`DI10, DI11, DI20, DI21`
 - **涉及验收场景**：`AC09, AC11, AC13, AC43, AC46, AC52`（当前全部 `not_executed`）
 

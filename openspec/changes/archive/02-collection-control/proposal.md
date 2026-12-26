@@ -1,7 +1,7 @@
 # Change Proposal: `02-collection-control` — 来源登记、文件上传预览与采集任务调度控制
 
 - **所属波次**：`wave1`
-- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../docs/dev/contracts/operation-routing.json)）
+- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../../docs/dev/contracts/operation-routing.json)）
 - **涉及需求与规则**：FR：`FR02, FR03, FR14`；DI：`DI07, DI09`
 - **涉及验收场景**：`AC05, AC07, AC32, AC35, AC40, AC54`（当前全部 `not_executed`）
 

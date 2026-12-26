@@ -15,20 +15,21 @@ state "待补正 needs_changes" as Changes
 state "已批准 approved" as Approved
 state "已驳回 rejected" as Rejected
 state "已撤回 withdrawn" as Withdrawn
-[*] --> Draft
-Draft --> Draft : 本人编辑 / 版本匹配
-Draft --> Submitted : 本人送审 / 必填字段齐全
-Submitted --> Changes : 非提交人管理员要求补充
-Changes --> Changes : 本人编辑 / 版本匹配
+[*] --> Draft : 有效门户所有者创建\n(Submission / 白名单 FieldPatch Correction)
+Draft --> Draft : 本人编辑 / expected_version 匹配
+Draft --> Submitted : 本人送审 / 必填身份或补丁与公开证据齐全
+Submitted --> Changes : 非提交人管理员要求补充并记录理由
+Changes --> Changes : 本人修改材料 / expected_version 匹配
 Changes --> Submitted : 本人重新送审
-Submitted --> Approved : 非提交人管理员批准\n绑定仍有效、目标版本匹配
+Submitted --> Approved : 非提交人管理员批准\n重验账号与门户 active 绑定有效且 target_version 匹配
 Submitted --> Rejected : 非提交人管理员驳回并说明理由
 Draft --> Withdrawn : 本人撤回
 Submitted --> Withdrawn : 本人撤回
 Changes --> Withdrawn : 本人撤回
 note right of Submitted
-送审后冻结内容；审批与撤回只有先提交者生效
-绑定失效或目标变更时不得直接批准
+送审后冻结内容；审批与本人撤回并发竞争时仅先提交事务生效；
+绑定已解除或目标实体版本已推进(409)时严禁直接批准；
+涉及主标识/署名/机构/分类的结构性异议走 GovernanceProposal -> ReviewCase
 end note
 Approved --> [*]
 Rejected --> [*]

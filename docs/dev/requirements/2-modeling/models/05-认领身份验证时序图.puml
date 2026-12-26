@@ -1,6 +1,6 @@
 @startuml
 skinparam defaultFontName Microsoft YaHei
-skinparam defaultFontSize 17
+skinparam defaultFontSize 16
 skinparam backgroundColor white
 skinparam shadowing false
 skinparam ArrowColor #355C4D
@@ -14,38 +14,40 @@ skinparam noteBorderColor #C7AC64
 skinparam sequenceMessageAlign center
 autonumber
 actor "申请人" as U
-participant "平台API" as API
-database "申请与验证存储" as DB
+participant "平台API\n(share-api)" as API
+database "权威存储\n(PostgreSQL 17)" as DB
 participant "SMTP / ORCID" as Ext
-actor "审核管理员" as A
-U -> API : 提交申请与公开关联材料
-API -> DB : 创建claim与evidence_version
-alt 机构邮箱
- U -> API : POST email-challenges（登记域名邮箱）
- API -> DB : 保存HMAC、5分钟截止、版本与限次
- API -> Ext : TLS SMTP发送6位验证码
- U -> API : POST email-verifications（challenge_id, code）
- API -> DB : 限次、期限、账号与版本校验；一次性消费
-else ORCID授权码
- U -> API : GET orcid/start
- API -> DB : state摘要绑定账号／申请／版本，10分钟
- API --> U : 302官方授权端点，scope=/authenticate
- U -> Ext : 登录并授权
- Ext --> U : 回到已登记HTTPS callback（code, state）
- U -> API : 同一登录会话调用callback
- API -> DB : 短事务CAS unused→exchanging
- API -> Ext : 事务外POST /oauth/token换码
- Ext --> API : 返回认证orcid；超时则要求重新授权
- API -> DB : 重检未撤回与版本；写证明、consumed
+actor "审核管理员\n(非申请人)" as A
+U -> API : POST /api/v1/claims（公开关联材料、可选multi_portal_reason、幂等键）
+API -> DB : 创建申请（version=1, evidence_version=1, 已提交/unverified）
+alt 渠道1：登记域名机构邮箱验证码
+ U -> API : POST email-challenges（IDNA精确匹配登记高校域名）
+ API -> DB : 保存6位码HMAC摘要、5分钟截止、限次与evidence_version
+ API -> Ext : 异步投递验证码邮件（不阻塞API连接池）
+ U -> API : POST email-verifications（challenge_id, code, evidence_version）
+ API -> DB : 核验限次/时效/账号/版本；一次性消费并写7天verified证明
+else 渠道2：ORCID官方OAuth授权码
+ U -> API : GET orcid/start（绑定evidence_version）
+ API -> DB : 保存128位随机state摘要（绑定账号/申请/版本，10分钟有效）
+ API --> U : 302跳转ORCID官方授权页（scope=/authenticate）
+ U -> Ext : 登录ORCID并同意授权
+ Ext --> U : 重定向至预登记HTTPS callback（code, state）
+ U -> API : 同一登录会话请求 /api/v1/identity/orcid/callback
+ API -> DB : 短事务原子CAS抢占 unused -> exchanging（不持锁跨HTTP）
+ API -> Ext : 数据库事务外 POST /oauth/token 换取认证orcid
+ Ext --> API : 返回认证orcid（超时则记受控失败，不盲重放同code）
+ API -> DB : 短事务重验未撤回与版本未变；写7天verified证明并置consumed
+else 渠道3：管理员公开渠道人工替代核实
+ A -> API : POST manual-control-evidence（公开渠道、URL、24h内checked_at、双版本）
+ API -> DB : 核验非自审与双版本；写verifier_id与7天manual_verified证明
 end
-API -> DB : 控制状态verified，证明有效7天
-API --> U : 待审核；控制验证不直接授予门户权限
-A -> API : POST decision（理由、expected_version、幂等键）
-API -> DB : 重检守卫；绑定＋决定＋审计＋outbox同事务
-API --> A : 200通过；冲突409保留待审
+API -> DB : 材料齐全且证明有效，claim_status推进至待审核
+API --> U : 状态转待审核（控制证明绝不自动授予门户绑定）
+A -> API : POST /api/v1/claims/{id}/decision（approve/reject/request_supplement、理由、expected_version、幂等键）
+API -> DB : 重验非自审、7天证明未过期、双版本与门户零active绑定；\n单事务提交OwnershipBinding＋决定＋审计＋通知Outbox
+API --> A : 200批准生效（若并发已被占用则返回409并保留待审与冲突标记）
 note over API,DB
-任何证据补正同事务增版本并置unverified，旧回调失效
-无可用渠道时管理员另记人工控制证据，仍需归属审批
-错误／超时分支不写verified；code、token不入日志
+任何证据补正同事务递增evidence_version、重置unverified并作废全部旧挑战与旧证明；
+前端消费OAuth回调后立即清理URL参数；验证码、code、token与密钥严禁写入日志
 end note
 @enduml

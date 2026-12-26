@@ -43,7 +43,9 @@ G --> S : 版本有效，保持结果与total一致
 S --> UI : results、filters、解释、snapshot_id、next_cursor
 UI --> U : 结果或合法空状态；演示数据显式标记
 note over S,I
-普通数据更新不改变同一快照分页；权限撤销优先于快照。
+普通数据更新不改变同一快照分页；权限撤销（takedown_ver）优先于快照。
 不能用实时offset冒充快照游标；下架使旧快照整体失效。
+Baseline 3.0 / ADR11：无锁 Bytes 缓存与滚动 PIT 池支撑高并发检索、
+/public/home-overview 与 /statistics/keyword-insights（默认 real 范围）。
 end note
 @enduml

@@ -1,6 +1,6 @@
 # Verification Scenarios: `03-etl-pipeline`
 
-以下场景直接映射自 [`acceptance.json`](../../../../docs/dev/design-input/contracts/acceptance.json)，实现完成后须编写对应的自动化测试并保留脱敏后的运行证据（严禁保存密码、Cookie、令牌或 OAuth code，不手工伪填通过）。
+以下场景直接映射自 [`acceptance.json`](../../../../../docs/dev/design-input/contracts/acceptance.json)，实现完成后须编写对应的自动化测试并保留脱敏后的运行证据（严禁保存密码、Cookie、令牌或 OAuth code，不手工伪填通过）。
 
 ## AC06 (`process_batch`)
 - **Given**：10000条输入分成10批，每批1000条，含重复来源

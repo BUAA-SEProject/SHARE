@@ -1,6 +1,6 @@
 @startuml
 skinparam defaultFontName Microsoft YaHei
-skinparam defaultFontSize 18
+skinparam defaultFontSize 16
 skinparam shadowing false
 skinparam backgroundColor white
 skinparam ArrowColor #355C4D
@@ -8,71 +8,90 @@ skinparam stateBackgroundColor #EDF3EC
 skinparam classBackgroundColor #EDF3EC
 hide empty description
 top to bottom direction
-skinparam nodesep 80
-skinparam ranksep 70
-class "账号" as Account {
-  用户名 / 邮箱 / 角色
+skinparam nodesep 65
+skinparam ranksep 60
+class "账号 Account" as Account {
+  public_id / 用户名 / 邮箱 / is_admin
   pending | active | disabled
-  +激活()
-  +禁用与恢复()
+  +激活与会话校验()
+  +双轨角色治理(CLI引导 / 后台接口)()
+  +状态启停(末位管理员保护)()
 }
-class "学者" as Scholar {
-  姓名 / 来源映射
+class "学者 Scholar" as Scholar {
+  public_id / 姓名 / 6类姓名键 / 局部唯一ORCID
   candidate | published | hidden | merged | rejected
-  +确认人员关联()
+  +门户展示编辑与疑似成果确认()
 }
-class "门户绑定" as Binding {
+class "门户绑定 OwnershipBinding" as Binding {
   active | revoked
-  版本 / 审批申请ID
+  revoked原因: dispute | released | privacy_hidden
+  version / 批准申请ID
 }
-class "补录单" as Submission {
-  状态 / 材料 / 版本
-  +送审()
-  +审批()
+class "成果 Achievement" as Achievement {
+  public_id / 四类type / data_scope
+  pending_review | published | hidden | merged | split | rejected
+  +发布、下架与合并拆分()
 }
-class "成果" as Achievement {
-  类型 / 发布状态 / 来源
-  +发布与下架()
+class "补录单 Submission" as Submission {
+  draft | submitted | needs_changes | approved | rejected | withdrawn
+  材料 / manual_public来源 / version
 }
-class "更正单" as Correction {
-  目标版本 / 字段补丁
-  +核对当前数据()
+class "更正单 Correction" as Correction {
+  target_type / target_version / FieldPatch白名单
+  draft | submitted | needs_changes | approved | rejected | withdrawn
 }
-class "复核单" as ReviewCase {
-  类型 / 目标 / 状态
-  原因 / 版本 / 决定
-  +记录审核依据()
+class "传统复核单 ReviewCase" as ReviewCase {
+  case_type / S1..S3 / open | resolved
+  GovernanceProposal / ReviewDecisionPayload
 }
-class "字段决定" as Decision {
-  字段 / 值 / 来源依据
-  人工或来源 / 决定人 / 版本
+class "字段级决定 FieldDecision" as Decision {
+  字段名 / 当前值 / source | manual
+  来源记录版本 / 决定人 / version
 }
-class "分类关联" as Classification {
-  领域ID / 体系版本
-  映射版本 / 依据 / 状态
+class "分类关联 Classification" as Classification {
+  topic-v1(含26一级学科) / 教育部2022参照
+  draft | approved | retired 映射版本
 }
-class "站内通知" as Notification {
-  事件ID / 接收账号
-  已读时间
+class "个人信息异议 PrivacyRequest" as Privacy {
+  hide_portal | correct_profile | other
+  submitted | approved | rejected | withdrawn
+  +免登提交与匿名令牌撤回(DI32)()
+}
+class "AI消歧案件 GovernanceCase" as AiCase {
+  contribution_micro_cluster | scholar_pair
+  unassessed | awaiting_evidence | needs_human_review | resolved
+  90s脏桶租约 / 语义向量与N-choose-1证据
+}
+class "可逆治理账本 GovernanceDecision" as AiDecision {
+  rule | ai | human | scholar_self
+  前后JSON快照 / contribution_history / 亚分账单
+  +一键事务级回滚(undo_decision_tx + 排斥锁)(DI33)()
+}
+class "站内通知 Notification" as Notification {
+  event_id / 接收账号 / read_at
+  异步邮件5次退避与死信重发
 }
 Account "1" -- "0..*" Binding
 Scholar "1" -up- "0..*" Binding
 Account "1" -- "0..*" Submission
-Submission "0..*" -- "0..1" Achievement : 审批结果
+Submission "0..*" -- "0..1" Achievement : 审批发布
 Account "1" -- "0..*" Correction
-Correction "0..*" -- "1" Achievement : 目标
+Correction "0..*" -- "0..1" Achievement : 目标成果
 Correction "0..*" -- "0..1" Scholar : 目标学者
 Achievement "1" -- "0..*" Decision
 Scholar "1" -- "0..*" Decision
 Achievement "1" -- "0..*" Classification
+Scholar "1" -- "0..*" Privacy : 异议目标
+AiCase "0..*" -- "0..*" Scholar : 候选学者
+AiCase "0..*" -- "0..*" Achievement : 涉案署名成果
+AiCase "0..1" -- "0..*" AiDecision : 产出与撤销
+Account "0..1" -- "0..*" AiDecision : 人工裁决/学者自决
 Account "1" -- "0..*" Notification
-Account "1" -- "0..*" ReviewCase : 提交或审核
+Account "1" -- "0..*" ReviewCase : 提交或回避审核
 ReviewCase "0..*" -- "0..1" Achievement : 目标成果
 ReviewCase "0..*" -- "0..1" Scholar : 目标学者
-ReviewCase "1" -right- "0..*" Notification
-note left of Binding : 每学者至多1个有效绑定\n合并和拆分不得自动转移权限
-Binding -[hidden]right- Correction
-Correction -[hidden]right- ReviewCase
-ReviewCase -[hidden]right- Submission
-Scholar -[hidden]right- Achievement
+note left of Binding
+每学者至多 1 个 active 绑定；
+合并、拆分、主动解绑或隐私隐藏均不自动转移权限
+end note
 @enduml

@@ -1,7 +1,7 @@
 # Change Proposal: `00-foundation` — 公共底座与共享内核（波次 0 冻结门槛）
 
 - **所属波次**：`wave0`
-- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../docs/dev/contracts/operation-routing.json)）
+- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../../docs/dev/contracts/operation-routing.json)）
 - **涉及需求与规则**：FR：`公共底座/前端`；DI：`公共底座/前端`
 - **涉及验收场景**：`底座/前端集成验收`（当前全部 `not_executed`）
 

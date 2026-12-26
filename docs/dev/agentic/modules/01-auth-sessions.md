@@ -1,6 +1,6 @@
 # Agentic Coding 模块证据记录：`01-auth-sessions`
 
-- **对应任务包**：[01-auth-sessions](../../../../openspec/changes/01-auth-sessions/proposal.md)；分支 `feat/01-auth-sessions`，输入版本 `0e27003`。
+- **对应任务包（已归档）**：[01-auth-sessions](../../../../openspec/changes/archive/01-auth-sessions/proposal.md)；**As-Built 现行规格**：[`openspec/specs/01-auth-sessions.md`](../../../../openspec/specs/01-auth-sessions.md)；历史开发分支 `feat/01-auth-sessions`，初始输入版本 `0e27003`。
 - **2026-12-02 / 检查点 1**：组员已确认模块认领；开发与自测由第 1 组 GPT 辅助。本轮只交付任务拆解和注册输入边界；无提交或 PR，等待人工检查。
 
 ## 1 规范—代码—测试映射
@@ -8,7 +8,7 @@
 | 操作 / 验收 | 实现 | 本次核验 | 边界 |
 | --- | --- | --- | --- |
 | `register` / DI02 / AC01 的输入前置条件 | [RegisterRequest](../../../../backend/crates/share-mod-auth/src/registration.rs) | [7 项输入测试](../../../../backend/crates/share-mod-auth/tests/register_input.rs)：字段集合和类型、用户名、密码、显示名、邮箱匹配键、长度边界与无效邮箱、地址字面量 | 未接 HTTP、未创建账号、未发送邮件；AC01 仍为 `not_executed`。未测行覆盖率。 |
-| 12 个 HTTP 操作与 2 个内部命令 | [模块任务清单](../../../../openspec/changes/01-auth-sessions/tasks.md) | 对照 proposal、设计输入及 OpenAPI 引用的响应 Schema，区分鉴权和 HTTP 幂等 | 拆解不是实现；其余接口的实现与业务验收不计入本轮。 |
+| 12 个 HTTP 操作与 2 个内部命令 | [模块任务清单](../../../../openspec/changes/archive/01-auth-sessions/tasks.md) | 对照 proposal、设计输入及 OpenAPI 引用的响应 Schema，区分鉴权和 HTTP 幂等 | 拆解不是实现；其余接口的实现与业务验收不计入本轮。 |
 
 本次模块测试实际输出节选（不含凭据或请求内容）：
 
@@ -143,3 +143,16 @@ test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
   - `check-docs`：104 份 Markdown、458 个本地链接（0 坏链）、182 个文件扫描（0 敏感信息泄露）、97 个操作双射一致、60 个验收场景保持 `not_executed`。
   - `check-contracts`：`status: passed`（97 操作、116 字段、32 规则、40 Schema、31 示例）。
   - `check-rust`：`cargo test --workspace` 全工作区通过（含 `share-api` `foundation_freeze` 7 项、`share-mod-auth` 103 项及全部其余 crate，0 失败）。
+
+## 9 2026-12-24 至 2026-12-26 基线 3.0 演进与实测收口
+
+- **真实演进提交（`main`）**：
+  - `78bc54d`（2026-12-24）：支持 `SMTP_USERNAME` 认证配置。
+  - `a0dbc8e`（2026-12-24）：注册激活与密码重置邮件升级为品牌化 Multipart HTML 模板。
+  - `d8d7f03`（2026-12-24）：上线后台角色管理接口 `POST /api/v1/admin/accounts/{account_id}/role`（`set_account_role`，支持防自降权与末位管理员保护，对齐 `DI01` / `AC62`），支撑 `AdminUsersView.vue`；原 CLI 仅授角色规则在 Baseline 3.0 调整为“CLI + 后台双轨”。
+  - `c6155ca`（2026-12-25）：Wave 1 性能与连接池/认证加固（`share-mod-auth` 同步优化）。
+- **现行接口与模块 CLI**：13 个 HTTP 操作 + 2 个内部 CLI 二进制（`set-admin-role`、`expire-pending-accounts`），独占表覆盖 `accounts`、`sessions`、`auth_tokens`（Schema v2.20）。
+- **2026-12-26 隔离库实测结果（`05-real-test-and-coverage.txt` / `05b-per-crate-coverage.txt`）**：
+  - 20 份 SQL 迁移（`0001`–`0020`）全量重放 + `verify_schema_v2.sql` 通过；`cargo clippy --workspace --all-targets -- -D warnings` 0 告警。
+  - `cargo test --workspace` 中 `share-mod-auth` 默认测试 **106 passed / 0 failed / 0 ignored**（含 `lib` 5 项及 15 个集成测试套件）。
+  - `cargo llvm-cov` 默认测试实测行覆盖率：**91.24%**（2,927 / 3,208 行，区域覆盖率 82.82%，函数覆盖率 85.37%，**达标 ≥80% 且超过 90%**）。

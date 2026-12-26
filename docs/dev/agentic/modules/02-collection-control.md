@@ -1,6 +1,6 @@
 # 成员 2 · 来源登记、导入与采集控制
 
-2026-12-21，成员 2。基于 `0e27003` 在本地分支 `feat/02-collection-control` 实现 [02 任务包](../../../../openspec/changes/02-collection-control/proposal.md)。需求为 FR02、FR03、FR14，依据 DI07、DI08、DI09、DI17、DI31 和 [OpenAPI](../../contracts/openapi.json)。本次仅修改 [采集模块](../../../../backend/crates/share-mod-collection/)、依赖锁文件及本文档。进度按个人分工的文件白名单记录在此。
+2026-12-21，成员 2。基于 `0e27003` 在本地分支 `feat/02-collection-control` 实现 [02 任务包（已归档）](../../../../openspec/changes/archive/02-collection-control/proposal.md)，对应 **As-Built 现行规格**：[`openspec/specs/02-collection-control.md`](../../../../openspec/specs/02-collection-control.md)。需求为 FR02、FR03、FR14，依据 DI07、DI08、DI09、DI17、DI31 和 [OpenAPI](../../contracts/openapi.json)。本次仅修改 [采集模块](../../../../backend/crates/share-mod-collection/)、依赖锁文件及本文档。进度按个人分工的文件白名单记录在此。
 
 ## 规范、代码与测试
 
@@ -51,3 +51,13 @@ make check-all
 ```
 
 AI 自审发现任务详情原先只返回空的发布进度，修改为只读关联 source_records 和 achievements，按去重成果统计已关联、已发布与待审数，重新运行模块测试通过。人工评审尚未进行，暂无人工额外发现、签核或人工修正案例。
+
+## 2026-12-23 至 2026-12-26 基线 3.0 演进与实测收口
+
+- **真实演进提交（`main`）**：
+  - `5b223af`（2026-12-23）：新增采集实体联想 `GET /api/v1/admin/collection/lookup`（`lookup_collection_entities`）、规模预估 `POST /api/v1/admin/collection/estimate`（`estimate_collection_scope`）及任务记录明细 `GET /api/v1/admin/collection-tasks/{task_id}/records`（`get_collection_task_records`）；支持 OpenAlex Awards、The Lens Patents（`LENS_API_KEY`）与 `haidian_public_files` 数据源配置。
+  - `ef6b17b`（2026-12-25）：配合迁移 `0010_collection_estimated_total.sql`，在 `collection_tasks` 持久化 `estimated_total`，打通跨适配器与任务恢复的真实进度及 ETA 展示（同步更新 `TasksView.vue`）。
+- **现行模块 CLI 与独占表**：模块 CLI 二进制 `enqueue-dataset`（`src/bin/enqueue-dataset.rs`）；物理表覆盖 `data_sources`、`stored_import_files`、`import_previews`、`collection_tasks`（Schema v2.20，含 `estimated_total`）。
+- **2026-12-26 隔离库实测结果（`05-real-test-and-coverage.txt` / `05b-per-crate-coverage.txt`）**：
+  - `cargo test --workspace` 中 `share-mod-collection` 默认测试 **12 passed / 0 failed / 4 ignored**（`lib` 11 项 + `enqueue-dataset` 1 项；`tests/control.rs` 4 项需专用空库与 S3 私有桶标记 `#[ignore]`）。
+  - `cargo llvm-cov` 默认测试行覆盖率 **25.71%**（469 / 1,824 行；因 `tests/control.rs` 4 项重型 DB+S3 集成测试默认 `#[ignore]` 未计入默认覆盖）。

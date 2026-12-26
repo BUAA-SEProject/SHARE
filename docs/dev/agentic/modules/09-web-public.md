@@ -1,6 +1,6 @@
 # Agentic Coding 模块证据记录：`09-web-public`
 
-- **对应任务包**：[`openspec/changes/09-web-public/`](../../../../openspec/changes/09-web-public/proposal.md)
+- **对应任务包（已归档）**：[`openspec/changes/archive/09-web-public/`](../../../../openspec/changes/archive/09-web-public/proposal.md)；**As-Built 现行规格**：[`openspec/specs/09-web-public.md`](../../../../openspec/specs/09-web-public.md)
 - **负责人**：成员 9（姓名待团队补充）
 - **实现分支**：`feat/09-web-public`（本地从 `main@0e27003` 创建；拉取时远端没有同名分支，尚待推送/PR）
 - **验证日期**：2026-12-21
@@ -220,3 +220,12 @@ Created private bucket: share-claim-proofs
 | 验收状态 | 结合真机结果更新 AC、证据与发布状态 | `not_executed`，保持 `docs/dev/design-input/contracts/acceptance.json` 的 `not_executed` |
 
 当前分支已完成前端编码、review 修复、Mock/真实 `apiClient` 错误路径验证与 `make check-all`；真实系统验收仍未执行，不得将本记录作为真实系统验收已通过的依据。
+
+## 7 2026-12-23 至 2026-12-26 基线 3.0 演进与实测收口（DI34 / DI35 / ADR10 / ADR11 / ADR13）
+
+- **真实演进提交（`main`）**：
+  - **视觉重塑与真机交互收口**：`2e5632e`、`fc4851d`、`8857760`、`c574b64`、`1c15b5d`、`1086420`、`6e9cc36`、`31425d1`、`d8d7f03`（升级 Tailwind CSS v4 + Pinia + Reka UI；BibTeX 导出、分面即时筛选、滑动加载条 `LoadingBar.vue`、双语学者展示）。
+  - **Sigma.js v3 WebGL 多尺度合作超图与 WebWorker 离线程布局**：`c2cdbfe`、`54aa939`、`a98cf96`、`1d76897`、`c42cf50`、`8b4fa36`、`071780b`、`5117713`、`cb631a9`、`0824987`（全面重构 `CoauthorView.vue` 并拆分 `SigmaGraphCanvas.vue`、`CoauthorScopeBar.vue`、`CoauthorSidebar.vue`、`CoauthorTuningPopover.vue`、`TeamInspectorCard.vue`、`ScholarInspectorCard.vue`、`graph-pipeline.ts`、`graph-layout.worker.ts`、`graph-worker-client.ts`；支持 Louvain 社区、ForceAtlas2 + Noverlap 2D 大陆布局、零碰撞标签网格、MSF 桥梁高亮、`O(deg)` `partialGraph` 零闪烁悬停，并在 `0824987` 剥离 Vue Proxy 解决 WebWorker `postMessage` 克隆故障）。
+  - **Wave 3 前端性能与竞态保护**：`cb631a9`、`ef64a44`、`c13932e`（`EChartPanel.vue` 按需引入 `echarts/core` 完成 Tree-shaking；`public-api.ts` 加入全链路 `AbortController` 取消与 30s–5m 短缓存/在途 Promise 合并）。
+  - **双模式发现首页与多维关键词趋势洞察**：`fdae130`（新增 `HomePortalSection.vue`、`KeywordInsightsPanel.vue`、`SparklineSvg.vue`，对接 `GET /public/home-overview` 与 `POST /statistics/keyword-insights`）。
+- **现行路由与构建验证**：保持 5 个公开路由（`/`、`/works/:id`、`/scholars/:id`、`/stats`、`/coauthor`），通过生产构建（`npm run type-check && npm run build`）并部署于 `https://share.ubaa.top`，由 `scripts/deploy/smoke_check.sh` 覆盖公网路由冒烟。未在前端配置独立 JS 行覆盖率工具；百万级长时压测与跨端无障碍全量审计保持 `not_executed`。

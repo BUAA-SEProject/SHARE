@@ -1,50 +1,59 @@
 @startuml
 skinparam defaultFontName Microsoft YaHei
-skinparam defaultFontSize 15
+skinparam defaultFontSize 13
 skinparam shadowing false
 skinparam backgroundColor white
-skinparam ArrowColor #355C4D
-skinparam sequenceGroupBorderColor #52735E
-skinparam sequenceLifeLineBorderColor #9DB3A5
-skinparam noteBackgroundColor #FFF7DF
+skinparam ArrowColor #2F4A68
+skinparam sequenceGroupBorderColor #4A6583
+skinparam sequenceLifeLineBorderColor #8FA3B8
+skinparam participantBackgroundColor #EEF3F8
+skinparam participantBorderColor #4A6583
+skinparam databaseBackgroundColor #F6F8FA
+skinparam databaseBorderColor #4A6583
+skinparam noteBackgroundColor #FFF9E6
 skinparam noteBorderColor #C7AC64
-skinparam maxMessageSize 400
+skinparam maxMessageSize 360
 hide footbox
 autonumber "<b>0"
 
-actor "管理员" as A
-participant "API 进程\n门户与认领 · 检索" as API
-database "PostgreSQL" as DB
-participant "投影与通知进程" as W
-database "OpenSearch" as OS
-actor "访客" as U
+actor "管理员 / 访客" as U
+participant "share-api\n在线核心（缓存 + PIT 池）" as API
+database "PostgreSQL 17\n权威库（69 表）" as DB
+participant "share-collector\nai_pool(32) 自治消歧" as COL
+participant "share-projector\n6 协程投影与自洁" as PROJ
+database "OpenSearch 2.18\n双分片 v2 索引" as OS
 
-group ASR01 并发批准同一门户（100个请求）
-  A -> API : 批准申请 i（幂等键 i）
-  API -> DB : 事务：锁门户行，检查版本、\n证明有效期、非自审，\n插入 active 绑定
-  alt 第一个提交的请求
-    DB --> API : 提交：绑定、决定、\n审计、通知 outbox
-    API --> A : 200 已通过
-  else 其余99个请求
-    DB --> API : 唯一约束冲突
-    API -> DB : 回滚到保存点，\n写冲突标记与尝试审计
-    API --> A : 409 PORTAL_ALREADY_CLAIMED
+group 场景 1（ASR01）：100 并发批准同一学者门户认领
+  U -> API : POST /claims/{id}/decision（Idempotency-Key）
+  API -> DB : 事务：锁门户行 + 校验版本/证明/非自审 + 插入 active 绑定
+  alt 首个获得唯一索引的请求
+    DB --> API : 提交绑定、审批决定、脱敏审计、通知 Outbox
+    API --> U : 200 OK（已建立唯一活跃绑定）
+  else 其余 99 个并发请求
+    DB --> API : 部分唯一索引冲突
+    API -> DB : 回滚至 Savepoint，持久化冲突标记、尝试审计与幂等结果
+    API --> U : 409 PORTAL_ALREADY_CLAIMED（尝试审计不丢失）
   end
-  W -> DB : 轮询 outbox
-  W -> W : 发送一条批准通知
 end
 
-group ASR03 下架一篇成果
-  A -> API : 下架（对象版本、理由）
-  API -> DB : 事务：hidden、审计、\n可见性事件、受影响分片
-  API --> A : 下架成功
-  U -> API : 检索（旧游标或新查询）
-  API -> OS : PIT + search_after 取一页
-  OS --> API : 本页50个ID（可能含已下架对象）
-  API -> DB : 批量核对本页对象发布状态
-  API --> U : 移除已下架对象\nvisibility_adjusted=true
-  W -> DB : 优先读取可见性事件
-  W -> OS : 写墓碑，删除索引文档
-  W -> W : 重建受影响统计分片（目标60秒）
+group 场景 2（ASR03 + ADR11）：成果硬下架即时生效与下架抢占统计重算
+  U -> API : POST /admin/publications/status（hidden / 理由）
+  API -> DB : 事务：置 hidden + 写审计 + priority=1 硬下架 Outbox（推进 takedown_ver）
+  API --> U : 200 OK（星图与统计 Bytes 缓存因 takedown_ver 变化即时失效）
+  U -> API : POST /search/achievements（复用滚动 PIT 或旧游标）
+  API -> OS : PIT + search_after 拉取当页 ≤50 个 public_id
+  API -> DB : 批量核对当页权威发布状态，剔除已下架项
+  API --> U : 200 OK（visibility_adjusted=true，零泄露且零 503）
+  PROJ -> DB : stats_projector 每秒探测 has_urgent_takedown_pending 立即中断 30s 合并窗
+  PROJ -> OS : search_projector 优先写版本墓碑并移除索引文档
+  PROJ -> DB : 增量重算受影响 (scope, type, year) 统计分区（≤60s 恢复）
+end
+
+group 场景 3（ASR09 + ADR09）：AI 脏桶 90s 租约消歧与管理员一键事务级 Undo
+  COL -> DB : FOR UPDATE SKIP LOCKED 认领 90s 脏桶租约（心跳续期，亚分预算预扣）
+  COL -> DB : Layer0 / 80 作向量 / N-choose-1 LLM 判定 → 同事务写 governance_decisions\n+ contribution_history + governance_decision_effects 快照 + Outbox
+  U -> API : POST /admin/ai/governance/decisions/{id}/undo（add_exclusion=true）
+  API -> DB : undo_decision_tx 校验 after_version 无后续冲突 → 逆向恢复原学者/署名/映射\n+ 写入 disambiguation_exclusions 防复发 + 投递重投影 Outbox
+  API --> U : 200 OK（返回 restored_scholars 与 affected_achievements）
 end
 @enduml

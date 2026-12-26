@@ -13,30 +13,30 @@ skinparam maxMessageSize 260
 skinparam BoxPadding 10
 autonumber "<b>0"
 hide footbox
-actor 管理员 as A
-control 治理服务 as G
-database 权威数据 as D
-control 公开查询 as Q
-control 视图重建 as V
-actor 用户 as U
-A -> G : 下架对象（版本、理由）
-G -> D : 同事务保存hidden、审计、\n受影响分片清单与可见性事件
+actor "管理员" as A
+control "治理服务\n(share-api)" as G
+database "权威库与Outbox\n(PostgreSQL 17)" as D
+control "公开读链路\n(PIT / 缓存)" as Q
+control "异步投影器\n(share-projector)" as V
+actor "访问用户" as U
+A -> G : 下架成果或批准隐藏门户（expected_version、理由）
+G -> D : 单事务写 hidden、审计日志、\n并发出 priority=1 可见性紧缩事件（推进 takedown_ver）
 D --> G : 提交成功
-G --> A : 下架成功
-group 检索：按对象逐页核对
-  U -> Q : 读取旧游标或发起新查询
-  Q -> D : 核对本页对象的当前发布状态
-  D --> Q : 其中1项已hidden
-  Q --> U : 返回本页其余结果，\nvisibility_adjusted=true、removed_in_page=1
+G --> A : 200 下架生效（详情接口立即对公众返回通用 404）
+group 检索、门户列表与合作边证据：滚动 PIT + 逐页权威核对
+  U -> Q : 携带既有 10 分钟 PIT 游标翻页或发起新查询
+  Q -> D : 批量核对本页实体的当前权威 publication_status
+  D --> Q : 识别其中 1 项已转为 hidden
+  Q --> U : 当场剔除该项并返回本页其余结果，\n置 visibility_adjusted=true、removed_in_page=1（不炸全站快照）
 end
-group 统计与合作图：只重建受影响分片
-  U -> Q : 请求受影响的统计分片
-  Q --> U : 503 VIEW_REBUILDING
-  U -> Q : 请求未受影响的统计
-  Q --> U : 照常返回
-  V -> D : 读取受影响分片的当前公开数据
-  V -> V : 生成不含下架对象的新分片
-  V --> Q : 切换新分片（目标60秒）
+group 首页概览、多维统计/热词洞察与 Team Atlas 超图：换代与抢占重建
+  U -> Q : 请求公开首页概览 /public/home-overview
+  Q -> D : 检测到 priority=1 可见性代数推进，旧缓存瞬时失效并重算
+  Q --> U : 返回不含已下架对象的新首页概览
+  U -> Q : 请求受影响的统计 / 热词洞察 / 合作团队超图分片
+  Q --> U : 503 VIEW_REBUILDING（重建完成前阻断陈旧脏聚合）
+  V -> D : priority=1 抢占 STATS_COALESCE_MS 合并窗，读取最新公开数据
+  V -> D : 完成分区统计、OpenSearch v2 与 Team Atlas 新版本切换（目标≤60秒）
 end
-note over G,Q : 绑定撤销只收回编辑权限，不触发成果下架
+note over G,Q : 门户绑定撤销或账号禁用仅收回编辑权，不改变公开可见性，不触发上述下架换代
 @enduml

@@ -1,53 +1,83 @@
-# As-Built Spec: `00-foundation`（已冻结验证）
+# As-Built Spec: `00-foundation` — 公共底座与共享内核
 
-- **冻结日期**：2026-12-01（全量红队与新人走查收口版）
-- **基线版本**：Baseline 2.2 / Architecture 1.4 / ADR08
-- **状态**：`frozen_verified`（Wave 1 并行开发已全面放行）
+- **归档日期**：2026-12-26（收口基准：`main @ fdae130`）
+- **基线版本**：Baseline 3.0 / Architecture 2.0（ADR01–ADR13）/ OpenAPI 3.0.0（138 逻辑操作 = 135 HTTP + 3 `internal_only`）/ Schema v2.20（20 份迁移、69 张物理基表）
+- **状态**：`as_built_verified`（生产环境 `https://share.ubaa.top` 已运行）
+- **历史任务包**：[`openspec/changes/archive/00-foundation/`](../changes/archive/00-foundation/proposal.md)
 
-## 1 已冻结的共享内核与接口
+---
 
-1. **领域层（`backend/crates/share-domain/`）**：
-   - 16 种强类型 `public_id` 包装（`AccountId`、`ScholarId`、`AchievementId`、`OrganizationId`、`ClaimId` 等），禁止跨实体 UUID 混传；
-   - 核心枚举（`DataScope`、`AchievementType`、`AchievementStatus`、`ScholarStatus`、`ClaimStatus`、`ControlStatus`、`ControlChannel`、`OutboxConsumer`、`AuditResult`）；
-   - **`outbox_events` 常量模块**（冻结全仓 `object_kind`、`event_type` 与优先级常量，见下文 §3.1）；
-   - `ErrorResponse`（`#[serde(deny_unknown_fields)]`）与 DI17 `is_valid_idempotency_key`（16–128 可见 ASCII）。
-2. **存储与基础设施层（`backend/crates/share-storage/`）**：
-   - `AppConfig::from_env()`：集中加载全部运行时配置（PostgreSQL、OpenSearch 双索引名、RustFS/S3 端点/凭据/双私有桶名、SMTP、ORCID、OpenAlex、应用主密钥 `APP_SECRET`、`PUBLIC_BASE_URL`），自定义 `fmt::Debug` 对所有秘密字段脱敏为 `"[REDACTED]"`；`CapabilitiesSnapshot` 按 DI24 严格输出 5 项公开布尔值（`registration`、`claim_email`、`claim_orcid`、`claim_manual`、`maintenance`）；
-   - **`derive_csrf_token(&app_secret, raw_cookie_secret)`**：基于 RFC 2104 HMAC-SHA256 确定性派生与当前 `share_session` Cookie 绑定的 CSRF Token；`sessions.csrf_token_hash` 仅存其 SHA-256，`login` 与 `get_session` 均可无状态返回同一明文 Token（浏览器刷新/多标签页不互踢，库内零明文）；
-   - `connect_pg_pool`、`ensure_initial_schema`（嵌入 45 表 `0001_initial_schema.sql`）、`PgTx`；
-   - `publish_outbox_in_tx`（同事务写 `outbox_events` + 扇出 3 个独立消费者）、`record_audit_in_tx`；
-   - `acquire_idempotency` / `complete_idempotency_in_tx`（带严格 `rows_affected == 1` fencing，杜绝超时回收双提交）/ `release_idempotency`（DI17 24 小时作用域、原结果重放、载荷冲突 409、并发等待 ≤5s 返回 `409 OPERATION_IN_PROGRESS` 且 `retryable: true`、2 分钟孤儿 `in_progress` 自动回收）；
-   - `lookup_active_session`（实时核查会话双时限与 `accounts.status = 'active'`，并原子滑动刷新 30 分钟空闲窗且受 `absolute_expires_at` 封顶）。
-3. **应用内核与 7 个跨模块同事务交接（`backend/crates/share-core/`）**：
-   - `AppState`（持有 `pool`、`config` 及已装配的 `tx_services: TxServices`）、`RequestContext`、`ClientIp` + `resolve_client_ip`（由 `into_make_service_with_connect_info::<SocketAddr>()` 注入真实来源 IP）、`AppError`（自动映射 400–503，429 带 `Retry-After`，`OPERATION_IN_PROGRESS` 带 `retryable: true`）；
-   - `request_id_and_no_store_middleware`（注入 `X-Request-Id`、`ClientIp`、`Cache-Control: no-store`，并保证错误响应头体 `request_id` 严格一致）；
-   - `authenticate_request`、`verify_csrf_header`、`extract_idempotency_key`；
-   - `tx_handoffs`：冻结 **7 个**跨模块同事务 trait 与 `TxServices` 注册表，所有业务 crate 仅依赖 `share-core`，零 Cargo 循环依赖：
-     1. `CollectionTaskTxWriter`（`02` → `03`：`commit_batch_progress` 含 `lease_token`/拒绝与附属计数增量、`mark_task_succeeded`、`mark_task_failed_or_retrying`）
-     2. `ManualSourceTxWriter`（`02` → `06`：`ensure_manual_public_source`）
-     3. `ReviewCaseTxWriter`（`06` → `03`：`open_auto_case`）
-     4. `BindingTxWriter`（`05` → `06`：`revoke_for_privacy_hide`）
-     5. `NotificationTxWriter`（`08` → `05`/`06`：`enqueue_in_app_and_email`）
-     6. `ClassificationTxWriter`（`03` → `06`：`apply_reclassification`）
-     7. `AchievementLineageTxWriter`（`03` → `06`：`merge_sources_and_relations`、`split_sources_and_relations`）
-4. **运行入口、后台进程与前端底座**：
-   - `backend/crates/share-mod-*/src/lib.rs` 全部导出 `pub fn router() -> Router<AppState>`（不含 `/api/v1` 前缀，路径参数采用 Axum 0.8 `{param}`）；`GET /api/v1/capabilities` 由 `share-mod-auth` 唯一注册；
-   - `backend/apps/share-api` 装配全部 7 个写入器、8 个模块子路由与 `ConnectInfo<SocketAddr>`；
-   - `backend/apps/share-collector` 与 `backend/apps/share-projector` 装配 `TxServices` 并独立调用各模块 `run_*_tick`（常驻模式各子项故障隔离，`--once` 单轮模式传播错误并以非零退出码失败）；
-   - `frontend/package.json` 已预装 `echarts@^5.6.0`；`frontend/src/api/client.ts` 提供 `apiClient`、`uploadImportFile`（`File -> FormData`）与 `startOrcidNavigation`（ORCID 302 顶层跳转）；`frontend/src/router/index.ts` 已预挂载 `publicRoutes` 与 `consoleRoutes`。
+## 1 模块物理边界
 
-## 2 冻结验证证据
+### 1.1 代码目录与核心组件
+- **共享内核 crates**：
+  - `backend/crates/share-domain/`（`src/lib.rs`）：16 种强类型 `public_id` 包装、核心业务枚举、`outbox_events` 冻结常量、`ErrorResponse`、`is_valid_idempotency_key`（零框架/零驱动依赖）。
+  - `backend/crates/share-storage/`（`src/lib.rs`、`tests/housekeeping.rs`）：`AppConfig`（凭据脱敏 `Debug`）、`CapabilitiesSnapshot`、`connect_pg_pool` / `connect_pg_pool_with_timeout`（会话级 `SET jit = off` + 可选 `statement_timeout`）、`ensure_initial_schema`（嵌入全部 `0001`–`0020` 迁移）、`derive_csrf_token`（HMAC-SHA256）、`publish_outbox_in_tx` / `publish_outbox_batch_in_tx`、`record_audit_in_tx`、24 小时幂等抢占/完成/释放（含 `rows_affected == 1` fencing）、`lookup_active_session`（5 分钟节流滑动续期）、`run_housekeeping_tick`。
+  - `backend/crates/share-core/`（`src/lib.rs`、`src/tx_handoffs.rs`）：`AppState`、`RequestContext`、`ClientIp` + `resolve_client_ip`、`AppError`（400–503 映射、429 `Retry-After`、409 `retryable`）、`request_id_and_no_store_middleware`、`authenticate_request`、`verify_csrf_header`、`extract_idempotency_key`、7 个跨模块同事务交接 trait 与 `TxServices`。
+- **3 个后端运行进程**：
+  - `backend/apps/share-api/`（`src/lib.rs`、`src/main.rs`、`tests/foundation_freeze.rs`）：装配 7 个 `TxServices`、8 个业务模块子路由、`/api/v1/health` 探针、`request_timeout_middleware`（`API_REQUEST_TIMEOUT_SECS`，默认 60s）、`request_id_and_no_store_middleware`、`ConnectInfo<SocketAddr>`、启动异步缓存预热（`/api/v1/collaboration/teams` 与 `/api/v1/collaboration/overview`）。
+  - `backend/apps/share-collector/`（`src/main.rs`）：双连接池隔离架构（`etl_pool(8)` 负责 `02` 调度 + `03` ETL 批次；`ai_pool(32)` 负责 `03` AI 自主治理 v5 循环），支持 `--once`、`--ai-once` 及 `SIGTERM`/`SIGINT` 优雅停机主动释租。
+  - `backend/apps/share-projector/`（`src/main.rs`）：16 连接池 + 6 个并发后台协程（`team_atlas_worker`、`housekeeping_worker`、`search_projector`、`stats_projector` 含 `STATS_COALESCE_MS` 下架抢占感知合并、`claim_maintenance`、`notifier`），支持 `--once` 单轮验收模式。
+- **前端公共底座**：
+  - `frontend/package.json`（Vue 3.5 + TypeScript 5.7 + Vite 6 + Tailwind CSS v4 + Pinia 3 + Reka UI + `openapi-fetch` + `openapi-typescript` + ECharts 5.6 + Sigma.js v3 + Graphology 生态）。
+  - `frontend/src/api/`（`client.ts` 内存态 CSRF 捕获回传、`uploadImportFile`、`startOrcidNavigation`、`generated/schema.d.ts`）。
+  - `frontend/src/router/index.ts`（`createWebHistory()`，合并 `publicRoutes` 与 `consoleRoutes`）。
+  - `frontend/src/shared/`（`scope.ts` 锁死 `dataScope = 'real'` 与 `shared/ui/*` 公共组件）。
 
-- PostgreSQL 17 空库迁移（45 表）+ `verify_schema_v2.sql` 约束正反例通过；
-- RustFS（`rustfs/rustfs:latest`）真机容器启动 + `make init-storage`（`infra/rustfs/init-buckets.py` AWS SigV4 创建双私有桶 `share-raw-sources`/`share-claim-proofs`）通过；
-- `backend/apps/share-api/tests/foundation_freeze.rs` 全部 7 项测试真机通过（自动加载 `.env`）：`AppConfig` 密钥脱敏与 `derive_csrf_token` 确定性、`/health` 与 `/capabilities` 5 布尔字段、错误头体 `request_id` 与 429/409 `retryable`、真实 TCP `ConnectInfo` 客户端 IP、Outbox+审计同事务回滚与提交、24 小时幂等重放/回滚释放/超时回收 fencing 防双提交、`lookup_active_session` 滑动续期；
-- `share-collector` / `share-projector` 故障隔离单测与 `--once` 真机退出码 0；
-- OpenSearch 2.18 真机 `verify-search-v2.py` 全部场景通过；
-- `cargo clippy --workspace --all-targets -- -D warnings` 0 告警，`frontend` `npm run gen:api && npm run type-check && npm run build` 0 报错且零漂移。
+### 1.2 独占基础设施表与 69 表全局 Schema v2.20
+- **底座托管 4 张共享基础表**（所有模块均须经 `share-storage` 辅助函数写入）：`idempotency_records`、`audit_logs`、`outbox_events`、`outbox_consumer_deliveries`。
+- **PostgreSQL 17 全部 20 份迁移（`infra/postgres/migrations/0001`–`0020`，共 69 张物理基表、247 个索引）**：
 
-## 3 冻结的跨模块对接契约（防 M1 联调撞车）
+| 迁移文件 | 新增表数 | 关键结构演进摘要 |
+| --- | ---: | --- |
+| [`0001_initial_schema.sql`](../../infra/postgres/migrations/0001_initial_schema.sql) | 45 | 初始 Schema v2 全域基表（账号/采集/ETL/认领/治理/统计/通知/基础表） |
+| [`0002_scale_and_governance_indexes.sql`](../../infra/postgres/migrations/0002_scale_and_governance_indexes.sql) | 0 | 来源记录、复核单、年度经费、署名机构、学者映射、奖项与 Outbox 查询索引 |
+| [`0003_perf_scale_indexes.sql`](../../infra/postgres/migrations/0003_perf_scale_indexes.sql) | 0 | Outbox 未成功投递状态与可用时间部分索引 |
+| [`0004_coauthor_edge_indexes.sql`](../../infra/postgres/migrations/0004_coauthor_edge_indexes.sql) | 0 | 合著边两端点按 `data_scope` 查询索引 |
+| [`0005_disambiguation_and_cleanup.sql`](../../infra/postgres/migrations/0005_disambiguation_and_cleanup.sql) | 1 | `disambiguation_exclusions`、姓名召回索引与历史无效复核单清理 |
+| [`0006_ai_governance.sql`](../../infra/postgres/migrations/0006_ai_governance.sql) | 2 | `ai_governance_runs`、`ai_governance_items` 及拉丁姓名倒置召回函数 `share_sorted_latin_tokens` |
+| [`0007_ai_governance_v4.sql`](../../infra/postgres/migrations/0007_ai_governance_v4.sql) | 13 | `governance_decisions`、`contribution_history`、`governance_decision_effects`、`scholar_name_keys`、`scholar_org_memberships`、`governance_dirty_buckets`、`governance_cases`、`governance_case_members`、`semantic_embeddings`、`ai_governance_policy`、`ai_usage_daily`、`coauthor_large_paper_authors`、`organization_relations` |
+| [`0008_ai_cost_precision.sql`](../../infra/postgres/migrations/0008_ai_cost_precision.sql) | 0 | `ai_usage_daily.cost_nano_cny bigint`（`10⁻⁸` 元亚分计费精度） |
+| [`0009_ai_governance_v5.sql`](../../infra/postgres/migrations/0009_ai_governance_v5.sql) | 0 | 规范姓名键、脏桶优先级/重试列、按 `data_scope` 隔离 ORCID 唯一性 |
+| [`0010_collection_estimated_total.sql`](../../infra/postgres/migrations/0010_collection_estimated_total.sql) | 0 | `collection_tasks.estimated_total` 非负预估记录数列与回填 |
+| [`0011_coauthor_overview_perf_indexes.sql`](../../infra/postgres/migrations/0011_coauthor_overview_perf_indexes.sql) | 0 | 可见性收紧事件与已确认署名合作概览索引 |
+| [`0012_coauthor_team_atlas.sql`](../../infra/postgres/migrations/0012_coauthor_team_atlas.sql) | 2 | `coauthor_team_atlas`、`coauthor_team_members` 离线团队星图与成员反查表 |
+| [`0013_perf_boost_indexes.sql`](../../infra/postgres/migrations/0013_perf_boost_indexes.sql) | 0 | 学者映射、姓名匹配、脏桶领取/租约与案件成员索引 |
+| [`0014_wave0_autovacuum_and_housekeeping.sql`](../../infra/postgres/migrations/0014_wave0_autovacuum_and_housekeeping.sql) | 0 | 高频更新表激进 autovacuum 与幂等/Outbox/统计元数据自洁索引 |
+| [`0015_wave1_perf_core.sql`](../../infra/postgres/migrations/0015_wave1_perf_core.sql) | 3 | `pg_trgm`、硬下架索引、`coauthor_teams`、`stat_yearly_totals`、`achievement_field_owners`、`core_payload` |
+| [`0016_wave2_scale_and_cleanup.sql`](../../infra/postgres/migrations/0016_wave2_scale_and_cleanup.sql) | 0 | 清理 5 个冗余二级索引，增补排除/争议/治理决定过滤索引 |
+| [`0017_wave3_perf_polish.sql`](../../infra/postgres/migrations/0017_wave3_perf_polish.sql) | 0 | 已发布成果范围/类型/年份分区索引与公开真实学者集合索引 |
+| [`0018_wave3_round2_perf.sql`](../../infra/postgres/migrations/0018_wave3_round2_perf.sql) | 0 | `coauthor_team_atlas.overview_seeds` 与 5 类审批待办部分索引 |
+| [`0019_wave3_r3_perf.sql`](../../infra/postgres/migrations/0019_wave3_r3_perf.sql) | 0 | AI/规则自动决定当日计数部分索引 |
+| [`0020_keyword_insights_and_org_topic_stats.sql`](../../infra/postgres/migrations/0020_keyword_insights_and_org_topic_stats.sql) | 3 | `stat_keyword_org_yearly`、`stat_keyword_topic_yearly`、`stat_keyword_dimension_totals` 及 `coauthor_team_atlas.total_edges` |
 
-### 3.1 Outbox 事件字典（统一引用 `share_domain::outbox_events`）
+### 1.3 冻结的 7 个跨模块同事务 trait（`share_core::tx_handoffs::TxServices`）
+
+| 序号 | Trait 名称 | 方法签名要点 | 表所有者 | 调用方 |
+| ---: | --- | --- | --- | --- |
+| 1 | `CollectionTaskTxWriter` | `commit_batch_progress`、`mark_task_succeeded`、`mark_task_failed_or_retrying` | `02-collection-control` | `03-etl-pipeline` |
+| 2 | `ManualSourceTxWriter` | `ensure_manual_public_source` | `02-collection-control` | `06-governance-taxonomy` |
+| 3 | `ReviewCaseTxWriter` | `open_auto_case` | `06-governance-taxonomy` | `03-etl-pipeline` |
+| 4 | `BindingTxWriter` | `revoke_for_privacy_hide` | `05-portal-claim` | `06-governance-taxonomy` |
+| 5 | `NotificationTxWriter` | `enqueue_in_app_and_email` | `08-audit-ops` | `05-portal-claim`、`06-governance-taxonomy` |
+| 6 | `ClassificationTxWriter` | `apply_reclassification`、`apply_reclassification_for_mapping` | `03-etl-pipeline` | `06-governance-taxonomy` |
+| 7 | `AchievementLineageTxWriter` | `merge_sources_and_relations`、`split_sources_and_relations` | `03-etl-pipeline` | `06-governance-taxonomy` |
+
+---
+
+## 2 跨模块共享契约与操作归属总览
+
+本模块不独占业务操作；全局 **138 项逻辑操作（135 HTTP + 3 `internal_only`）** 按模块归属如下（`GET /api/v1/health` 挂载在 `share-api` 入口并归口 `08-audit-ops`；`GET /api/v1/capabilities` 由 `01-auth-sessions` 唯一注册）：
+- `01-auth-sessions`：15（13 HTTP + 2 `internal_only`：`set_admin_role`、`expire_pending_accounts`）
+- `02-collection-control`：12（12 HTTP）
+- `03-etl-pipeline`：19（19 HTTP；后台批处理由 `share-collector` 调用 `run_batch_worker_tick` 执行）
+- `04-search-projection`：5（5 HTTP）
+- `05-portal-claim`：20（20 HTTP）
+- `06-governance-taxonomy`：44（44 HTTP）
+- `07-stats-coauthor`：13（13 HTTP）
+- `08-audit-ops`：10（9 HTTP + 1 `internal_only`：`generate_benchmark_dataset`）
+
+### 2.1 Outbox 事件字典（`share_domain::outbox_events`）
 
 | `object_kind` | `event_type` | `priority` | 消费者 | 最小 `payload` 字段 |
 | --- | --- | ---: | --- | --- |
@@ -60,43 +90,47 @@
 | `scholar` | `SCHOLAR_MERGED` | `1` | `search_projector`, `stats_projector` | `{"survivor_id","absorbed_ids"}` |
 | `notification` | `NOTIFICATION_CREATED` | `10` | `notifier` | `{"notification_id","delivery_attempt_id","template_code"}` |
 
-### 3.2 `08-audit-ops` → `03-etl-pipeline` 三层数据集交换契约
+### 2.2 `08-audit-ops` → `03-etl-pipeline` 分层数据集交换契约
+- **真实 487 条归档种子**：[`docs/dev/evidence/data-source-tests/2026-10-24/normalized-records.jsonl`](../../docs/dev/evidence/data-source-tests/2026-10-24/normalized-records.jsonl)（`award` 287、`patent` 125 含 64 条待关联、`project` 40、`paper` 35）。
+- **1 万 / 100 万基准集生成**：`cargo run -p share-mod-ops --bin gen-dataset` 输出 `data/generated/<dataset-name>/{records.jsonl,dataset_manifest.json}`，通过 `share-mod-collection --bin enqueue-dataset` 入队并由 `03` ETL 管道入库。
 
-- **真实 487 条归档种子路径**：[`docs/dev/evidence/data-source-tests/2026-10-24/normalized-records.jsonl`](../../docs/dev/evidence/data-source-tests/2026-10-24/normalized-records.jsonl)（共 487 行：`award` 287、`patent` 125 含 64 条缺申请号待关联专利、`project` 40、`paper` 35）。
-- **统一 JSONL 单行信封**：每行必须是合法 JSON 对象，至少包含 `kind`（`paper | patent | project | award`）、`source`、`source_record_id`、`source_url`、`title`、`source_fields`（对象），可选 `data_scope`（默认 `real`；模拟集显式标注 `simulated`）、`authors` / `persons`、`organizations_raw`、`application_number_raw`、`project_code`、`award_year` 等。
-- **1 万 / 100 万生成目录与清单**：`cargo run -p share-mod-ops --bin gen-dataset` 默认输出至 `data/generated/<dataset-name>/records.jsonl` 与同目录 `dataset_manifest.json`（含 `dataset_name`、`data_scope`、`counts_by_kind`、`sha256`、`generated_at`），`03` 统一通过 ETL 管道读取入库。
+### 2.3 前后端共享路由表（后端邮件/302 跳转与 `09`/`10` 路由唯一口径）
 
-### 3.3 前后端共享路由表（后端邮件/302 跳转与 `09`/`10` 路由唯一口径）
-
-| 路由路径 | 所属模块 | 用途（跨模块跳转约定） |
+| 路由路径 | 所属模块 | 用途 |
 | --- | --- | --- |
-| `/` | `09-web-public` | 公开首页与成果/学者双模式检索 |
-| `/works/:id` | `09-web-public` | 四类成果详情页（含 `merged`/`split` 重定向提示） |
-| `/scholars/:id` | `09-web-public` | 学者门户页（“认领此门户”跳 `/console/claims/new?scholar_id=:id`） |
-| `/stats` | `09-web-public` | ECharts 机构排名 / 领域分布 / 热词趋势仪表盘 |
-| `/coauthor` | `09-web-public` | 交互式合作网络与最短路径 + 逐边论文证据 |
-| `/console/login` | `10-web-console` | 登录页 |
-| `/console/register` | `10-web-console` | 注册页 |
-| `/console/activate` | `10-web-console` | 接收 `01` 激活邮件链接（`?token=...`） |
-| `/console/reset-password` | `10-web-console` | 接收 `01` 找回密码邮件链接（`?token=...`） |
-| `/console/claims/new` | `10-web-console` | 发起门户认领（支持 `?scholar_id=...` 预填） |
-| `/console/claims/:claim_id` | `10-web-console` | 认领详情与 `05` ORCID 302 回调结果页（`?orcid=completed`） |
-| `/console/portal` | `10-web-console` | 个人已绑定门户维护 |
-| `/console/submissions` | `10-web-console` | 个人补录/更正/通知与隐私异议 |
-| `/console/admin/*` | `10-web-console` | 管理员来源、导入、任务、认领审核、复核、治理、审计与死信后台 |
+| `/`、`/works/:id`、`/scholars/:id`、`/stats`、`/coauthor` | `09-web-public` | 公开站首页/检索、成果详情、学者门户、统计与热词洞察、合作网络工作台 |
+| `/console`、`/console/{login,register,activate,reset-password,change-password}` | `10-web-console` | 工作台首页与认证全流程（含 `01` 激活/重置链接回调） |
+| `/console/claims`、`/console/claims/new`、`/console/claims/:claim_id`、`/console/portal`、`/console/submissions` | `10-web-console` | 门户认领（含 `05` ORCID 302 回调）、个人门户维护、补录/更正/通知/免登隐私异议 |
+| `/console/admin/{overview,collection,inbox,ai-governance,users,catalog}` | `10-web-console` | 重构后的 6 个管理员工作区（另保留 11 条向后兼容重定向路由） |
 
-## 4 单模块集成测试标准写法（避免触发 `TxServices::unimplemented()`）
+---
 
-在单个 `share-mod-*` crate 的 `tests/` 中，不可依赖 `share-api`（防循环依赖），统一按以下最小模板构造本地测试 Router 与 mock `TxServices`：
+## 3 集成后新增核心演进能力
 
-```rust
-let mut tx_services = share_core::tx_handoffs::TxServices::unimplemented();
-tx_services.notification = Arc::new(MockNotificationWriter::default()); // 按需替换被调用的跨模块 writer
-let state = share_core::AppState::with_tx_services(pool, test_cfg, tx_services);
-let app = axum::Router::new()
-    .nest("/api/v1", router())
-    .layer(axum::middleware::from_fn(share_core::request_id_and_no_store_middleware))
-    .with_state(state);
-```
+1. **`ensure_initial_schema` 咨询锁全增量自愈（0001–0020）**：在 `pg_advisory_lock(7391002)` 内对空库按序应用全部 20 份迁移，对存量库按表/列/索引特征幂等补齐 `0008`–`0020`，并配合 `SET jit = off` 消除多分支统计 SQL 的 LLVM 编译冷毛刺。
+2. **`run_housekeeping_tick` 周期无界表自洁（Wave 0 / DI36）**：每 `HOUSEKEEPING_INTERVAL_SECS`（默认 900s、首次延迟 60s）按 `5,000` 行/批滚动清理过期 `sessions`、`auth_tokens`、`orcid_oauth_states`、`claim_email_challenges`、`idempotency_records`、3 天前成功投递的 `outbox_consumer_deliveries`、7 天前非高优已完成的 `outbox_events` 与 `stats:event:*` 元数据；**永不删除 `priority = 1` 下架事件**以保障 `visibility_version` 单调不回退。
+3. **`share-collector` 双连接池与 `SIGTERM` 优雅释租（ADR09 / DI33）**：采集与 ETL 独占 `etl_pool(8)`，AI 治理独占 `ai_pool(32)`（最高 48 逻辑并发），彻底杜绝连接互相饿死；收到 `SIGTERM`/`SIGINT` 后调用 `request_ai_governance_shutdown()`，等待 3s 收尾并调用 `release_owned_ai_governance_leases()` 立即归还脏桶租约，消除重启冷等。
+4. **`share-projector` 6 协程并发与下架抢占感知合并（ADR10 / ADR11）**：独立调度 `team_atlas_worker`（`TEAM_ATLAS_INTERVAL_SECS=900`）、`housekeeping_worker`、`search_projector`、`stats_projector`（支持 `STATS_COALESCE_MS=30000` 批合并，期间每秒轮询 `has_urgent_takedown_pending` 遇下架事件立即打断等待）、`claim_maintenance`（每 30s）与 `notifier`。
+5. **`share-api` 稳定性与读链路优化（ADR11）**：`DB_MAX_CONNECTIONS`（默认 32，范围 `4..128`）、`DB_STATEMENT_TIMEOUT_MS`（默认 30,000ms）、`API_REQUEST_TIMEOUT_SECS`（默认 60s，超时返回 503 `REQUEST_TIMEOUT`）、`lookup_active_session` 5 分钟节流零写锁滑动续期、`VerifiedContactMailer` 异步 `tokio::spawn` 发送隐私撤回邮件防 SMTP 拖垮线程池、启动 200ms 后异步预热 `/collaboration/teams` 与 `/collaboration/overview`。
+6. **生产混合部署架构（ADR12 / DI36）**：生产节点 `https://share.ubaa.top` 采用宿主机 Nginx + `systemd` 托管 3 个原生 Rust Release 守护进程 + Docker 运行 PG 17 / OpenSearch 2.18 / RustFS / Mailpit，由 `.github/workflows/deploy.yml` 与 `scripts/deploy/server_apply.sh` 执行停 worker 幂等迁移与 `.rollback/` 原子切换。
 
-- **跨模块 AC 分工**：单模块测试通过 SQL seed 前置行 + mock `TxWriter` 断言调用参数；端到端跨模块 AC（如 `AC02`、`AC57`、`AC59`）在 M1 合入后由 `backend/apps/share-api/tests/` 统一补齐联调集成测试。
+---
+
+## 4 核心不变量、测试套件与实测覆盖率依据
+
+- **核心不变量**：
+  - 所有外部请求结构体强制 `#[serde(deny_unknown_fields)]`；对外标识一律小写 `public_id uuid`；
+  - `AppConfig::Debug` 严格脱敏所有密钥/连接串为 `"[REDACTED]"`；`sessions.csrf_token_hash` 仅存 SHA-256，不存明文；
+  - 24 小时幂等记录以 `complete_idempotency_in_tx` 的 `rows_affected == 1` fencing 杜绝超时回收双提交；
+  - `run_housekeeping_tick` 永不删除 `priority = 1` 下架事件。
+- **实测验证依据（2026-12-26，`main @ fdae130`）**：
+  - 新空库全量执行 `0001`–`0020`（69 表）+ `verify_schema_v2.sql`：**PASSED**；
+  - `cargo clippy --workspace --all-targets -- -D warnings`：**PASSED（0 告警）**；
+  - 底座测试套件全部通过（0 failed / 0 ignored）：
+    - `share-domain`：`3 passed`
+    - `share-core`：`2 passed`
+    - `share-storage`：`2 passed`（含 `tests/housekeeping.rs`）；`cargo llvm-cov` 实测行覆盖率 **91.36%**（867/949）
+    - `share-api`：`7 passed`（`tests/foundation_freeze.rs`）
+    - `share-collector`：`1 passed` + `share-collector --once` 退出码 0
+    - `share-projector`：`2 passed` + `share-projector --once` 退出码 0
+  - 全工作区基线测试总计：**586 passed, 0 failed, 171 ignored**（`ignored` 均为需独立 DB/外部网关环境的标注用例），默认非忽略路径工作区整体行覆盖率 **57.39%**（28,730/50,065）。

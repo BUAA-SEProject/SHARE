@@ -1,7 +1,7 @@
 # Change Proposal: `01-auth-sessions` — 账号注册、激活、服务端会话与权限管理
 
 - **所属波次**：`wave1`
-- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../docs/dev/contracts/operation-routing.json)）
+- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../../docs/dev/contracts/operation-routing.json)）
 - **涉及需求与规则**：FR：`FR01, FR09, FR15`；DI：`DI01, DI02, DI03, DI04, DI24`
 - **涉及验收场景**：`AC01, AC02, AC03, AC04, AC36, AC47, AC59`（当前全部 `not_executed`）
 

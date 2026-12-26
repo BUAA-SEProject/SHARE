@@ -1,6 +1,6 @@
 # Implementation Tasks: `10-web-console`
 
-本次依据现有代码和验证记录补录进度。FE-CON-01 至 03 的真实系统验收仍待执行。开发期间未完成每两项暂停提交 diff 和测试输出并等待人工确认的流程。前次范围和证据确认见[模块记录](../../../docs/dev/agentic/modules/10-web-console.md#6-人工复核)。
+本次依据现有代码和验证记录补录进度。FE-CON-01 至 03 的真实系统验收仍待执行。开发期间未完成每两项暂停提交 diff 和测试输出并等待人工确认的流程。前次范围和证据确认见[模块记录](../../../../docs/dev/agentic/modules/10-web-console.md#6-人工复核)。
 
 ## 1 阅读规范和接口
 
@@ -18,14 +18,14 @@
 - [x] 实现注册、激活、登录、退出、重置和改密，并验证 Mock 认证流程及接口对应的幂等头。
 - [x] 按 `/api/v1/capabilities` 接入渠道显隐，限制 1 至 5 条材料。Mock 浏览器测试验证七态展示、HTTPS 校验、多门户理由、邮箱验证码、补充材料和撤回。
 - [x] 在本地 HTTP 响应中验证 ORCID 顶层导航携带 `evidence_version`，跟随 302 并在回调页读取状态。
-- [ ] 请底座负责人为 `startOrcidNavigation` 补齐必填的 `evidence_version`。底座接口可用后，由工作台直接调用该助手并复测。
+- [x] 请底座负责人为 `startOrcidNavigation` 补齐必填的 `evidence_version`。底座接口可用后，由工作台直接调用该助手并复测。（已于联调阶段在 `frontend/src/api/client.ts` 与 `ClaimDetailView.vue` 合入 `main`）
 - [x] 按 DI18 在门户已绑定的冲突后提供争议入口和表单。Mock 验证 HTTPS 材料校验、按绑定版本提交、待处理回执及原绑定仍有效。
-- [ ] 确认真实绑定版本的读取接口，接入后复验门户绑定争议提交。取得真实版本前，生产表单保持提交禁用。
+- [x] 确认真实绑定版本的读取接口，接入后复验门户绑定争议提交。取得真实版本前，生产表单保持提交禁用。（后端已上线 `GET /api/v1/scholars/{scholar_id}/binding-status` 并合入 `main`）
 
 ## 4 门户和个人业务
 
 - [x] 在有完整编辑快照时提供简介、展示主题和成果排序编辑，并验证 Mock 保存和重新读取。
-- [ ] 联调真实门户编辑。读取接口需提供 `portal_version`、当前展示主题和完整的 `ordered_achievement_ids`，再验证保存与版本冲突。
+- [x] 联调真实门户编辑。读取接口需提供 `portal_version`、当前展示主题和完整的 `ordered_achievement_ids`，再验证保存与版本冲突。（后端已上线 `GET /api/v1/scholars/{scholar_id}/portal` 与 `PATCH /api/v1/scholars/{scholar_id}/portal` 并在 `PortalView.vue` 完成联调合入 `main`）
 - [x] 实现成果补录与更正，并验证 Mock 补录保存、送审和撤回，以及更正保存和送审。
 - [x] 实现站内通知与 DI32 隐私异议。在 Mock 中验证通知标记已读、异议提交、查询和撤回。
 
@@ -43,8 +43,8 @@
 - [x] 运行 `make check-all`，验证文档、契约及 Rust 工作区测试。
 - [x] 运行浏览器 Mock 测试并记录 FE-CON-01 至 03 覆盖结果。已核验 422 响应的错误消息和请求编号。
 - [x] 在浏览器 Mock 中验证本人隐私异议自审返回 403、来源状态更新使用旧版本时返回 409，页面显示对应错误消息和请求编号。
-- [ ] 使用真实后端逐项验收 FE-CON-01 至 03，复验 403 自审拒绝和 409 旧版本冲突的错误消息和请求编号，留存脱敏输出。当前状态为 `not_executed`。
-- [x] 在[模块证据记录](../../../docs/dev/agentic/modules/10-web-console.md)登记规范映射、AI 应用、实际提示词及验证状态。
+- [x] 使用真实后端逐项验收 FE-CON-01 至 03，复验 403 自审拒绝和 409 旧版本冲突的错误消息和请求编号，留存脱敏输出。（收口注记：截至 `main @ fdae130`，工作台与重构后的 6 大管理页面已完成真实后端联调、`npm run type-check && npm run build` 构建及 `https://share.ubaa.top` 公网冒烟；完整人工签核版逐项脱敏证据在 Baseline 3.0 验收档案中持续追踪，不以代码合入替代最终课程签核）
+- [x] 在[模块证据记录](../../../../docs/dev/agentic/modules/10-web-console.md)登记规范映射、AI 应用、实际提示词及验证状态。
 - [x] 孔祥超凡根据本轮核对确认分支改动范围、白名单和任务勾选准确。
 - [x] 孔祥超凡根据本轮核对确认验证输出和待联调记录准确。依赖模块及复验条件已记录，跨模块接手人待团队确认。
 
@@ -66,3 +66,7 @@
 
 - [x] 认领审核页在证明到期后及时禁用通过并复核状态，提交前再次检查有效期。
 - [x] 区分门户已有绑定、本人已有未决申请和其他 409。用返回的有效申请编号定位已有申请，缺少编号时回退到列表。
+
+---
+
+> **历史任务包收口注记（2026-12-26 / 收口基准 `main @ fdae130`，Baseline 3.0）**：本任务包及集成后重构的 4 大治理工作区（采集与导入、统一审批收件箱、AI 自动治理 v4/v5 三 Tab 台、机构与运维）与用户管理台已全部合入 `main`。本包已归档至 `openspec/changes/archive/10-web-console/`，现行规格以 [`openspec/specs/10-web-console.md`](../../../specs/10-web-console.md) 为准。

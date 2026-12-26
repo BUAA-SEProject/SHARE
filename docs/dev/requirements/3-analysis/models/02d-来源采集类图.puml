@@ -9,7 +9,7 @@ skinparam participantBackgroundColor #EDF3EC
 skinparam sequenceMessageAlign center
 hide empty members
 top to bottom direction
-skinparam nodesep 110
+skinparam nodesep 95
 skinparam ranksep 50
 abstract class "学术成果" as Achievement {
   编号
@@ -24,11 +24,13 @@ class "采集任务" as CollectionTask {
   编号
   任务状态
   已完成的采集位置
+  预计总量（estimated_total）
   执行版本
   +停止采集()
   +检查是否已停止()
   +保存当前批次()
   +记录批次失败()
+  +回填预计总量()
 }
 class "来源记录" as SourceRecord {
   原始内容引用
@@ -49,17 +51,38 @@ class "更新记录" as ChangeRecord {
 }
 class "数据源" as DataSource {
   编号
+  来源编码（source_code）
   使用依据
-  访问额度
+  访问额度与冷却间隔
   字段对应规则版本
   最近复核时间
   +检查采集条件()
 }
+class "批次提交回执" as BatchReceipt {
+  批次序号
+  提交时间
+  写入计数
+  +计算冷却剩余()
+}
+class "发布事件（Outbox）" as OutboxEvent {
+  事件类型
+  聚合标识
+  消费进度
+  +投递投影()
+}
 CollectionTask "0..*" -- "0..*" SourceRecord : 批次处理与重放
+CollectionTask "1" -- "0..*" BatchReceipt : 跨重启限速依据
+CollectionTask "1" -- "0..*" OutboxEvent : 同事务写入
 Achievement "0..1" -up- "1..*" SourceRecord : 当前规范映射
 Achievement "0..1" -up- "0..*" ChangeRecord : 成果更新
 CollectionTask "0..1" -- "0..*" ChangeRecord : 采集引发
 DataSource "1" -right- "0..*" CollectionTask
 DataSource "1" -- "0..*" SourceRecord
+note bottom of DataSource
+现行生产适配器/导入源（Baseline 3.0）：
+openalex / openalex_awards / lens_patents /
+nsf / haidian_public_files（含获奖公报AI抽取）
+end note
 SourceRecord -[hidden]right- ChangeRecord
+BatchReceipt -[hidden]right- OutboxEvent
 @enduml

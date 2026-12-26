@@ -1,6 +1,6 @@
 # Verification Scenarios: `01-auth-sessions`
 
-以下场景直接映射自 [`acceptance.json`](../../../../docs/dev/design-input/contracts/acceptance.json)，实现完成后须编写对应的自动化测试并保留脱敏后的运行证据（严禁保存密码、Cookie、令牌或 OAuth code，不手工伪填通过）。
+以下场景直接映射自 [`acceptance.json`](../../../../../docs/dev/design-input/contracts/acceptance.json)，实现完成后须编写对应的自动化测试并保留脱敏后的运行证据（严禁保存密码、Cookie、令牌或 OAuth code，不手工伪填通过）。
 
 ## AC01 (`register`)
 - **Given**：无账号，SMTP测试替身可用

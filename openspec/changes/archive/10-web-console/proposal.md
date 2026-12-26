@@ -1,7 +1,7 @@
 # Change Proposal: `10-web-console` — Vue 3 科研人员工作台与管理员治理后台
 
 - **所属波次**：`wave1`
-- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../docs/dev/contracts/operation-routing.json)）
+- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../../docs/dev/contracts/operation-routing.json)）
 - **涉及需求与规则**：FR：`公共底座/前端`；DI：`公共底座/前端`
 - **涉及验收场景**：`底座/前端集成验收`（当前全部 `not_executed`）
 

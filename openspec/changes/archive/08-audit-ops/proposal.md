@@ -1,7 +1,7 @@
 # Change Proposal: `08-audit-ops` — 审计查询、站内通知、邮件死信重发与分层数据生成器
 
 - **所属波次**：`wave1`
-- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../docs/dev/contracts/operation-routing.json)）
+- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../../docs/dev/contracts/operation-routing.json)）
 - **涉及需求与规则**：FR：`FR09, FR10, FR11, FR15, FR16`；DI：`DI19`
 - **涉及验收场景**：`AC30, AC31, AC39`（当前全部 `not_executed`）
 

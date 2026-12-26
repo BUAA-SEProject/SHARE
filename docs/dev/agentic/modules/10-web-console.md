@@ -1,6 +1,6 @@
 # Agentic Coding 模块证据记录：`10-web-console`
 
-- **对应任务包**：[`openspec/changes/10-web-console/`](../../../../openspec/changes/10-web-console/proposal.md)
+- **对应任务包（已归档）**：[`openspec/changes/archive/10-web-console/`](../../../../openspec/changes/archive/10-web-console/proposal.md)；**As-Built 现行规格**：[`openspec/specs/10-web-console.md`](../../../../openspec/specs/10-web-console.md)
 - **负责人**：孔祥超凡
 - **实现分支**：`feat/10-web-console`，基于 `main` 的 `0e27003`
 - **验证日期**：2026-12-02
@@ -79,8 +79,8 @@ Confirmed: privacy request self-review via existing Mock handler and genuine ver
 
 使用现有助手会漏传必填参数。工作台现用底座 URL 构造器追加 `evidence_version` 后发起顶层导航，已通过本地 HTTP 302 回调验证。请集成负责人确认并同步共享助手的版本参数。同步后由本模块改回调用共享助手并复测。真实 ORCID 服务仍待联调。
 
-- [技术设计](../../../../openspec/changes/10-web-console/design.md)
-- [FE-CON-02 验收要求](../../../../openspec/changes/10-web-console/specs/delta.md#fe-con-02-门户认领-7-态向导orcid-302-跳转与门户维护)
+- [技术设计](../../../../openspec/changes/archive/10-web-console/design.md)
+- [FE-CON-02 验收要求](../../../../openspec/changes/archive/10-web-console/specs/delta.md#fe-con-02-门户认领-7-态向导orcid-302-跳转与门户维护)
 - [冻结导航助手](../../../../frontend/src/api/client.ts)
 - [工作台当前调用](../../../../frontend/src/features/console/personal/ClaimDetailView.vue)
 
@@ -450,7 +450,7 @@ PASS production build: ownership dispute requires a live binding version and doe
 
 ## 8 2026-12-17 第一批复核记录
 
-基线为 `feat/10-web-console` 的 `6644ae8`。本轮覆盖 [任务清单第 7 节](../../../../openspec/changes/10-web-console/tasks.md) 第一批两项。上文的人工确认仅限当时的版本，本轮待复核。
+基线为 `feat/10-web-console` 的 `6644ae8`。本轮覆盖 [任务清单第 7 节](../../../../openspec/changes/archive/10-web-console/tasks.md) 第一批两项。上文的人工确认仅限当时的版本，本轮待复核。
 
 ### 规范、实现与测试
 
@@ -539,7 +539,7 @@ test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 ## 9 2026-12-17 第二、三批复核记录
 
-负责人在第一批汇报后授权连续完成余下四项。基线仍为 `6644ae8`，六项前端修正见[任务清单第 7 节](../../../../openspec/changes/10-web-console/tasks.md)。授权继续开发与人工代码审查分别记录。
+负责人在第一批汇报后授权连续完成余下四项。基线仍为 `6644ae8`，六项前端修正见[任务清单第 7 节](../../../../openspec/changes/archive/10-web-console/tasks.md)。授权继续开发与人工代码审查分别记录。
 
 ### 规范、差异与验证
 
@@ -596,3 +596,11 @@ generated === HEAD: true ; normalized working === generated: true ; normalized H
 ```
 
 真实 FE-CON-01 至 03 业务验收保持 `not_executed`。现有 ORCID 助手缺少材料版本参数，门户编辑快照和真实绑定版本仍待接口所有者补齐。
+
+## 10 2026-12-23 至 2026-12-26 基线 3.0 演进与实测收口（DI33 / ADR09 / ADR12）
+
+- **真实演进提交（`main`）**：
+  - **三项历史底座/后端缺口全部闭合**：集成阶段（2026-12-23，`2ebbba0`、`a8d8db6`）完成 `startOrcidNavigation(claimId, evidenceVersion)` 参数升级、`GET /scholars/{scholar_id}/portal` 私有快照与 `GET /scholars/{scholar_id}/binding-status` 绑定状态接口，消除本文件第 5 节上报的全部阻塞项。
+  - **产品化 6 项管理工作区重构**：`a8d8db6`、`c574b64`、`d8d7f03`、`f83c2f4`、`ef6b17b`（将零散管理页重构为 `/console/admin/{overview,collection,inbox,ai-governance,users,catalog}` 6 大活跃路由并保留 10 条旧路由重定向；在 `TasksView.vue` 上线实体联想、规模预估与真实进度/ETA，在 `ImportView.vue` 上线 AI 获奖公告抽取，在 `AdminUsersView.vue` 上线后台角色与状态管理）。
+  - **AI 自主可逆治理台 v4/v5 与科研人员疑似成果建议**：`75dee5a`、`57066ef`、`6cf65b7`、`95c28a2`、`002658e`、`8914412`、`0ceb2c0`、`011d241`、`ef64a44`、`c13932e`、`fdae130`（构建 1,589 行 `AdminAiGovernanceView.vue` 3-Tab 工作台，支持署名覆盖率、策略/亚分精度日预算编辑、触发 Sweep、待判 Case 裁决、决策检索分页与事务级一键 `undo`；在 `ConsoleHomeView.vue` 对接 `/portal/suggested-contributions` 支持科研人员确认或拒绝 AI 推荐署名）。
+- **现行路由与验证边界**：11 个普通控制台路由 + 6 个活跃管理台路由 + 11 条管理台重定向；通过 `npm run type-check && npm run build` 生产构建，随 `deploy.yml` 发布至 `https://share.ubaa.top`。注：`admin-workspace-api.ts` 中 9 条 AI 治理 v5 路由已同步纳管进 OpenAPI 3.0.0，后续可将手写 `requestJson` 迁回强类型 `apiClient`。公网真实 ORCID OAuth 端到端跳转保持 `not_executed`。

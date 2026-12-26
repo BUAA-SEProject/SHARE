@@ -15,23 +15,24 @@ state "已下架\nhidden" as Hidden
 state "已合并\nmerged" as Merged
 state "已拆分\nsplit" as Split
 state "已拒绝\nrejected" as Rejected
-[*] --> Pending : 需要人工核对的规范候选
-[*] --> Published : 合格自动来源 / 补录审批通过
-Pending --> Published : 非提交者管理员批准\n发布字段及来源齐全
-Pending --> Rejected : 管理员拒绝并记录理由
+[*] --> Pending : 主标识/题名冲突或需人工复核的候选
+[*] --> Published : 合格自动来源入库 / 补录审批通过
+Pending --> Published : 非提交人管理员批准\n发布必需字段及来源依据齐全
+Pending --> Rejected : 管理员拒绝并记录理由\n(reject_candidate)
 Rejected --> [*]
-Hidden -up-> Published : 管理员重新核对并恢复
-Published --> Hidden : 管理员下架及理由
-Published --> Merged : 被合并到明确保留ID
-Hidden --> Merged : 被合并到明确保留ID
-Published --> Split : 完整不重叠来源分组
-Hidden --> Split : 完整不重叠来源分组
+Hidden -up-> Published : 管理员复核原始依据后恢复\n(set_publication=true)
+Published --> Hidden : 管理员下架并记录理由\n同事务发 priority=1 可见性事件
+Published --> Merged : 合并至明确保留ID\n(同类型同 data_scope)
+Hidden --> Merged : 合并至明确保留ID
+Published --> Split : 完整不重叠来源记录分组
+Hidden --> Split : 完整不重叠来源记录分组
 note bottom of Hidden
-下架即失效旧公开快照，公众详情404
-重建中不返回旧统计与合作证据
+公众详情统一返回通用 404（零标题泄露）；
+检索与合作边证据按页权威库核对剔除，不连坐作废全站快照；
+首页概览按可见性代数即时换代，受影响统计与超图重建期返回 503
 end note
 note bottom of Merged
-旧ID保留更正说明，不重复计数
-split指向多个新ID，不擅自选择一个
+merged 返回公开更正说明与唯一 replacement_id，不重复计数；
+split 返回公开 replacement_ids 列表，系统不擅自替用户单选其一
 end note
 @enduml

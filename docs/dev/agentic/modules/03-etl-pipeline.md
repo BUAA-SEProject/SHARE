@@ -1,8 +1,8 @@
 # Agentic Coding 模块证据记录：`03-etl-pipeline`
 
-- **对应任务包**：[`openspec/changes/03-etl-pipeline/`](../../../../openspec/changes/03-etl-pipeline/proposal.md)
+- **对应任务包（已归档）**：[`openspec/changes/archive/03-etl-pipeline/`](../../../../openspec/changes/archive/03-etl-pipeline/proposal.md)；**As-Built 现行规格**：[`openspec/specs/03-etl-pipeline.md`](../../../../openspec/specs/03-etl-pipeline.md)
 - **模块负责人**为范韶博，依据[项目分工表](../../../../openspec/DISPATCH.md)第 3 项。独立人工代码审查及验收签核尚无记录。
-- **实现范围**见[任务清单](../../../../openspec/changes/03-etl-pipeline/tasks.md)、[模块入口](../../../../backend/crates/share-mod-etl/src/lib.rs)和[验收场景](../../../../openspec/changes/03-etl-pipeline/specs/delta.md)。`create_scholar` 是管理员 HTTP 操作，`process_batch` 是按任务与批号重放的内部操作。03 提供重分类、合并和拆分写入器，供 06 在治理事务中调用。
+- **实现范围**见[任务清单](../../../../openspec/changes/archive/03-etl-pipeline/tasks.md)、[模块入口](../../../../backend/crates/share-mod-etl/src/lib.rs)和[验收场景](../../../../openspec/changes/archive/03-etl-pipeline/specs/delta.md)。`create_scholar` 是管理员 HTTP 操作，`process_batch` 是按任务与批号重放的内部操作。03 提供重分类、合并和拆分写入器，供 06 在治理事务中调用。
 
 | 任务 | Git 提交 | 变更与验证重点 | 提示词编号 |
 | --- | --- | --- | --- |
@@ -518,3 +518,15 @@ cargo test -p share-mod-etl -- --include-ignored \
 专利、项目和获奖记录常缺少关键词。`details.rs` 调用 `keyword_extract.rs`，先按最长匹配提取专业术语，再从标题中提取技术短语。中文论文只在来源关键词为空时补提。标题只有资助类别或奖励等级时允许空结果。单元测试使用 487 条归档和海淀获奖目录中的题名。
 
 在宿主机应用迁移 0020 后，从 `backend/` 运行 `cargo run -p share-mod-etl --bin backfill-keywords -- --dry-run`，查看每类首批样本的预计覆盖率和前 40 个词。正式回填使用 `--rebuild-stats` 替换 `--dry-run`，默认按每批 2000 条补齐专利、项目、获奖记录的空关键词，并展示各类前 25 个词。`--force` 会重算已有关键词。统计重建后还需从 PostgreSQL 刷新 OpenSearch 成果文档，核对热词下钻结果。实际覆盖率和回填吞吐量待宿主机验证。
+
+## 2026-12-24 至 2026-12-26 基线 3.0 演进与实测收口（DI33 / ADR09 / ADR13）
+
+- **真实演进提交（`main`）**：
+  - **AI 自主可逆消歧治理引擎 v4/v5（Plan B v3）**：`75dee5a`、`57066ef`、`6cf65b7`、`95c28a2`、`fe88bec`、`002658e`、`9630ff5`、`645737b`、`8302248`、`0ceb2c0`、`011d241`、`f6861cf`、`21d9daf`、`56fad09`、`e3d6e40`、`1c5cc20`、`317c797`、`cc8fa49`、`3150add`、`d57249e`、`212be54`。完成迁移 `0005`–`0009`（16 张治理与合著支撑表）、90s 脏桶租约与 `SIGTERM` 优雅释租、`etl_pool(8)` + `ai_pool(32)` 双连接池、Layer 0 零 Token 规则快路径、前缀缓存 `N-choose-1` Prompt、亚分精度日预算护栏、429 冷却保次数、污染 ORCID 自动回退、中英双语确认汉字名优先提升、事务级一键 `undo` 及门户疑似成果建议。
+  - **多源适配与吞吐优化**：`5b223af`（OpenAlex Awards / The Lens Patents / AI 获奖公告抽取）、`33fb4fe`（16 路并发 S3 归档与批量预加载）、`c13932e`（AI 治理总览 SWR 缓存）、`fdae130`（`keyword_extract.rs` 缺词标题术语受控补提）。
+- **新增纳管 HTTP 路由（OpenAPI 3.0.0）**：在原有 `create_scholar`、AI 候选/抽取与 3 条只读历史查询（`GET /admin/ai/runs*`）基础上，纳管 9 条 AI 治理 v5 核心接口（`GET /admin/ai/governance/overview`、`PUT /admin/ai/governance/policy`、`POST /admin/ai/governance/sweep`、`GET /admin/ai/governance/cases`、`POST /admin/ai/governance/cases/{case_id}/decide`、`GET /admin/ai/governance/decisions`、`POST /admin/ai/governance/decisions/{decision_id}/undo`、`GET /portal/suggested-contributions`、`POST /portal/suggested-contributions/{case_id}/respond`），清退已移除的 3 条旧 AI 批跑写路由。
+- **4 个模块 CLI 二进制**：`batch-disambiguate`、`backfill-s3-signals`、`governance-eval`（40-block 只读离线评测）、`backfill-keywords`。
+- **2026-12-26 隔离库实测结果（`05-real-test-and-coverage.txt` / `05b-per-crate-coverage.txt`）**：
+  - `cargo test --workspace` 中 `share-mod-etl` 默认测试 **216 passed / 0 failed / 141 ignored**（141 项依赖独立库/重型 LLM 或外部夹具的测试默认 `#[ignore]`）。
+  - `cargo llvm-cov` 默认测试全 crate 行覆盖率 **38.99%**（8,942 / 22,933 行，因 `ai/*` 大量新增代码及 141 项 DB 测试未在默认集执行）；但核心解析/清洗模块默认行覆盖率极高：`normalize.rs` **100.00%**、`paper.rs` **98.47%**、`worker_pdf.rs` **98.11%**、`scholar_input.rs` **97.83%**、`project.rs` **96.98%**、`registration.rs` **95.06%**、`nsf.rs` **93.62%**、`patent.rs` **92.17%**、`source.rs` **89.83%**。
+  - `share-collector --once` 隔离库冒烟通过（退出码 0）。

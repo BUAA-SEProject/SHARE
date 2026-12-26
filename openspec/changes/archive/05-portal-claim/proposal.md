@@ -1,7 +1,7 @@
 # Change Proposal: `05-portal-claim` — 学者门户展示维护、7 态认领闭环、100 并发审批与绑定争议
 
 - **所属波次**：`wave1`
-- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../docs/dev/contracts/operation-routing.json)）
+- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../../docs/dev/contracts/operation-routing.json)）
 - **涉及需求与规则**：FR：`FR09, FR10, FR11, FR15, FR16`；DI：`DI12, DI14, DI18, DI19, DI32`
 - **涉及验收场景**：`AC02, AC14, AC15, AC16, AC17, AC18, AC25, AC34, AC42, AC56, AC57, AC59`（当前全部 `not_executed`）
 

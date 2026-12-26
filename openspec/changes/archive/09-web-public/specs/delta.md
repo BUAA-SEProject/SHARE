@@ -1,6 +1,6 @@
 # Verification Scenarios: `09-web-public`
 
-以下场景直接映射自 [`acceptance.json`](../../../../docs/dev/design-input/contracts/acceptance.json)，实现完成后须编写对应的自动化测试并保留脱敏后的运行证据（严禁保存密码、Cookie、令牌或 OAuth code，不手工伪填通过）。
+以下场景直接映射自 [`acceptance.json`](../../../../../docs/dev/design-input/contracts/acceptance.json)，实现完成后须编写对应的自动化测试并保留脱敏后的运行证据（严禁保存密码、Cookie、令牌或 OAuth code，不手工伪填通过）。
 
 ## FE-PUB-01 公开检索、分面筛选与短页提示
 - **Given**：访客进入 `/`（公开首页与检索页），支持论文/专利/项目/获奖四类与学者双模式切换。

@@ -1,26 +1,29 @@
-# SHARE 全局并行开发任务包索引（OpenSpec Changes）
+# SHARE 变更任务包活跃区与归档索引（OpenSpec Changes）
 
-本目录将基线 2.2（97 项逻辑操作、60 项 AC）按“零写冲突 + 7 个跨模块同事务 trait”边界拆分为 11 个标准任务包，供 10 名团队成员各自使用 AI 智能体并行认领开发。详细用法见 [`openspec/README.md`](../README.md) 与 [`openspec/DISPATCH.md`](../DISPATCH.md)。
+> **当前状态（2026-12-26 / Baseline 3.0 / Architecture 2.0 / `main @ fdae130`）**：首批 11 个基线并行开发任务包（`00-foundation` 至 `10-web-console`）已**全部实现、集成验证并正式归档至 [`archive/`](archive/00-foundation/proposal.md)**，对应的现行 As-Built 规范均已落盘至 [`openspec/specs/`](../specs/README.md)。
+>
+> **当前活跃变更区无未决任务包**。后续增量需求、跨模块演进或架构变更须在本目录下按 `openspec/changes/<new-change-id>/{proposal.md,design.md,specs/delta.md,tasks.md}` 立项，并在合并验证通过后归档至 `archive/<new-change-id>/` 及更新 `openspec/specs/`。使用规范详见 [`openspec/README.md`](../README.md) 与首轮派发档案 [`openspec/DISPATCH.md`](../DISPATCH.md)。
 
-## 启动顺序与当前状态
+## 1 首批 11 个归档任务包 ↔ 现行 As-Built 规范对照索引表
 
-1. **波次 0（已完成冻结验证）**：[`00-foundation`](../specs/00-foundation.md) 已完成 Axum 公共中间件、SQLx 池、24h 幂等与 fencing、Outbox 事务封装与事件常量、7 个跨模块同事务 trait 装配、worker `--once` 预接与 Vue 双子路由挂载并冻结。
-2. **波次 1（核心闭环 + 合作网络创新，全员立即并行）**：`01-auth-sessions`、`02-collection-control`、`03-etl-pipeline`、`04-search-projection`、`05-portal-claim`、`07-stats-coauthor`、`08-audit-ops`、`09-web-public`、`10-web-console`（以及 `06-governance-taxonomy` 的波次 1 最小复核/发布子集）。
-3. **波次 2（完整治理与课程 1 万条演示）**：`06-governance-taxonomy` 完整治理操作、绑定争议与死信重发。
-4. **波次 3（CR02 百万压测与全量 AC 回归）**：在 `08-audit-ops` 生成百万模拟基准输入并由 `03` 入库，完成 AC01—AC60 真实运行归档。
+| 模块 ID | 首轮波次 | 归档历史任务包（`archive/`） | 现行 As-Built 规范（`specs/`） | 逻辑操作数（HTTP / 内部） | PostgreSQL 独占基表 | 核心代码目录 |
+| --- | --- | --- | --- | ---: | ---: | --- |
+| `00-foundation` | `wave0` | [`archive/00-foundation/`](archive/00-foundation/proposal.md) | [`specs/00-foundation.md`](../specs/00-foundation.md) | 0（底座） | 4（共享基础表） | `backend/crates/share-{domain,core,storage}/`、`backend/apps/*`、`frontend/src/{api,router,shared}/` |
+| `01-auth-sessions` | `wave1` | [`archive/01-auth-sessions/`](archive/01-auth-sessions/proposal.md) | [`specs/01-auth-sessions.md`](../specs/01-auth-sessions.md) | 15（13 HTTP + 2 内部） | 3 | `backend/crates/share-mod-auth/` |
+| `02-collection-control` | `wave1` | [`archive/02-collection-control/`](archive/02-collection-control/proposal.md) | [`specs/02-collection-control.md`](../specs/02-collection-control.md) | 12（12 HTTP） | 4 | `backend/crates/share-mod-collection/` |
+| `03-etl-pipeline` | `wave1` | [`archive/03-etl-pipeline/`](archive/03-etl-pipeline/proposal.md) | [`specs/03-etl-pipeline.md`](../specs/03-etl-pipeline.md) | 19（19 HTTP） | 25 | `backend/crates/share-mod-etl/` |
+| `04-search-projection` | `wave1` | [`archive/04-search-projection/`](archive/04-search-projection/proposal.md) | [`specs/04-search-projection.md`](../specs/04-search-projection.md) | 5（5 HTTP） | 0（OpenSearch 双索引） | `backend/crates/share-mod-search/` |
+| `05-portal-claim` | `wave1` | [`archive/05-portal-claim/`](archive/05-portal-claim/proposal.md) | [`specs/05-portal-claim.md`](../specs/05-portal-claim.md) | 20（20 HTTP） | 6 | `backend/crates/share-mod-claim/` |
+| `06-governance-taxonomy` | `wave2` | [`archive/06-governance-taxonomy/`](archive/06-governance-taxonomy/proposal.md) | [`specs/06-governance-taxonomy.md`](../specs/06-governance-taxonomy.md) | 44（44 HTTP） | 12 | `backend/crates/share-mod-governance/` |
+| `07-stats-coauthor` | `wave1` | [`archive/07-stats-coauthor/`](archive/07-stats-coauthor/proposal.md) | [`specs/07-stats-coauthor.md`](../specs/07-stats-coauthor.md) | 13（13 HTTP） | 13 | `backend/crates/share-mod-stats/` |
+| `08-audit-ops` | `wave1` | [`archive/08-audit-ops/`](archive/08-audit-ops/proposal.md) | [`specs/08-audit-ops.md`](../specs/08-audit-ops.md) | 10（9 HTTP + 1 内部） | 2 | `backend/crates/share-mod-ops/`（含 `share-api` `/health`） |
+| `09-web-public` | `wave1` | [`archive/09-web-public/`](archive/09-web-public/proposal.md) | [`specs/09-web-public.md`](../specs/09-web-public.md) | 0（5 公开路由） | 0 | `frontend/src/features/public/` |
+| `10-web-console` | `wave1` | [`archive/10-web-console/`](archive/10-web-console/proposal.md) | [`specs/10-web-console.md`](../specs/10-web-console.md) | 0（17 活跃路由 + 11 重定向） | 0 | `frontend/src/features/console/` |
+| **合计** | — | **11 个归档任务包** | **11 份 As-Built 规范** | **138（135 HTTP + 3 内部）** | **69 张物理基表** | **OpenAPI 3.0.0 / Schema v2.20** |
 
-## 任务包总表
+## 2 后续增量变更立项约定
 
-| Change ID | 波次 | 标题 | 操作数 | 关联 AC 数 | 独占代码路径 |
-| --- | --- | --- | ---: | ---: | --- |
-| [`00-foundation`](00-foundation/proposal.md) | `wave0` | 公共底座与共享内核（波次 0 冻结门槛） | 0 | 0 | `backend/Cargo.toml` |
-| [`01-auth-sessions`](01-auth-sessions/proposal.md) | `wave1` | 账号注册、激活、服务端会话与权限管理 | 14 | 7 | `backend/crates/share-mod-auth/` |
-| [`02-collection-control`](02-collection-control/proposal.md) | `wave1` | 来源登记、文件上传预览与采集任务调度控制 | 10 | 6 | `backend/crates/share-mod-collection/` |
-| [`03-etl-pipeline`](03-etl-pipeline/proposal.md) | `wave1` | 四类多源适配清洗、去重消歧、批次回执与实库入库 | 2 | 3 | `backend/crates/share-mod-etl/` |
-| [`04-search-projection`](04-search-projection/proposal.md) | `wave1` | OpenSearch 检索投影、精准置顶加权 BM25、PIT 分页与逐页可见性核对 | 5 | 6 | `backend/crates/share-mod-search/` |
-| [`05-portal-claim`](05-portal-claim/proposal.md) | `wave1` | 学者门户展示维护、7 态认领闭环、100 并发审批与绑定争议 | 18 | 12 | `backend/crates/share-mod-claim/` |
-| [`06-governance-taxonomy`](06-governance-taxonomy/proposal.md) | `wave2` | 补录更正、合并拆分、复核队列、字段决定、分类版本与隐私异议 | 39 | 22 | `backend/crates/share-mod-governance/` |
-| [`07-stats-coauthor`](07-stats-coauthor/proposal.md) | `wave1` | 统计汇总与交互式合作网络最短路径（波次 1 必交创新） | 4 | 7 | `backend/crates/share-mod-stats/` |
-| [`08-audit-ops`](08-audit-ops/proposal.md) | `wave1` | 审计查询、站内通知、邮件死信重发与分层数据生成器 | 5 | 3 | `backend/crates/share-mod-ops/` |
-| [`09-web-public`](09-web-public/proposal.md) | `wave1` | Vue 3 公开站点（检索、成果详情、学者门户、统计仪表盘与合作网络图） | 0 | 0 | `frontend/src/features/public/` |
-| [`10-web-console`](10-web-console/proposal.md) | `wave1` | Vue 3 科研人员工作台与管理员治理后台 | 0 | 0 | `frontend/src/features/console/` |
+1. **先读现行规范**：在修改任一既有模块前，必读对应的 [`openspec/specs/<00..10>.md`](../specs/README.md) 与权威基线 [`docs/dev/design-input/`](../../docs/dev/design-input/00-设计输入与阅读顺序.md)。
+2. **新变更目录结构**：跨模块或涉及 Schema / OpenAPI 变更的特性，在 `openspec/changes/<new-change-id>/` 创建 `proposal.md`、`design.md`、`specs/delta.md`、`tasks.md`。
+3. **契约派生零漂移**：新增 HTTP 操作或迁移须同步更新 `infra/postgres/migrations/0021_*.sql`（严禁改 `0001`）、`docs/dev/design-input/contracts/*.json`，经生成器重生成 `openapi.json` / `operation-routing.json` / `frontend/src/api/generated/schema.d.ts` 后通过 `make check-all`。
+4. **验收归档**：PR 合入 `main` 并通过验证后，更新 `openspec/specs/` 对应规格并将 `<new-change-id>/` 移入 `archive/`（同步修正相对链接深度）。

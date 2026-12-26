@@ -9,7 +9,7 @@ skinparam participantBackgroundColor #EDF3EC
 skinparam sequenceMessageAlign center
 hide empty members
 top to bottom direction
-skinparam nodesep 50
+skinparam nodesep 45
 skinparam ranksep 50
 class "账号" as Account {
   编号
@@ -60,6 +60,31 @@ class "审核记录" as Audit {
   操作编号
   +追查审核过程()
 }
+class "AI治理策略" as AiPolicy {
+  日预算上限
+  自动归并阈值
+  启用状态
+  +更新策略()
+}
+class "治理脏桶" as DirtyBucket {
+  姓名键
+  租约状态
+  最近扫描时间
+  +领取租约()
+}
+class "消歧治理案例" as GovCase {
+  案例编号
+  类型与状态
+  置信分与证据摘要
+  +人工裁决()
+  +学者响应建议()
+}
+class "可逆决策账本" as GovDecision {
+  决策编号
+  决策来源：AI或人工
+  受影响明细
+  +事务级撤销()
+}
 Account "1" -- "0..*" Claim : 申请人
 Scholar "1" -- "0..*" Claim : 目标
 Claim "1" *-up- "0..*" Proof : 仅证明摘要
@@ -71,6 +96,11 @@ Account "1" ---- "0..*" Dispute : 争议人
 Claim "1" ---- "0..*" Audit
 Account "1" ----- "0..*" Audit : 审核人
 Dispute "1" -- "0..*" Audit : 争议处理
+AiPolicy "1" -- "0..*" DirtyBucket : 约束调度
+DirtyBucket "1" -- "0..*" GovCase : 生成候选
+Scholar "0..1" -- "0..*" GovCase : 疑似成果建议
+GovCase "1" -- "0..*" GovDecision : 归并或裁决
+Account "0..1" -- "0..*" GovDecision : 裁决或撤销
 note bottom of Binding
 每门户 有效 绑定至多1个。
 撤销绑定保留历史已通过申请。
@@ -81,6 +111,12 @@ note bottom of Claim
 补正同事务递增证据版本并使旧证明失效。
 证明7天有效，待审期间不停表。
 end note
+note bottom of GovDecision
+Baseline 3.0 / DI33：AI 自主消歧（v4/v5）仅处理
+署名归属与脏桶聚类，绝不自动建立门户所有权绑定。
+所有自动/人工决策记录明细并支持事务级 undo。
+end note
 Account -[hidden]right- Proof
 Proof -[hidden]right- Scholar
+Dispute -[hidden]right- AiPolicy
 @enduml

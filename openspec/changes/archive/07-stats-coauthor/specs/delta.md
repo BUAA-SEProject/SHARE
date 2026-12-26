@@ -1,6 +1,6 @@
 # Verification Scenarios: `07-stats-coauthor`
 
-以下场景直接映射自 [`acceptance.json`](../../../../docs/dev/design-input/contracts/acceptance.json)，实现完成后须编写对应的自动化测试并保留脱敏后的运行证据（严禁保存密码、Cookie、令牌或 OAuth code，不手工伪填通过）。
+以下场景直接映射自 [`acceptance.json`](../../../../../docs/dev/design-input/contracts/acceptance.json)，实现完成后须编写对应的自动化测试并保留脱敏后的运行证据（严禁保存密码、Cookie、令牌或 OAuth code，不手工伪填通过）。
 
 ## AC26 (`get_statistics`)
 - **Given**：一成果两机构、多领域、未知年份及缺关键词记录

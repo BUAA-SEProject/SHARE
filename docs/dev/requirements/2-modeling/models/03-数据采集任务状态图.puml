@@ -15,29 +15,29 @@ skinparam sequenceMessageAlign center
 hide empty description
 skinparam nodesep 60
 skinparam ranksep 60
-state "可停止状态" as Active {
+state "可停止活动状态" as Active {
   state "待执行" as Queued
   state "运行中" as Running
   state "重试" as Retry
   [*] --> Queued
-  Queued --> Running : 调度并取得任务租约
-  Running -left-> Retry : 超时／5xx／429且预算允许\nretry_count < 3
-  Retry -right-> Running : 2/4/8秒退避加抖动\n更长Retry-After优先
-  Running --> Running : 合法批次原子提交\n数据＋计数＋游标＋索引outbox
+  Queued --> Running : etl_pool调度取得任务租约\n初始化或继承 estimated_total 规模预估
+  Running -left-> Retry : 超时／5xx／预算内429\n且 retry_count < 3
+  Retry -right-> Running : 2/4/8秒指数退避加抖动\n更长 Retry-After 优先（上限15分钟）
+  Running --> Running : 单批次原子提交\n规范数据＋批次回执＋计数游标＋Outbox＋消歧脏桶
 }
 state "成功" as Done
 state "失败" as Failed
 state "已停止" as Stopped
 [*] --> Active
-Running --> Done : 全部页处理完成\n单列隔离数量
-Running --> Failed : 401/403、许可撤销、结构错误\n或重试预算耗尽
-Active --> Stopped : 管理员停止\n任务版本递增／租约撤销
+Running --> Done : 全部页处理完成\n处理数＝新增＋更新＋重复＋隔离（单列隔离原因）
+Running --> Failed : 401/403、许可撤销、HTML验证空壳、\n结构解析损坏或重试预算耗尽
+Active --> Stopped : 管理员停止 / SIGTERM优雅停机\n任务版本递增／释放租约
 Done --> [*]
 Failed --> [*]
 Stopped --> [*]
 note bottom of Active
-每批提交前重检状态与租约；失败不推进水位
-202验证页、200外壳不算成果响应
-停止／失败后新任务引用父任务与已提交游标
+每批提交前重验任务状态与租约执行版本，故障回滚绝不推进游标水位；
+estimated_total(迁移0010)支撑跨续跑任务的实时进度百分比与ETA；
+停止或失败后的续跑一律新建带 parent_id 的子任务继承已提交游标
 end note
 @enduml

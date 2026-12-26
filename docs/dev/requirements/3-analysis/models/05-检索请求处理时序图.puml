@@ -1,40 +1,55 @@
 @startuml
 skinparam defaultFontName Microsoft YaHei
-skinparam defaultFontSize 20
-skinparam sequenceMessageFontSize 21
-skinparam sequenceParticipantFontSize 21
-skinparam sequenceGroupFontSize 18
-skinparam noteFontSize 18
+skinparam defaultFontSize 18
+skinparam sequenceMessageFontSize 19
+skinparam sequenceParticipantFontSize 19
+skinparam sequenceGroupFontSize 17
+skinparam noteFontSize 16
 skinparam shadowing false
 skinparam participantBackgroundColor #EDF3EC
 skinparam ArrowColor #355C4D
 hide footbox
 actor 用户 as U
-boundary 检索页面 as P
-control 检索处理 as C
-database 已发布成果与学者数据 as D
-U -> P : 选择检索成果或学者，输入关键词和筛选条件
-P -> C : 提交查询或翻页请求
-C -> C : 检查关键词长度、年份范围和每页数量
-break 输入无效
- C --> P : 提示修改条件
-end
-alt 新查询
- C -> D : 建立查询快照
-else 翻页
- C -> D : 检查快照是否超过10分钟或已失效
- D --> C : 快照状态
- break 快照过期或公开范围已收紧
-  C --> P : 提示重新查询
+boundary 公开站前端 as P
+control share_api as C
+participant 无锁缓存与PIT池 as K
+database OpenSearch_v2与PG17 as D
+U -> P : 发现首页 / 成果学者检索 / 关键词洞察
+P -> C : 请求（/public/home-overview 或 /search/* 或 /statistics/keyword-insights）
+alt 首页概览或统计洞察
+ C -> K : 读取无锁 Bytes 缓存（核对 takedown_ver）
+ opt 缓存未命中或版本变更
+  C -> D : 查询预聚合统计表（stat_* / stat_keyword_*）
+  D --> C : 聚合结果
+  C -> K : 原子写入无锁 Bytes 缓存
  end
+ C --> P : 返回概览或关键词趋势洞察
+else 成果或学者检索
+ C -> C : 检查关键词长度、年份范围和每页数量
+ break 输入无效
+  C --> P : 提示修改条件
+ end
+ alt 新查询
+  C -> K : 从滚动 PIT 池获取或建立查询快照
+ else 翻页
+  C -> K : 检查游标绑定、快照有效期与 takedown_ver
+  K --> C : 快照状态
+  break 快照过期、损坏或公开范围已收紧
+   C --> P : 返回 400/409/410 并提示重新查询
+  end
+ end
+ alt 检索成果
+  C -> D : 在快照中筛选，精确DOI或完整题名优先排序
+ else 检索学者
+  C -> D : 按学者编号分行，联合条件须由同一成果满足
+ end
+ D --> C : 本页候选结果与总数
+ C -> D : 返回前逐页可见性核对（takedown_ver）
+ break 存在下架或权限收紧
+  C --> P : 410 快照失效，提示重新查询
+ end
+ C --> P : 结果、生效条件、排序说明和下一页游标
 end
-alt 检索成果
- C -> D : 在快照中筛选，精确DOI或完整题名优先排序
-else 检索学者
- C -> D : 按学者编号分行，联合条件须由同一成果满足
-end
-D --> C : 本页结果与总数
-C --> P : 结果、生效条件、排序说明和下一页位置
-P --> U : 展示结果列表或无结果提示
-note over C,D : 默认只检索真实数据；翻页沿用同一快照，不受新入库数据影响
+P --> U : 展示结果列表、洞察视图或无结果提示
+note over C,D : Baseline 3.0 / ADR11：默认锁定 real 真实数据；\ntakedown_ver 与数据更新分离，滚动 PIT 池与无锁 Bytes 缓存保障高并发只读性能
 @enduml

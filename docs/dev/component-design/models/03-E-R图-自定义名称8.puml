@@ -1,0 +1,924 @@
+@startuml
+title SHARE 学术成果分享平台 — 全量物理数据模型 E-R 图（Schema v2.20 · 9 大业务域 · 69 张基表）
+
+hide circle
+hide empty methods
+skinparam linetype ortho
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 12
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam roundcorner 6
+skinparam nodesep 24
+skinparam ranksep 34
+skinparam ArrowColor #355C4D
+skinparam ArrowFontColor #244237
+skinparam ArrowFontSize 11
+skinparam packageStyle rectangle
+skinparam packageBorderColor #52735E
+skinparam packageFontColor #111816
+skinparam packageFontSize 14
+skinparam class {
+  BackgroundColor #F7FAF8
+  HeaderBackgroundColor #E3EFEA
+  BorderColor #4E7363
+  FontColor #111816
+}
+
+left to right direction
+
+' ============================================================================
+' 1. 账号认证域（3 表）
+' ============================================================================
+package "1. 账号认证域（3 表 · 01-auth-sessions）" as D1 {
+  entity "accounts\n账号主表" as accounts {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * username_lower : varchar(32) <<UK>>
+    * email_normalized : varchar(254) <<UK>>
+    * password_hash : text
+    * status : varchar(16)
+    * is_admin : boolean
+    * failed_login_count : smallint
+    locked_until : timestamptz
+    * version : bigint
+  }
+
+  entity "auth_tokens\n激活与重置令牌" as auth_tokens {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * account_id : bigint <<FK>>
+    * token_kind : varchar(24)
+    * token_hash : char(64) <<UK>>
+    * expires_at : timestamptz
+    consumed_at : timestamptz
+  }
+
+  entity "sessions\n服务端会话与CSRF" as sessions {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * account_id : bigint <<FK>>
+    * secret_hash : char(64) <<UK>>
+    * csrf_token_hash : char(64)
+    * idle_expires_at : timestamptz
+    * absolute_expires_at : timestamptz
+    revoked_at : timestamptz
+  }
+}
+
+' ============================================================================
+' 2. 组织与学科域（7 表）
+' ============================================================================
+package "2. 组织与学科域（7 表 · 06-governance-taxonomy）" as D2 {
+  entity "organizations\n规范机构字典" as organizations {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * canonical_name : varchar(240)
+    * normalized_name : varchar(240)
+    ror_id : varchar(64) <<UK>>
+    * status : varchar(16)
+    merged_into_id : bigint <<FK>>
+    * version : bigint
+  }
+
+  entity "organization_email_domains\n机构邮箱域名核验" as organization_email_domains {
+    * id : bigint <<PK>>
+    --
+    * organization_id : bigint <<FK>>
+    * domain : varchar(253)
+    * public_basis : varchar(1000)
+    * status : varchar(16)
+    verified_by_account_id : bigint <<FK>>
+  }
+
+  entity "organization_relations\n机构层级隶属关系" as organization_relations {
+    * parent_org_id : bigint <<PK,FK>>
+    * child_org_id : bigint <<PK,FK>>
+    --
+    * relation_type : varchar(24)
+  }
+
+  entity "organization_source_mappings\n外部机构源键映射" as organization_source_mappings {
+    * source_id : bigint <<PK,FK>>
+    * external_org_key : varchar(240) <<PK>>
+    --
+    * organization_id : bigint <<FK>>
+    * confirmed : boolean
+  }
+
+  entity "topics\n学科分类树" as topics {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * system : varchar(32)
+    * system_version : varchar(32)
+    * code : varchar(64)
+    * name : varchar(160)
+    parent_id : bigint <<FK>>
+    * active : boolean
+  }
+
+  entity "classification_mappings\n跨体系分类映射" as classification_mappings {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * source_system : varchar(64)
+    * source_code : varchar(128)
+    * target_topic_id : bigint <<FK>>
+    * target_system_version : varchar(32)
+    * status : varchar(16)
+  }
+
+  entity "reclassification_tasks\n批量重分类任务" as reclassification_tasks {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * target_system_version : varchar(32)
+    * status : varchar(16)
+    * created_by : bigint <<FK>>
+  }
+}
+
+' ============================================================================
+' 3. 成果主库与四类明细域（9 表）
+' ============================================================================
+package "3. 成果主库与四类明细域（9 表 · 03-etl / 06-governance）" as D3 {
+  entity "achievements\n四类学术成果主表" as achievements {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * type : varchar(16)
+    * title : varchar(500)
+    statistical_year : smallint
+    primary_identifier : varchar(320)
+    doi : varchar(255)
+    * keywords : text[]
+    * keyword_rule_version : varchar(32)
+    * type_details : jsonb
+    * data_scope : varchar(16)
+    * publication_status : varchar(24)
+    merged_into_id : bigint <<FK>>
+    split_into_ids : uuid[]
+    * version : bigint
+  }
+
+  entity "patent_publication_versions\n专利公开与授权版本" as patent_publication_versions {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * achievement_id : bigint <<FK>>
+    * office : varchar(16)
+    * publication_number : varchar(128)
+    * is_grant : boolean
+    * source_record_id : bigint <<FK>>
+  }
+
+  entity "project_annual_fundings\n科研项目年度资助明细" as project_annual_fundings {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * achievement_id : bigint <<FK>>
+    * fiscal_year : smallint
+    amount : numeric(18,2)
+    currency : varchar(8)
+    * source_record_id : bigint <<FK>>
+  }
+
+  entity "scholars\n学者档案主表" as scholars {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * name : varchar(200)
+    * normalized_name : varchar(200)
+    orcid : varchar(19)
+    * data_scope : varchar(16)
+    * publication_status : varchar(24)
+    merged_into_id : bigint <<FK>>
+    * version : bigint
+  }
+
+  entity "scholar_source_mappings\n外部作者源键映射" as scholar_source_mappings {
+    * source_id : bigint <<PK,FK>>
+    * external_author_key : varchar(240) <<PK>>
+    --
+    * scholar_id : bigint <<FK>>
+    origin_scholar_id : bigint <<FK>>
+    * status : varchar(16)
+    * version : bigint
+  }
+
+  entity "contributions\n成果署名与角色归属" as contributions {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * achievement_id : bigint <<FK>>
+    scholar_id : bigint <<FK>>
+    * raw_name : varchar(200)
+    canonical_name_key : varchar(200)
+    * role_code : varchar(32)
+    author_order : integer
+    affiliation_org_id : bigint <<FK>>
+    * status : varchar(16)
+    * decision_source : varchar(16)
+    * version : bigint
+  }
+
+  entity "achievement_organizations\n成果关联机构与角色" as achievement_organizations {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * achievement_id : bigint <<FK>>
+    organization_id : bigint <<FK>>
+    * raw_organization_name : varchar(240)
+    * role_code : varchar(32)
+    * confirmed : boolean
+  }
+
+  entity "achievement_classifications\n成果学科分类归属" as achievement_classifications {
+    * id : bigint <<PK>>
+    --
+    * achievement_id : bigint <<FK>>
+    * topic_id : bigint <<FK>>
+    mapping_id : bigint <<FK>>
+    * confirmed_by_human : boolean
+  }
+
+  entity "achievement_field_owners\n成果字段来源归属O(1)索引" as achievement_field_owners {
+    * achievement_public_id : uuid <<PK>>
+    * field_name : varchar(64) <<PK>>
+    --
+    * source_record_public_id : uuid
+    * after_version : bigint
+  }
+}
+
+' ============================================================================
+' 4. 多源采集与回执域（6 表）
+' ============================================================================
+package "4. 多源采集与回执域（6 表 · 02-collection / 03-etl）" as D4 {
+  entity "data_sources\n外部与离线数据源登记" as data_sources {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * source_code : varchar(64) <<UK>>
+    * acquisition_method : varchar(16)
+    * allowed_types : text[]
+    * status : varchar(16)
+    credential_ref : varchar(128)
+    * version : bigint
+  }
+
+  entity "stored_import_files\n离线导入对象元数据" as stored_import_files {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * uploader_account_id : bigint <<FK>>
+    * declared_format : varchar(16)
+    * object_key : text <<UK>>
+    * sha256 : char(64)
+  }
+
+  entity "import_previews\n离线导入预检快照" as import_previews {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * uploader_account_id : bigint <<FK>>
+    * source_id : bigint <<FK>>
+    * import_file_id : bigint <<FK>>
+    * data_scope : varchar(16)
+    estimated_records : integer
+  }
+
+  entity "collection_tasks\n采集调度与租约任务" as collection_tasks {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * source_id : bigint <<FK>>
+    parent_task_id : bigint <<FK>>
+    preview_id : bigint <<UK,FK>>
+    * status : varchar(16)
+    * execution_version : bigint
+    lease_token : uuid
+    estimated_total : bigint
+    * processed_count : bigint
+    * created_by : bigint <<FK>>
+  }
+
+  entity "collection_batch_receipts\n批次原子水位回执" as collection_batch_receipts {
+    * task_id : bigint <<PK,FK>>
+    * batch_seq : integer <<PK>>
+    --
+    * execution_version : bigint
+    * processed_count : integer
+    committed_cursor : jsonb
+  }
+
+  entity "source_records\n多版本原始来源记录" as source_records {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * source_id : bigint <<FK>>
+    * source_record_key : varchar(320)
+    * content_version : integer
+    * raw_object_key : text
+    * quality_status : varchar(24)
+    achievement_id : bigint <<FK>>
+    task_id : bigint <<FK>>
+  }
+}
+
+' ============================================================================
+' 5. AI 自主消歧治理 v4/v5 域（14 表）
+' ============================================================================
+package "5. AI 自主消歧治理 v4/v5 域（14 表 · 03-etl-pipeline）" as D5 {
+  entity "ai_governance_policy\n单行治理阈值与预算护栏" as ai_governance_policy {
+    * id : smallint <<PK>>
+    --
+    * auto_enabled : boolean
+    * auto_link_min_confidence : real
+    * auto_merge_min_confidence : real
+    * daily_token_limit : bigint
+    * daily_cost_limit_fen : integer
+    * max_concurrency : integer
+  }
+
+  entity "ai_usage_daily\n模型日用量与纳元成本账本" as ai_usage_daily {
+    * usage_date : date <<PK>>
+    * provider_kind : varchar(16) <<PK>>
+    * model_name : varchar(128) <<PK>>
+    --
+    * prompt_tokens : bigint
+    * completion_tokens : bigint
+    * cost_nano_cny : bigint
+  }
+
+  entity "ai_governance_runs\n治理批跑与日常系统记录" as ai_governance_runs {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * mode : varchar(16)
+    * status : varchar(24)
+    organization_id : bigint <<FK>>
+    triggered_by_account_id : bigint <<FK>>
+    * policy_version : varchar(32)
+  }
+
+  entity "ai_governance_items\n历史批跑任务项明细" as ai_governance_items {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * run_id : bigint <<FK>>
+    * item_kind : varchar(32)
+    * item_key : varchar(512)
+    * status : varchar(24)
+  }
+
+  entity "governance_dirty_buckets\n增量脏桶调度与租约队列" as governance_dirty_buckets {
+    * id : bigint <<PK>>
+    --
+    organization_id : bigint <<FK>>
+    * name_key : varchar(200)
+    * priority_tier : smallint
+    * evidence_version : bigint
+    claimed_version : bigint
+    lease_owner : varchar(128)
+    lease_until : timestamptz
+  }
+
+  entity "governance_cases\n微簇与学者对治理案件" as governance_cases {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * case_kind : varchar(32)
+    * case_key : varchar(512) <<UK>>
+    organization_id : bigint <<FK>>
+    * state : varchar(24)
+    * priority_score : integer
+    last_decision_id : bigint <<FK>>
+  }
+
+  entity "governance_case_members\n治理案件成员映射" as governance_case_members {
+    * case_id : bigint <<PK,FK>>
+    * member_kind : varchar(16) <<PK>>
+    * member_id : bigint <<PK>>
+    --
+    * member_public_id : uuid
+  }
+
+  entity "governance_decisions\n可逆治理决策总账" as governance_decisions {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    case_id : bigint <<FK>>
+    * decision_kind : varchar(32)
+    * decided_by_kind : varchar(16)
+    actor_account_id : bigint <<FK>>
+    ai_run_id : bigint <<FK>>
+    confidence : real
+    undone_by_decision_id : bigint <<FK>>
+  }
+
+  entity "governance_decision_effects\n事务级前后快照影响明细" as governance_decision_effects {
+    * id : bigint <<PK>>
+    --
+    * decision_id : bigint <<FK>>
+    * target_kind : varchar(32)
+    target_id : bigint
+    * before_snapshot : jsonb
+    * after_snapshot : jsonb
+  }
+
+  entity "contribution_history\n署名归并历史归档" as contribution_history {
+    * id : bigint <<PK>>
+    --
+    * original_contribution_id : bigint
+    * original_public_id : uuid
+    * achievement_id : bigint <<FK>>
+    scholar_id : bigint <<FK>>
+    kept_contribution_id : bigint <<FK>>
+    decision_id : bigint <<FK>>
+  }
+
+  entity "disambiguation_exclusions\n人工与AI消歧互斥负例" as disambiguation_exclusions {
+    * id : bigserial <<PK>>
+    --
+    * pair_kind : varchar(32)
+    * primary_scholar_id : bigint <<FK>>
+    secondary_scholar_id : bigint <<FK>>
+    organization_id : bigint <<FK>>
+    contribution_id : bigint <<FK>>
+    * source_kind : varchar(16)
+  }
+
+  entity "scholar_name_keys\n多态姓名召回键索引" as scholar_name_keys {
+    * scholar_id : bigint <<PK,FK>>
+    * name_key : varchar(200) <<PK>>
+    * key_kind : varchar(24) <<PK>>
+    --
+    * source_kind : varchar(16)
+  }
+
+  entity "scholar_org_memberships\n学者机构成员关系索引" as scholar_org_memberships {
+    * organization_id : bigint <<PK,FK>>
+    * scholar_id : bigint <<PK,FK>>
+    --
+    * source_kind : varchar(16)
+    * work_count : integer
+  }
+
+  entity "semantic_embeddings\n实体语义向量缓存" as semantic_embeddings {
+    * entity_kind : varchar(24) <<PK>>
+    * entity_id : bigint <<PK>>
+    * model_name : varchar(128) <<PK>>
+    * dimensions : integer <<PK>>
+    --
+    * content_hash : char(64)
+    * vector : real[]
+  }
+}
+
+' ============================================================================
+' 6. 门户认领与归属域（6 表）
+' ============================================================================
+package "6. 门户认领与归属域（6 表 · 05-portal-claim）" as D6 {
+  entity "claim_applications\n学者门户认领申请" as claim_applications {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * scholar_id : bigint <<FK>>
+    * applicant_account_id : bigint <<FK>>
+    * claim_status : varchar(24)
+    * control_status : varchar(24)
+    * control_channel : varchar(24)
+    reviewer_account_id : bigint <<FK>>
+    * evidence_version : bigint
+  }
+
+  entity "claim_email_challenges\n机构邮箱验证码挑战" as claim_email_challenges {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * claim_id : bigint <<FK>>
+    * account_id : bigint <<FK>>
+    * target_email : varchar(254)
+    * code_hmac : char(64)
+    * attempts : smallint
+  }
+
+  entity "orcid_oauth_states\nORCID OAuth 状态防重放" as orcid_oauth_states {
+    * id : bigint <<PK>>
+    --
+    * state_hash : char(64) <<UK>>
+    * claim_id : bigint <<FK>>
+    * account_id : bigint <<FK>>
+    * status : varchar(16)
+  }
+
+  entity "control_proofs\n身份控制权核验凭证" as control_proofs {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * claim_id : bigint <<FK>>
+    * account_id : bigint <<FK>>
+    * channel : varchar(24)
+    verifier_account_id : bigint <<FK>>
+    * expires_at : timestamptz
+  }
+
+  entity "ownership_bindings\n门户唯一有效所有权绑定" as ownership_bindings {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * scholar_id : bigint <<FK>>
+    * account_id : bigint <<FK>>
+    * approved_claim_id : bigint <<UK,FK>>
+    * status : varchar(16)
+    revoke_reason : varchar(24)
+  }
+
+  entity "ownership_disputes\n门户归属权争议工单" as ownership_disputes {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * scholar_id : bigint <<FK>>
+    * target_binding_id : bigint <<FK>>
+    * initiator_account_id : bigint <<FK>>
+    reviewer_account_id : bigint <<FK>>
+    * status : varchar(16)
+  }
+}
+
+' ============================================================================
+' 7. 治理工单与版本审计域（11 表）
+' ============================================================================
+package "7. 治理工单与版本审计域（11 表 · 06-governance / 08-audit-ops）" as D7 {
+  entity "submissions\n成果手工补录申请" as submissions {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * submitter_account_id : bigint <<FK>>
+    * scholar_id : bigint <<FK>>
+    created_achievement_id : bigint <<FK>>
+    reviewer_account_id : bigint <<FK>>
+    * status : varchar(24)
+  }
+
+  entity "corrections\n成果与学者信息更正单" as corrections {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * submitter_account_id : bigint <<FK>>
+    * target_type : varchar(16)
+    * target_public_id : uuid
+    reviewer_account_id : bigint <<FK>>
+    * status : varchar(24)
+  }
+
+  entity "review_cases\n异常隔离与治理复核单" as review_cases {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * case_type : varchar(32)
+    * severity : varchar(4)
+    * status : varchar(16)
+    * resolved_by_kind : varchar(16)
+    ai_run_id : bigint <<FK>>
+    reviewer_account_id : bigint <<FK>>
+  }
+
+  entity "field_decisions\n字段级人工与来源裁决" as field_decisions {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * target_type : varchar(16)
+    * target_public_id : uuid
+    * field_name : varchar(64)
+    source_record_id : bigint <<FK>>
+    * decided_by_account_id : bigint <<FK>>
+    * active : boolean
+  }
+
+  entity "privacy_requests\n个人信息保护与隐藏异议" as privacy_requests {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * scholar_id : bigint <<FK>>
+    requester_account_id : bigint <<FK>>
+    reviewer_account_id : bigint <<FK>>
+    * request_type : varchar(24)
+    * status : varchar(16)
+  }
+
+  entity "idempotency_records\n24h写请求幂等围栏" as idempotency_records {
+    * id : bigint <<PK>>
+    --
+    * actor_key : varchar(128)
+    * operation_id : varchar(64)
+    * target_id : varchar(64)
+    * idempotency_key : varchar(128)
+    * status : varchar(16)
+    * expires_at : timestamptz
+  }
+
+  entity "audit_logs\n不可篡改操作审计账本" as audit_logs {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * actor_kind : varchar(16)
+    actor_account_id : bigint <<FK>>
+    * operation_id : varchar(64)
+    * target_kind : varchar(48)
+    * result : varchar(16)
+    * request_id : varchar(64)
+  }
+
+  entity "outbox_events\n同事务变更事件总线" as outbox_events {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * object_kind : varchar(48)
+    * object_public_id : uuid
+    * object_version : bigint
+    * event_type : varchar(64)
+    * priority : smallint
+  }
+
+  entity "outbox_consumer_deliveries\n多消费者扇出投递状态" as outbox_consumer_deliveries {
+    * id : bigint <<PK>>
+    --
+    * outbox_event_id : bigint <<FK>>
+    * consumer_name : varchar(32)
+    * status : varchar(16)
+    * attempts : integer
+  }
+
+  entity "notifications\n站内信通知" as notifications {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * recipient_account_id : bigint <<FK>>
+    * event_id : uuid
+    * template_code : varchar(64)
+    read_at : timestamptz
+  }
+
+  entity "notification_delivery_attempts\n邮件投递重试与死信队列" as notification_delivery_attempts {
+    * id : bigint <<PK>>
+    --
+    * public_id : uuid <<UK>>
+    * notification_id : bigint <<FK>>
+    * recipient_account_id : bigint <<FK>>
+    previous_attempt_id : bigint <<FK>>
+    * status : varchar(16)
+    * is_latest : boolean
+  }
+}
+
+' ============================================================================
+' 8. 合作网络与 Team Atlas 域（5 表）
+' ============================================================================
+package "8. 合作网络与 Team Atlas 域（5 表 · 07-stats-coauthor）" as D8 {
+  entity "coauthor_edge_evidences\n学者合著边逐篇证据" as coauthor_edge_evidences {
+    * scholar_a_id : bigint <<PK,FK>>
+    * scholar_b_id : bigint <<PK,FK>>
+    * achievement_id : bigint <<PK,FK>>
+    --
+    * data_scope : varchar(16)
+    stat_year : smallint
+  }
+
+  entity "coauthor_large_paper_authors\n超大合著论文作者索引" as coauthor_large_paper_authors {
+    * achievement_id : bigint <<PK,FK>>
+    * scholar_id : bigint <<PK,FK>>
+    --
+    * data_scope : varchar(16)
+    stat_year : smallint
+  }
+
+  entity "coauthor_team_atlas\n合作团队超图星图快照" as coauthor_team_atlas {
+    * atlas_key : text <<PK>>
+    --
+    * graph_version : bigint
+    * visibility_ver : bigint
+    * total_teams : integer
+    total_edges : bigint
+    core_payload : jsonb
+    overview_seeds : jsonb
+  }
+
+  entity "coauthor_teams\n关系化团队卡片与排名" as coauthor_teams {
+    * atlas_key : text <<PK>>
+    * team_id : uuid <<PK>>
+    --
+    * rank_pos : integer
+    * title : text
+    * card : jsonb
+  }
+
+  entity "coauthor_team_members\n团队成员与核心度" as coauthor_team_members {
+    * atlas_key : text <<PK>>
+    * team_id : uuid <<PK>>
+    * scholar_id : bigint <<PK>>
+    --
+    * is_leader : boolean
+    * internal_degree : integer
+    * paper_count : integer
+  }
+}
+
+' ============================================================================
+' 9. 统计聚合与关键词洞察域（8 表）
+' ============================================================================
+package "9. 统计聚合与关键词洞察域（8 表 · 07-stats-coauthor）" as D9 {
+  entity "stat_summary_meta\n统计与图谱版本元数据" as stat_summary_meta {
+    * summary_key : varchar(128) <<PK>>
+    --
+    * data_scope : varchar(16)
+    * data_version : bigint
+    * graph_version : bigint
+    * status : varchar(16)
+  }
+
+  entity "stat_yearly_totals\n全站年度与关键词覆盖分母" as stat_yearly_totals {
+    * data_scope : varchar(16) <<PK>>
+    * achievement_type : varchar(16) <<PK>>
+    * stat_year : smallint <<PK>>
+    --
+    * year_total : bigint
+    * covered_count : bigint
+  }
+
+  entity "stat_org_yearly\n机构角色年度统计分片" as stat_org_yearly {
+    * data_scope : varchar(16) <<PK>>
+    * stat_year : smallint <<PK>>
+    * achievement_type : varchar(16) <<PK>>
+    * organization_role : varchar(32) <<PK>>
+    * organization_id : bigint <<PK>>
+    --
+    * achievement_count : bigint
+  }
+
+  entity "stat_topic_yearly\n学科体系年度统计分片" as stat_topic_yearly {
+    * data_scope : varchar(16) <<PK>>
+    * stat_year : smallint <<PK>>
+    * achievement_type : varchar(16) <<PK>>
+    * system_version : varchar(32) <<PK>>
+    * topic_id : bigint <<PK>>
+    --
+    * achievement_count : bigint
+  }
+
+  entity "stat_keyword_yearly\n全局归一化热词年度统计" as stat_keyword_yearly {
+    * data_scope : varchar(16) <<PK>>
+    * stat_year : smallint <<PK>>
+    * achievement_type : varchar(16) <<PK>>
+    * normalized_keyword : varchar(100) <<PK>>
+    --
+    * achievement_count : bigint
+    * year_total : bigint
+  }
+
+  entity "stat_keyword_org_yearly\n机构维度热词年度统计" as stat_keyword_org_yearly {
+    * data_scope : text <<PK>>
+    * achievement_type : text <<PK>>
+    * organization_id : bigint <<PK>>
+    * normalized_keyword : text <<PK>>
+    * stat_year : integer <<PK>>
+    --
+    * achievement_count : integer
+  }
+
+  entity "stat_keyword_topic_yearly\n学科维度热词年度统计" as stat_keyword_topic_yearly {
+    * data_scope : text <<PK>>
+    * achievement_type : text <<PK>>
+    * system_version : text <<PK>>
+    * topic_id : bigint <<PK>>
+    * normalized_keyword : text <<PK>>
+    * stat_year : integer <<PK>>
+    --
+    * achievement_count : integer
+  }
+
+  entity "stat_keyword_dimension_totals\n机构与学科热词独立分母" as stat_keyword_dimension_totals {
+    * data_scope : text <<PK>>
+    * achievement_type : text <<PK>>
+    * dimension : text <<PK>>
+    * dimension_id : bigint <<PK>>
+    * stat_year : integer <<PK>>
+    --
+    * year_total : bigint
+    * covered_count : bigint
+  }
+}
+
+' ============================================================================
+' 核心实体外键与逻辑联系基数
+' ============================================================================
+
+' 域 1 内部
+accounts ||--o{ auth_tokens : "签发激活/重置令牌"
+accounts ||--o{ sessions : "维持服务端会话"
+
+' 域 2 内部与跨接
+organizations |o--o{ organizations : "merged_into_id"
+organizations ||--o{ organization_email_domains : "核验域名"
+organizations ||--o{ organization_relations : "parent/child"
+data_sources ||--o{ organization_source_mappings : "源机构键"
+organizations ||--o{ organization_source_mappings : "映射目标"
+topics |o--o{ topics : "parent_id"
+topics ||--o{ classification_mappings : "映射目标学科"
+accounts ||--o{ reclassification_tasks : "发起重分类"
+
+' 域 3 内部与跨接
+achievements |o--o{ achievements : "merged_into_id"
+scholars |o--o{ scholars : "merged_into_id"
+achievements ||--o{ patent_publication_versions : "1:N 公开版本"
+achievements ||--o{ project_annual_fundings : "1:N 年度资助"
+achievements ||--o{ contributions : "1:N 署名记录"
+scholars |o--o{ contributions : "0..1:N 已消歧归属"
+organizations |o--o{ contributions : "0..1:N 署名机构"
+achievements ||--o{ achievement_organizations : "1:N 成果机构"
+organizations |o--o{ achievement_organizations : "0..1:N 规范机构"
+achievements ||--o{ achievement_classifications : "1:N 学科标签"
+topics ||--o{ achievement_classifications : "1:N 分类条目"
+classification_mappings |o--o{ achievement_classifications : "派生依据"
+data_sources ||--o{ scholar_source_mappings : "源作者键"
+scholars ||--o{ scholar_source_mappings : "映射学者"
+achievements ..o{ achievement_field_owners : "public_id 字段归属"
+
+' 域 4 内部与跨接
+accounts ||--o{ stored_import_files : "上传导入文件"
+stored_import_files ||--o{ import_previews : "生成预检"
+data_sources ||--o{ import_previews : "绑定来源"
+data_sources ||--o{ collection_tasks : "来源级单活任务"
+import_previews |o--o| collection_tasks : "消费预检"
+collection_tasks |o--o{ collection_tasks : "parent_task_id 续跑"
+collection_tasks ||--o{ collection_batch_receipts : "1:N 批次水位回执"
+data_sources ||--o{ source_records : "1:N 原始记录"
+collection_tasks |o--o{ source_records : "采集落盘"
+achievements |o--o{ source_records : "归一化关联"
+source_records ||--o{ patent_publication_versions : "溯源记录"
+source_records ||--o{ project_annual_fundings : "溯源记录"
+
+' 域 5 内部与跨接
+ai_governance_runs ||--o{ ai_governance_items : "1:N 任务项"
+organizations |o--o{ governance_dirty_buckets : "机构姓名脏桶"
+organizations |o--o{ governance_cases : "待裁决案件"
+governance_cases ||--o{ governance_case_members : "1:N 案件成员"
+governance_cases |o--o{ governance_decisions : "案件裁决记录"
+ai_governance_runs |o--o{ governance_decisions : "归属系统批跑"
+governance_decisions |o--o| governance_decisions : "undone_by 撤销链"
+governance_decisions ||--o{ governance_decision_effects : "1:N 前后快照"
+governance_decisions |o--o{ contribution_history : "归档原署名"
+contributions |o--o{ contribution_history : "kept_contribution"
+achievements ||--o{ contribution_history : "所属成果"
+scholars ||--o{ scholar_name_keys : "1:N 姓名召回键"
+scholars ||--o{ scholar_org_memberships : "M:N 机构成员"
+organizations ||--o{ scholar_org_memberships : "M:N 机构学者"
+scholars ||--o{ disambiguation_exclusions : "消歧负例保护"
+contributions |o--o{ disambiguation_exclusions : "单条署名排除"
+
+' 域 6 内部与跨接
+scholars ||--o{ claim_applications : "目标门户"
+accounts ||--o{ claim_applications : "申请人/审核人"
+claim_applications ||--o{ claim_email_challenges : "邮箱挑战"
+claim_applications ||--o{ orcid_oauth_states : "ORCID OAuth"
+claim_applications ||--o{ control_proofs : "控制权证明"
+claim_applications ||--o| ownership_bindings : "批准生成绑定"
+scholars ||--o{ ownership_bindings : "同一门户最多1条active"
+accounts ||--o{ ownership_bindings : "门户持有人"
+ownership_bindings ||--o{ ownership_disputes : "发起归属争议"
+
+' 域 7 内部与跨接
+accounts ||--o{ submissions : "提交成果补录"
+scholars ||--o{ submissions : "归属门户"
+achievements |o--o{ submissions : "批准生成成果"
+accounts ||--o{ corrections : "提交信息更正"
+ai_governance_runs |o--o{ review_cases : "AI辅助结案"
+source_records |o--o{ field_decisions : "选定来源字段"
+scholars ||--o{ privacy_requests : "门户隐私异议"
+accounts |o--o{ audit_logs : "操作审计"
+outbox_events ||--o{ outbox_consumer_deliveries : "1:3 消费者扇出"
+accounts ||--o{ notifications : "站内信接收人"
+notifications ||--o{ notification_delivery_attempts : "邮件投递尝试"
+notification_delivery_attempts |o--o{ notification_delivery_attempts : "重试链"
+
+' 域 8 & 域 9 内部与跨接
+scholars ||--o{ coauthor_edge_evidences : "合著端点 A/B"
+achievements ||--o{ coauthor_edge_evidences : "合著论文证据"
+achievements ||--o{ coauthor_large_paper_authors : "大论文作者"
+scholars ||--o{ coauthor_large_paper_authors : "大论文学者"
+coauthor_team_atlas ||--o{ coauthor_teams : "atlas_key 团队卡"
+coauthor_teams ||--o{ coauthor_team_members : "team_id 团队成员"
+stat_summary_meta ..o{ stat_yearly_totals : "data_version 同步"
+stat_yearly_totals ..o{ stat_org_yearly : "机构分片"
+stat_yearly_totals ..o{ stat_topic_yearly : "学科分片"
+stat_yearly_totals ..o{ stat_keyword_yearly : "全局热词分片"
+stat_keyword_dimension_totals ..o{ stat_keyword_org_yearly : "机构热词分母"
+stat_keyword_dimension_totals ..o{ stat_keyword_topic_yearly : "学科热词分母"
+
+@enduml

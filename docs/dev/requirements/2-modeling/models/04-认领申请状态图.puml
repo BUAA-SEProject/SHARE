@@ -21,35 +21,35 @@ state "未决申请" as Open {
   state "待补充" as Supplement
   state "待审核" as Review
   [*] --> Submitted
-  Submitted --> Verifying : 开始控制验证
-  Verifying --> Review : 人工核实完成\n记录manual_requested_at\n且证据版本匹配
-  Submitted --> Review : 管理员登记人工核实\n材料完整且双版本匹配
+  Submitted --> Verifying : 启动邮箱挑战或ORCID验证
+  Verifying --> Review : 邮箱/ORCID证明有效且材料齐全\n或人工核实完成且双版本匹配
+  Submitted --> Review : 非本人管理员登记人工核实\n(24h窗口内、材料完整且双版本匹配)
   Supplement -down-> Review : 当前证据版本人工核实\n材料完整且双版本匹配
-  Verifying --> Review : 当前版本证明有效\n且材料完整
-  Verifying -down-> Supplement : 失败、缺项或过期
-  Supplement -up-> Verifying : 补正；证据版本加1\n控制状态置unverified
-  Review -up-> Verifying : 主动补正；版本加1\n旧证明失效
-  Review -up-> Supplement : 人工要求补充\n或证明过期置expired
-  Review --> Review : 门户已被占用：409\n冲突标记＋尝试审计
+  Submitted --> Supplement : 管理员要求补充材料
+  Verifying -down-> Supplement : 验证失败、缺项或管理员要求补充
+  Supplement -up-> Verifying : 提交补正；version与evidence_version加1\ncontrol_status重置为unverified
+  Review -up-> Verifying : 主动补正；双版本加1\n废止旧挑战与旧证明
+  Review -up-> Supplement : 管理员要求补充\n或7天证明到期(claim_maintenance置expired)
+  Review --> Review : 并发批准时门户已被占用：409\n标记ownership_conflict＋记录失败尝试审计
 }
 state "已通过" as Approved
 state "已驳回" as Rejected
 state "已撤回" as Withdrawn
 [*] --> Open
-Review --> Approved : 人工批准、非自审、版本匹配\n证明有效、唯一绑定同事务
-Review --> Rejected : 人工明确驳回并说明理由
-Open --> Withdrawn : 申请人撤回且版本匹配\n先提交者生效
+Review --> Approved : 非申请人管理员批准、双版本匹配\n7天证明有效、唯一active绑定单事务提交
+Open --> Rejected : 非申请人管理员明确驳回并填写理由
+Open --> Withdrawn : 申请人本人撤回且expected_version匹配\n与审批竞争时先提交事务生效
 Approved --> [*]
 Rejected --> [*]
 Withdrawn --> [*]
 note bottom of Open
-claim_status与control_status分别保存
-证明7天有效，进入待审与批准时均检查
-系统服务身份不得批准或驳回
-旧版本及撤回后的迟到回调不生效
+claim_status(7态)与control_status(5态)物理分离保存；
+多门户认领须提交 multi_portal_reason 供核查是否应合并学者；
+系统服务身份与申请人本人调用审批决定接口一律返回 403
 end note
 note bottom of Approved
-这是历史审批终态，后续治理撤销的是绑定
-权限只取active绑定；新候选须新申请
+已通过为不可变历史审批终态；后续争议撤销(dispute)、
+本人主动解绑(released)或隐私隐藏(privacy_hidden)仅置绑定revoked；
+当前门户编辑与疑似成果自决权限仅认实时 active 绑定
 end note
 @enduml

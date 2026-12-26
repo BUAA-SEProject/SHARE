@@ -1,0 +1,29 @@
+{
+  "date": "2026-12-26",
+  "version": "architecture 2.0",
+  "status": "passed",
+  "markdown_files": 60,
+  "local_links": 556,
+  "json_contract_files": 7,
+  "architecture_model_pairs": 4,
+  "office_files": 8,
+  "pdf_pages": {
+    "07-迭代过程记录-01组-自定义名称8.pdf": 5,
+    "06-架构设计汇报-01组-自定义名称8.pdf": 14,
+    "01-架构调研分析报告-01组-自定义名称8.pdf": 7,
+    "09-AI使用声明-01组-自定义名称8.pdf": 3,
+    "08-修改说明与版本记录-01组-自定义名称8.pdf": 6,
+    "05-架构决策记录ADR-01组-自定义名称8.pdf": 12,
+    "10-提交材料自查-01组-自定义名称8.pdf": 4,
+    "02-系统架构设计说明书-01组-自定义名称8.pdf": 21
+  },
+  "course_pages": 110,
+  "secret_pattern_matches": 0,
+  "acceptance_cases": 71,
+  "acceptance_status_counts": {
+    "module_verified": 12,
+    "not_executed": 59
+  },
+  "system_acceptance": "partially_executed",
+  "excluded": "historical AI raw outputs and original external evidence are not rewritten (only ai-runs README links are checked); no application, external-service, load, recovery or team-approval validation"
+}

@@ -1,54 +1,93 @@
 schema: spec-driven
 project: SHARE
-baseline: "2.2"
-architecture: "1.4"
+baseline: "3.0"
+architecture: "2.0"
+openapi_version: "3.0.0"
+database_schema_version: "v2.20"
+archived_at: "2026-12-26"
+archived_commit: "fdae130"
 tech_stack:
-  backend: "Rust (Cargo Workspace: Axum + SQLx + Serde + Tokio)"
-  frontend: "Vue 3 + TypeScript + Vite + openapi-typescript"
-  stores: ["PostgreSQL 17", "OpenSearch 2.18", "RustFS/S3", "Mailpit/SMTP"]
+  backend: "Rust (Cargo Workspace: Axum 0.8 + SQLx + Serde + Tokio; 3 daemons + 8 module CLIs)"
+  frontend: "Vue 3.5 + TypeScript 5.7 + Vite 6 + Tailwind CSS v4 + Pinia 3 + Reka UI + openapi-fetch/openapi-typescript + ECharts 5.6 + Sigma.js v3 + Graphology WebWorker"
+  stores: ["PostgreSQL 17 (20 migrations / 69 tables)", "OpenSearch 2.18 (v2 dual indices)", "RustFS/S3", "Mailpit/SMTP"]
+  production_deployment: "Ubuntu host Nginx + systemd native Rust release binaries + Docker data tier (https://share.ubaa.top)"
 authoritative_sources:
   business_rules: "docs/dev/design-input/"
   structured_contracts: "docs/dev/design-input/contracts/"
   openapi: "docs/dev/contracts/openapi.json"
   operation_routing: "docs/dev/contracts/operation-routing.json"
-  database_schema: "infra/postgres/migrations/0001_initial_schema.sql"
+  database_migrations: "infra/postgres/migrations/"
   architecture: "docs/dev/architecture/02-系统架构设计说明书.md"
+  adr: "docs/dev/architecture/05-架构决策记录ADR.md"
 rules:
-  - "openspec/changes/ 只按编号引用 DI/AC/Operation ID，禁止抄写或改写业务基线正文"
-  - "波次 0 (00-foundation) 已完成冻结验证（见 openspec/specs/00-foundation.md，含 7 个跨模块同事务 trait、TxServices 与 Vue 双子路由），波次 1 模块可立即并行开发"
-  - "每个模块 Agent 严格遵守 proposal.md 中的目录与数据库表写入白名单，并在 docs/dev/agentic/modules/<change-id>.md 记录本模块 Agentic 证据"
-  - "openspec/specs/ 仅保存已通过自动化验收并归档的 as-built 能力索引"
+  - "首批 11 个基线模块（00-foundation 至 10-web-console）均已实现并归档至 openspec/changes/archive/，现行规格以 openspec/specs/00..10.md 为准"
+  - "修改任何既有模块前必读对应的 openspec/specs/<id>.md 与 docs/dev/design-input/ 权威规则"
+  - "后续跨模块、Schema 或 OpenAPI 变更须在 openspec/changes/<new-change-id>/ 立项，验收合入后归档至 openspec/changes/archive/ 并同步更新 openspec/specs/"
+  - "严禁手改 openapi.json 或 frontend/src/api/generated/schema.d.ts 绕过契约生成器，严禁修改已冻结的 0001_initial_schema.sql"
 modules:
   - id: 00-foundation
     wave: wave0
-    title: "公共底座与共享内核（波次 0 冻结门槛）"
+    status: archived
+    spec: "openspec/specs/00-foundation.md"
+    archive: "openspec/changes/archive/00-foundation/"
+    title: "公共底座与共享内核（Schema v2.20 / 7 TxServices / 双池与 6 协程）"
   - id: 01-auth-sessions
     wave: wave1
-    title: "账号注册、激活、服务端会话与权限管理"
+    status: archived
+    spec: "openspec/specs/01-auth-sessions.md"
+    archive: "openspec/changes/archive/01-auth-sessions/"
+    title: "账号注册、激活、服务端会话与双轨权限管理（15 ops）"
   - id: 02-collection-control
     wave: wave1
-    title: "来源登记、文件上传预览与采集任务调度控制"
+    status: archived
+    spec: "openspec/specs/02-collection-control.md"
+    archive: "openspec/changes/archive/02-collection-control/"
+    title: "来源登记、文件上传预览与采集任务调度控制（12 ops）"
   - id: 03-etl-pipeline
     wave: wave1
-    title: "四类多源适配清洗、去重消歧、批次回执与实库入库"
+    status: archived
+    spec: "openspec/specs/03-etl-pipeline.md"
+    archive: "openspec/changes/archive/03-etl-pipeline/"
+    title: "四类多源清洗入库、AI 自主可逆消歧治理 v4/v5 与术语补提（19 ops）"
   - id: 04-search-projection
     wave: wave1
-    title: "OpenSearch 检索投影、精准置顶加权 BM25、PIT 分页与逐页可见性核对"
+    status: archived
+    spec: "openspec/specs/04-search-projection.md"
+    archive: "openspec/changes/archive/04-search-projection/"
+    title: "OpenSearch v2 双索引投影、精准置顶加权 BM25、滚动 PIT 池与逐页可见性核对（5 ops）"
   - id: 05-portal-claim
     wave: wave1
-    title: "学者门户展示维护、7 态认领闭环、100 并发审批与绑定争议"
+    status: archived
+    spec: "openspec/specs/05-portal-claim.md"
+    archive: "openspec/changes/archive/05-portal-claim/"
+    title: "学者门户维护、7 态认领闭环、100 并发审批与归属争议（20 ops）"
   - id: 06-governance-taxonomy
     wave: wave2
-    title: "补录更正、合并拆分、复核队列、字段决定、分类版本与隐私异议"
+    status: archived
+    spec: "openspec/specs/06-governance-taxonomy.md"
+    archive: "openspec/changes/archive/06-governance-taxonomy/"
+    title: "补录更正、合并拆分、复核队列、字段决定、分类重分类与 DI32 隐私异议（44 ops）"
   - id: 07-stats-coauthor
     wave: wave1
-    title: "统计汇总与交互式合作网络最短路径（波次 1 必交创新）"
+    status: archived
+    spec: "openspec/specs/07-stats-coauthor.md"
+    archive: "openspec/changes/archive/07-stats-coauthor/"
+    title: "分区统计缓存、多维热词洞察、首页概览与 Team Atlas 合作超图引擎（13 ops）"
   - id: 08-audit-ops
     wave: wave1
-    title: "审计查询、站内通知、邮件死信重发与分层数据生成器"
+    status: archived
+    spec: "openspec/specs/08-audit-ops.md"
+    archive: "openspec/changes/archive/08-audit-ops/"
+    title: "健康探针、审计查询、统一审批收件箱、站内通知、死信重发与分层数据生成器（10 ops）"
   - id: 09-web-public
     wave: wave1
-    title: "Vue 3 公开站点（检索、成果详情、学者门户、统计仪表盘与合作网络图）"
+    status: archived
+    spec: "openspec/specs/09-web-public.md"
+    archive: "openspec/changes/archive/09-web-public/"
+    title: "Vue 3 公开站点（双模式发现首页、四类详情、热词洞察与 Sigma v3 WebGL 合作超图）"
   - id: 10-web-console
     wave: wave1
-    title: "Vue 3 科研人员工作台与管理员治理后台"
+    status: archived
+    spec: "openspec/specs/10-web-console.md"
+    archive: "openspec/changes/archive/10-web-console/"
+    title: "Vue 3 科研人员工作台（含疑似署名自确认）与 4 大管理员治理工作区"

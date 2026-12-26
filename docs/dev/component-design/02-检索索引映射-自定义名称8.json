@@ -1,58 +1,266 @@
 {
-  "settings": {
-    "index.max_result_window": 10000,
-    "analysis": {
-      "filter": {
-        "share_cjk_pairs": {
-          "type": "cjk_bigram",
-          "output_unigrams": true
+  "schema_version": "opensearch-v2",
+  "baseline": "Baseline 3.0 / Architecture 2.0 / Schema v2.20",
+  "engine": "OpenSearch 2.18.0",
+  "generated_from": {
+    "share_works": "infra/opensearch/works-index.json",
+    "share_scholars": "infra/opensearch/scholars-index.json"
+  },
+  "indices": {
+    "share_works": {
+      "settings": {
+        "number_of_shards": 2,
+        "number_of_replicas": 0,
+        "refresh_interval": "5s",
+        "index.translog.durability": "async",
+        "analysis": {
+          "filter": {
+            "share_cjk_pairs": {
+              "type": "cjk_bigram",
+              "output_unigrams": true
+            }
+          },
+          "normalizer": {
+            "share_lower": {
+              "type": "custom",
+              "filter": [
+                "lowercase",
+                "trim"
+              ]
+            }
+          },
+          "analyzer": {
+            "share_cjk": {
+              "type": "custom",
+              "tokenizer": "standard",
+              "filter": [
+                "cjk_width",
+                "lowercase",
+                "share_cjk_pairs"
+              ]
+            }
+          }
         }
       },
-      "normalizer": {
-        "share_lower": {
-          "type": "custom",
-          "filter": ["lowercase", "trim"]
-        }
-      },
-      "analyzer": {
-        "share_cjk": {
-          "type": "custom",
-          "tokenizer": "standard",
-          "filter": ["cjk_width", "lowercase", "share_cjk_pairs"]
+      "mappings": {
+        "dynamic": "strict",
+        "properties": {
+          "public_id": {
+            "type": "keyword"
+          },
+          "type": {
+            "type": "keyword"
+          },
+          "data_scope": {
+            "type": "keyword"
+          },
+          "publication_status": {
+            "type": "keyword"
+          },
+          "statistical_year": {
+            "type": "short"
+          },
+          "has_year": {
+            "type": "boolean"
+          },
+          "doi": {
+            "type": "keyword",
+            "normalizer": "share_lower"
+          },
+          "primary_identifier": {
+            "type": "keyword",
+            "normalizer": "share_lower",
+            "fields": {
+              "text": {
+                "type": "text",
+                "analyzer": "share_cjk"
+              }
+            }
+          },
+          "normalized_title": {
+            "type": "keyword",
+            "normalizer": "share_lower",
+            "ignore_above": 1000
+          },
+          "title": {
+            "type": "text",
+            "analyzer": "share_cjk"
+          },
+          "keywords": {
+            "type": "text",
+            "analyzer": "share_cjk"
+          },
+          "author_names": {
+            "type": "text",
+            "analyzer": "share_cjk"
+          },
+          "venue": {
+            "type": "text",
+            "analyzer": "share_cjk"
+          },
+          "scholar_ids": {
+            "type": "keyword"
+          },
+          "topic_ids": {
+            "type": "keyword"
+          },
+          "organization_ids": {
+            "type": "keyword"
+          },
+          "organization_roles": {
+            "type": "nested",
+            "properties": {
+              "organization_id": {
+                "type": "keyword"
+              },
+              "role": {
+                "type": "keyword"
+              },
+              "name": {
+                "type": "keyword",
+                "index": false,
+                "doc_values": false
+              }
+            }
+          },
+          "source_names": {
+            "type": "keyword",
+            "index": false,
+            "doc_values": false
+          },
+          "source_version": {
+            "type": "long"
+          },
+          "updated_at": {
+            "type": "date"
+          }
         }
       }
-    }
-  },
-  "mappings": {
-    "dynamic": "strict",
-    "properties": {
-      "workId": { "type": "keyword" },
-      "workIdNumber": { "type": "long", "coerce": true, "index": false },
-      "type": { "type": "keyword" },
-      "year": { "type": "short" },
-      "eventDate": { "type": "date", "format": "strict_date" },
-      "sortDate": { "type": "date", "format": "strict_date", "index": false },
-      "title": {
-        "type": "text",
-        "analyzer": "share_cjk",
-        "fields": { "raw": { "type": "keyword", "normalizer": "share_lower", "ignore_above": 1000 } }
+    },
+    "share_scholars": {
+      "settings": {
+        "number_of_shards": 2,
+        "number_of_replicas": 0,
+        "refresh_interval": "5s",
+        "index.translog.durability": "async",
+        "analysis": {
+          "filter": {
+            "share_cjk_pairs": {
+              "type": "cjk_bigram",
+              "output_unigrams": true
+            }
+          },
+          "normalizer": {
+            "share_lower": {
+              "type": "custom",
+              "filter": [
+                "lowercase",
+                "trim"
+              ]
+            }
+          },
+          "analyzer": {
+            "share_cjk": {
+              "type": "custom",
+              "tokenizer": "standard",
+              "filter": [
+                "cjk_width",
+                "lowercase",
+                "share_cjk_pairs"
+              ]
+            }
+          }
+        }
       },
-      "titleSort": { "type": "keyword", "normalizer": "share_lower", "ignore_above": 2048 },
-      "abstract": { "type": "text", "analyzer": "share_cjk" },
-      "keywords": {
-        "type": "text",
-        "analyzer": "share_cjk",
-        "fields": { "raw": { "type": "keyword", "normalizer": "share_lower", "ignore_above": 256 } }
-      },
-      "authorNames": { "type": "text", "analyzer": "share_cjk" },
-      "scholarIds": { "type": "keyword" },
-      "institutionIds": { "type": "keyword" },
-      "fieldIds": { "type": "keyword" },
-      "doi": { "type": "keyword", "normalizer": "share_lower", "ignore_above": 255 },
-      "citationCount": { "type": "integer" },
-      "visible": { "type": "boolean" },
-      "sourceVersion": { "type": "long" },
-      "updatedAt": { "type": "date" }
+      "mappings": {
+        "dynamic": "strict",
+        "properties": {
+          "public_id": {
+            "type": "keyword"
+          },
+          "data_scope": {
+            "type": "keyword"
+          },
+          "publication_status": {
+            "type": "keyword"
+          },
+          "claim_state": {
+            "type": "keyword"
+          },
+          "orcid": {
+            "type": "keyword",
+            "normalizer": "share_lower"
+          },
+          "normalized_name": {
+            "type": "keyword",
+            "normalizer": "share_lower",
+            "ignore_above": 256
+          },
+          "name": {
+            "type": "text",
+            "analyzer": "share_cjk"
+          },
+          "aliases_exact": {
+            "type": "keyword",
+            "normalizer": "share_lower",
+            "ignore_above": 256
+          },
+          "aliases": {
+            "type": "text",
+            "analyzer": "share_cjk"
+          },
+          "research_directions": {
+            "type": "text",
+            "analyzer": "share_cjk"
+          },
+          "affiliation_names": {
+            "type": "text",
+            "analyzer": "share_cjk"
+          },
+          "latest_year": {
+            "type": "short"
+          },
+          "achievement_count": {
+            "type": "integer"
+          },
+          "source_affiliation_and_years": {
+            "type": "keyword",
+            "index": false,
+            "doc_values": false
+          },
+          "confirmed_works": {
+            "type": "nested",
+            "properties": {
+              "achievement_id": {
+                "type": "keyword"
+              },
+              "type": {
+                "type": "keyword"
+              },
+              "title": {
+                "type": "keyword",
+                "index": false,
+                "doc_values": false
+              },
+              "statistical_year": {
+                "type": "short"
+              },
+              "topic_ids": {
+                "type": "keyword"
+              },
+              "affiliation_org_id": {
+                "type": "keyword"
+              }
+            }
+          },
+          "source_version": {
+            "type": "long"
+          },
+          "updated_at": {
+            "type": "date"
+          }
+        }
+      }
     }
   }
 }

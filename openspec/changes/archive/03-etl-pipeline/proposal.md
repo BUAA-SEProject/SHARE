@@ -1,7 +1,7 @@
 # Change Proposal: `03-etl-pipeline` — 四类多源适配清洗、去重消歧、批次回执与实库入库
 
 - **所属波次**：`wave1`
-- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../docs/dev/contracts/operation-routing.json)）
+- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../../docs/dev/contracts/operation-routing.json)）
 - **涉及需求与规则**：FR：`FR03, FR04, FR08, FR14`；DI：`DI08, DI09, DI10, DI13`
 - **涉及验收场景**：`AC06, AC08, AC09`（当前全部 `not_executed`）
 

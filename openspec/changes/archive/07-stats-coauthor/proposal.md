@@ -1,7 +1,7 @@
 # Change Proposal: `07-stats-coauthor` — 统计汇总与交互式合作网络最短路径（波次 1 必交创新）
 
 - **所属波次**：`wave1`
-- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../docs/dev/contracts/operation-routing.json)）
+- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../../docs/dev/contracts/operation-routing.json)）
 - **涉及需求与规则**：FR：`FR12, FR13`；DI：`DI21, DI22, DI23`
 - **涉及验收场景**：`AC26, AC27, AC28, AC29, AC33, AC51, AC58`（当前全部 `not_executed`）
 

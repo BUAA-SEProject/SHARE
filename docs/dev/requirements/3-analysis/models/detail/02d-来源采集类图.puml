@@ -22,6 +22,7 @@ class "采集任务" as CollectionTask {
   id: UUID
   state: TaskState
   cursor: String
+  estimatedTotal: BigInt [0..1]
   leaseVersion: Integer
   +requestStop()
   +commitBatch()
@@ -41,6 +42,7 @@ class "更新记录" as ChangeRecord {
 }
 class "数据源" as DataSource {
   id: UUID
+  sourceCode: String
   licenseBasis: String
   accessBudget: String
   mappingVersion: String
@@ -53,5 +55,10 @@ Achievement "0..1" -up- "0..*" ChangeRecord : 成果更新
 CollectionTask "0..1" -- "0..*" ChangeRecord : 采集引发
 DataSource "1" -right- "0..*" CollectionTask
 DataSource "1" -- "0..*" SourceRecord
+note bottom of DataSource
+Baseline 3.0 生产适配器：
+openalex / openalex_awards / lens_patents /
+nsf / haidian_public_files
+end note
 SourceRecord -[hidden]right- ChangeRecord
 @enduml

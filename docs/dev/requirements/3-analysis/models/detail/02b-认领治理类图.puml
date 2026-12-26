@@ -74,6 +74,9 @@ note bottom of Claim
 管理员不得自审；证明有效不等于批准。
 补正同事务递增证据版本并使旧证明失效。
 证明7天有效，待审期间不停表。
+Baseline 3.0 / DI33：AI 自主消歧（ai_governance_policy、
+governance_dirty_buckets、governance_cases、governance_decisions）
+仅处理署名归属并支持事务级 undo，不绕过人工绑定审批。
 end note
 Account -[hidden]right- Proof
 Proof -[hidden]right- Scholar

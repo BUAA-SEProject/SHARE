@@ -1,6 +1,6 @@
 # Agentic Coding 模块证据记录：`07-stats-coauthor`
 
-- **对应任务包**：[`openspec/changes/07-stats-coauthor/`](../../../../openspec/changes/07-stats-coauthor/proposal.md)
+- **对应任务包（已归档）**：[`openspec/changes/archive/07-stats-coauthor/`](../../../../openspec/changes/archive/07-stats-coauthor/proposal.md)；**As-Built 现行规格**：[`openspec/specs/07-stats-coauthor.md`](../../../../openspec/specs/07-stats-coauthor.md)
 - **负责人**：`xuyue-git`
 - **开发分支**：`feat/07-stats-coauthor`
 - **PR / Commit 链接**：[PR #4](https://github.com/BUAA-SEProject/SHARE/pull/4)
@@ -189,3 +189,14 @@ https://github.com/BUAA-SEProject/SHARE/blob/main/openspec/DISPATCH.md 你看这
 `keyword_insights.rs` 在排名前归并词形，保留频次最高的原词用于检索。按年度候选无法确定最终排名时，查询扩大到整个筛选区间。返回序列按年补零。`top_n` 按参数校验条款取 1 至 50，默认 20。`home_overview.rs` 只展示真实公开数据，从最近 2000 篇论文的确认署名中选出有机构信息的活跃学者。星图缺失时团队和连边计数为零。
 
 单元测试覆盖排名、词形、同比阈值和年度缺口。宿主机在独立 PostgreSQL 测试环境运行 `cargo test -p share-mod-stats --test query_regressions keyword_insights_match_exact_filters_and_follow_takedowns`，比较预聚合与组合筛选结果，核对下架、分区重建和缺表降级。数据库耗时与接口延迟待实测，AC26、AC33 保持 `not_executed`。
+
+## 2026-12-23 至 2026-12-26 基线 3.0 演进与实测收口（DI34 / DI35 / ADR10 / ADR11 / ADR13）
+
+- **真实演进提交（`main`）**：
+  - **多尺度合作网络与 Team Atlas 超图星图**：`f4dcc51`、`c2cdbfe`、`54aa939`、`a98cf96`、`1d76897`（上线迁移 `0011`、`0012`：`coauthor_team_atlas` / `coauthor_teams` / `coauthor_team_members`，提供 `GET /collaboration/overview`、`GET /collaboration/scholars/{scholar_id}`、`POST /collaboration/path-direct`、`GET /collaboration/teams`、`GET /collaboration/teams/{team_id}`、`GET /collaboration/team-edges/{source_team_id}/{target_team_id}/evidence` 及兼容别名 `POST /collaboration/path`）。
+  - **Wave 0–3（含 R2/R3）读性能与增量投影架构**：`a4c8ae4`、`bd1b57d`、`33fb4fe`、`c6155ca`、`af12e28`、`cb631a9`、`0824987`、`ef64a44`、`c13932e`（`takedown_ver` 独立版本分离、600s 版本化无锁统计缓存、无锁 `Bytes` 团队星图缓存实测 3.5k RPS、`contributions` 自连接替代边证据扫描 P0-4、大论文隔离表 `coauthor_large_paper_authors`、`rebuild_stats_partitioned.sql` 分区增量重建、`STATS_COALESCE_MS` 下架抢占合并、大机构尾优先 `<80ms` 与内存 `overview_seeds`）。
+  - **双模式发现首页与多维关键词趋势洞察**：`fdae130`（迁移 `0020` 新增 `stat_keyword_org_yearly`、`stat_keyword_topic_yearly`、`stat_keyword_dimension_totals`；上线 `GET /public/home-overview` 与 `POST /statistics/keyword-insights`）。
+- **模块规范 ID 统一**：OpenAPI 3.0.0 与 `operation-routing.json` 统一收口为 `07-stats-coauthor`（修复原 `07-stats-collaboration` 拼写分裂）。
+- **2026-12-26 隔离库实测结果（`05-real-test-and-coverage.txt` / `05b-per-crate-coverage.txt`）**：
+  - `cargo test --workspace` 中 `share-mod-stats` 默认测试 **78 passed / 0 failed / 0 ignored**（`lib` 44 + `collaboration_http` 1 + `collaboration_path` 6 + `query_regressions` 27）。
+  - `cargo llvm-cov` 默认测试实测行覆盖率：**93.51%**（5,200 / 5,561 行，区域覆盖率 90.12%，函数覆盖率 90.31%；其中 `lib.rs` **100.00%**、`team_clustering.rs` **99.10%**、`collaboration.rs` **98.10%**、`keyword_insights.rs` **97.01%**、`projector.rs` **93.77%**、`statistics.rs` **93.70%**、`collaboration_store.rs` **93.36%**、`collaboration_http.rs` **92.91%**、`team_atlas.rs` **88.32%**），**达标 ≥80% 且超过 90%**。

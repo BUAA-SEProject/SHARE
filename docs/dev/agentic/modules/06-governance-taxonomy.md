@@ -1,6 +1,6 @@
 # Agentic Coding 模块证据记录：`06-governance-taxonomy`
 
-- **对应任务包**：[`openspec/changes/06-governance-taxonomy/`](../../../../openspec/changes/06-governance-taxonomy/proposal.md)
+- **对应任务包（已归档）**：[`openspec/changes/archive/06-governance-taxonomy/`](../../../../openspec/changes/archive/06-governance-taxonomy/proposal.md)；**As-Built 现行规格**：[`openspec/specs/06-governance-taxonomy.md`](../../../../openspec/specs/06-governance-taxonomy.md)
 - **负责人**：主控（Antigravity）指挥本地 Codex CLI（`gpt-6.3-astra`）分切片实现并完成宿主机真实 PostgreSQL 17 验收与审查
 - **分支 / 提交状态**：`feat/06-governance-taxonomy`（待人工确认后提交与提 PR）
 
@@ -82,3 +82,13 @@
   - **案例 1（真实 PG17 测试桩 SQL 歧义）**：`ac55_privacy_hide_revokes_binding_but_preserves_public_work` 失败 → 宿主机运行 `cargo test -p share-mod-governance` 暴露 `42702` → 人工将 `version=version+1` 修正为 `version=b.version+1` → 复测 `wave2b_governance` 10/10 通过。
   - **案例 2（`split_scholar` 消除对未装配 `Extension` 的强依赖）**：人工审查 `lineage.rs` 发现 `share-api` 冻结底座未挂载 `SourcePersonMappingIds` → 新增基于 `sha256_hex` 的确定性 `source_person_mapping_id(source_public_id, external_author_key)` 回退（同时兼容显式 `Extension` 注入），并通过 Clippy `as_chunks::<2>()` 检查 → 复测 `cargo clippy --workspace --all-targets -- -D warnings` 0 告警、`cargo test -p share-mod-governance` 44/44 通过。
   - **案例 3（`get_privacy_request` 404/403 契约对齐）**：对比 `operations.json` 后修正非申请人普通账号返回 `AppError::NotFound`（404），涉事绑定所有者管理员继续返回 `AppError::Forbidden`（403），并在 `ac60_session_recusal_manual_patch_and_withdrawal` 补齐 404 断言 → 复测 `make check-all` 全绿。
+
+## 5 2026-12-23 至 2026-12-26 基线 3.0 演进与实测收口（DI33 / ADR09）
+
+- **真实演进提交（`main`）**：
+  - `2ebbba0`（2026-12-23）：暴露管理实体上下文 `GET /api/v1/admin/entities/{entity_type}/{entity_id}`、机构详情 `GET /api/v1/admin/organizations/{org_id}` 及更正目标读取 `GET /api/v1/correction-targets/{target_type}/{target_id}`，支持零版本号编辑与抽屉式治理。
+  - `31425d1` / `d8d7f03` / `75dee5a` / `6cf65b7` / `002658e` / `8302248`（2026-12-24–25）：新增 `POST /api/v1/admin/contributions/batch-link`（`batch_link_contributions`）、支持跨源学者事务合并/撤销基础库（`scholar_tx.rs` / `scholar_undo.rs`）、接入中英双语确认汉字名优先提升及可逆排除表 `disambiguation_exclusions`。
+  - `c6155ca` / `af12e28` / `0824987`（2026-12-25–26）：Wave 1–3 性能与安全加固（批量机构合并、匿名隐私异议限流加固、批量审计写入）。
+- **2026-12-26 隔离库实测结果（`05-real-test-and-coverage.txt` / `05b-per-crate-coverage.txt`）**：
+  - `cargo test --workspace` 中 `share-mod-governance` 默认测试 **52 passed / 0 failed / 3 ignored**（`lib` 31 + `wave1` 6 + `wave2a` 5 + `wave2b` 10 passed / 3 ignored）。
+  - `cargo llvm-cov` 默认测试实测行覆盖率：**76.24%**（4,071 / 5,340 行，区域覆盖率 74.20%，函数覆盖率 81.98%；其中 `lib.rs` **100.00%**、`change_requests.rs` **97.80%**、`field_decisions.rs` **96.27%**、`taxonomy.rs` **95.95%**、`common.rs` **92.16%**、`organizations.rs` **89.86%**、`scholar_tx.rs` **88.95%**、`privacy.rs` **86.45%**、`publications.rs` **85.65%**、`lineage.rs` **85.28%**）。

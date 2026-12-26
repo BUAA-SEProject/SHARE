@@ -53,6 +53,8 @@ C -> DB : 全部页完成后标记成功，保留隔离计数
 C --> UI : 展示保存与发布状态、异常汇总
 note over C,DB
 初次尝试+最多3次重试；同稳定键同哈希重放不新增实体。
-停止撤销租约；恢复使用新任务及最后已提交游标。
+停止撤销租约；恢复使用新任务及最后已提交游标（estimated_total 递归回填）。
+生产态：双池 share-collector(etl_pool(8)+ai_pool(32)) 写入 Outbox 与脏桶，
+6协程 share-projector 异步投递 OpenSearch v2、分区统计、Team Atlas 与通知。
 end note
 @enduml

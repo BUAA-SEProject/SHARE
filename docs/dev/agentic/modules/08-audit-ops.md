@@ -1,6 +1,6 @@
 # Agentic Coding 模块证据记录：`08-audit-ops`
 
-- **对应任务包**：[`openspec/changes/08-audit-ops/`](../../../../openspec/changes/08-audit-ops/proposal.md)
+- **对应任务包（已归档）**：[`openspec/changes/archive/08-audit-ops/`](../../../../openspec/changes/archive/08-audit-ops/proposal.md)；**As-Built 现行规格**：[`openspec/specs/08-audit-ops.md`](../../../../openspec/specs/08-audit-ops.md)
 - **负责人**：模块 08（本分支提交者）
 - **开发分支**：`feat/08-audit-ops`
 
@@ -64,3 +64,14 @@
 - `make check-all` 退出码 0，文档、契约和 31 项工作区 Rust 测试通过。
 - `cargo run -p share-projector -- --once` 退出码 0，空队列单轮报告 `processed_items=0`。实际发信和重发由模块集成测试覆盖。
 - CR02 查询模板实跑输出 1,000 行，SHA-256 为 `e5676ca71dacafefa44c9860a64961603e6162ed8f2774f9d76f2b50589812b2`。
+
+## 6 2026-12-23 至 2026-12-26 基线 3.0 演进与实测收口（DI36 / ADR11 / ADR12）
+
+- **真实演进提交（`main`）**：
+  - `2ebbba0` / `d8d7f03`（2026-12-23–24）：新增管理台总览 `GET /api/v1/admin/overview`（`get_admin_overview`）、统一审批收件箱 `GET /api/v1/admin/inbox`（`list_admin_inbox`）与单条审计详情 `GET /api/v1/admin/audit-logs/{audit_id}`（`get_audit_log`）。
+  - `78bc54d` / `a0dbc8e`（2026-12-24）：支持 `SMTP_USERNAME` 并升级邮件通知为品牌化 Multipart HTML 模板。
+  - `af12e28` / `ef64a44`（2026-12-25–26）：Wave 2–3 邮件投递与收件箱两阶段分页优化（`inbox.rs` / `notifier.rs`），以及 `share-api` 健康探针 `GET /api/v1/health`（`get_health`）正式纳管至 OpenAPI 3.0.0 归属 `08-audit-ops`（修正原 `08-ops-audit-notify` 拼写分裂）。
+- **现行模块 CLI 与底座自洁**：模块 CLI `gen-dataset`（`src/bin/gen-dataset.rs`）；`share-projector` 新增 `housekeeping_worker` 周期自洁（`HOUSEKEEPING_INTERVAL_SECS`）配合迁移 `0014_wave0_autovacuum_and_housekeeping.sql` 与 `share-storage/tests/housekeeping.rs` 回归测试。
+- **2026-12-26 隔离库实测结果（`05-real-test-and-coverage.txt` / `05b-per-crate-coverage.txt`）**：
+  - `cargo test --workspace` 中 `share-mod-ops` 默认测试 **12 passed / 0 failed / 0 ignored**（`lib` 2 + `gen-dataset` 5 + `dead_letters` 4 + `notification_writer` 1）。
+  - `cargo llvm-cov` 默认测试实测行覆盖率：**56.12%**（807 / 1,438 行，其中 `dead_letters.rs` **100.00%**、`http_support.rs` **92.73%**、`notifications.rs` **92.38%**、`lib.rs` **88.57%**、`simulated.rs` **87.50%**、`cr02_queries.rs` **80.95%**、`seed.rs` **80.28%**；`notifier.rs`/`retry.rs` 因依赖真实 Mailpit 未在默认纯库覆盖中计入）。

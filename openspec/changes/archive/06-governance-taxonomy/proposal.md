@@ -1,7 +1,7 @@
 # Change Proposal: `06-governance-taxonomy` — 补录更正、合并拆分、复核队列、字段决定、分类版本与隐私异议
 
 - **所属波次**：`wave2`
-- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../docs/dev/contracts/operation-routing.json)）
+- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../../docs/dev/contracts/operation-routing.json)）
 - **涉及需求与规则**：FR：`FR03, FR04, FR05, FR06, FR07, FR08, FR11, FR12, FR14, FR15, FR16`；DI：`DI04, DI06, DI10, DI11, DI12, DI13, DI14, DI15, DI18, DI20, DI21, DI22, DI30, DI32`
 - **涉及验收场景**：`AC09, AC10, AC12, AC19, AC20, AC21, AC22, AC23, AC24, AC37, AC38, AC41, AC44, AC45, AC48, AC49, AC50, AC53, AC55, AC57, AC58, AC60`（当前全部 `not_executed`）
 

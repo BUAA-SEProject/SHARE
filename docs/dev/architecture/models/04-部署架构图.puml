@@ -1,74 +1,75 @@
 @startuml
 skinparam defaultFontName Microsoft YaHei
-skinparam defaultFontSize 16
+skinparam defaultFontSize 14
 skinparam shadowing false
 skinparam backgroundColor white
 skinparam componentStyle rectangle
-skinparam ArrowColor #355C4D
-skinparam ArrowFontColor #355C4D
-skinparam ArrowFontSize 14
-skinparam nodeBackgroundColor #F7F9F6
-skinparam nodeBorderColor #52735E
-skinparam frameBorderColor #52735E
-skinparam componentBackgroundColor #EDF3EC
-skinparam componentBorderColor #52735E
-skinparam databaseBackgroundColor #F4F7F2
-skinparam databaseBorderColor #52735E
-skinparam noteBackgroundColor #FFF7DF
+skinparam ArrowColor #2F4A68
+skinparam ArrowFontColor #2F4A68
+skinparam ArrowFontSize 12
+skinparam nodeBackgroundColor #F8FAFC
+skinparam nodeBorderColor #4A6583
+skinparam frameBorderColor #4A6583
+skinparam componentBackgroundColor #EEF3F8
+skinparam componentBorderColor #4A6583
+skinparam databaseBackgroundColor #F6F8FA
+skinparam databaseBorderColor #4A6583
+skinparam noteBackgroundColor #FFF9E6
 skinparam noteBorderColor #C7AC64
-skinparam nodesep 35
-skinparam ranksep 50
+skinparam nodesep 26
+skinparam ranksep 45
 top to bottom direction
 
-actor "浏览器" as browser
-cloud "外部端点\n已登记来源 · SMTP · ORCID" as ext
+actor "访客 / 科研人员 / 管理员浏览器" as browser
+node "GitHub Actions CI / CD\nci.yml（20 迁移 + 测试 + gen:api 零漂移）\ndeploy.yml（按 diff 增量构建 tar.gz + 公网冒烟）" as cicd
+cloud "已登记外部端点（白名单 + 逐跳 SSRF 校验）\nOpenAlex / Awards · The Lens · LLM/Embedding · SMTP · ORCID" as ext
 
-frame "公网区" {
-  node "HTTPS 反向代理\n:443，TLS 终止" as proxy
-}
+frame "生产主机 https://share.ubaa.top（Ubuntu · /home/ubuntu/SHARE）" as prod {
 
-frame "应用私网" {
-  node "计算主机（首版单台，容器运行）" as host {
-    component "Web / API 容器\n业务核心" as api
-    component "投影与通知容器\noutbox 消费者" as worker
-    component "采集 ETL 容器\n后台处理" as etl
+  frame "公网接入与静态层（仅开放 :443 HTTPS）" as dmz {
+    node "宿主机原生 Nginx（TLS 终止）\n静态托管 frontend/dist · 反向代理 /api/v1 → 127.0.0.1:8000" as nginx
   }
-  node "出口代理\n出网白名单 · 逐跳地址检查" as egress
-  node "密钥服务 / 环境注入\n只保存秘密引用" as secrets
+
+  frame "宿主机原生应用层（systemd 守护 x86_64 Rust Release 二进制 + 环境变量密钥注入）" as app_zone {
+    component "share-api.service\n127.0.0.1:8000 · 连接池 32\n无锁 Bytes 缓存 + 启动预热" as svc_api
+    component "share-collector.service\netl_pool(8) + ai_pool(32)\nSIGTERM 3s 主动释放脏桶租约" as svc_col
+    component "share-projector.service\n连接池 16 · 6 并发协程\n检索/统计/星图/认领/通知/自洁" as svc_proj
+    component "运维 CLI 与原子发布回滚区\nset-admin-role · batch-disambiguate · backfill-keywords\nserver_apply.sh（停 Worker 幂等迁移）· .rollback/" as ops_box
+  }
+
+  frame "Docker 持久化数据私网层（仅绑定本机回环端口 · 受限 CPU/内存配额）" as data_zone {
+    database "PostgreSQL 17 容器 (:5432)\njit=off · pg_stat_statements\nSchema v2.20（69 表 · 激进 autovacuum）" as pg
+    database "OpenSearch 2.18.0 容器 (:9200)\nshare_works / share_scholars\n双分片 v2 瘦身索引" as os
+    database "RustFS S3 容器 (:9000/:9001)\n私有桶 raw-sources / claim-proofs" as rustfs
+    component "Mailpit 容器 (:1025/:8025)\n& backup_db.sh 每日压缩校验备份\n（/home/ubuntu/backups/share · 留存 7 天）" as backup
+  }
 }
 
-frame "数据私网" {
-  database "PostgreSQL\n权威数据 :5432" as db
-  database "OpenSearch\n检索与统计投影 :9200" as search
-  database "私有对象存储\n原始载荷" as obs
-  node "备份与集中日志\n每日全量，保留30天" as backup
-}
+browser --> nginx : HTTPS (:443)
+cicd --> ops_box : SSH 上传增量产物\n触发 server_apply.sh
+cicd ..> nginx : smoke_check.sh 公网冒烟
+nginx --> svc_api : HTTP (127.0.0.1:8000)
 
-browser --> proxy : HTTPS
-proxy --> api : HTTP（私网）
-api --> db : SQL
-api --> search : 查询
-etl --> db : 任务 · 批次事务
-etl --> obs : 写原始文件
-worker --> db : 轮询 outbox
-worker --> search : 索引 · 分片
-api --> egress : ORCID 换码
-etl --> egress : 采集
-worker --> egress : 邮件
-egress --> ext : 仅已登记端点
-secrets ..> host : 注入秘密
-db ..> backup
-obs ..> backup
+svc_api --> pg : SQLx 事务 / 核对 (:5432)
+svc_api --> os : 滚动 PIT 查询 (:9200)
+svc_api --> rustfs : 导入文件读写 (:9000)
 
-api -[hidden]right- worker
-worker -[hidden]right- etl
-db -[hidden]right- search
-search -[hidden]right- obs
-obs -[hidden]right- backup
+svc_col --> pg : 批次入库 / 90s 脏桶租约
+svc_col --> rustfs : 归档原始载荷
+svc_col --> ext : 多源采集 & LLM/Embedding
 
-note bottom of backup
-RPO 24小时 · RTO 4小时（待演练）
-单台计算主机是单点，见风险 RK01
-后台容器可迁到独立主机，不改应用边界
+svc_proj --> pg : Outbox 消费 / 分区统计 / 星图 / 自洁
+svc_proj --> os : 批量索引与墓碑
+svc_proj --> ext : SMTP 邮件投递
+svc_api ..> ext : ORCID 换码 / 异步撤回码邮件
+
+ops_box ..> svc_col : 迁移前 stop 释放表锁
+ops_box ..> svc_proj : 迁移前 stop 释放表锁
+ops_box --> pg : 按序重放 0002..0020 幂等 SQL
+pg ..> backup : pg_dump | gzip -1
+
+note bottom of data_zone
+本地开发拓扑对照：docker-compose.yml 启动 PG17 / OS2.18 / RustFS / Mailpit 四容器，
+宿主机运行 Vite (:5173 代理 /api/v1) 与 cargo run；隔离压测使用独立库 share_wave3_bench。
 end note
 @enduml

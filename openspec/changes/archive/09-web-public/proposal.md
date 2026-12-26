@@ -1,7 +1,7 @@
 # Change Proposal: `09-web-public` — Vue 3 公开站点（检索、成果详情、学者门户、统计仪表盘与合作网络图）
 
 - **所属波次**：`wave1`
-- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../docs/dev/contracts/operation-routing.json)）
+- **依据基线**：Baseline 2.2 / Architecture 1.4（[`operation-routing.json`](../../../../docs/dev/contracts/operation-routing.json)）
 - **涉及需求与规则**：FR：`公共底座/前端`；DI：`公共底座/前端`
 - **涉及验收场景**：`底座/前端集成验收`（当前全部 `not_executed`）
 

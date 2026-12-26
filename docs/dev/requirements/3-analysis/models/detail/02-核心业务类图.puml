@@ -1,6 +1,6 @@
 @startuml
 skinparam defaultFontName Microsoft YaHei
-skinparam defaultFontSize 16
+skinparam defaultFontSize 15
 skinparam shadowing false
 skinparam backgroundColor white
 skinparam ArrowColor #355C4D
@@ -10,8 +10,8 @@ skinparam sequenceMessageAlign center
 hide empty members
 top to bottom direction
 skinparam linetype polyline
-skinparam nodesep 30
-skinparam ranksep 60
+skinparam nodesep 26
+skinparam ranksep 52
 abstract class "学术成果" as Achievement {
   id: UUID
   title: String
@@ -99,6 +99,7 @@ class "采集任务" as CollectionTask {
   id: UUID
   state: TaskState
   cursor: String
+  estimatedTotal: BigInt [0..1]
   leaseVersion: Integer
   +requestStop()
   +commitBatch()
@@ -120,13 +121,9 @@ class "更新记录" as ChangeRecord {
 }
 Achievement "0..1" -- "0..*" ChangeRecord : 成果更新
 CollectionTask "0..1" -- "0..*" ChangeRecord : 采集引发
-note bottom of Achievement
-四类特化互斥且完整；不跨类型合并。
-人员关系保留署名、发明、主持、获奖等语义。
-机构关系不由人员当前单位推断。
-end note
 class "数据源" as DataSource {
   id: UUID
+  sourceCode: String
   licenseBasis: String
   accessBudget: String
   mappingVersion: String
@@ -174,6 +171,64 @@ Account "1" -up- "0..*" Binding : 维护者
 Binding "1" -- "0..*" Dispute
 Claim "1" -- "0..*" Audit
 Dispute "1" -- "0..*" Audit
+package "Baseline 3.0 治理与分析扩展（Schema v2.20 / 69表）" {
+  class "AiGovernancePolicy" as AiPolicy {
+    autoEnabled: Boolean
+    dailyTokenLimit: BigInt
+    dailyCostLimitFen: Integer
+    maxConcurrency: Integer
+  }
+  class "GovernanceDirtyBucket" as DirtyBucket {
+    nameKey: String
+    evidenceVersion: BigInt
+    leaseUntil: DateTime [0..1]
+  }
+  class "GovernanceCase" as GovCase {
+    id: UUID
+    caseType: String
+    status: String
+  }
+  class "GovernanceDecision" as GovDecision {
+    id: UUID
+    decisionSource: String
+    +undo()
+  }
+  class "CoauthorTeam" as Team {
+    id: UUID
+    memberCount: Integer
+  }
+  class "CoauthorTeamAtlas" as TeamAtlas {
+    atlasKey: String
+    graphVersion: BigInt
+    visibilityVer: BigInt
+    totalTeams: Integer
+    totalEdges: BigInt [0..1]
+    payload: JSONB
+  }
+  class "StatKeywordYearly" as StatKw {
+    dataScope: String
+    statYear: SmallInt
+    normalizedKeyword: String
+    achievementCount: BigInt
+  }
+  class "StatSummaryMeta" as StatMeta {
+    summaryKey: String
+    dataVersion: BigInt
+    status: ready | rebuilding
+  }
+  AiPolicy "1" -- "0..*" DirtyBucket
+  DirtyBucket "1" -- "0..*" GovCase
+  GovCase "1" -- "0..*" GovDecision
+  Team "1" -- "0..*" TeamAtlas
+}
+Scholar "0..1" -- "0..*" GovCase : 疑似成果建议
+Account "0..1" -- "0..*" GovDecision : 裁决或撤销
+Scholar "1" -- "0..*" Team : 成员聚合
+note bottom of Achievement
+Baseline 3.0 / Architecture 2.0：四类特化互斥且完整；
+物理层对应 Schema v2.20（20份迁移、69张物理表）。
+AI 自治治理仅写可逆决策账本，不自动建立门户所有权绑定。
+end note
 Paper -[hidden]right- Patent
 Patent -[hidden]right- Project
 Project -[hidden]right- Award

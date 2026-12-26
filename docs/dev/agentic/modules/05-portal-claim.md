@@ -1,6 +1,6 @@
 # Agentic Coding 模块证据记录：`05-portal-claim`
 
-- **对应任务包**：[`openspec/changes/05-portal-claim/`](../../../../openspec/changes/05-portal-claim/proposal.md)
+- **对应任务包（已归档）**：[`openspec/changes/archive/05-portal-claim/`](../../../../openspec/changes/archive/05-portal-claim/proposal.md)；**As-Built 现行规格**：[`openspec/specs/05-portal-claim.md`](../../../../openspec/specs/05-portal-claim.md)
 - **负责人**：邢宇杰
 - **提交链**：`56b55b3`、`12f0608`、`52089dc`、`dfe249a`、`ae24044`，当前分支尚未创建 PR
 
@@ -140,3 +140,14 @@ Schema v2 在邮箱验证码记录（`claim_email_challenges`）中保存收件�
 新增测试验证固定时间下的工作日累计、节假日排除、提醒仅发管理员、通知幂等和来源引用字段。完整模块测试 30 项通过，其中 19 项使用数据库。`cargo clippy --locked --workspace --all-targets -- -D warnings` 与 `make check-all` 作为本轮提交门禁执行，课程验收场景仍为 `not_executed`。
 - **人工审查额外发现项（AI 漏检）**：门户编辑原先固定返回空 `source_refs`，不满足 `Resp_Scholar` 必填字段的实际来源语义；审核提醒需要周一至周五工作时段累计，而不是简单按自然时间加 24 小时。
 - **关键 AI→人工修正案例**：ORCID 换码期间申请到期初版会落入通用冲突；人工按 DI18 要求改为 410 并增加回归测试。邮箱测试首版幂等键短于契约最小 16 字符；人工按 OpenAPI 修正测试输入并复测。审核提醒初版只复用证明到期查询；人工补充工作日累计、可配置节假日、管理员排除申请人和固定事件 ID，复测模块 30 项、Clippy 与 `make check-all` 通过。
+
+## 2026-12-23 至 2026-12-26 基线 3.0 演进与实测收口
+
+- **真实演进提交（`main`）**：
+  - `2ebbba0`（2026-12-23）：补齐个人门户私有编辑快照读取 `GET /api/v1/scholars/{scholar_id}/portal`（`get_scholar_portal`）与脱敏绑定状态查询 `GET /api/v1/scholars/{scholar_id}/binding-status`（`get_scholar_binding_status`），闭合 `10-web-console` 联调缺口。
+  - `78bc54d` / `a0dbc8e`（2026-12-24）：支持 `SMTP_USERNAME` 及认领邮箱验证码 Multipart HTML 品牌邮件模板。
+  - `d8d7f03` / `c6155ca`（2026-12-24–25）：对接统一审批收件箱与 Wave 1 认领并发锁加固，并在 `share-projector` 正式 6 协程中稳定运行 `run_claim_maintenance_tick`。
+- **现行接口与表边界**：20 个 HTTP 操作，独占 `claim_applications`、`claim_email_challenges`、`orcid_oauth_states`、`control_proofs`、`ownership_bindings`、`ownership_disputes`（Schema v2.20）。
+- **2026-12-26 隔离库实测结果（`05-real-test-and-coverage.txt` / `05b-per-crate-coverage.txt`）**：
+  - `cargo test --workspace` 中 `share-mod-claim` 默认测试 **12 passed / 0 failed / 23 ignored**（`lib` 5 passed / 3 ignored、`input_contract` 7 passed、`tests/claim_transactions.rs` 20 项重型隔离库并发集成测试标记 `#[ignore]`）。
+  - `cargo llvm-cov` 默认测试行覆盖率 **8.87%**（258 / 2,908 行；因 23 项数据库事务/并发测试默认 `#[ignore]` 未计入默认覆盖）。公网真实 ORCID OAuth 回调联调保持 `not_executed`。

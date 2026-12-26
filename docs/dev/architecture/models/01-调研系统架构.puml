@@ -1,53 +1,61 @@
 @startuml
 skinparam defaultFontName Microsoft YaHei
-skinparam defaultFontSize 15
+skinparam defaultFontSize 14
 skinparam shadowing false
 skinparam backgroundColor white
 skinparam componentStyle rectangle
-skinparam ArrowColor #355C4D
-skinparam rectangleBorderColor #52735E
-skinparam componentBackgroundColor #EDF3EC
-skinparam componentBorderColor #52735E
-skinparam databaseBackgroundColor #F4F7F2
-skinparam nodesep 40
-skinparam ranksep 45
+skinparam ArrowColor #2F4A68
+skinparam ArrowFontColor #2F4A68
+skinparam rectangleBorderColor #4A6583
+skinparam componentBackgroundColor #EEF3F8
+skinparam componentBorderColor #4A6583
+skinparam databaseBackgroundColor #F6F8FA
+skinparam databaseBorderColor #4A6583
+skinparam queueBackgroundColor #F6F8FA
+skinparam queueBorderColor #4A6583
+skinparam nodesep 32
+skinparam ranksep 42
 left to right direction
 
-rectangle "ORCID Registry  [R5]" as ORCID {
-  component "代理 / 负载均衡\norcid-haprouter · orcid-lb" as olb
-  component "用户站点\norcid-web" as oweb
-  component "会员 API\norcid-api-web" as oapi
-  component "公开 API\norcid-pub-web" as opub
-  component "共享核心库\norcid-core · orcid-persistence" as ocore
-  database "PostgreSQL" as opg
-  queue "ActiveMQ（推断）" as omq
-  component "索引进程（推断）\norcid-activities-indexer" as oidx
-  database "Solr（推断）" as osolr
+rectangle "ORCID Registry  [R5][R6]\n（身份控制权与信任标记参考）" as ORCID {
+  component "代理与负载均衡\norcid-haprouter · orcid-lb" as olb
+  component "多部署单元 Web / API\norcid-web · orcid-api-web\norcid-pub-web · scheduler" as oapps
+  component "共享核心领域库\norcid-core · orcid-persistence" as ocore
+  database "PostgreSQL\n权威身份与记录库" as opg
+  queue "ActiveMQ（推断）\norcid-activemq" as omq
+  component "异步索引器（推断）\norcid-activities-indexer" as oidx
+  database "Solr（推断）\n检索投影" as osolr
 }
 
-rectangle "OpenAlex  [R7][R8]" as OA {
-  component "多源汇聚与实体处理" as aproc
-  component "持续更新的 REST API" as aapi
-  database "S3 快照\nJSONL / Parquet\n按 updated_date 分区" as as3
-  component "manifest（最后写入）\nmerged_ids / deleted_ids" as aman
+rectangle "OpenAlex  [R7][R8]\n（多源汇聚、增量分区与实体合并参考）" as OA {
+  component "多源汇聚与作者消歧管道\nWorks · Authors · Awards · Institutions" as aproc
+  component "持续更新 REST API" as aapi
+  database "S3 分区快照\nJSONL / Parquet\n按 updated_date 增量分区" as as3
+  component "完整性与演进日志\nmanifest · merged_ids · deleted_ids" as aman
 }
 
-olb --> oweb
-olb --> oapi
-olb --> opub
-oweb --> ocore
-oapi --> ocore
-opub --> ocore
+rectangle "SHARE Architecture 2.0 吸收与演进" as SHARE {
+  component "共享 Rust 领域底座 + 单一在线核心\n替代多套 API 与重型 MQ 集群" as s1
+  component "PostgreSQL 17（69 表）+ 同事务 Outbox\n驱动 OpenSearch 2.18 与 Team Atlas 可重建投影" as s2
+  component "分层规则/向量/LLM 自治消歧 v5\n+ 事务级可逆 undo 账本与合并重定向" as s3
+}
+
+olb --> oapps
+oapps --> ocore
 ocore --> opg : JPA / Hibernate
 ocore ..> omq : 变更事件
 omq ..> oidx
 oidx ..> osolr
 
-aproc --> aapi : 持续更新
-aproc --> as3 : 季度公开快照
+aproc --> aapi : 在线服务
+aproc --> as3 : 增量分区输出
 as3 --> aman
 
+opg ..> s1 : 借鉴权威库 + 共享核心
+aman ..> s3 : 借鉴合并追溯 + 信任分级
+as3 ..> s2 : 借鉴增量同步 + 异步投影
+
 legend bottom right
-实线：资料明确说明　虚线：按仓库目录名推断
+实线：公开架构文档明确表述　虚线：按开源仓库目录推断或架构借鉴映射
 endlegend
 @enduml
