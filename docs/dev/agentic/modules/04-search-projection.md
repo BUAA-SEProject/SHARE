@@ -56,3 +56,7 @@ cargo llvm-cov -p share-mod-search --summary-only
 - **AI 发现**：投影审计用 `actor_kind=system` 时不得带 `operator_id`（否则 `audit_logs` CHECK 失败，索引已写但投递回滚为 pending）。
 - **人工环境决策**：本机 5432 被 `opengaussdb` 占用 → `.env` 使用 `POSTGRES_PORT=5433`；OpenSearch 大层需清缓存后单独拉取。
 - **复测**：`cargo test -p share-mod-search` 47 passed；`verify-search-v2.py` passed；`share-projector --once` → `processed_items=1`。
+
+## 2026-12-26 · 机构显示名（DI20、AC11、AC46）
+
+同一机构的中英文署名可能同时出现在一项成果中。`pg_authority.rs` 的详情查询优先取机构规范名，未关联机构时保留原始署名。详情与 `opensearch_index.rs` 的列表摘要均按角色和显示名去重。索引仍保留机构标识供筛选。单元测试覆盖同角色去重和不同角色保留，数据库与索引的联合查询待宿主机验证。

@@ -1,7 +1,7 @@
 {
   "version": "2.2.0",
-  "total_operations": 128,
-  "http_operations": 125,
+  "total_operations": 130,
+  "http_operations": 127,
   "internal_only_operations": 3,
   "operations": [
     {
@@ -3031,6 +3031,53 @@
       ],
       "rules": [
         "DI21",
+        "DI23"
+      ]
+    },
+    {
+      "operation_id": "get_keyword_insights",
+      "module": "07-stats-coauthor",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/statistics/keyword-insights",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "KeywordInsights",
+      "requirements": [
+        "FR12"
+      ],
+      "use_cases": [
+        "UC10"
+      ],
+      "rules": [
+        "DI21",
+        "DI22"
+      ]
+    },
+    {
+      "operation_id": "get_public_home_overview",
+      "module": "07-stats-coauthor",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/public/home-overview",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "PublicHomeOverview",
+      "requirements": [
+        "FR12"
+      ],
+      "use_cases": [
+        "UC10"
+      ],
+      "rules": [
+        "DI21",
+        "DI22",
         "DI23"
       ]
     }

@@ -3,7 +3,7 @@
   "info": {
     "title": "SHARE 学术成果分享平台统一 API 契约",
     "version": "2.3.0",
-    "description": "基于基线 2.2（SRS/SPEC + DI01—DI32 + 128 项逻辑操作）与架构 1.4（ADR08）生成的唯一权威 HTTP 契约。统一采用公开小写 UUID 标识、PostgreSQL 服务端 Cookie 会话 + CSRF Token（由 login/get_session 返回 X-CSRF-Token 头与 csrf_token 字段）、24 小时 Idempotency-Key（16–128 可见 ASCII）与严格未知字段拒绝。"
+    "description": "基于基线 2.2（SRS/SPEC + DI01—DI32 + 130 项逻辑操作）与架构 1.4（ADR08）生成的唯一权威 HTTP 契约。统一采用公开小写 UUID 标识、PostgreSQL 服务端 Cookie 会话 + CSRF Token（由 login/get_session 返回 X-CSRF-Token 头与 csrf_token 字段）、24 小时 Idempotency-Key（16–128 可见 ASCII）与严格未知字段拒绝。"
   },
   "servers": [
     {
@@ -10698,6 +10698,725 @@
             "format": "date-time"
           }
         }
+      },
+      "KeywordInsightsQuery": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "paper",
+              "patent",
+              "project",
+              "award"
+            ],
+            "default": "paper"
+          },
+          "year_from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1000,
+            "maximum": 9999
+          },
+          "year_to": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1000,
+            "maximum": 9999
+          },
+          "topic_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 20
+          },
+          "organization_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 20
+          },
+          "data_scope": {
+            "type": "string",
+            "enum": [
+              "real",
+              "simulated",
+              "mixed"
+            ],
+            "default": "real"
+          },
+          "sort_by": {
+            "type": "string",
+            "enum": [
+              "total",
+              "latest",
+              "growth"
+            ],
+            "default": "total"
+          },
+          "top_n": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 20
+          }
+        },
+        "additionalProperties": false
+      },
+      "KeywordInsightPoint": {
+        "type": "object",
+        "properties": {
+          "year": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 9999
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "share": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "year",
+          "count",
+          "share"
+        ],
+        "additionalProperties": false
+      },
+      "KeywordInsightYearTotal": {
+        "type": "object",
+        "properties": {
+          "year": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 9999
+          },
+          "total_achievements": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "covered_achievements": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "year",
+          "total_achievements",
+          "covered_achievements"
+        ],
+        "additionalProperties": false
+      },
+      "KeywordInsightItem": {
+        "type": "object",
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "keyword": {
+            "type": "string"
+          },
+          "display_label": {
+            "type": "string"
+          },
+          "query_terms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "total_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "latest_year": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 9999
+          },
+          "latest_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "prev_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1000,
+            "maximum": 9999
+          },
+          "prev_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "yoy_growth": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "latest_share": {
+            "type": "number"
+          },
+          "trend_tag": {
+            "type": "string",
+            "enum": [
+              "surging",
+              "rising",
+              "steady",
+              "cooling",
+              "emerging"
+            ]
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeywordInsightPoint"
+            }
+          }
+        },
+        "required": [
+          "rank",
+          "keyword",
+          "display_label",
+          "query_terms",
+          "total_count",
+          "latest_year",
+          "latest_count",
+          "prev_year",
+          "prev_count",
+          "yoy_growth",
+          "latest_share",
+          "trend_tag",
+          "series"
+        ],
+        "additionalProperties": false
+      },
+      "Resp_KeywordInsights": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "paper",
+              "patent",
+              "project",
+              "award"
+            ]
+          },
+          "data_scope": {
+            "type": "string",
+            "enum": [
+              "real",
+              "simulated",
+              "mixed"
+            ]
+          },
+          "sort_by": {
+            "type": "string",
+            "enum": [
+              "total",
+              "latest",
+              "growth"
+            ]
+          },
+          "years": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1000,
+              "maximum": 9999
+            }
+          },
+          "year_totals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeywordInsightYearTotal"
+            }
+          },
+          "total_achievements": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "keyword_coverage": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeywordInsightItem"
+            }
+          },
+          "data_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "type",
+          "data_scope",
+          "sort_by",
+          "years",
+          "year_totals",
+          "total_achievements",
+          "keyword_coverage",
+          "items",
+          "data_version",
+          "generated_at"
+        ],
+        "additionalProperties": false
+      },
+      "HomeTotals": {
+        "type": "object",
+        "properties": {
+          "achievements": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "papers": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "patents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "projects": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "awards": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "scholars": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "organizations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "topics": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "teams": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "team_edges": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "year_min": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1000,
+            "maximum": 9999
+          },
+          "year_max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1000,
+            "maximum": 9999
+          }
+        },
+        "required": [
+          "achievements",
+          "papers",
+          "patents",
+          "projects",
+          "awards",
+          "scholars",
+          "organizations",
+          "topics",
+          "teams",
+          "team_edges",
+          "year_min",
+          "year_max"
+        ],
+        "additionalProperties": false
+      },
+      "HomeTopic": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "share": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "topic_id",
+          "name",
+          "count",
+          "share"
+        ],
+        "additionalProperties": false
+      },
+      "HomeOrganization": {
+        "type": "object",
+        "properties": {
+          "organization_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rank": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "organization_id",
+          "name",
+          "count",
+          "rank"
+        ],
+        "additionalProperties": false
+      },
+      "HomeKeywordPoint": {
+        "type": "object",
+        "properties": {
+          "year": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 9999
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "year",
+          "count"
+        ],
+        "additionalProperties": false
+      },
+      "HomeRisingKeyword": {
+        "type": "object",
+        "properties": {
+          "keyword": {
+            "type": "string"
+          },
+          "display_label": {
+            "type": "string"
+          },
+          "total_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "latest_year": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 9999
+          },
+          "latest_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "yoy_growth": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "trend_tag": {
+            "type": "string",
+            "enum": [
+              "surging",
+              "rising",
+              "steady",
+              "cooling",
+              "emerging"
+            ]
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HomeKeywordPoint"
+            }
+          }
+        },
+        "required": [
+          "keyword",
+          "display_label",
+          "total_count",
+          "latest_year",
+          "latest_count",
+          "yoy_growth",
+          "trend_tag",
+          "series"
+        ],
+        "additionalProperties": false
+      },
+      "HomeFeaturedScholar": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "affiliation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "claim_state": {
+            "type": "string",
+            "enum": [
+              "unclaimed",
+              "claimed"
+            ]
+          },
+          "representative_work_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "representative_work_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "aliases",
+          "affiliation",
+          "claim_state",
+          "representative_work_id",
+          "representative_work_title"
+        ],
+        "additionalProperties": false
+      },
+      "HomeRecentAchievement": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "paper",
+              "patent",
+              "project",
+              "award"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "statistical_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1000,
+            "maximum": 9999
+          },
+          "authors_display": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "organization_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "venue_or_meta": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "title",
+          "statistical_year",
+          "authors_display",
+          "organization_name",
+          "venue_or_meta"
+        ],
+        "additionalProperties": false
+      },
+      "HomeTeam": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string"
+          },
+          "member_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "primary_org_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "primary_topic_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "team_id",
+          "label",
+          "member_count",
+          "primary_org_name",
+          "primary_topic_name"
+        ],
+        "additionalProperties": false
+      },
+      "HomeCollaborationSnapshot": {
+        "type": "object",
+        "properties": {
+          "total_teams": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total_edges": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sample_teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HomeTeam"
+            }
+          }
+        },
+        "required": [
+          "total_teams",
+          "total_edges",
+          "sample_teams"
+        ],
+        "additionalProperties": false
+      },
+      "Resp_PublicHomeOverview": {
+        "type": "object",
+        "properties": {
+          "totals": {
+            "$ref": "#/components/schemas/HomeTotals"
+          },
+          "top_topics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HomeTopic"
+            }
+          },
+          "top_organizations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HomeOrganization"
+            }
+          },
+          "rising_keywords": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HomeRisingKeyword"
+            }
+          },
+          "featured_scholars": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HomeFeaturedScholar"
+            }
+          },
+          "recent_achievements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HomeRecentAchievement"
+            }
+          },
+          "collaboration_snapshot": {
+            "$ref": "#/components/schemas/HomeCollaborationSnapshot"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "totals",
+          "top_topics",
+          "top_organizations",
+          "rising_keywords",
+          "featured_scholars",
+          "recent_achievements",
+          "collaboration_snapshot",
+          "generated_at"
+        ],
+        "additionalProperties": false
       }
     }
   },
@@ -23299,6 +24018,155 @@
           },
           "503": {
             "description": "VIEW_REBUILDING",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/statistics/keyword-insights": {
+      "post": {
+        "operationId": "get_keyword_insights",
+        "tags": [
+          "07-stats-coauthor"
+        ],
+        "summary": "查询热词洞察",
+        "description": "按成果类型、年份、学科和机构汇总热词。归并同义词后排名，返回原词、年度覆盖率、完整序列和同比变化。",
+        "x-share-module": "07-stats-coauthor",
+        "x-share-wave": "wave1",
+        "x-share-rules": [
+          "DI21",
+          "DI22"
+        ],
+        "x-share-requirements": [
+          "FR12"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "按成果类型、年份、学科和机构汇总热词。归并同义词后排名，返回原词、年度覆盖率、完整序列和同比变化。",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_KeywordInsights"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "422 INVALID_INPUT，503 VIEW_REBUILDING",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "筛选参数无效或引用不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "统计视图正在重建。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeywordInsightsQuery"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/public/home-overview": {
+      "get": {
+        "operationId": "get_public_home_overview",
+        "tags": [
+          "07-stats-coauthor"
+        ],
+        "summary": "查询公开首页概览",
+        "description": "汇总真实公开成果、学科、机构、热词、学者和近期成果。团队星图未就绪时返回空快照。",
+        "x-share-module": "07-stats-coauthor",
+        "x-share-wave": "wave1",
+        "x-share-rules": [
+          "DI21",
+          "DI22",
+          "DI23"
+        ],
+        "x-share-requirements": [
+          "FR12"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "汇总真实公开成果、学科、机构、热词、学者和近期成果。团队星图未就绪时返回空快照。",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resp_PublicHomeOverview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "服务不可用时返回统一错误响应。",
             "content": {
               "application/json": {
                 "schema": {

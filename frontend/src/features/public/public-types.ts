@@ -66,3 +66,13 @@ export type TopicOption = {
   code: string
 }
 export type OrganizationOption = { id: string; name: string }
+
+export type KeywordInsightsQuery = Schema['KeywordInsightsQuery']
+export type KeywordInsightsInput = Partial<KeywordInsightsQuery>
+export type KeywordInsightPoint = Schema['KeywordInsightPoint']
+export type KeywordInsightItem = Schema['KeywordInsightItem']
+export type KeywordInsightsYearTotal = Schema['KeywordInsightYearTotal']
+export type KeywordInsightsResult = Schema['Resp_KeywordInsights']
+export type KeywordTrendTag = KeywordInsightItem['trend_tag']
+export type KeywordSortBy = KeywordInsightsQuery['sort_by']
+export type PublicHomeOverview = Schema['Resp_PublicHomeOverview']

@@ -119,9 +119,10 @@ jobs:
             --bin share-collector \
             --bin share-projector \
             --bin set-admin-role \
-            --bin batch-disambiguate
+            --bin batch-disambiguate \
+            --bin backfill-keywords
           tar -czf ../backend-bins.tar.gz -C target/release \
-            share-api share-collector share-projector set-admin-role batch-disambiguate
+            share-api share-collector share-projector set-admin-role batch-disambiguate backfill-keywords
       - uses: actions/upload-artifact@v4
         with:
           name: backend-bins

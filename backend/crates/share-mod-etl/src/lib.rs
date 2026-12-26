@@ -34,6 +34,7 @@ mod details;
 pub mod envelope;
 pub mod evidence;
 pub mod ingest;
+pub mod keyword_extract;
 pub mod lens;
 mod lineage;
 mod lineage_details;

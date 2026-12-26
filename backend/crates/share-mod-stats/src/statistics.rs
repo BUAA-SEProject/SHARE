@@ -7,9 +7,9 @@ use std::{
 use axum::{
     Extension, Json,
     body::Bytes,
+    extract::{State, rejection::JsonRejection},
     http::header,
     response::IntoResponse,
-    extract::{State, rejection::JsonRejection},
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -117,10 +117,10 @@ struct Filters {
     system_version: Option<String>,
 }
 
-fn paper_type() -> AchievementType {
+pub(crate) fn paper_type() -> AchievementType {
     AchievementType::Paper
 }
-fn default_top() -> i64 {
+pub(crate) fn default_top() -> i64 {
     20
 }
 
@@ -174,7 +174,7 @@ impl Filters {
 
 const CACHE_LIMIT: usize = 256;
 const CACHE_TTL: Duration = Duration::from_secs(600);
-type Generation = (i64, DateTime<Utc>);
+pub(crate) type Generation = (i64, DateTime<Utc>);
 type CacheKey = (String, Generation);
 
 struct CachedResponse {
@@ -184,23 +184,38 @@ struct CachedResponse {
     ready: Option<Bytes>,
 }
 
-#[derive(Default)]
 pub(crate) struct StatisticsService {
+    limit: usize,
+    ttl: Duration,
     cache: RwLock<HashMap<CacheKey, CachedResponse>>,
 }
 
+impl Default for StatisticsService {
+    fn default() -> Self {
+        Self::new(CACHE_LIMIT, CACHE_TTL)
+    }
+}
+
 impl StatisticsService {
-    async fn get_ready(&self, key: &CacheKey) -> Option<Bytes> {
+    pub(crate) fn new(limit: usize, ttl: Duration) -> Self {
+        Self {
+            limit,
+            ttl,
+            cache: RwLock::default(),
+        }
+    }
+
+    pub(crate) async fn get_ready(&self, key: &CacheKey) -> Option<Bytes> {
         let cache = self.cache.read().await;
         let entry = cache.get(key)?;
-        if Instant::now().duration_since(entry.created_at) < CACHE_TTL {
+        if Instant::now().duration_since(entry.created_at) < self.ttl {
             entry.ready.clone()
         } else {
             None
         }
     }
 
-    async fn publish_ready(&self, key: &CacheKey, body: Bytes) {
+    pub(crate) async fn publish_ready(&self, key: &CacheKey, body: Bytes) {
         let mut cache = self.cache.write().await;
         if let Some(entry) = cache.get_mut(key) {
             entry.ready = Some(body);
@@ -208,19 +223,19 @@ impl StatisticsService {
         }
     }
 
-    async fn entry(&self, key: CacheKey) -> Arc<Mutex<Option<Bytes>>> {
+    pub(crate) async fn entry(&self, key: CacheKey) -> Arc<Mutex<Option<Bytes>>> {
         let mut cache = self.cache.write().await;
         let now = Instant::now();
         if let Some(entry) = cache.get_mut(&key) {
-            if now.duration_since(entry.created_at) < CACHE_TTL {
+            if now.duration_since(entry.created_at) < self.ttl {
                 entry.last_used = now;
                 return entry.body.clone();
             }
             cache.remove(&key);
         }
-        if cache.len() == CACHE_LIMIT {
-            cache.retain(|_, entry| now.duration_since(entry.created_at) < CACHE_TTL);
-            if cache.len() == CACHE_LIMIT
+        if cache.len() == self.limit {
+            cache.retain(|_, entry| now.duration_since(entry.created_at) < self.ttl);
+            if cache.len() == self.limit
                 && let Some(oldest) = cache.iter().min_by_key(|(_, entry)| entry.last_used)
             {
                 let oldest = oldest.0.clone();
@@ -241,7 +256,7 @@ impl StatisticsService {
     }
 }
 
-async fn generation(pool: &PgPool, scope: &str) -> Result<Option<Generation>, AppError> {
+pub(crate) async fn generation(pool: &PgPool, scope: &str) -> Result<Option<Generation>, AppError> {
     sqlx::query_as(
         "WITH unfinished AS MATERIALIZED (
              SELECT outbox_event_id FROM outbox_consumer_deliveries
@@ -361,7 +376,9 @@ mod tests {
         let current = service.entry(key(0)).await;
         let changed = service.entry(("0".into(), (2, generated))).await;
         assert!(!Arc::ptr_eq(&current, &changed));
-        let rebuilt = service.entry(("0".into(), (1, generated + CACHE_TTL))).await;
+        let rebuilt = service
+            .entry(("0".into(), (1, generated + CACHE_TTL)))
+            .await;
         assert!(!Arc::ptr_eq(&current, &rebuilt));
     }
 

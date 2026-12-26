@@ -4050,6 +4050,69 @@
         "cursor"
       ],
       "conditional_inputs": []
+    },
+    {
+      "id": "get_keyword_insights",
+      "requirements": [
+        "FR12"
+      ],
+      "use_cases": [
+        "UC10"
+      ],
+      "actor": "public",
+      "input_fields": [
+        "type",
+        "year_from",
+        "year_to",
+        "topic_ids",
+        "organization_ids",
+        "data_scope",
+        "sort_by",
+        "top_n"
+      ],
+      "output": "KeywordInsights",
+      "rules": [
+        "DI21",
+        "DI22"
+      ],
+      "success": "按成果类型、年份、学科和机构汇总热词。归并同义词后排名，返回原词、年度覆盖率、完整序列和同比变化。",
+      "exceptions": "422 INVALID_INPUT，503 VIEW_REBUILDING",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [
+        "type",
+        "year_from",
+        "year_to",
+        "topic_ids",
+        "organization_ids",
+        "data_scope",
+        "sort_by",
+        "top_n"
+      ],
+      "conditional_inputs": []
+    },
+    {
+      "id": "get_public_home_overview",
+      "requirements": [
+        "FR12"
+      ],
+      "use_cases": [
+        "UC10"
+      ],
+      "actor": "public",
+      "input_fields": [],
+      "output": "PublicHomeOverview",
+      "rules": [
+        "DI21",
+        "DI22",
+        "DI23"
+      ],
+      "success": "汇总真实公开成果、学科、机构、热词、学者和近期成果。团队星图未就绪时返回空快照。",
+      "exceptions": "服务不可用时返回统一错误响应。",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [],
+      "conditional_inputs": []
     }
   ],
   "version": "2.2"

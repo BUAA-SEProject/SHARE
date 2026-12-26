@@ -28,6 +28,8 @@ import {
   mockGetCollaborationTeamEdgeEvidence,
   mockGetCollaborationTeams,
   mockGetEdgeEvidence,
+  mockGetKeywordInsights,
+  mockGetPublicHomeOverview,
   mockGetScholar,
   mockGetShortestPath,
   mockGetStatistics,
@@ -456,5 +458,57 @@ test('团队聚合超图：三档粒度、成员检索、Level 1 下钻与跨团
       }),
     'CURSOR_EXPIRED',
     410,
+  )
+})
+
+test('门户首页概览与热词洞察：完整年份序列零断线、四类混排与 422 校验', () => {
+  const overview = mockGetPublicHomeOverview()
+  assert.equal(overview.totals.achievements, 12)
+  assert.equal(overview.totals.papers, 6)
+  assert.equal(overview.totals.patents, 2)
+  assert.equal(overview.totals.projects, 2)
+  assert.equal(overview.totals.awards, 2)
+  assert.ok(overview.top_topics.length > 0)
+  assert.ok(overview.top_organizations.length > 0)
+  assert.equal(overview.top_organizations[0].rank, 1)
+  assert.ok(overview.rising_keywords.length > 0)
+  assert.ok(overview.featured_scholars.length > 0)
+  assert.equal(overview.recent_achievements.length, 6)
+  const recentTypes = new Set(overview.recent_achievements.map((item) => item.type))
+  assert.deepEqual([...recentTypes].sort(), ['award', 'paper', 'patent', 'project'])
+  assert.ok(overview.collaboration_snapshot.total_teams > 0)
+
+  for (const sortBy of ['total', 'growth', 'latest']) {
+    const insights = mockGetKeywordInsights({
+      type: 'paper',
+      data_scope: 'real',
+      sort_by: sortBy,
+      top_n: 10,
+    })
+    assert.ok(insights.years.length >= 2)
+    assert.ok(insights.items.length > 0)
+    // Stopwords like "学术成果" / "模拟数据" must be filtered out
+    assert.ok(insights.items.every((it) => it.keyword !== '学术成果' && it.keyword !== '模拟数据'))
+    // Every item.series must strictly match insights.years in ascending order (zero broken lines)
+    for (const item of insights.items) {
+      assert.deepEqual(
+        item.series.map((pt) => pt.year),
+        insights.years,
+      )
+      assert.ok(['surging', 'rising', 'steady', 'cooling', 'emerging'].includes(item.trend_tag))
+    }
+  }
+
+  expectApiError(
+    () => mockGetKeywordInsights({ year_from: 2025, year_to: 2022 }),
+    'INVALID_INPUT',
+    422,
+  )
+  expectApiError(() => mockGetKeywordInsights({ top_n: 0 }), 'INVALID_INPUT', 422)
+  expectApiError(() => mockGetKeywordInsights({ top_n: 51 }), 'INVALID_INPUT', 422)
+  expectApiError(
+    () => mockGetKeywordInsights({ topic_ids: ['not-a-uuid'] }),
+    'INVALID_INPUT',
+    422,
   )
 })

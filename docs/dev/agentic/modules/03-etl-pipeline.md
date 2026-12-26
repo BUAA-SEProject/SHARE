@@ -512,3 +512,9 @@ cargo test -p share-mod-etl -- --include-ignored \
 - `ingest.rs` 在记录保存点内完成弱匹配和关系写入。`contributor_identities.rs` 按署名顺序处理来源键、ORCID 和排除记录。已公开学者新增署名时仍推进版本，同一学者在同一篇论文中出现多次时按顺序投递版本。
 - `batch_events.rs` 逐次核对成果版本、学者版本和认领状态，再由 `share-storage` 在一条 SQL 中写入事件与消费队列。批次结束后统一唤醒涉及的成果，再写回执。
 - 单元测试覆盖归档并发与顺序、重复事件合并、映射冲突和版本顺序。PostgreSQL 回滚与重放、RustFS 归档及两组吞吐基准待主机验证，AC06、AC08 保持 `not_executed`。
+
+## 2026-12-26 · 标题术语与回填（DI08、DI22、AC08）
+
+专利、项目和获奖记录常缺少关键词。`details.rs` 调用 `keyword_extract.rs`，先按最长匹配提取专业术语，再从标题中提取技术短语。中文论文只在来源关键词为空时补提。标题只有资助类别或奖励等级时允许空结果。单元测试使用 487 条归档和海淀获奖目录中的题名。
+
+在宿主机应用迁移 0020 后，从 `backend/` 运行 `cargo run -p share-mod-etl --bin backfill-keywords -- --dry-run`，查看每类首批样本的预计覆盖率和前 40 个词。正式回填使用 `--rebuild-stats` 替换 `--dry-run`，默认按每批 2000 条补齐专利、项目、获奖记录的空关键词，并展示各类前 25 个词。`--force` 会重算已有关键词。统计重建后还需从 PostgreSQL 刷新 OpenSearch 成果文档，核对热词下钻结果。实际覆盖率和回填吞吐量待宿主机验证。

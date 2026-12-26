@@ -10,8 +10,11 @@ use share_core::{AppError, AppState};
 pub mod collaboration;
 mod collaboration_http;
 mod collaboration_store;
+mod home_overview;
+mod keyword_hygiene;
+mod keyword_insights;
 mod projector;
-pub use projector::has_urgent_takedown_pending;
+pub use projector::{has_urgent_takedown_pending, rebuild_statistics, request_statistics_rebuild};
 mod statistics;
 mod team_atlas;
 mod team_clustering;
@@ -22,10 +25,13 @@ pub const MODULE_ID: &str = "07-stats-coauthor";
 /// 挂载至 `/api/v1` 下的模块子路由（由 `00-foundation` 预装配，开发者只需在此添加本模块路由）。
 pub fn router() -> Router<AppState> {
     let statistics = Arc::new(statistics::StatisticsService::default());
-    collaboration_http::routes().route(
-        "/statistics/query",
-        post(statistics::query).layer(Extension(statistics)),
-    )
+    collaboration_http::routes()
+        .merge(keyword_insights::routes())
+        .merge(home_overview::routes())
+        .route(
+            "/statistics/query",
+            post(statistics::query).layer(Extension(statistics)),
+        )
 }
 
 /// 由 `apps/share-projector` 循环调用的 `stats_projector` Outbox 消费 tick（返回本轮处理的事件数）。

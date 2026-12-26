@@ -1,7 +1,7 @@
 {
   "status": "passed",
-  "operations": 128,
-  "fields": 158,
+  "operations": 130,
+  "fields": 162,
   "rules": 32,
   "functional_requirements": 16,
   "use_cases": 12,

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useDebounceFn } from '@vueuse/core'
 import {
+  ArrowLeft,
   BadgeCheck,
   BookOpen,
   ChevronLeft,
@@ -15,6 +16,7 @@ import {
   X,
 } from '@lucide/vue'
 import EntityPicker from './components/EntityPicker.vue'
+import HomePortalSection from './components/HomePortalSection.vue'
 import EmptyState from '../../shared/ui/EmptyState.vue'
 import LoadingBar from '../../shared/ui/LoadingBar.vue'
 import SlideDrawer from '../../shared/ui/SlideDrawer.vue'
@@ -76,6 +78,14 @@ const resultRegion = ref<HTMLElement | null>(null)
 const filtersOpenMobile = ref(false)
 const entityLabels = ref<Record<string, string>>({})
 let loadSequence = 0
+let activeSearchController: AbortController | null = null
+
+function cancelActiveSearch() {
+  activeSearchController?.abort()
+  activeSearchController = null
+  loadSequence += 1
+  loading.value = false
+}
 
 const pageSizeChoices = [10, 20, 50]
 const sortChoices: SortMode[] = ['relevance', 'time']
@@ -121,6 +131,33 @@ const activeFilterCount = computed(() => {
   return count
 })
 const hasAnyCriteria = computed(() => Boolean(form.q.trim()) || activeFilterCount.value > 0)
+
+function firstQueryText(val: unknown): string {
+  if (Array.isArray(val)) return typeof val[0] === 'string' ? val[0].trim() : ''
+  return typeof val === 'string' ? val.trim() : ''
+}
+
+/**
+ * 门户探索态判定（严格对齐规格书 2.2）：
+ * 无 q、无 type/types、无 year_from/year_to、无 topic_id/topic_ids、
+ * 无 organization_id/organization_ids、无 mode=scholar、且无 browse=1 时进入门户探索态。
+ */
+const isPortalMode = computed(() => {
+  const q = route.query
+  if (firstQueryText(q.q)) return false
+  if (firstQueryText(q.type) || firstQueryText(q.types)) return false
+  if (firstQueryText(q.year_from) || firstQueryText(q.year_to)) return false
+  if (firstQueryText(q.topic_id) || firstQueryText(q.topic_ids)) return false
+  if (firstQueryText(q.organization_id) || firstQueryText(q.organization_ids)) return false
+  if (firstQueryText(q.organization_role)) return false
+  if (firstQueryText(q.mode) === 'scholar') return false
+  if (firstQueryText(q.browse) === '1') return false
+  return true
+})
+
+function backToPortal() {
+  void router.push({ name: 'public-home', query: {} })
+}
 
 function mergeEntityLabels(labels: Record<string, string>) {
   entityLabels.value = { ...entityLabels.value, ...labels }
@@ -298,8 +335,9 @@ function applyRouteQueryToForm(): boolean {
   }
 
   const rawSort = Array.isArray(route.query.sort) ? route.query.sort[0] : route.query.sort
-  if ((rawSort === 'relevance' || rawSort === 'time') && form.sort !== rawSort) {
-    form.sort = rawSort
+  const nextSort: SortMode = rawSort === 'relevance' || rawSort === 'time' ? rawSort : 'relevance'
+  if (form.sort !== nextSort) {
+    form.sort = nextSort
     changed = true
   }
 
@@ -307,8 +345,9 @@ function applyRouteQueryToForm(): boolean {
     ? route.query.page_size[0]
     : route.query.page_size
   const parsedSize = Number(rawPageSize)
-  if (pageSizeChoices.includes(parsedSize) && form.pageSize !== parsedSize) {
-    form.pageSize = parsedSize
+  const nextPageSize = pageSizeChoices.includes(parsedSize) ? parsedSize : 20
+  if (form.pageSize !== nextPageSize) {
+    form.pageSize = nextPageSize
     changed = true
   }
 
@@ -322,7 +361,16 @@ watch(
     suppressAutoSearch = true
     const changed = applyRouteQueryToForm()
     suppressAutoSearch = false
-    if (changed && hasSearched.value) {
+    if (isPortalMode.value) {
+      cancelActiveSearch()
+      hasSearched.value = false
+      validationError.value = ''
+      loadError.value = null
+      filtersOpenMobile.value = false
+      return
+    }
+    void resolveMissingEntityLabels()
+    if (!hasSearched.value || changed) {
       void startNewSearch()
     }
   },
@@ -340,36 +388,40 @@ function setPageSize(event: Event) {
 }
 
 function normalizeSearchForm() {
-  form.q = form.q.slice(0, 200)
+  form.q = form.q.trim().slice(0, 200)
   form.dataScope = 'real'
   if (form.mode === 'scholar') form.organizationRole = ''
 }
 
 async function loadPage(cursor: string | null): Promise<boolean> {
   if (!lastQuery.value) return false
+  activeSearchController?.abort()
+  const controller = new AbortController()
+  activeSearchController = controller
   const sequence = ++loadSequence
   loading.value = true
   loadError.value = null
   try {
     const query: SearchQuery = cursor ? { ...lastQuery.value, cursor } : { ...lastQuery.value }
     if (activeMode.value === 'achievement') {
-      const result = await searchAchievements(query)
-      if (sequence !== loadSequence) return false
+      const result = await searchAchievements(query, controller.signal)
+      if (controller.signal.aborted || sequence !== loadSequence) return false
       achievementResult.value = result
       scholarResult.value = null
     } else {
-      const result = await searchScholars(query)
-      if (sequence !== loadSequence) return false
+      const result = await searchScholars(query, controller.signal)
+      if (controller.signal.aborted || sequence !== loadSequence) return false
       scholarResult.value = result
       achievementResult.value = null
     }
     return true
   } catch (cause) {
-    if (sequence !== loadSequence) return false
+    if (controller.signal.aborted || sequence !== loadSequence) return false
     loadError.value =
       cause instanceof PublicApiError ? cause : new PublicApiError(userFacingError(cause))
     return false
   } finally {
+    if (activeSearchController === controller) activeSearchController = null
     if (sequence === loadSequence) loading.value = false
   }
 }
@@ -415,6 +467,21 @@ async function startNewSearch() {
   if (form.organizationRole) nextQuery.organization_role = form.organizationRole
   if (form.sort !== 'relevance') nextQuery.sort = form.sort
   if (form.pageSize !== 20) nextQuery.page_size = String(form.pageSize)
+  if (
+    !nextQuery.q &&
+    !nextQuery.type &&
+    !nextQuery.types &&
+    !nextQuery.year_from &&
+    !nextQuery.year_to &&
+    !nextQuery.organization_id &&
+    !nextQuery.organization_ids &&
+    !nextQuery.topic_id &&
+    !nextQuery.topic_ids &&
+    !nextQuery.organization_role &&
+    nextQuery.mode !== 'scholar'
+  ) {
+    nextQuery.browse = '1'
+  }
   void router.replace({ name: 'public-home', query: nextQuery })
   await loadPage(null)
 }
@@ -575,18 +642,40 @@ async function resolveMissingEntityLabels() {
 }
 
 onMounted(() => {
+  suppressAutoSearch = true
   applyRouteQueryToForm()
-  void resolveMissingEntityLabels()
-  void startNewSearch()
+  suppressAutoSearch = false
+  if (!isPortalMode.value) {
+    void resolveMissingEntityLabels()
+    void startNewSearch()
+  }
+})
+
+onBeforeUnmount(() => {
+  cancelActiveSearch()
 })
 </script>
 
 <template>
+  <HomePortalSection v-if="isPortalMode" />
+
   <form
-    class="space-y-4"
+    v-else
+    class="space-y-3.5"
     aria-label="学术检索"
     @submit.prevent="startNewSearch"
   >
+    <!-- Workspace Breadcrumb / Back to Portal Entry -->
+    <div class="flex items-center justify-between gap-2">
+      <button
+        type="button"
+        class="btn-ghost btn-sm -ml-2 text-[12.5px] font-medium text-ink-secondary hover:text-brand"
+        @click="backToPortal"
+      >
+        <ArrowLeft class="h-3.5 w-3.5" />
+        <span>返回首页概览</span>
+      </button>
+    </div>
     <!-- Single-row Clean Academic Search Bar -->
     <div class="flex flex-col gap-2 md:flex-row md:items-center">
       <div

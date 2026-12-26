@@ -63,12 +63,17 @@ function handleGlobalKeydown(event: KeyboardEvent) {
   targetInput.select()
 }
 
-function goHomeReset() {
-  void router.push({ name: 'public-home', query: {} })
-}
+watch(inConsole, (isConsole) => {
+  if (isConsole) {
+    void consoleSession.initialize({ force: true })
+  }
+})
 
 onMounted(() => {
-  void consoleSession.initialize()
+  const initialForce =
+    inConsole.value ||
+    (typeof window !== 'undefined' && window.location.pathname.startsWith('/console'))
+  void consoleSession.initialize({ force: initialForce })
   window.addEventListener('keydown', handleGlobalKeydown)
 })
 
@@ -90,9 +95,8 @@ onUnmounted(() => {
         <!-- Left: Brand + Primary Navigation -->
         <div class="flex min-w-0 items-center gap-2.5 sm:gap-5">
           <RouterLink
-            :to="{ name: 'public-home' }"
+            :to="{ name: 'public-home', query: {} }"
             class="flex shrink-0 items-center gap-2 text-ink no-underline transition-opacity hover:opacity-85"
-            @click="goHomeReset"
           >
             <span
               class="inline-grid h-7 w-7 place-items-center rounded-[6px] bg-brand font-sans text-[13px] font-bold tracking-tight text-white"
@@ -105,14 +109,13 @@ onUnmounted(() => {
 
           <nav class="flex items-center gap-0.5 sm:gap-1" aria-label="主导航">
             <RouterLink
-              :to="{ name: 'public-home' }"
+              :to="{ name: 'public-home', query: {} }"
               :class="[
                 'inline-flex h-[52px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2 sm:px-2.5 text-[13px] sm:text-[13.5px] font-medium no-underline transition-colors',
                 isDiscoveryActive
                   ? 'border-brand text-brand'
                   : 'border-transparent text-ink-secondary hover:text-ink',
               ]"
-              @click="goHomeReset"
             >
               <Compass class="hidden h-3.5 w-3.5 shrink-0 sm:inline-block" />
               <span>发现</span>

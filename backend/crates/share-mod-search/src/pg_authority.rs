@@ -260,11 +260,12 @@ impl AuthorityStore for PgAuthorityStore {
 
         let orgs_fut = sqlx::query(
             r#"
-            SELECT ao.role_code, ao.raw_organization_name, o.public_id AS org_public_id
+            SELECT ao.role_code, COALESCE(o.canonical_name, ao.raw_organization_name) AS name,
+                   o.public_id AS org_public_id
             FROM achievement_organizations ao
             LEFT JOIN organizations o ON o.id = ao.organization_id
             WHERE ao.achievement_id = $1
-            ORDER BY ao.id
+            ORDER BY o.id IS NULL, ao.confirmed DESC, ao.id
             "#,
         )
         .bind(db_id)
@@ -309,11 +310,13 @@ impl AuthorityStore for PgAuthorityStore {
             }
         }
 
+        let mut seen = std::collections::HashSet::new();
         let organization_relations: Vec<Value> = orgs
             .iter()
+            .filter(|o| seen.insert((o.get::<&str, _>("role_code"), o.get::<&str, _>("name"))))
             .map(|o| {
                 let role: String = o.get("role_code");
-                let name: String = o.get("raw_organization_name");
+                let name: String = o.get("name");
                 let oid: Option<Uuid> = o.try_get("org_public_id").ok().flatten();
                 json!({ "role": role, "id": oid, "name": name })
             })

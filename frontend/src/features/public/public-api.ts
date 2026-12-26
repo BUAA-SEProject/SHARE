@@ -17,9 +17,13 @@ import type {
   ErrorResponse,
   GraphQuery,
   GraphResult,
+  KeywordInsightsInput,
+  KeywordInsightsQuery,
+  KeywordInsightsResult,
   OrganizationOption,
   OrganizationPage,
   PathResult,
+  PublicHomeOverview,
   ScholarCollaborationGraph,
   ScholarDetailResponse,
   ScholarSearchResult,
@@ -709,4 +713,95 @@ export function loadFeaturedScholars(limit = 6): Promise<ScholarSelection[]> {
 
   featuredScholarsCache.set(limit, { expiresAt: 0, pending })
   return pending
+}
+
+const HOME_OVERVIEW_CACHE_TTL_MS = 30_000
+let homeOverviewCache: TimedCacheEntry<PublicHomeOverview> | null = null
+
+export function clearPublicHomeOverviewCache(): void {
+  homeOverviewCache = null
+}
+
+/**
+ * 读取公开门户首页聚合概览（`GET /api/v1/public/home-overview`）。
+ * 内置 30s 模块级会话缓存 + 并发在途请求合并，切回首页秒开不闪屏；失败自动清除缓存。
+ */
+export function getPublicHomeOverview(
+  signal?: AbortSignal,
+  options?: { force?: boolean },
+): Promise<PublicHomeOverview> {
+  const now = Date.now()
+  if (!options?.force && homeOverviewCache) {
+    if (homeOverviewCache.data && homeOverviewCache.expiresAt > now) {
+      if (signal?.aborted) {
+        return Promise.reject(abortError(signal.reason))
+      }
+      return Promise.resolve(homeOverviewCache.data)
+    }
+    if (homeOverviewCache.inFlight) {
+      return attachCallerSignal(homeOverviewCache.inFlight, signal)
+    }
+  }
+
+  const controller = new AbortController()
+  const inFlight: SharedInFlight<PublicHomeOverview> = {
+    controller,
+    activeWaiters: 0,
+    promise: null as unknown as Promise<PublicHomeOverview>,
+  }
+  inFlight.promise = (async (): Promise<PublicHomeOverview> => {
+    const result = mockEnabled
+      ? await (await loadMocks()).mockGetPublicHomeOverview()
+      : await expectData(() =>
+          apiClient.GET('/public/home-overview', {
+            signal: controller.signal,
+          }),
+        )
+    homeOverviewCache = {
+      data: result,
+      expiresAt: Date.now() + HOME_OVERVIEW_CACHE_TTL_MS,
+    }
+    return result
+  })().catch((error) => {
+    if (homeOverviewCache?.inFlight === inFlight) {
+      homeOverviewCache = null
+    }
+    throw error
+  })
+
+  homeOverviewCache = {
+    expiresAt: 0,
+    inFlight,
+  }
+  return attachCallerSignal(inFlight, signal)
+}
+
+/**
+ * 读取清洗归一化后的热词洞察与完整年度趋势序列（`POST /api/v1/statistics/keyword-insights`）。
+ * 严格按契约字段构造请求体，满足后端 `#[serde(deny_unknown_fields)]`。
+ */
+export async function getKeywordInsights(
+  query: KeywordInsightsInput,
+  signal?: AbortSignal,
+): Promise<KeywordInsightsResult> {
+  const cleanBody: KeywordInsightsQuery = {
+    type: query.type ?? 'paper',
+    data_scope: query.data_scope ?? 'real',
+    sort_by: query.sort_by ?? 'total',
+    top_n: query.top_n ?? 20,
+  }
+  if (query.year_from !== undefined) cleanBody.year_from = query.year_from
+  if (query.year_to !== undefined) cleanBody.year_to = query.year_to
+  if (query.topic_ids !== undefined) cleanBody.topic_ids = query.topic_ids
+  if (query.organization_ids !== undefined) cleanBody.organization_ids = query.organization_ids
+
+  if (mockEnabled) {
+    return (await loadMocks()).mockGetKeywordInsights(cleanBody)
+  }
+  return expectData(() =>
+    apiClient.POST('/statistics/keyword-insights', {
+      body: cleanBody,
+      signal,
+    }),
+  )
 }

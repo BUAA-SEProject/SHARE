@@ -51,7 +51,14 @@ async function checkAuth(page) {
   await page.getByRole('link', { name: '修改密码' }).waitFor()
   await page.reload()
   await page.getByRole('link', { name: '修改密码' }).waitFor()
-  assert.equal(await page.evaluate(() => localStorage.length), 0)
+  assert.deepEqual(
+    await page.evaluate(() =>
+      Object.entries(localStorage).filter(
+        ([key, val]) => !(key === 'share_console_session_hint' && val === '1'),
+      ),
+    ),
+    [],
+  )
 
   await page.getByRole('link', { name: '修改密码' }).click()
   await page.getByLabel('当前密码').fill('local fixture password')

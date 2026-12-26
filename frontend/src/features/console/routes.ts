@@ -7,7 +7,7 @@ const authView = () => import('./AuthView.vue')
 
 async function prepareRoute(to: RouteLocationNormalized) {
   const state = useConsoleSession()
-  await state.initialize()
+  await state.initialize({ force: true })
   if (to.name === 'console-home' && !state.session) {
     return { name: 'console-login' }
   }

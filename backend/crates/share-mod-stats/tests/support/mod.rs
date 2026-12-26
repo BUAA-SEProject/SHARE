@@ -31,6 +31,13 @@ where
         .unwrap();
     share_storage::ensure_initial_schema(&pool).await.unwrap();
 
+    sqlx::raw_sql(include_str!(
+        "../../../../../infra/postgres/migrations/0020_keyword_insights_and_org_topic_stats.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+
     // Run the check as a task so that the database is dropped even if it panics.
     let local = tokio::task::LocalSet::new();
     let task = local.spawn_local(check(pool.clone()));

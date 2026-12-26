@@ -34,6 +34,7 @@ const props = withDefaults(
     ariaLabel?: string
     showZoomControls?: boolean
     zoomPosition?: 'top-right' | 'bottom-right'
+    highlightedSeriesName?: string | null
   }>(),
   {
     height: '22rem',
@@ -43,6 +44,7 @@ const props = withDefaults(
     ariaLabel: '数据图表',
     showZoomControls: false,
     zoomPosition: 'bottom-right',
+    highlightedSeriesName: null,
   },
 )
 
@@ -84,6 +86,21 @@ onMounted(() => {
 })
 
 watch(() => [props.option, props.empty], render, { flush: 'post' })
+
+watch(
+  () => props.highlightedSeriesName,
+  (nextName, prevName) => {
+    if (!chart || props.empty || !props.option) return
+    if (prevName) {
+      chart.dispatchAction({ type: 'downplay', seriesName: prevName })
+    } else {
+      chart.dispatchAction({ type: 'downplay' })
+    }
+    if (nextName) {
+      chart.dispatchAction({ type: 'highlight', seriesName: nextName })
+    }
+  },
+)
 
 onBeforeUnmount(() => {
   chart?.dispose()

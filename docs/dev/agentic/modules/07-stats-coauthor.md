@@ -181,3 +181,11 @@ https://github.com/BUAA-SEProject/SHARE/blob/main/openspec/DISPATCH.md 你看这
 为减少连续入库时的重复重建，`projector_pending.sql` 按优先级每轮最多领取 5000 条投递。常驻 `share-projector` 成功处理事件后，默认等待 5000 毫秒再刷新统计。设置 `STATS_COALESCE_MS=0` 可关闭等待。`--once` 只执行一轮。
 
 `has_urgent_takedown_pending` 检查统计队列中的待处理下架投递。发现下架或查询失败时直接进入下一轮。等待期间每隔一个轮询周期复查，间隔最长一秒。单元测试覆盖正常等待、禁用、下架和查询失败。实际重建次数和下架后 60 秒内恢复的目标待 PostgreSQL 验证，AC33 保持 `not_executed`。
+
+## 2026-12-26 · 热词洞察和公开首页（DI21、DI22、DI23、AC26、AC33）
+
+迁移 0020 增加机构、根学科年度词频和对应的年度成果数、覆盖数。全量和分区重建均沿用已发布成果的统计资格，同一专利的同一机构兼具申请人和权利人身份时只计一次。年度分母包含缺少关键词的成果。
+
+`keyword_insights.rs` 在排名前归并词形，保留频次最高的原词用于检索。按年度候选无法确定最终排名时，查询扩大到整个筛选区间。返回序列按年补零。`top_n` 按参数校验条款取 1 至 50，默认 20。`home_overview.rs` 只展示真实公开数据，从最近 2000 篇论文的确认署名中选出有机构信息的活跃学者。星图缺失时团队和连边计数为零。
+
+单元测试覆盖排名、词形、同比阈值和年度缺口。宿主机在独立 PostgreSQL 测试环境运行 `cargo test -p share-mod-stats --test query_regressions keyword_insights_match_exact_filters_and_follow_takedowns`，比较预聚合与组合筛选结果，核对下架、分区重建和缺表降级。数据库耗时与接口延迟待实测，AC26、AC33 保持 `not_executed`。

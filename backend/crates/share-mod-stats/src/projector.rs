@@ -318,6 +318,43 @@ impl Impact {
 // 1. 本轮领取的所有事件均已在 projector_pending.sql 前提交，后续单语句 CTE 快照必然可见；
 // 2. 并发新写入产生的新 outbox 行不在本轮 delivery_ids 中，将于下一轮处理；
 // 3. 避免 REPEATABLE READ 下 coauthor_edge_evidences 外键 FOR KEY SHARE 遭遇并发学者/成果更新时触发 40001 活锁回滚。
+/// 供离线回填使用。等待当前投影事务结束，沿用相同的版本和原子替换流程。
+pub async fn rebuild_statistics(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(30707, 1)")
+        .execute(&mut *tx)
+        .await?;
+    let version: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(max(data_version), 0) + 1 FROM stat_summary_meta WHERE summary_key = 'stats:mixed'",
+    ).fetch_one(&mut *tx).await?;
+    let impact = Impact {
+        summaries: true,
+        full_summaries: true,
+        ..Impact::default()
+    };
+    rebuild(&mut tx, vec!["real", "simulated"], version, impact).await?;
+    tx.commit().await
+}
+
+/// 离线回填只标记一次混合汇总，下一轮投影同时重建两个数据范围。
+pub async fn request_statistics_rebuild(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(30707, 1)")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE stat_summary_meta SET status='rebuilding' WHERE summary_key='stats:mixed'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await
+}
+
+// 只有未知机构桶、未知年份或没有根学科的库可以合法地没有维度汇总。
+const MISSING_DIMENSIONS: &str = "NOT EXISTS (SELECT 1 FROM stat_keyword_dimension_totals)
+    AND EXISTS (SELECT 1 FROM stat_yearly_totals)
+    AND (EXISTS (SELECT 1 FROM stat_org_yearly WHERE organization_id <> 0 AND stat_year > 0)
+      OR EXISTS (SELECT 1 FROM stat_topic_yearly y JOIN topics t ON t.id=y.topic_id
+                 WHERE y.stat_year > 0 AND t.system='topic' AND t.parent_id IS NULL AND t.active))";
+
 async fn refresh(pool: &PgPool) -> Result<usize, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let worker: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(30707, 1)")
@@ -351,11 +388,15 @@ async fn refresh(pool: &PgPool) -> Result<usize, sqlx::Error> {
         impact.add(event);
     }
     let bootstrap = current_version.is_none() && pending.is_empty();
-    let backfill_yearly_totals = if current_version.is_some() && !impact.summaries {
-        sqlx::query_scalar::<_, bool>(
-            "SELECT NOT EXISTS (SELECT 1 FROM stat_yearly_totals)
-                AND EXISTS (SELECT 1 FROM stat_org_yearly)",
-        )
+    // 在确定本轮数据范围之前检查，避免普通事件只补建一个范围。
+    let backfill_yearly_totals = if current_version.is_some() {
+        sqlx::query_scalar::<_, bool>(&format!(
+            "SELECT (NOT EXISTS (SELECT 1 FROM stat_yearly_totals)
+                AND EXISTS (SELECT 1 FROM stat_org_yearly))
+                OR EXISTS (SELECT 1 FROM stat_summary_meta
+                           WHERE summary_key='stats:mixed' AND status='rebuilding')
+                OR ({MISSING_DIMENSIONS})"
+        ))
         .fetch_one(&mut *tx)
         .await?
     } else {
@@ -462,8 +503,8 @@ async fn rebuild(
                 dirty_types = impact.summary_types.into_iter().collect();
                 dirty_years = impact.summary_years.into_iter().collect();
                 // 漂移自愈保护：若存在未归并机构或非脏分区总数与权威表不一致（例如手工 SQL 修复），自动回退全量重算。
-                let has_drift: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (
+                let has_drift: bool = sqlx::query_scalar(&format!(
+                    "SELECT ({MISSING_DIMENSIONS}) OR EXISTS (
                          SELECT 1 FROM stat_org_yearly y
                          JOIN organizations o ON o.id = y.organization_id
                          WHERE o.status = 'merged' AND y.data_scope = ANY($1)
@@ -482,8 +523,8 @@ async fn rebuild(
                          SELECT sum(yt.year_total)::bigint FROM stat_yearly_totals yt
                          WHERE yt.data_scope = ANY($1)
                            AND NOT (yt.achievement_type = ANY($2) AND yt.stat_year = ANY($3))
-                     ), 0)",
-                )
+                     ), 0)"
+                ))
                 .bind(&scopes)
                 .bind(&dirty_types)
                 .bind(&dirty_years)
@@ -507,6 +548,9 @@ async fn rebuild(
                 "DELETE FROM stat_org_yearly WHERE data_scope = ANY($1)",
                 "DELETE FROM stat_topic_yearly WHERE data_scope = ANY($1)",
                 "DELETE FROM stat_keyword_yearly WHERE data_scope = ANY($1)",
+                "DELETE FROM stat_keyword_org_yearly WHERE data_scope = ANY($1)",
+                "DELETE FROM stat_keyword_topic_yearly WHERE data_scope = ANY($1)",
+                "DELETE FROM stat_keyword_dimension_totals WHERE data_scope = ANY($1)",
             ] {
                 sqlx::query(delete).bind(&scopes).execute(&mut *tx).await?;
             }
@@ -521,6 +565,9 @@ async fn rebuild(
                 "DELETE FROM stat_org_yearly WHERE data_scope = ANY($1) AND achievement_type = ANY($2) AND stat_year = ANY($3)",
                 "DELETE FROM stat_topic_yearly WHERE data_scope = ANY($1) AND achievement_type = ANY($2) AND stat_year = ANY($3)",
                 "DELETE FROM stat_keyword_yearly WHERE data_scope = ANY($1) AND achievement_type = ANY($2) AND stat_year = ANY($3)",
+                "DELETE FROM stat_keyword_org_yearly WHERE data_scope = ANY($1) AND achievement_type = ANY($2) AND stat_year = ANY($3)",
+                "DELETE FROM stat_keyword_topic_yearly WHERE data_scope = ANY($1) AND achievement_type = ANY($2) AND stat_year = ANY($3)",
+                "DELETE FROM stat_keyword_dimension_totals WHERE data_scope = ANY($1) AND achievement_type = ANY($2) AND stat_year = ANY($3)",
             ] {
                 sqlx::query(delete)
                     .bind(&scopes)

@@ -532,6 +532,22 @@ impl OpenSearchIndex {
     }
 
     fn achievement_summary(source: &Value) -> Value {
+        let mut positions = std::collections::HashMap::new();
+        let mut roles: Vec<&Value> = Vec::new();
+        for item in source["organization_roles"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let key = (item["role"].as_str(), item["name"].as_str());
+            let pos = *positions.entry(key).or_insert(roles.len());
+            if pos == roles.len() {
+                roles.push(item);
+            } else if roles[pos]["organization_id"].is_null() && !item["organization_id"].is_null()
+            {
+                roles[pos] = item;
+            }
+        }
         json!({
             "id": source.get("public_id"),
             "type": source.get("type"),
@@ -539,7 +555,7 @@ impl OpenSearchIndex {
             "statistical_year": source.get("statistical_year"),
             "authors_display": source.get("author_names").cloned().unwrap_or_else(|| json!([])),
             "confirmed_scholar_ids": source.get("scholar_ids").cloned().unwrap_or_else(|| json!([])),
-            "organization_roles": source.get("organization_roles").cloned().unwrap_or_else(|| json!([])),
+            "organization_roles": roles,
             "source_names": source.get("source_names").cloned().unwrap_or_else(|| json!([])),
             "data_scope": source.get("data_scope"),
             "missing_fields": []
@@ -1238,6 +1254,23 @@ mod tests {
         let browse_parsed = parse_query_text(&browse.q);
         let (browse_body, _) = OpenSearchIndex::scholars_query_and_sort(&browse, &browse_parsed);
         assert!(browse_body.to_string().contains("match_all"));
+    }
+
+    #[test]
+    fn organization_names_are_unique_per_role() {
+        let source = json!({"organization_roles":[
+            {"role":"host","name":"北京航空航天大学"},
+            {"role":"host","name":"北京航空航天大学","organization_id":Uuid::new_v4()},
+            {"role":"implementer","name":"北京航空航天大学"}
+        ]});
+        let summary = OpenSearchIndex::achievement_summary(&source);
+        assert_eq!(
+            summary["organization_roles"],
+            json!([
+                source["organization_roles"][1],
+                source["organization_roles"][2]
+            ])
+        );
     }
 
     #[test]

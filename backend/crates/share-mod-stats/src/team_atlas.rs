@@ -351,10 +351,10 @@ async fn save(
     let core = build_core_payload(&clusters.payload);
     let mut tx = pool.begin().await.map_err(db_error)?;
     let result = sqlx::query(
-        "INSERT INTO coauthor_team_atlas(atlas_key,graph_version,visibility_ver,eligible_scholars,total_teams,payload,core_payload,overview_seeds)
-         VALUES ($1,$2,$3,$4,$5,$6,$6,$7) ON CONFLICT(atlas_key) DO UPDATE SET
+        "INSERT INTO coauthor_team_atlas(atlas_key,graph_version,visibility_ver,eligible_scholars,total_teams,payload,core_payload,overview_seeds,total_edges)
+         VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8) ON CONFLICT(atlas_key) DO UPDATE SET
          graph_version=excluded.graph_version,visibility_ver=excluded.visibility_ver,
-         eligible_scholars=excluded.eligible_scholars,total_teams=excluded.total_teams,
+         eligible_scholars=excluded.eligible_scholars,total_teams=excluded.total_teams,total_edges=excluded.total_edges,
          payload=excluded.payload,core_payload=excluded.core_payload,
          overview_seeds=excluded.overview_seeds,generated_at=excluded.generated_at
          WHERE (coauthor_team_atlas.graph_version, coauthor_team_atlas.visibility_ver) < (excluded.graph_version, excluded.visibility_ver)
@@ -368,6 +368,7 @@ async fn save(
     .bind(clusters.payload.teams.len() as i32)
     .bind(Json(&core))
     .bind(Json(&seeds))
+    .bind(core.total_edges as i64)
     .execute(&mut *tx)
     .await
     .map_err(db_error)?;

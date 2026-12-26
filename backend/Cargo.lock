@@ -2270,6 +2270,7 @@ dependencies = [
 name = "share-mod-etl"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "async-trait",
  "axum",
  "caseless",
@@ -2286,6 +2287,7 @@ dependencies = [
  "sha2",
  "share-core",
  "share-domain",
+ "share-mod-stats",
  "share-storage",
  "sqlx",
  "tokio",

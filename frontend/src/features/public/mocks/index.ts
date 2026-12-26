@@ -11,6 +11,7 @@ import type {
   AchievementDetailResponse,
   AchievementPage,
   AchievementSearchResult,
+  AchievementType,
   CollaborationTeamDetail,
   CollaborationTeamDetailNode,
   CollaborationTeamEdge,
@@ -22,10 +23,16 @@ import type {
   GraphNode,
   GraphQuery,
   GraphResult,
+  KeywordInsightItem,
+  KeywordInsightsInput,
+  KeywordInsightsResult,
+  KeywordSortBy,
+  KeywordTrendTag,
   OrganizationPage,
   OrganizationRole,
   PathEdge,
   PathResult,
+  PublicHomeOverview,
   Schema,
   ScholarCollaborationGraph,
   ScholarDetailResponse,
@@ -43,7 +50,11 @@ import {
   mockAchievements,
   mockAchievementsForScholar,
   mockAchievementSummary,
+  mockEnglishMinorWords,
+  mockKeywordAcronyms,
   mockKeywordCoverage,
+  mockKeywordSynonyms,
+  mockNoiseKeywords,
   mockOrganizations,
   mockRedirectIds,
   mockScholarAffiliation,
@@ -2000,6 +2011,448 @@ export function mockGetCollaborationTeamEdgeEvidence(
     cutoff_at: MOCK_CUTOFF_AT,
     visibility_adjusted: false,
     removed_in_page: 0,
+  }
+}
+
+function isMockNoiseKeyword(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (trimmed.length <= 1 || trimmed.length > 60) return true
+  if (/^\d+$/.test(trimmed)) return true
+  return mockNoiseKeywords.has(trimmed.toLowerCase())
+}
+
+function canonicalizeMockKeyword(raw: string): string {
+  const collapsed = raw.trim().replace(/\s+/g, ' ')
+  if (/[\u4e00-\u9fff]/.test(collapsed)) {
+    return mockKeywordSynonyms[collapsed] ?? collapsed
+  }
+  const lowered = collapsed.toLowerCase()
+  return mockKeywordSynonyms[lowered] ?? lowered
+}
+
+function formatMockDisplayLabel(canonical: string): string {
+  if (/[\u4e00-\u9fff]/.test(canonical)) return canonical
+  const words = canonical.split(' ').filter(Boolean)
+  return words
+    .map((word, idx) => {
+      const lower = word.toLowerCase()
+      if (mockKeywordAcronyms[lower]) return mockKeywordAcronyms[lower]
+      if (idx > 0 && idx < words.length - 1 && mockEnglishMinorWords.has(lower)) {
+        return lower
+      }
+      return lower.charAt(0).toUpperCase() + lower.slice(1)
+    })
+    .join(' ')
+}
+
+function classifyMockTrendTag(latestCount: number, prevCount: number): KeywordTrendTag {
+  if (prevCount === 0 && latestCount > 0) return 'emerging'
+  if (prevCount <= 0) return 'steady'
+  const g = (latestCount - prevCount) / prevCount
+  if (g >= 0.35) return 'surging'
+  if (g >= 0.1) return 'rising'
+  if (g <= -0.15) return 'cooling'
+  return 'steady'
+}
+
+export function mockGetKeywordInsights(query: KeywordInsightsInput = {}): KeywordInsightsResult {
+  const type: AchievementType = query.type ?? 'paper'
+  if (!achievementTypeOrder.includes(type)) {
+    fail(422, 'INVALID_INPUT', '成果类型取值无效。')
+  }
+  const scope: DataScope = query.data_scope ?? 'real'
+  validateScope(scope)
+
+  const yearFrom = query.year_from === null ? undefined : query.year_from
+  const yearTo = query.year_to === null ? undefined : query.year_to
+  validateYearRange(yearFrom, yearTo)
+
+  const sortBy: KeywordSortBy = query.sort_by ?? 'total'
+  if (!['total', 'latest', 'growth'].includes(sortBy)) {
+    fail(422, 'INVALID_INPUT', '排序方式取值无效。')
+  }
+
+  const topN = query.top_n ?? 20
+  if (!Number.isInteger(topN) || topN < 1 || topN > 50) {
+    fail(422, 'INVALID_INPUT', 'top_n 须为 1—50 的整数。')
+  }
+
+  validateIdList(query.topic_ids, '领域')
+  validateIdList(query.organization_ids, '机构')
+  for (const tid of query.topic_ids ?? []) {
+    if (!graphQueryPattern.test(tid)) fail(422, 'INVALID_INPUT', '领域标识须为有效 UUID。')
+  }
+  for (const oid of query.organization_ids ?? []) {
+    if (!graphQueryPattern.test(oid)) fail(422, 'INVALID_INPUT', '机构标识须为有效 UUID。')
+  }
+
+  const filtered = mockAchievements.filter((achievement) => {
+    const item = achievement.public
+    if (item.type !== type) return false
+    if (!mockScopeMatches(item.data_scope, scope)) return false
+    if (item.statistical_year === null || item.statistical_year <= 0) return false
+    if (yearFrom !== undefined && item.statistical_year < yearFrom) return false
+    if (yearTo !== undefined && item.statistical_year > yearTo) return false
+    if (query.topic_ids?.length && !query.topic_ids.some((id) => achievement.topicIds.includes(id))) {
+      return false
+    }
+    if (query.organization_ids?.length) {
+      const matched = item.organization_relations.some(
+        (rel) => rel.id !== null && query.organization_ids?.includes(rel.id),
+      )
+      if (!matched) return false
+    }
+    return true
+  })
+
+  const yearBucket = new Map<number, { total: number; covered: number }>()
+  type CanonicalAgg = {
+    canonical: string
+    rawTermCounts: Map<string, number>
+    byYear: Map<number, number>
+    totalCount: number
+  }
+  const keywordAggMap = new Map<string, CanonicalAgg>()
+
+  for (const achievement of filtered) {
+    const yr = achievement.public.statistical_year!
+    const yb = yearBucket.get(yr) ?? { total: 0, covered: 0 }
+    yb.total += 1
+
+    const rawKeywords = achievement.public.keywords.filter((kw) => !isMockNoiseKeyword(kw))
+    if (achievement.public.keywords.length > 0) {
+      yb.covered += 1
+    }
+    yearBucket.set(yr, yb)
+
+    const seenCanonicalInWork = new Set<string>()
+    for (const rawKw of rawKeywords) {
+      const canonical = canonicalizeMockKeyword(rawKw)
+      let entry = keywordAggMap.get(canonical)
+      if (!entry) {
+        entry = {
+          canonical,
+          rawTermCounts: new Map(),
+          byYear: new Map(),
+          totalCount: 0,
+        }
+        keywordAggMap.set(canonical, entry)
+      }
+      entry.rawTermCounts.set(rawKw, (entry.rawTermCounts.get(rawKw) ?? 0) + 1)
+      if (!seenCanonicalInWork.has(canonical)) {
+        seenCanonicalInWork.add(canonical)
+        entry.totalCount += 1
+        entry.byYear.set(yr, (entry.byYear.get(yr) ?? 0) + 1)
+      }
+    }
+  }
+
+  const years = [...yearBucket.keys()].sort((a, b) => a - b)
+  const yearTotals = years.map((year) => {
+    const b = yearBucket.get(year)!
+    return {
+      year,
+      total_achievements: b.total,
+      covered_achievements: b.covered,
+    }
+  })
+
+  const totalAchievements = filtered.length
+  const totalCovered = yearTotals.reduce((acc, y) => acc + y.covered_achievements, 0)
+  const keywordCoverage = totalAchievements > 0 ? totalCovered / totalAchievements : 0
+
+  const latestYear = years.length > 0 ? years[years.length - 1]! : 0
+  const prevYear = years.length >= 2 ? years[years.length - 2]! : null
+  const latestYearTotal = latestYear > 0 ? (yearBucket.get(latestYear)?.total ?? 0) : 0
+
+  const minLatestForGrowth =
+    totalAchievements >= 4500
+      ? Math.min(80, Math.max(3, Math.floor(totalAchievements / 1500)))
+      : 1
+
+  const prelimItems: Omit<KeywordInsightItem, 'rank'>[] = []
+  for (const entry of keywordAggMap.values()) {
+    const sortedRawTerms = [...entry.rawTermCounts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([term]) => term)
+    const primaryQueryTerm = sortedRawTerms[0] ?? entry.canonical
+    const latestCount = latestYear > 0 ? (entry.byYear.get(latestYear) ?? 0) : 0
+    const prevCount = prevYear !== null ? (entry.byYear.get(prevYear) ?? 0) : 0
+
+    if (sortBy === 'growth' && latestCount < minLatestForGrowth) {
+      continue
+    }
+
+    const yoyGrowth = prevCount > 0 ? (latestCount - prevCount) / prevCount : null
+    const latestShare = latestYearTotal > 0 ? latestCount / latestYearTotal : 0
+    const trendTag = classifyMockTrendTag(latestCount, prevCount)
+
+    const series = years.map((year) => {
+      const count = entry.byYear.get(year) ?? 0
+      const yt = yearBucket.get(year)?.total ?? 0
+      return {
+        year,
+        count,
+        share: yt > 0 ? count / yt : 0,
+      }
+    })
+
+    prelimItems.push({
+      keyword: primaryQueryTerm,
+      display_label: formatMockDisplayLabel(entry.canonical),
+      query_terms: sortedRawTerms,
+      total_count: entry.totalCount,
+      latest_year: latestYear,
+      latest_count: latestCount,
+      prev_year: prevYear,
+      prev_count: prevCount,
+      yoy_growth: yoyGrowth,
+      latest_share: latestShare,
+      trend_tag: trendTag,
+      series,
+    })
+  }
+
+  prelimItems.sort((a, b) => {
+    if (sortBy === 'latest') {
+      return (
+        b.latest_count - a.latest_count ||
+        b.total_count - a.total_count ||
+        a.keyword.localeCompare(b.keyword, 'zh-CN')
+      )
+    }
+    if (sortBy === 'growth') {
+      const scoreA = (a.latest_count + 5) / (a.prev_count + 5)
+      const scoreB = (b.latest_count + 5) / (b.prev_count + 5)
+      if (Math.abs(scoreB - scoreA) > 1e-9) return scoreB - scoreA
+      return (
+        b.latest_count - a.latest_count ||
+        b.total_count - a.total_count ||
+        a.keyword.localeCompare(b.keyword, 'zh-CN')
+      )
+    }
+    return (
+      b.total_count - a.total_count ||
+      b.latest_count - a.latest_count ||
+      a.keyword.localeCompare(b.keyword, 'zh-CN')
+    )
+  })
+
+  const items: KeywordInsightItem[] = prelimItems.slice(0, topN).map((item, idx) => ({
+    rank: idx + 1,
+    ...item,
+  }))
+
+  return {
+    type,
+    data_scope: scope,
+    sort_by: sortBy,
+    years,
+    year_totals: yearTotals,
+    total_achievements: totalAchievements,
+    keyword_coverage: keywordCoverage,
+    items,
+    data_version: MOCK_DATA_VERSION,
+    generated_at: nowIso(),
+  }
+}
+
+function extractMockVenueOrMeta(item: MockAchievement['public']): string | null {
+  const details = item.type_details
+  switch (details.type) {
+    case 'paper':
+      return details.venue ?? null
+    case 'patent':
+      return details.publication_numbers?.[0] ?? details.application_number ?? null
+    case 'project':
+      return details.program ?? details.funder ?? null
+    case 'award':
+      return [details.award_system, details.grade].filter(Boolean).join(' · ') || null
+  }
+}
+
+export function mockGetPublicHomeOverview(): PublicHomeOverview {
+  const realAchievements = mockAchievements.filter((a) => a.public.data_scope === 'real')
+  const papers = realAchievements.filter((a) => a.public.type === 'paper')
+  const patents = realAchievements.filter((a) => a.public.type === 'patent')
+  const projects = realAchievements.filter((a) => a.public.type === 'project')
+  const awards = realAchievements.filter((a) => a.public.type === 'award')
+
+  const validYears = realAchievements
+    .map((a) => a.public.statistical_year)
+    .filter((y): y is number => y !== null && y > 0)
+  const yearMin = validYears.length ? Math.min(...validYears) : null
+  const yearMax = validYears.length ? Math.max(...validYears) : null
+
+  const rootTopics = mockTopicCatalog.filter(
+    (t) => t.system === 'topic' && t.parentId === null && t.active,
+  )
+  const topicCounts = new Map<string, number>()
+  for (const work of realAchievements) {
+    for (const tid of work.topicIds) {
+      if (rootTopics.some((rt) => rt.id === tid)) {
+        topicCounts.set(tid, (topicCounts.get(tid) ?? 0) + 1)
+      }
+    }
+  }
+  const totalRealCount = realAchievements.length
+  const topTopics = rootTopics
+    .map((topic) => {
+      const count = topicCounts.get(topic.id) ?? 0
+      return {
+        topic_id: topic.id,
+        name: topic.name,
+        count,
+        share: totalRealCount > 0 ? count / totalRealCount : 0,
+      }
+    })
+    .filter((t) => t.count > 0)
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-CN'))
+    .slice(0, 8)
+
+  const orgCounts = new Map<string, { name: string; count: number }>()
+  for (const work of realAchievements) {
+    const seen = new Set<string>()
+    for (const rel of work.public.organization_relations) {
+      if (!rel.id || seen.has(rel.id)) continue
+      seen.add(rel.id)
+      const cur = orgCounts.get(rel.id)
+      if (cur) cur.count += 1
+      else orgCounts.set(rel.id, { name: rel.name, count: 1 })
+    }
+  }
+  const topOrganizations = [...orgCounts.entries()]
+    .map(([organization_id, val]) => ({ organization_id, name: val.name, count: val.count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-CN'))
+    .slice(0, 8)
+    .map((org, idx) => ({
+      ...org,
+      rank: idx + 1,
+    }))
+
+  let risingInsights = mockGetKeywordInsights({
+    type: 'paper',
+    data_scope: 'real',
+    sort_by: 'growth',
+    top_n: 8,
+  })
+  if (risingInsights.items.length < 4) {
+    risingInsights = mockGetKeywordInsights({
+      type: 'paper',
+      data_scope: 'real',
+      sort_by: 'total',
+      top_n: 8,
+    })
+  }
+  const risingKeywords = risingInsights.items.map((item) => ({
+    keyword: item.keyword,
+    display_label: item.display_label,
+    total_count: item.total_count,
+    latest_year: item.latest_year,
+    latest_count: item.latest_count,
+    yoy_growth: item.yoy_growth,
+    trend_tag: item.trend_tag,
+    series: item.series.map((pt) => ({ year: pt.year, count: pt.count })),
+  }))
+
+  const featuredScholars = mockScholars
+    .map((scholar) => {
+      const works = mockAchievementsForScholar(scholar.public.id)
+        .filter((a) => a.public.data_scope === 'real')
+        .sort(
+          (a, b) =>
+            compareYearDesc(a.public.statistical_year, b.public.statistical_year) ||
+            a.public.id.localeCompare(b.public.id),
+        )
+      return { scholar, works }
+    })
+    .filter(({ works }) => works.length > 0)
+    .sort((a, b) => b.works.length - a.works.length)
+    .slice(0, 6)
+    .map(({ scholar, works }) => {
+      const rep = works[0]?.public ?? null
+      return {
+        id: scholar.public.id,
+        name: scholar.public.name,
+        aliases: [...scholar.public.aliases],
+        affiliation: mockScholarAffiliation(scholar.public.id),
+        claim_state: scholar.public.claim_state,
+        representative_work_id: rep?.id ?? null,
+        representative_work_title: rep?.title ?? null,
+      }
+    })
+
+  const sortRecent = (list: MockAchievement[]) =>
+    list
+      .slice()
+      .sort(
+        (a, b) =>
+          compareYearDesc(a.public.statistical_year, b.public.statistical_year) ||
+          a.public.id.localeCompare(b.public.id),
+      )
+  const pickedRecent: MockAchievement[] = [
+    ...sortRecent(papers).slice(0, 2),
+    ...sortRecent(patents).slice(0, 2),
+    ...sortRecent(projects).slice(0, 1),
+    ...sortRecent(awards).slice(0, 1),
+  ]
+  const pickedSet = new Set(pickedRecent.map((w) => w.public.id))
+  if (pickedRecent.length < 6) {
+    for (const extra of sortRecent(realAchievements)) {
+      if (pickedRecent.length >= 6) break
+      if (!pickedSet.has(extra.public.id)) {
+        pickedRecent.push(extra)
+        pickedSet.add(extra.public.id)
+      }
+    }
+  }
+  const recentAchievements = pickedRecent.slice(0, 6).map((work) => ({
+    id: work.public.id,
+    type: work.public.type,
+    title: work.public.title,
+    statistical_year: work.public.statistical_year,
+    authors_display: [...work.public.authors_display],
+    organization_name: work.public.organization_relations[0]?.name ?? null,
+    venue_or_meta: extractMockVenueOrMeta(work.public),
+  }))
+
+  const teamSnapshot = mockGetCollaborationTeams({ granularity: 'standard' })
+  const collaborationSnapshot = {
+    total_teams: teamSnapshot.total_teams,
+    total_edges: teamSnapshot.total_edges,
+    sample_teams: teamSnapshot.teams.slice(0, 3).map((team) => ({
+      team_id: team.team_id,
+      label: team.title,
+      member_count: team.member_count,
+      primary_org_name: team.primary_org?.name ?? null,
+      primary_topic_name: team.primary_topic?.name ?? null,
+    })),
+  }
+
+  return {
+    totals: {
+      achievements: totalRealCount,
+      papers: papers.length,
+      patents: patents.length,
+      projects: projects.length,
+      awards: awards.length,
+      scholars: mockScholars.filter((s) =>
+        mockAchievementsForScholar(s.public.id).some((a) => a.public.data_scope === 'real'),
+      ).length,
+      organizations: mockOrganizations.length,
+      topics: rootTopics.length,
+      teams: collaborationSnapshot.total_teams,
+      team_edges: collaborationSnapshot.total_edges,
+      year_min: yearMin,
+      year_max: yearMax,
+    },
+    top_topics: topTopics,
+    top_organizations: topOrganizations,
+    rising_keywords: risingKeywords,
+    featured_scholars: featuredScholars,
+    recent_achievements: recentAchievements,
+    collaboration_snapshot: collaborationSnapshot,
+    generated_at: nowIso(),
   }
 }
 

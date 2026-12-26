@@ -7,6 +7,36 @@ import { ConsoleApiError, expectData, prepareConsoleApi } from './console-http'
 type Session = components['schemas']['Resp_SessionView']
 type Capabilities = components['schemas']['Resp_Capabilities']
 
+/** 非敏感会话存在性提示位（仅存 '1'，绝不存放任何凭据或令牌），用于避免未登录访客在公开页触发 401。 */
+export const SESSION_HINT_STORAGE_KEY = 'share_console_session_hint'
+
+function hasSessionHint(): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return window.localStorage.getItem(SESSION_HINT_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeSessionHint(): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(SESSION_HINT_STORAGE_KEY, '1')
+  } catch {
+    // Ignore storage quota or privacy restrictions
+  }
+}
+
+function clearSessionHint(): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.removeItem(SESSION_HINT_STORAGE_KEY)
+  } catch {
+    // Ignore storage quota or privacy restrictions
+  }
+}
+
 export const useConsoleSession = defineStore('console-session', () => {
   const session = shallowRef<Session | null>(null)
   const capabilities = shallowRef<Capabilities | null>(null)
@@ -14,7 +44,9 @@ export const useConsoleSession = defineStore('console-session', () => {
   const capabilitiesError = shallowRef('')
   const unreadCount = shallowRef(0)
   const isAdmin = computed(() => session.value?.account.role === 'admin')
-  let initialization: Promise<void> | undefined
+  let apiPreparation: Promise<void> | undefined
+  let capabilitiesInitialLoad: Promise<void> | undefined
+  let sessionInitialLoad: Promise<void> | undefined
   let recheck: { sessionId: string; promise: Promise<void> } | undefined
   let sessionRevision = 0
 
@@ -23,6 +55,11 @@ export const useConsoleSession = defineStore('console-session', () => {
     session.value = value
     sessionError.value = ''
     setCsrfToken(value?.csrf_token ?? null)
+    if (value) {
+      writeSessionHint()
+    } else {
+      clearSessionHint()
+    }
   }
 
   async function refreshSession(afterUnauthorized = false) {
@@ -64,10 +101,26 @@ export const useConsoleSession = defineStore('console-session', () => {
     }
   }
 
-  function initialize() {
-    return initialization ??= prepareConsoleApi()
-      .then(() => Promise.all([refreshSession(), refreshCapabilities()]))
-      .then(() => undefined)
+  function initialize(options?: { force?: boolean }) {
+    const force = options?.force === true
+    const prep = (apiPreparation ??= prepareConsoleApi())
+    return prep.then(async () => {
+      const tasks: Promise<void>[] = []
+      if (!capabilitiesInitialLoad) {
+        capabilitiesInitialLoad = refreshCapabilities()
+      }
+      tasks.push(capabilitiesInitialLoad)
+      const needsRetry =
+        force && !session.value && (Boolean(sessionError.value) || hasSessionHint())
+      if ((force || hasSessionHint()) && (!sessionInitialLoad || needsRetry)) {
+        sessionError.value = ''
+        sessionInitialLoad = refreshSession()
+      }
+      if (sessionInitialLoad) {
+        tasks.push(sessionInitialLoad)
+      }
+      await Promise.all(tasks)
+    })
   }
 
   async function signIn(username: string, password: string) {

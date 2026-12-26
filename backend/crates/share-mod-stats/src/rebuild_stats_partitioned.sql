@@ -89,15 +89,44 @@ WITH RECURSIVE eligible AS MATERIALIZED (
 ), keyword_totals AS (
     SELECT data_scope, COALESCE(statistical_year, 0) AS year, type, count(*) AS total
     FROM eligible GROUP BY data_scope, COALESCE(statistical_year, 0), type
-), distinct_keywords AS (
+), distinct_keywords AS MATERIALIZED (
     -- 按单篇成果局部去重后再聚合词频，彻底消除百万级全局 (id, keyword) 哈希/外排溢盘。
-    SELECT a.data_scope, COALESCE(a.statistical_year, 0) AS year, a.type, k.keyword
+    SELECT a.id, a.data_scope, COALESCE(a.statistical_year, 0) AS year, a.type, k.keyword
     FROM eligible a
     CROSS JOIN LATERAL (
         SELECT DISTINCT btrim(word) AS keyword
         FROM unnest(a.keywords) words(word)
         WHERE char_length(btrim(word)) BETWEEN 1 AND 100
     ) k
+), dimensions AS MATERIALIZED (
+    -- 同一机构兼具申请人和权利人身份时只计一次。学科沿用上方按祖先去重的结果。
+    SELECT DISTINCT id, 'org' AS dimension, organization_id AS dimension_id, '' AS system_version
+    FROM organization_memberships WHERE year > 0 AND organization_id <> 0
+    UNION ALL
+    SELECT a.id, 'topic', a.topic_id, a.system_version
+    FROM assigned_topics a JOIN topics t ON t.id = a.topic_id
+    WHERE a.year > 0 AND t.system = 'topic' AND t.parent_id IS NULL
+), dimension_totals AS (
+    INSERT INTO stat_keyword_dimension_totals
+        (data_scope, achievement_type, dimension, dimension_id, stat_year, year_total, covered_count, data_version)
+    SELECT a.data_scope, a.type, d.dimension, d.dimension_id, a.statistical_year,
+           count(*), count(*) FILTER (WHERE a.has_keyword), $2
+    FROM dimensions d JOIN eligible a USING (id)
+    GROUP BY a.data_scope, a.type, d.dimension, d.dimension_id, a.statistical_year
+), org_keywords AS (
+    INSERT INTO stat_keyword_org_yearly
+        (data_scope, achievement_type, organization_id, stat_year, normalized_keyword, achievement_count, data_version)
+    SELECT k.data_scope, k.type, d.dimension_id, k.year, k.keyword, count(*), $2
+    FROM dimensions d JOIN distinct_keywords k USING (id)
+    WHERE d.dimension = 'org'
+    GROUP BY k.data_scope, k.type, d.dimension_id, k.year, k.keyword
+), topic_keywords AS (
+    INSERT INTO stat_keyword_topic_yearly
+        (data_scope, achievement_type, system_version, topic_id, stat_year, normalized_keyword, achievement_count, data_version)
+    SELECT k.data_scope, k.type, d.system_version, d.dimension_id, k.year, k.keyword, count(*), $2
+    FROM dimensions d JOIN distinct_keywords k USING (id)
+    WHERE d.dimension = 'topic'
+    GROUP BY k.data_scope, k.type, d.system_version, d.dimension_id, k.year, k.keyword
 )
 INSERT INTO stat_keyword_yearly
     (data_scope, stat_year, achievement_type, normalized_keyword, achievement_count, year_total, data_version)

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDebounceFn } from '@vueuse/core'
 import type { EChartsCoreOption as EChartsOption } from 'echarts/core'
@@ -13,9 +13,16 @@ import {
 } from '@lucide/vue'
 import EChartPanel from './components/EChartPanel.vue'
 import EntityPicker from './components/EntityPicker.vue'
+import KeywordInsightsPanel from './components/KeywordInsightsPanel.vue'
 import EmptyState from '../../shared/ui/EmptyState.vue'
 import LoadingBar from '../../shared/ui/LoadingBar.vue'
-import { PublicApiError, getStatistics } from './public-api'
+import {
+  PublicApiError,
+  getKeywordInsights,
+  getStatistics,
+  loadTopicCatalog,
+  searchOrganizations,
+} from './public-api'
 import { isViewRebuildingError, userFacingError } from './public-errors'
 import {
   achievementTypeLabels,
@@ -31,13 +38,17 @@ import {
 import {
   buildStatisticsQuery,
   defaultStatisticsForm,
+  normalizeIds,
   statisticsFormErrors,
 } from './public-query'
 import type { StatisticsFormState } from './public-query'
 import type {
   AchievementType,
+  KeywordInsightsQuery,
+  KeywordInsightsResult,
+  KeywordSortBy,
+  OrganizationRole,
   StatisticsName,
-  StatisticsQuery,
   StatisticsResult,
   TopicSystem,
 } from './public-types'
@@ -45,14 +56,27 @@ import type {
 const route = useRoute()
 const router = useRouter()
 
+interface AppliedFilterSnapshot {
+  type: AchievementType
+  yearFrom: number | null
+  yearTo: number | null
+  topicIds: string[]
+  topicLabels: Record<string, string>
+  organizationIds: string[]
+  organizationLabels: Record<string, string>
+  institutionRole: OrganizationRole
+}
+
 const form = reactive<StatisticsFormState>(defaultStatisticsForm())
 const topicLabelsMap = ref<Record<string, string>>({})
 const orgLabelsMap = ref<Record<string, string>>({})
 const result = ref<StatisticsResult | null>(null)
+const keywordResult = ref<KeywordInsightsResult | null>(null)
+const appliedSnapshot = ref<AppliedFilterSnapshot | null>(null)
+const keywordSortBy = ref<KeywordSortBy>('total')
 const loading = ref(false)
 const error = ref<PublicApiError | null>(null)
 const validationError = ref('')
-const lastQuery = ref<StatisticsQuery | null>(null)
 const advancedOpen = ref(false)
 let requestSequence = 0
 let mounted = false
@@ -84,6 +108,7 @@ function setTopN(event: Event) {
 watch(
   () => form.type,
   (type: AchievementType) => {
+    if (!mounted) return
     form.institutionRole = type === 'patent' ? 'applicant' : defaultOrganizationRole(type)
   },
 )
@@ -128,6 +153,26 @@ function keywordRows(value: StatisticsResult) {
 }
 
 const kpiCards = computed<Array<{ label: string; value: string; accent?: boolean }>>(() => {
+  if (form.statistic === 'keyword_trend') {
+    const kwValue = keywordResult.value
+    if (!kwValue) return []
+    const years = kwValue.years
+    const span = years.length
+      ? years[0] === years[years.length - 1]
+        ? `${years[0]}`
+        : `${years[0]}–${years[years.length - 1]}`
+      : '—'
+    return [
+      {
+        label: `${achievementTypeLabels[form.type]}总数`,
+        value: formatNumber(kwValue.total_achievements),
+        accent: true,
+      },
+      { label: '统计年份区间', value: span },
+      { label: '关键词覆盖率', value: formatPercent(kwValue.keyword_coverage) },
+    ]
+  }
+
   const value = result.value
   if (!value) return []
   const total = value.total_achievements
@@ -141,23 +186,13 @@ const kpiCards = computed<Array<{ label: string; value: string; accent?: boolean
       { label: top ? `榜首 · ${truncateLabel(top.name, 14)}` : '榜首占比', value: share },
     ]
   }
-  if (value.statistic === 'topic_distribution') {
-    const rows = sortedTopicRows(value)
-    const top = rows[0]
-    const share = top && total > 0 ? formatPercent(top.count / total) : '—'
-    return [
-      { label: `${achievementTypeLabels[form.type]}总数`, value: formatNumber(total), accent: true },
-      { label: '覆盖学科', value: `${rows.length} 个` },
-      { label: top ? `主导学科 · ${truncateLabel(top.name, 12)}` : '主导占比', value: share },
-    ]
-  }
-  const rows = keywordRows(value)
-  const years = [...new Set(rows.map((r) => r.year))].sort((a, b) => a - b)
-  const span = years.length ? `${years[0]}–${years[years.length - 1]}` : '—'
+  const rows = sortedTopicRows(value)
+  const top = rows[0]
+  const share = top && total > 0 ? formatPercent(top.count / total) : '—'
   return [
     { label: `${achievementTypeLabels[form.type]}总数`, value: formatNumber(total), accent: true },
-    { label: '统计区间', value: span },
-    { label: '关键词覆盖率', value: formatPercent(value.keyword_coverage) },
+    { label: '覆盖学科', value: `${rows.length} 个` },
+    { label: top ? `主导学科 · ${truncateLabel(top.name, 12)}` : '主导占比', value: share },
   ]
 })
 
@@ -355,15 +390,38 @@ const chartHeight = computed(() => {
 })
 
 function buildDrilldownBase(): Record<string, string> {
-  const topicId = form.topicIds[0]
-  const orgId = form.organizationIds[0]
-  return {
+  const snap = appliedSnapshot.value ?? {
     type: form.type,
-    ...(form.yearFrom !== null ? { year_from: String(form.yearFrom) } : {}),
-    ...(form.yearTo !== null ? { year_to: String(form.yearTo) } : {}),
-    ...(topicId ? { topic_id: topicId, ...(topicLabelsMap.value[topicId] ? { topic_name: topicLabelsMap.value[topicId] } : {}) } : {}),
-    ...(orgId ? { organization_id: orgId, ...(orgLabelsMap.value[orgId] ? { organization_name: orgLabelsMap.value[orgId] } : {}) } : {}),
+    yearFrom: form.yearFrom,
+    yearTo: form.yearTo,
+    topicIds: normalizeIds(form.topicIds),
+    topicLabels: topicLabelsMap.value,
+    organizationIds: normalizeIds(form.organizationIds),
+    organizationLabels: orgLabelsMap.value,
+    institutionRole: form.institutionRole,
   }
+  const base: Record<string, string> = {
+    type: snap.type,
+    ...(snap.yearFrom !== null ? { year_from: String(snap.yearFrom) } : {}),
+    ...(snap.yearTo !== null ? { year_to: String(snap.yearTo) } : {}),
+  }
+  if (snap.topicIds.length === 1) {
+    const topicId = snap.topicIds[0]!
+    base.topic_id = topicId
+    const name = snap.topicLabels[topicId] ?? topicLabelsMap.value[topicId]
+    if (name) base.topic_name = name
+  } else if (snap.topicIds.length > 1) {
+    base.topic_ids = snap.topicIds.join(',')
+  }
+  if (snap.organizationIds.length === 1) {
+    const orgId = snap.organizationIds[0]!
+    base.organization_id = orgId
+    const name = snap.organizationLabels[orgId] ?? orgLabelsMap.value[orgId]
+    if (name) base.organization_name = name
+  } else if (snap.organizationIds.length > 1) {
+    base.organization_ids = snap.organizationIds.join(',')
+  }
+  return base
 }
 
 function exportCsv() {
@@ -394,18 +452,28 @@ function syncUrlFromForm() {
   }
   if (form.yearFrom !== null) query.year_from = String(form.yearFrom)
   if (form.yearTo !== null) query.year_to = String(form.yearTo)
-  if (form.topN !== 10) query.top_n = String(form.topN)
+  if (form.topN !== 20) query.top_n = String(form.topN)
   if (form.statistic === 'institution_ranking') query.institution_role = form.institutionRole
   if (form.statistic === 'topic_distribution') query.topic_system = form.topicSystem
+  if (form.statistic === 'keyword_trend' && keywordSortBy.value !== 'total') {
+    query.sort_by = keywordSortBy.value
+  }
   if (form.topicIds.length) query.topic_ids = form.topicIds.join(',')
   if (form.organizationIds.length) query.organization_ids = form.organizationIds.join(',')
   void router.replace({ name: 'stats', query })
 }
 
 function drillDown(extra: Record<string, string>) {
+  const base = buildDrilldownBase()
+  if ('topic_id' in extra) {
+    delete base.topic_ids
+  }
+  if ('organization_id' in extra) {
+    delete base.organization_ids
+  }
   void router.push({
     name: 'public-home',
-    query: { ...buildDrilldownBase(), ...extra },
+    query: { ...base, ...extra },
   })
 }
 
@@ -418,7 +486,7 @@ function onChartClick(payload: unknown) {
   if (value.statistic === 'institution_ranking' && typeof ev.data?.orgId === 'string') {
     drillDown({
       organization_id: ev.data.orgId,
-      organization_role: form.institutionRole,
+      organization_role: appliedSnapshot.value?.institutionRole ?? form.institutionRole,
       ...(typeof ev.data.orgName === 'string' ? { organization_name: ev.data.orgName } : {}),
     })
   } else if (value.statistic === 'topic_distribution' && typeof ev.data?.topicId === 'string') {
@@ -496,21 +564,58 @@ function statisticLabelOf(statistic: string): string {
 
 let activeStatsController: AbortController | null = null
 
-async function fetchStatistics(query: StatisticsQuery) {
+function buildKeywordInsightsPayload(): KeywordInsightsQuery {
+  const topicIds = normalizeIds(form.topicIds)
+  const organizationIds = normalizeIds(form.organizationIds)
+  const payload: KeywordInsightsQuery = {
+    type: form.type,
+    data_scope: 'real',
+    sort_by: keywordSortBy.value,
+    top_n: form.topN,
+  }
+  if (form.yearFrom !== null) payload.year_from = form.yearFrom
+  if (form.yearTo !== null) payload.year_to = form.yearTo
+  if (topicIds.length) payload.topic_ids = topicIds
+  if (organizationIds.length) payload.organization_ids = organizationIds
+  return payload
+}
+
+async function fetchActiveData() {
   activeStatsController?.abort()
   const controller = new AbortController()
   activeStatsController = controller
   const sequence = ++requestSequence
+  const snapshot: AppliedFilterSnapshot = {
+    type: form.type,
+    yearFrom: form.yearFrom,
+    yearTo: form.yearTo,
+    topicIds: normalizeIds(form.topicIds),
+    topicLabels: { ...topicLabelsMap.value },
+    organizationIds: normalizeIds(form.organizationIds),
+    organizationLabels: { ...orgLabelsMap.value },
+    institutionRole: form.institutionRole,
+  }
   loading.value = true
   error.value = null
-  lastQuery.value = query
   try {
-    const response = await getStatistics(query, controller.signal)
-    if (sequence !== requestSequence) return
-    result.value = response
+    if (form.statistic === 'keyword_trend') {
+      const response = await getKeywordInsights(buildKeywordInsightsPayload(), controller.signal)
+      if (sequence !== requestSequence) return
+      keywordResult.value = response
+      result.value = null
+      appliedSnapshot.value = snapshot
+    } else {
+      const query = buildStatisticsQuery(form)
+      const response = await getStatistics(query, controller.signal)
+      if (sequence !== requestSequence) return
+      result.value = response
+      keywordResult.value = null
+      appliedSnapshot.value = snapshot
+    }
   } catch (cause) {
     if (controller.signal.aborted || sequence !== requestSequence) return
     result.value = null
+    keywordResult.value = null
     error.value =
       cause instanceof PublicApiError ? cause : new PublicApiError(userFacingError(cause))
   } finally {
@@ -528,8 +633,7 @@ async function applyFilters() {
   validationError.value = errors.join(' ')
   if (errors.length) return
   syncUrlFromForm()
-  const query = buildStatisticsQuery(form)
-  await fetchStatistics(query)
+  await fetchActiveData()
 }
 
 const scheduleAutoRefresh = useDebounceFn(() => {
@@ -544,12 +648,14 @@ async function selectStatistic(statistic: StatisticsName) {
   await applyFilters()
 }
 
+function updateKeywordSortBy(nextSort: KeywordSortBy) {
+  if (keywordSortBy.value === nextSort) return
+  keywordSortBy.value = nextSort
+  void applyFilters()
+}
+
 async function retry() {
-  if (!lastQuery.value) {
-    await applyFilters()
-    return
-  }
-  await fetchStatistics(lastQuery.value)
+  await applyFilters()
 }
 
 watch(
@@ -568,7 +674,7 @@ watch(
   },
 )
 
-onMounted(() => {
+onMounted(async () => {
   form.dataScope = 'real'
   const q = route.query
   if (typeof q.statistic === 'string' && statisticChoices.some((c) => c.value === q.statistic)) {
@@ -577,6 +683,13 @@ onMounted(() => {
   if (typeof q.type === 'string' && typeChoices.includes(q.type as AchievementType)) {
     form.type = q.type as AchievementType
   }
+  const validRoles = statisticalRolesForAchievementType(form.type)
+  const rawRole = typeof q.institution_role === 'string' ? q.institution_role : ''
+  form.institutionRole = validRoles.includes(rawRole as OrganizationRole)
+    ? (rawRole as OrganizationRole)
+    : form.type === 'patent'
+      ? 'applicant'
+      : defaultOrganizationRole(form.type)
   if (typeof q.year_from === 'string' && /^\d{4}$/.test(q.year_from)) {
     form.yearFrom = Number(q.year_from)
   }
@@ -585,6 +698,12 @@ onMounted(() => {
   }
   if (typeof q.top_n === 'string' && topNChoices.includes(Number(q.top_n))) {
     form.topN = Number(q.top_n)
+  }
+  if (
+    typeof q.sort_by === 'string' &&
+    (['total', 'latest', 'growth'] as string[]).includes(q.sort_by)
+  ) {
+    keywordSortBy.value = q.sort_by as KeywordSortBy
   }
   if (typeof q.topic_system === 'string' && topicSystemChoices.includes(q.topic_system as TopicSystem)) {
     form.topicSystem = q.topic_system as TopicSystem
@@ -597,6 +716,29 @@ onMounted(() => {
     form.organizationIds = q.organization_ids.split(',').filter(Boolean)
     advancedOpen.value = true
   }
+  if (form.topicIds.length) {
+    void loadTopicCatalog()
+      .then((list) => {
+        const next = { ...topicLabelsMap.value }
+        for (const topic of list) {
+          if (form.topicIds.includes(topic.id)) next[topic.id] = topic.name
+        }
+        topicLabelsMap.value = next
+      })
+      .catch(() => undefined)
+  }
+  if (form.organizationIds.length) {
+    void searchOrganizations('', 50)
+      .then((page) => {
+        const next = { ...orgLabelsMap.value }
+        for (const org of page.items) {
+          if (form.organizationIds.includes(org.id)) next[org.id] = org.name
+        }
+        orgLabelsMap.value = next
+      })
+      .catch(() => undefined)
+  }
+  await nextTick()
   mounted = true
   void applyFilters()
 })
@@ -755,6 +897,7 @@ onMounted(() => {
           kind="topics"
           label="限定学科"
           placeholder="搜索学科名称…"
+          :initial-labels="topicLabelsMap"
           @labels-change="(m) => (topicLabelsMap = { ...topicLabelsMap, ...m })"
         />
         <EntityPicker
@@ -762,6 +905,7 @@ onMounted(() => {
           kind="organizations"
           label="限定机构"
           placeholder="搜索机构名称…"
+          :initial-labels="orgLabelsMap"
           @labels-change="(m) => (orgLabelsMap = { ...orgLabelsMap, ...m })"
         />
       </div>
@@ -790,8 +934,38 @@ onMounted(() => {
       <button class="btn-primary btn-sm" type="button" @click="retry">重试</button>
     </section>
 
-    <!-- Main KPIs + Chart + Clickable Drill-down Table -->
-    <template v-else-if="result">
+    <!-- Keyword Insights Workbench (First-Principles Upgrade) -->
+    <template v-else-if="form.statistic === 'keyword_trend' && keywordResult">
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div
+          v-for="kpi in kpiCards"
+          :key="kpi.label"
+          class="rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3"
+        >
+          <div class="truncate text-[12px] text-ink-muted">{{ kpi.label }}</div>
+          <div
+            :class="[
+              'mt-1 text-[20px] font-semibold tabular-nums',
+              kpi.accent ? 'text-brand' : 'text-ink',
+            ]"
+          >
+            {{ kpi.value }}
+          </div>
+        </div>
+      </div>
+
+      <KeywordInsightsPanel
+        :result="keywordResult"
+        :sort-by="keywordSortBy"
+        :achievement-type="form.type"
+        :loading="loading"
+        @update:sort-by="updateKeywordSortBy"
+        @drill-down="drillDown"
+      />
+    </template>
+
+    <!-- Main KPIs + Chart + Clickable Drill-down Table (Institution Ranking & Topic Distribution) -->
+    <template v-else-if="form.statistic !== 'keyword_trend' && result">
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div
           v-for="kpi in kpiCards"
@@ -826,14 +1000,8 @@ onMounted(() => {
             <h2 class="m-0 text-[15px] font-semibold text-ink">
               {{ statisticLabelOf(result.statistic) }}
             </h2>
-            <span
-              v-if="result.statistic === 'keyword_trend' && form.topN > 12"
-              class="text-[11.5px] text-ink-muted"
-            >
-              折线图展示前 12 个核心热词，下表含完整明细
-            </span>
           </div>
-          <div class="flex items-center gap-2">
+          <div v-if="result.rows.length" class="flex items-center gap-2">
             <span class="hidden text-[12px] text-ink-muted sm:inline">点击图表或明细行可直达对应成果</span>
             <button
               v-if="chartTable && chartTable.rows.length"
@@ -903,8 +1071,33 @@ onMounted(() => {
       </section>
     </template>
 
+    <div
+      v-else-if="loading"
+      class="space-y-4"
+      role="status"
+      aria-label="正在加载统计数据"
+    >
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div
+          v-for="n in 3"
+          :key="`stats-kpi-sk-${n}`"
+          class="rounded-[var(--radius-md)] border border-hairline bg-surface px-4 py-3"
+        >
+          <div class="h-3.5 w-20 animate-pulse rounded bg-subtle" />
+          <div class="mt-2 h-6 w-24 animate-pulse rounded bg-subtle" />
+        </div>
+      </div>
+      <div class="rounded-[var(--radius-md)] border border-hairline bg-surface p-5">
+        <div class="mb-4 flex items-center justify-between border-b border-hairline pb-3">
+          <div class="h-5 w-32 animate-pulse rounded bg-subtle" />
+          <div class="h-7 w-24 animate-pulse rounded bg-subtle" />
+        </div>
+        <div class="h-[22rem] w-full animate-pulse rounded-[var(--radius-sm)] bg-subtle" />
+      </div>
+    </div>
+
     <EmptyState
-      v-else-if="!loading"
+      v-else
       title="暂无统计数据"
       description="请调整上方筛选条件。"
     />

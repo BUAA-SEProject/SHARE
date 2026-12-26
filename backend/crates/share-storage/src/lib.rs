@@ -307,6 +307,9 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
         include_str!("../../../../infra/postgres/migrations/0018_wave3_round2_perf.sql");
     const WAVE3_ROUND3_PERF: &str =
         include_str!("../../../../infra/postgres/migrations/0019_wave3_r3_perf.sql");
+    const KEYWORD_INSIGHTS_STATS: &str = include_str!(
+        "../../../../infra/postgres/migrations/0020_keyword_insights_and_org_topic_stats.sql"
+    );
     let mut conn = pool.acquire().await?;
     sqlx::query("SELECT pg_advisory_lock(7391002)")
         .execute(&mut *conn)
@@ -363,6 +366,7 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
                 WAVE3_PERF_POLISH,
                 WAVE3_ROUND2_PERF,
                 WAVE3_ROUND3_PERF,
+                KEYWORD_INSIGHTS_STATS,
             ] {
                 sqlx::raw_sql(migration_sql).execute(&mut *conn).await?;
             }
@@ -562,6 +566,31 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
             .await?;
             if !wave3_r3_ready {
                 sqlx::raw_sql(WAVE3_ROUND3_PERF).execute(&mut *conn).await?;
+            }
+            let keyword_insights_ready: bool = sqlx::query_scalar(
+                "SELECT to_regclass('stat_keyword_org_yearly') IS NOT NULL
+                    AND to_regclass('stat_keyword_topic_yearly') IS NOT NULL
+                    AND to_regclass('stat_keyword_dimension_totals') IS NOT NULL
+                    AND EXISTS (
+                        SELECT 1 FROM information_schema.columns
+                        WHERE table_schema = current_schema()
+                          AND table_name = 'coauthor_team_atlas'
+                          AND column_name = 'total_edges'
+                    )
+                    AND (SELECT count(*) = 4 FROM pg_indexes
+                         WHERE schemaname = current_schema() AND indexname IN (
+                             'ix_stat_keyword_yearly_lookup',
+                             'ix_stat_kw_org_yearly_partition',
+                             'ix_stat_kw_topic_yearly_partition',
+                             'ix_stat_kw_dim_totals_partition'
+                         ))",
+            )
+            .fetch_one(&mut *conn)
+            .await?;
+            if !keyword_insights_ready {
+                sqlx::raw_sql(KEYWORD_INSIGHTS_STATS)
+                    .execute(&mut *conn)
+                    .await?;
             }
         }
         Ok(())

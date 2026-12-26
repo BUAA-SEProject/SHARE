@@ -2510,6 +2510,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/statistics/keyword-insights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 查询热词洞察
+         * @description 按成果类型、年份、学科和机构汇总热词。归并同义词后排名，返回原词、年度覆盖率、完整序列和同比变化。
+         */
+        post: operations["get_keyword_insights"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/home-overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查询公开首页概览
+         * @description 汇总真实公开成果、学科、机构、热词、学者和近期成果。团队星图未就绪时返回空快照。
+         */
+        get: operations["get_public_home_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4848,6 +4888,161 @@ export interface components {
             generated_at: string;
             /** Format: date-time */
             cutoff_at: string;
+        };
+        KeywordInsightsQuery: {
+            /**
+             * @default paper
+             * @enum {string}
+             */
+            type: "paper" | "patent" | "project" | "award";
+            year_from?: number | null;
+            year_to?: number | null;
+            topic_ids?: string[];
+            organization_ids?: string[];
+            /**
+             * @default real
+             * @enum {string}
+             */
+            data_scope: "real" | "simulated" | "mixed";
+            /**
+             * @default total
+             * @enum {string}
+             */
+            sort_by: "total" | "latest" | "growth";
+            /** @default 20 */
+            top_n: number;
+        };
+        KeywordInsightPoint: {
+            year: number;
+            count: number;
+            share: number;
+        };
+        KeywordInsightYearTotal: {
+            year: number;
+            total_achievements: number;
+            covered_achievements: number;
+        };
+        KeywordInsightItem: {
+            rank: number;
+            keyword: string;
+            display_label: string;
+            query_terms: string[];
+            total_count: number;
+            latest_year: number;
+            latest_count: number;
+            prev_year: number | null;
+            prev_count: number;
+            yoy_growth: number | null;
+            latest_share: number;
+            /** @enum {string} */
+            trend_tag: "surging" | "rising" | "steady" | "cooling" | "emerging";
+            series: components["schemas"]["KeywordInsightPoint"][];
+        };
+        Resp_KeywordInsights: {
+            /** @enum {string} */
+            type: "paper" | "patent" | "project" | "award";
+            /** @enum {string} */
+            data_scope: "real" | "simulated" | "mixed";
+            /** @enum {string} */
+            sort_by: "total" | "latest" | "growth";
+            years: number[];
+            year_totals: components["schemas"]["KeywordInsightYearTotal"][];
+            total_achievements: number;
+            keyword_coverage: number;
+            items: components["schemas"]["KeywordInsightItem"][];
+            data_version: number;
+            /** Format: date-time */
+            generated_at: string;
+        };
+        HomeTotals: {
+            achievements: number;
+            papers: number;
+            patents: number;
+            projects: number;
+            awards: number;
+            scholars: number;
+            organizations: number;
+            topics: number;
+            teams: number;
+            team_edges: number;
+            year_min: number | null;
+            year_max: number | null;
+        };
+        HomeTopic: {
+            /** Format: uuid */
+            topic_id: string;
+            name: string;
+            count: number;
+            share: number;
+        };
+        HomeOrganization: {
+            /** Format: uuid */
+            organization_id: string;
+            name: string;
+            count: number;
+            rank: number;
+        };
+        HomeKeywordPoint: {
+            year: number;
+            count: number;
+        };
+        HomeRisingKeyword: {
+            keyword: string;
+            display_label: string;
+            total_count: number;
+            latest_year: number;
+            latest_count: number;
+            yoy_growth: number | null;
+            /** @enum {string} */
+            trend_tag: "surging" | "rising" | "steady" | "cooling" | "emerging";
+            series: components["schemas"]["HomeKeywordPoint"][];
+        };
+        HomeFeaturedScholar: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            aliases: string[];
+            affiliation: string | null;
+            /** @enum {string} */
+            claim_state: "unclaimed" | "claimed";
+            /** Format: uuid */
+            representative_work_id: string | null;
+            representative_work_title: string | null;
+        };
+        HomeRecentAchievement: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            type: "paper" | "patent" | "project" | "award";
+            title: string;
+            statistical_year: number | null;
+            authors_display: string[];
+            organization_name: string | null;
+            venue_or_meta: string | null;
+        };
+        HomeTeam: {
+            /** Format: uuid */
+            team_id: string;
+            label: string;
+            member_count: number;
+            primary_org_name: string | null;
+            primary_topic_name: string | null;
+        };
+        HomeCollaborationSnapshot: {
+            total_teams: number;
+            total_edges: number;
+            sample_teams: components["schemas"]["HomeTeam"][];
+        };
+        Resp_PublicHomeOverview: {
+            totals: components["schemas"]["HomeTotals"];
+            top_topics: components["schemas"]["HomeTopic"][];
+            top_organizations: components["schemas"]["HomeOrganization"][];
+            rising_keywords: components["schemas"]["HomeRisingKeyword"][];
+            featured_scholars: components["schemas"]["HomeFeaturedScholar"][];
+            recent_achievements: components["schemas"]["HomeRecentAchievement"][];
+            collaboration_snapshot: components["schemas"]["HomeCollaborationSnapshot"];
+            /** Format: date-time */
+            generated_at: string;
         };
     };
     responses: never;
@@ -10163,6 +10358,90 @@ export interface operations {
             };
             /** @description VIEW_REBUILDING */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_keyword_insights: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeywordInsightsQuery"];
+            };
+        };
+        responses: {
+            /** @description 按成果类型、年份、学科和机构汇总热词。归并同义词后排名，返回原词、年度覆盖率、完整序列和同比变化。 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_KeywordInsights"];
+                };
+            };
+            /** @description 筛选参数无效或引用不存在。 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统计视图正在重建。 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 422 INVALID_INPUT，503 VIEW_REBUILDING */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_public_home_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 汇总真实公开成果、学科、机构、热词、学者和近期成果。团队星图未就绪时返回空快照。 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_PublicHomeOverview"];
+                };
+            };
+            /** @description 服务不可用时返回统一错误响应。 */
+            default: {
                 headers: {
                     [name: string]: unknown;
                 };

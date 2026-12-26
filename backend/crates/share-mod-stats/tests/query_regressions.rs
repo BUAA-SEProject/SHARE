@@ -2011,3 +2011,148 @@ async fn atlas_in_memory_overview_seeds_match_sql_overview_exactly() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn keyword_insights_match_exact_filters_and_follow_takedowns() {
+    with_scratch_database(|pool| async move {
+        sqlx::raw_sql(
+            "INSERT INTO organizations (canonical_name,normalized_name) VALUES ('甲大学','甲大学');
+             INSERT INTO topics (system,system_version,code,name) VALUES ('topic','topic-v1','root','工学');
+             INSERT INTO topics (system,system_version,code,name,parent_id)
+             SELECT 'topic','topic-v1','child','计算机',id FROM topics WHERE code='root';
+             INSERT INTO achievements(type,title,normalized_title,publication_status,statistical_year,keywords,data_scope)
+             VALUES ('paper','甲','甲','published',2021,ARRAY['LLM','LLM','China'],'real'),
+                    ('paper','乙','乙','published',2023,ARRAY['large language model'],'real'),
+                    ('paper','丙','丙','published',2023,'{}','real'),
+                    ('paper','丁','丁','published',2023,ARRAY['LLM'],'simulated');
+             INSERT INTO achievement_classifications (achievement_id,topic_id)
+             SELECT a.id,t.id FROM achievements a CROSS JOIN topics t;
+             INSERT INTO achievement_organizations (achievement_id,organization_id,raw_organization_name,role_code,confirmed)
+             SELECT a.id,o.id,n,'affiliation',true FROM achievements a CROSS JOIN organizations o
+             CROSS JOIN unnest(ARRAY['甲大学','University A']) n;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let (org, topic, work): (Uuid, Uuid, Uuid) = sqlx::query_as(
+            "SELECT o.public_id,t.public_id,a.public_id FROM organizations o,topics t,achievements a
+             WHERE t.code='root' AND a.title='乙'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let state = AppState::new(pool.clone(), AppConfig::from_env().unwrap());
+        let router = app(state.clone());
+        let path = "/api/v1/statistics/keyword-insights";
+        let filters = json!({"organization_ids":[org],"topic_ids":[topic]});
+        let (status, exact) = post(&router, path, filters.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{exact}");
+        assert_eq!(exact["total_achievements"], 3);
+        assert_eq!(exact["items"][0]["total_count"], 2);
+        assert_eq!(exact["items"][0]["series"][1]["count"], 0);
+        share_mod_stats::rebuild_statistics(&pool).await.unwrap();
+        for q in [
+            json!({}),
+            json!({"topic_ids":[topic]}),
+            json!({"organization_ids":[org]}),
+            filters,
+        ] {
+            let (status, body) = post(&router, path, q).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            for key in ["year_totals", "keyword_coverage", "items"] {
+                assert_eq!(body[key], exact[key]);
+            }
+        }
+        let (_, mixed) = post(&router, path, json!({"data_scope":"mixed"})).await;
+        assert_eq!(mixed["items"][0]["total_count"], 3);
+        sqlx::query("DROP TABLE coauthor_team_atlas").execute(&pool).await.unwrap();
+        let (status, home) = get(&router, "/api/v1/public/home-overview").await;
+        assert_eq!(status, StatusCode::OK, "{home}");
+        assert_eq!(home["totals"]["achievements"], 3);
+        assert_eq!(home["top_topics"][0]["count"], 3);
+        assert_eq!(home["top_organizations"][0]["count"], 3);
+        assert_eq!(home["recent_achievements"].as_array().unwrap().len(), 3);
+        assert_eq!(home["collaboration_snapshot"]["sample_teams"], json!([]));
+        publish(
+            &pool,
+            "UPDATE achievements SET publication_status='hidden',version=2 WHERE title='乙'",
+            outbox_events::object_kind::ACHIEVEMENT,
+            outbox_events::event_type::ACHIEVEMENT_HIDDEN,
+            work,
+            json!({"data_scope":"real","affected_years":[2023]}),
+        )
+        .await;
+        let q = json!({"topic_ids":[topic]});
+        let (status, blocked) = post(&router, path, q.clone()).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(blocked["code"], "VIEW_REBUILDING");
+        let (status, partial) = get(&router, "/api/v1/public/home-overview").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(partial["rising_keywords"], json!([]));
+        assert_eq!(partial["top_topics"], json!([]));
+        share_mod_stats::run_projector_tick(&state).await.unwrap();
+        let (_, body) = post(&router,path,q).await;
+        assert_eq!(body["items"][0]["total_count"],1);
+        assert_eq!(body["total_achievements"],2);
+    }).await;
+}
+
+#[tokio::test]
+async fn keyword_upgrade_backfills_dimensions_and_keeps_normal_updates_on_summaries() {
+    with_scratch_database(|pool| async move {
+        sqlx::raw_sql(
+            "INSERT INTO organizations(canonical_name,normalized_name) VALUES ('甲大学','甲大学');
+             INSERT INTO achievements(type,title,normalized_title,publication_status,statistical_year,keywords)
+             SELECT 'paper','论文'||i,'论文'||i,'published',2023,ARRAY['LLM'] FROM generate_series(1,3) i;
+             INSERT INTO achievement_organizations(achievement_id,organization_id,raw_organization_name,role_code,confirmed)
+             SELECT a.id,o.id,'甲大学','affiliation',true FROM achievements a CROSS JOIN organizations o;",
+        )
+        .execute(&pool).await.unwrap();
+        let state = AppState::new(pool.clone(), AppConfig::from_env().unwrap());
+        let router = app(state.clone());
+        let path = "/api/v1/statistics/keyword-insights";
+        let home = "/api/v1/public/home-overview";
+        let org: Uuid = sqlx::query_scalar("SELECT public_id FROM organizations").fetch_one(&pool).await.unwrap();
+        share_mod_stats::rebuild_statistics(&pool).await.unwrap();
+        sqlx::query("TRUNCATE stat_keyword_dimension_totals, stat_keyword_org_yearly")
+            .execute(&pool).await.unwrap();
+        let (_, exact) = post(&router, path, json!({"organization_ids":[org]})).await;
+        assert_eq!(exact["items"][0]["total_count"], 3);
+        share_mod_stats::run_projector_tick(&state).await.unwrap();
+        let n: i32 = sqlx::query_scalar("SELECT achievement_count FROM stat_keyword_org_yearly")
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!(n, 3);
+
+        let mut tx = pool.begin().await.unwrap();
+        let work: Uuid = sqlx::query_scalar(
+            "INSERT INTO achievements(type,title,normalized_title,publication_status,statistical_year,keywords)
+             VALUES ('paper','新增','新增','published',2023,ARRAY['LLM']) RETURNING public_id",
+        ).fetch_one(&mut *tx).await.unwrap();
+        share_storage::publish_outbox_in_tx(&mut tx, share_storage::OutboxEventInput {
+            object_kind: outbox_events::object_kind::ACHIEVEMENT,
+            object_public_id: work,
+            object_version: 1,
+            event_type: outbox_events::event_type::ACHIEVEMENT_UPSERTED,
+            priority: outbox_events::PRIORITY_NORMAL,
+            payload: json!({"data_scope":"real","achievement_type":"paper","statistical_year":2023}),
+            consumers: &[OutboxConsumer::StatsProjector],
+        }).await.unwrap();
+        tx.commit().await.unwrap();
+        for sort in ["latest", "growth", "total"] {
+            let (_, body) = post(&router, path, json!({"sort_by":sort})).await;
+            assert_eq!(body["items"][0]["total_count"], 3, "{body}");
+        }
+        // 关键查询恢复后应立即重试，不能命中降级时的空榜单。
+        sqlx::query("ALTER TABLE stat_keyword_yearly RENAME TO saved_keywords").execute(&pool).await.unwrap();
+        let (_, partial) = get(&router, home).await;
+        assert_eq!(partial["totals"]["papers"], 3);
+        assert_eq!(partial["rising_keywords"], json!([]));
+        sqlx::query("ALTER TABLE saved_keywords RENAME TO stat_keyword_yearly").execute(&pool).await.unwrap();
+        let (_, recovered) = get(&router, home).await;
+        assert_eq!(recovered["rising_keywords"][0]["latest_count"], 3);
+        share_mod_stats::request_statistics_rebuild(&pool).await.unwrap();
+        share_mod_stats::run_projector_tick(&state).await.unwrap();
+        let (_, refreshed) = post(&router, path, json!({})).await;
+        assert_eq!(refreshed["items"][0]["total_count"], 4);
+    }).await;
+}

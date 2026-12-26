@@ -38,7 +38,7 @@ fn amount(cents: i64) -> Number {
 }
 
 pub(crate) fn project(cleaned: &Cleaned) -> Draft {
-    match cleaned {
+    let mut draft = match cleaned {
         Cleaned::Paper(p) => {
             let (year, precision, day) = date_parts(p.date);
             Draft {
@@ -141,7 +141,11 @@ pub(crate) fn project(cleaned: &Cleaned) -> Draft {
                 supplement: false,
             }
         }
+    };
+    if draft.keywords.is_empty() {
+        draft.keywords = crate::keyword_extract::extract_for_achievement(draft.kind, &draft.title);
     }
+    draft
 }
 
 #[cfg(test)]

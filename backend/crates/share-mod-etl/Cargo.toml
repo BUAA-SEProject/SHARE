@@ -8,6 +8,8 @@ edition.workspace = true
 preflight = []
 
 [dependencies]
+aho-corasick = "1"
+share-mod-stats = { path = "../share-mod-stats" }
 async-trait.workspace = true
 axum.workspace = true
 caseless = "0.2"
@@ -47,3 +49,7 @@ path = "src/bin/backfill_s3_signals.rs"
 [[bin]]
 name = "governance-eval"
 path = "src/bin/governance_eval.rs"
+
+[[bin]]
+name = "backfill-keywords"
+path = "src/bin/backfill_keywords.rs"

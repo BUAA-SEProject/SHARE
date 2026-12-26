@@ -958,5 +958,39 @@
     "type": "string",
     "format": "uuid",
     "definition": "跨团队合著边终点团队公开 UUID"
+  },
+  "type": {
+    "type": "string",
+    "enum": [
+      "paper",
+      "patent",
+      "project",
+      "award"
+    ],
+    "definition": "热词洞察的成果类型。",
+    "default": "paper"
+  },
+  "topic_ids": {
+    "type": "array",
+    "items": "uuid",
+    "max_items": 20,
+    "definition": "学科公开标识，包含选中学科的下级学科。"
+  },
+  "sort_by": {
+    "type": "string",
+    "enum": [
+      "total",
+      "latest",
+      "growth"
+    ],
+    "default": "total",
+    "definition": "按累计频次、最新年频次或平滑增速降序排列。"
+  },
+  "top_n": {
+    "type": "integer",
+    "min": 1,
+    "max": 50,
+    "default": 20,
+    "definition": "返回的热词数量上限。"
   }
 }

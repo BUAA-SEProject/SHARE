@@ -874,6 +874,123 @@
       "expires_at:string",
       "generated_at:string",
       "cutoff_at:string"
+    ],
+    "KeywordInsightPoint": [
+      "year",
+      "count",
+      "share"
+    ],
+    "KeywordInsightYearTotal": [
+      "year",
+      "total_achievements",
+      "covered_achievements"
+    ],
+    "KeywordInsightItem": [
+      "rank",
+      "keyword",
+      "display_label",
+      "query_terms[]",
+      "total_count",
+      "latest_year",
+      "latest_count",
+      "prev_year|null",
+      "prev_count",
+      "yoy_growth|null",
+      "latest_share",
+      "trend_tag",
+      "series:KeywordInsightPoint[]"
+    ],
+    "KeywordInsights": [
+      "type",
+      "data_scope",
+      "sort_by",
+      "years[]",
+      "year_totals:KeywordInsightYearTotal[]",
+      "total_achievements",
+      "keyword_coverage",
+      "items:KeywordInsightItem[]",
+      "data_version",
+      "generated_at"
+    ],
+    "HomeTotals": [
+      "achievements",
+      "papers",
+      "patents",
+      "projects",
+      "awards",
+      "scholars",
+      "organizations",
+      "topics",
+      "teams",
+      "team_edges",
+      "year_min|null",
+      "year_max|null"
+    ],
+    "HomeTopic": [
+      "topic_id",
+      "name",
+      "count",
+      "share"
+    ],
+    "HomeOrganization": [
+      "organization_id",
+      "name",
+      "count",
+      "rank"
+    ],
+    "HomeKeywordPoint": [
+      "year",
+      "count"
+    ],
+    "HomeRisingKeyword": [
+      "keyword",
+      "display_label",
+      "total_count",
+      "latest_year",
+      "latest_count",
+      "yoy_growth|null",
+      "trend_tag",
+      "series:HomeKeywordPoint[]"
+    ],
+    "HomeFeaturedScholar": [
+      "id",
+      "name",
+      "aliases[]",
+      "affiliation|null",
+      "claim_state",
+      "representative_work_id|null",
+      "representative_work_title|null"
+    ],
+    "HomeRecentAchievement": [
+      "id",
+      "type",
+      "title",
+      "statistical_year|null",
+      "authors_display[]",
+      "organization_name|null",
+      "venue_or_meta|null"
+    ],
+    "HomeTeam": [
+      "team_id",
+      "label",
+      "member_count",
+      "primary_org_name|null",
+      "primary_topic_name|null"
+    ],
+    "HomeCollaborationSnapshot": [
+      "total_teams",
+      "total_edges",
+      "sample_teams:HomeTeam[]"
+    ],
+    "PublicHomeOverview": [
+      "totals:HomeTotals",
+      "top_topics:HomeTopic[]",
+      "top_organizations:HomeOrganization[]",
+      "rising_keywords:HomeRisingKeyword[]",
+      "featured_scholars:HomeFeaturedScholar[]",
+      "recent_achievements:HomeRecentAchievement[]",
+      "collaboration_snapshot:HomeCollaborationSnapshot",
+      "generated_at"
     ]
   },
   "nested_schemas": {
