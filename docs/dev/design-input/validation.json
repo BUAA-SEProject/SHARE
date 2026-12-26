@@ -1,16 +1,141 @@
 {
   "status": "passed",
-  "operations": 130,
-  "fields": 162,
-  "rules": 32,
+  "operations": 138,
+  "fields": 170,
+  "rules": 36,
   "functional_requirements": 16,
   "use_cases": 12,
-  "acceptance_scenarios": 69,
-  "schemas": 40,
-  "schema_examples": 31,
-  "scenario_execution": "not_executed; requirements only",
+  "acceptance_scenarios": 71,
+  "schemas": 200,
+  "schema_examples": 66,
+  "scenario_execution": {
+    "not_executed": 59,
+    "module_verified": 12,
+    "integrated_verified": 0,
+    "prod_verified": 0
+  },
   "checks": [
     {
+      "schema": "AiGovernancePolicy",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "AiGovernancePolicy",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "AiCaseDecision",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "AiCaseDecision",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "AiSweepRequest",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "AiSweepRequest",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "AiUndoRequest",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "AiUndoRequest",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "AiUndoConflict",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "AiUndoConflict",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "Resp_AiUndoResult",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "Resp_AiUndoResult",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "Resp_AiDecisionResult",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "Resp_AiDecisionResult",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "Resp_AiAppliedDecision",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "Resp_AiAppliedDecision",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "SuggestionResponse",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "SuggestionResponse",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "GraphQuery",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "GraphQuery",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "PathRequest",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "PathRequest",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "DirectPathRequest",
+      "kind": "valid",
+      "passed": true
+    },
+    {
+      "schema": "DirectPathRequest",
+      "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
       "schema": "PaperDetails",
       "kind": "valid",
       "passed": true
@@ -138,6 +263,61 @@
     {
       "schema": "PublicScholar",
       "kind": "unknown_field_rejected",
+      "passed": true
+    },
+    {
+      "schema": "AiCaseDecision",
+      "kind": "invalid_rejected",
+      "passed": true
+    },
+    {
+      "schema": "AiCaseDecision",
+      "kind": "invalid_rejected",
+      "passed": true
+    },
+    {
+      "schema": "AiGovernancePolicy",
+      "kind": "invalid_rejected",
+      "passed": true
+    },
+    {
+      "schema": "AiUndoRequest",
+      "kind": "invalid_rejected",
+      "passed": true
+    },
+    {
+      "schema": "SuggestionResponse",
+      "kind": "invalid_rejected",
+      "passed": true
+    },
+    {
+      "schema": "Resp_AiDecisionResult",
+      "kind": "invalid_rejected",
+      "passed": true
+    },
+    {
+      "schema": "Resp_AiAppliedDecision",
+      "kind": "invalid_rejected",
+      "passed": true
+    },
+    {
+      "schema": "GraphQuery",
+      "kind": "invalid_rejected",
+      "passed": true
+    },
+    {
+      "schema": "GraphQuery",
+      "kind": "invalid_rejected",
+      "passed": true
+    },
+    {
+      "schema": "GraphQuery",
+      "kind": "invalid_rejected",
+      "passed": true
+    },
+    {
+      "schema": "DirectPathRequest",
+      "kind": "invalid_rejected",
       "passed": true
     },
     {

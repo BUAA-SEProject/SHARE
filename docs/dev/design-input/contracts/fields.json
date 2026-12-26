@@ -28,7 +28,7 @@
   },
   "action": {
     "type": "string",
-    "definition": "See DI rules on its operation",
+    "definition": "审计操作名、案件裁决或门户响应动作，取值见各操作的结构定义。",
     "optionality": "Defined per operation, not globally"
   },
   "activation_token": {
@@ -452,12 +452,6 @@
     "definition": "mode, q<=200 default empty, types<=4, years1000..current+1, topic_ids/org_ids<=20, scope real/simulated/mixed, sort relevance/time, page_size1..50, cursor optional; DI20",
     "schema": "payload-schemas.json#/$defs/SearchQuery"
   },
-  "source_envelopes": {
-    "type": "array",
-    "definition": "SourceRecord envelopes: stable key, payload, use basis, real/simulated, captured_at, content_hash, source version",
-    "max_items": 1000,
-    "items_schema": "payload-schemas.json#/$defs/SourceEnvelope"
-  },
   "source_id": {
     "type": "string",
     "definition": "See DI rules on its operation",
@@ -494,7 +488,7 @@
   },
   "state": {
     "type": "string",
-    "definition": "See DI rules on its operation",
+    "definition": "ORCID 回调使用保密的 state 参数。治理案件的同名查询参数仅筛选公开的案件状态。",
     "secret": true
   },
   "statistics_query": {
@@ -679,37 +673,11 @@
     "format": "uuid",
     "definition": "DI06/DI14 机构平台 UUID；save_organization 创建时不传且 expected_version=0，更新时必填且 expected_version>=1"
   },
-  "batch_seq": {
-    "type": "integer",
-    "minimum": 1,
-    "definition": "DI09/ADR02 采集任务内从 1 递增的批次序号，与 task_id 组成唯一批次回执键"
-  },
   "withdraw_token": {
     "type": "string",
     "min_length": 16,
     "max_length": 128,
     "definition": "DI32 匿名访客提交隐私异议后发至其已验证联系邮箱的一次性撤回令牌（已登录发起人可省略）"
-  },
-  "lookup_kind": {
-    "type": "enum",
-    "values": [
-      "institution",
-      "funder",
-      "field"
-    ],
-    "definition": "外部开放学术字典检索类型"
-  },
-  "lookup_limit": {
-    "type": "integer",
-    "min": 1,
-    "max": 20,
-    "definition": "外部联想检索最大返回条数"
-  },
-  "raw_announcement_text": {
-    "type": "string",
-    "min_length": 1,
-    "max_length": 30000,
-    "definition": "非结构化官方获奖公告原文"
   },
   "announcement_url": {
     "type": "url",
@@ -806,12 +774,6 @@
     "type": "uuid",
     "definition": "标准机构公开 UUID"
   },
-  "collaborator_limit": {
-    "type": "integer",
-    "min": 1,
-    "max": 100,
-    "definition": "学者中心合作者最大返回条数"
-  },
   "claim_scope": {
     "type": "enum",
     "values": [
@@ -861,9 +823,12 @@
       "privacy",
       "dispute",
       "contribution_link",
-      "scholar_merge"
+      "scholar_merge",
+      "institution",
+      "funder",
+      "field"
     ],
-    "definition": "按收件箱或消歧候选接口选择类型，默认 all"
+    "definition": "字典查询、收件箱与消歧候选分别限定类型，取值见各操作的参数定义。"
   },
   "item_kind": {
     "type": "string",
@@ -882,50 +847,6 @@
     "type": "array",
     "items_type": "uuid",
     "definition": "候选学者公开编号，不能重复"
-  },
-  "mode": {
-    "type": "string",
-    "enum": [
-      "dry_run",
-      "apply"
-    ],
-    "default": "dry_run"
-  },
-  "scope_type": {
-    "type": "string",
-    "enum": [
-      "all_active_orgs",
-      "organization"
-    ]
-  },
-  "tasks": {
-    "type": "array",
-    "items": {
-      "type": "string",
-      "enum": [
-        "contribution_link",
-        "scholar_merge",
-        "review_cases"
-      ]
-    },
-    "minItems": 1,
-    "default": [
-      "contribution_link",
-      "scholar_merge",
-      "review_cases"
-    ]
-  },
-  "min_confidence": {
-    "type": "number",
-    "exclusiveMinimum": 0,
-    "maximum": 1,
-    "default": 0.9
-  },
-  "max_items": {
-    "type": "integer",
-    "minimum": 1,
-    "maximum": 20000,
-    "default": 500
   },
   "granularity": {
     "type": "string",
@@ -992,5 +913,99 @@
     "max": 50,
     "default": 20,
     "definition": "返回的热词数量上限。"
+  },
+  "command": {
+    "type": "string",
+    "enum": [
+      "--validate-seed",
+      "--generate-seed",
+      "--generate-demo",
+      "--generate-cr02",
+      "--generate-cr02-queries"
+    ]
+  },
+  "path": {
+    "type": "string",
+    "definition": "归档输入路径、数据输出根目录或查询文件路径，依命令而定。"
+  },
+  "estimated_total": {
+    "type": [
+      "integer",
+      "null"
+    ],
+    "minimum": 0
+  },
+  "raw_text": {
+    "type": "string",
+    "min_length": 1,
+    "max_length": 30000,
+    "definition": "非结构化官方获奖公告原文"
+  },
+  "auto_enabled": {
+    "type": "boolean"
+  },
+  "auto_link_min_confidence": {
+    "type": "number",
+    "format": "float",
+    "minimum": 0,
+    "maximum": 1
+  },
+  "auto_merge_min_confidence": {
+    "type": "number",
+    "format": "float",
+    "minimum": 0,
+    "maximum": 1
+  },
+  "daily_token_limit": {
+    "type": "integer",
+    "minimum": 0,
+    "format": "int64"
+  },
+  "daily_cost_limit_fen": {
+    "type": "integer",
+    "minimum": 0,
+    "format": "int32"
+  },
+  "max_concurrency": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 48
+  },
+  "case_kind": {
+    "type": "string"
+  },
+  "sort": {
+    "type": "string",
+    "enum": [
+      "confidence_asc",
+      "newest"
+    ],
+    "default": "confidence_asc"
+  },
+  "decided_by_kind": {
+    "type": "string"
+  },
+  "decision_kind": {
+    "type": "string"
+  },
+  "undone": {
+    "type": "boolean"
+  },
+  "decision_id": {
+    "type": "string",
+    "format": "uuid"
+  },
+  "add_exclusion": {
+    "type": "boolean"
+  },
+  "parent_id": {
+    "type": "string",
+    "format": "uuid",
+    "definition": "上级学科的公开标识。"
+  },
+  "active": {
+    "type": "boolean",
+    "default": true,
+    "definition": "筛选启用或停用的学科。"
   }
 }

@@ -16,11 +16,11 @@
         "get_capabilities",
         "list_accounts",
         "expire_pending_accounts",
-        "set_account_role",
         "get_source",
         "get_collection_task_records",
         "lookup_collection_entities",
-        "estimate_collection_scope"
+        "estimate_collection_scope",
+        "set_account_role"
       ],
       "cases": [
         "AC01",
@@ -31,7 +31,8 @@
         "AC36",
         "AC47",
         "AC59",
-        "AC62"
+        "AC62",
+        "AC71"
       ]
     },
     "FR02": {
@@ -47,6 +48,7 @@
         "list_collection_tasks",
         "upload_import_file",
         "lookup_collection_entities",
+        "estimate_collection_scope",
         "ai_extract_awards"
       ],
       "cases": [
@@ -62,12 +64,12 @@
     "FR03": {
       "operations": [
         "preview_import",
-        "process_batch",
         "list_review_cases",
         "resolve_review_case",
         "get_review_case",
         "upload_import_file",
         "reject_candidate",
+        "get_collection_task_records",
         "ai_extract_awards"
       ],
       "cases": [
@@ -81,7 +83,6 @@
     },
     "FR04": {
       "operations": [
-        "process_batch",
         "list_review_cases",
         "resolve_review_case",
         "create_scholar",
@@ -96,20 +97,27 @@
         "submit_governance_issue",
         "save_organization",
         "merge_organizations",
-        "create_ai_governance_run",
+        "ai_list_scholar_candidates",
+        "ai_disambiguate_scholars",
+        "ai_dismiss_candidate",
         "list_ai_governance_runs",
         "get_ai_governance_run",
         "list_ai_governance_run_items",
-        "cancel_ai_governance_run",
-        "retry_ai_governance_run",
-        "ai_list_scholar_candidates",
-        "ai_disambiguate_scholars",
-        "ai_dismiss_candidate"
+        "get_ai_governance_overview",
+        "update_ai_governance_policy",
+        "trigger_ai_governance_sweep",
+        "list_ai_governance_cases",
+        "decide_ai_governance_case",
+        "list_ai_governance_decisions",
+        "undo_ai_governance_decision"
       ],
       "cases": [
         "AC08",
         "AC09",
+        "AC21",
+        "AC22",
         "AC23",
+        "AC24",
         "AC37",
         "AC41",
         "AC44",
@@ -144,7 +152,8 @@
         "search_achievements",
         "search_scholars",
         "list_topics",
-        "search_organizations"
+        "search_organizations",
+        "get_public_home_overview"
       ],
       "cases": [
         "AC11",
@@ -152,18 +161,25 @@
         "AC13",
         "AC33",
         "AC43",
-        "AC52"
+        "AC46",
+        "AC52",
+        "AC70"
       ]
     },
     "FR07": {
       "operations": [
         "get_achievement",
         "set_publication",
+        "reject_candidate",
         "get_scholar_collaboration",
         "find_direct_collaboration_path"
       ],
       "cases": [
+        "AC08",
         "AC12",
+        "AC21",
+        "AC22",
+        "AC41",
         "AC46"
       ]
     },
@@ -183,7 +199,8 @@
         "decide_privacy_request",
         "withdraw_privacy_request",
         "get_privacy_request",
-        "list_admin_privacy_requests"
+        "list_admin_privacy_requests",
+        "get_scholar_portal"
       ],
       "cases": [
         "AC09",
@@ -212,16 +229,20 @@
         "withdraw_claim",
         "list_notifications",
         "get_capabilities",
-        "get_scholar_binding_status"
+        "get_scholar_binding_status",
+        "list_suggested_contributions",
+        "respond_suggested_contribution"
       ],
       "cases": [
         "AC14",
         "AC15",
         "AC16",
+        "AC17",
         "AC18",
         "AC42",
         "AC57",
-        "AC59"
+        "AC59",
+        "AC65"
       ]
     },
     "FR10": {
@@ -231,13 +252,14 @@
         "record_manual_proof",
         "decide_claim",
         "list_notifications",
-        "list_admin_inbox",
-        "get_correction_target"
+        "get_correction_target",
+        "list_admin_inbox"
       ],
       "cases": [
         "AC16",
         "AC17",
         "AC18",
+        "AC30",
         "AC34",
         "AC42",
         "AC57",
@@ -260,19 +282,25 @@
         "list_notifications",
         "submit_governance_issue",
         "release_binding",
-        "list_admin_inbox",
-        "create_ai_governance_run",
-        "list_ai_governance_runs",
-        "get_ai_governance_run",
-        "list_ai_governance_run_items",
-        "cancel_ai_governance_run",
-        "retry_ai_governance_run",
-        "get_scholar_portal",
         "ai_list_scholar_candidates",
         "ai_disambiguate_scholars",
         "get_admin_entity_context",
         "batch_link_contributions",
-        "ai_dismiss_candidate"
+        "ai_dismiss_candidate",
+        "list_admin_inbox",
+        "list_ai_governance_runs",
+        "get_ai_governance_run",
+        "list_ai_governance_run_items",
+        "get_scholar_portal",
+        "get_ai_governance_overview",
+        "update_ai_governance_policy",
+        "trigger_ai_governance_sweep",
+        "list_ai_governance_cases",
+        "decide_ai_governance_case",
+        "list_ai_governance_decisions",
+        "undo_ai_governance_decision",
+        "list_suggested_contributions",
+        "respond_suggested_contribution"
       ],
       "cases": [
         "AC19",
@@ -298,7 +326,9 @@
         "get_admin_organization",
         "get_collaboration_overview",
         "get_collaboration_teams",
-        "get_collaboration_team_detail"
+        "get_collaboration_team_detail",
+        "get_keyword_insights",
+        "get_public_home_overview"
       ],
       "cases": [
         "AC12",
@@ -307,8 +337,10 @@
         "AC33",
         "AC51",
         "AC58",
+        "AC66",
         "AC67",
-        "AC68"
+        "AC68",
+        "AC70"
       ]
     },
     "FR13": {
@@ -316,19 +348,24 @@
         "get_collaboration_graph",
         "get_shortest_path",
         "get_edge_evidence",
+        "get_scholar_collaboration",
+        "find_direct_collaboration_path",
         "get_collaboration_overview",
         "get_collaboration_teams",
         "get_collaboration_team_detail",
-        "get_collaboration_team_edge_evidence"
+        "get_collaboration_team_edge_evidence",
+        "find_collaboration_path"
       ],
       "cases": [
         "AC12",
         "AC28",
         "AC29",
         "AC33",
+        "AC66",
         "AC67",
         "AC68",
-        "AC69"
+        "AC69",
+        "AC70"
       ]
     },
     "FR14": {
@@ -339,7 +376,6 @@
         "get_collection_task",
         "stop_collection_task",
         "resume_collection_task",
-        "process_batch",
         "reclassify_records",
         "list_collection_tasks",
         "get_reclassification_task",
@@ -350,6 +386,7 @@
         "AC05",
         "AC06",
         "AC07",
+        "AC10",
         "AC35",
         "AC54"
       ]
@@ -371,10 +408,13 @@
         "expire_pending_accounts",
         "decide_privacy_request",
         "release_binding",
+        "get_admin_overview",
         "set_account_role",
         "list_admin_inbox",
         "get_audit_log",
-        "get_admin_overview"
+        "generate_benchmark_dataset",
+        "get_health",
+        "list_ai_governance_decisions"
       ],
       "cases": [
         "AC02",
@@ -387,7 +427,8 @@
         "AC56",
         "AC60",
         "AC61",
-        "AC62"
+        "AC62",
+        "AC71"
       ]
     },
     "FR16": {
@@ -425,8 +466,9 @@
         "release_binding",
         "withdraw_privacy_request",
         "get_privacy_request",
+        "list_admin_privacy_requests",
         "list_admin_inbox",
-        "list_admin_privacy_requests"
+        "undo_ai_governance_decision"
       ],
       "cases": [
         "AC20",
@@ -447,7 +489,8 @@
         "AC55",
         "AC56",
         "AC58",
-        "AC60"
+        "AC60",
+        "AC64"
       ]
     }
   },
@@ -467,11 +510,11 @@
       "get_capabilities",
       "list_accounts",
       "expire_pending_accounts",
-      "set_account_role",
       "get_source",
       "get_collection_task_records",
       "lookup_collection_entities",
-      "estimate_collection_scope"
+      "estimate_collection_scope",
+      "set_account_role"
     ],
     "UC02": [
       "list_sources",
@@ -482,7 +525,6 @@
       "get_collection_task",
       "stop_collection_task",
       "resume_collection_task",
-      "process_batch",
       "list_collection_tasks",
       "upload_import_file",
       "ai_extract_awards"
@@ -538,9 +580,7 @@
       "search_organizations"
     ],
     "UC05": [
-      "get_achievement",
-      "get_scholar_collaboration",
-      "find_direct_collaboration_path"
+      "get_achievement"
     ],
     "UC06": [
       "create_scholar",
@@ -564,8 +604,10 @@
       "withdraw_claim",
       "list_notifications",
       "get_capabilities",
+      "get_correction_target",
       "get_scholar_binding_status",
-      "get_correction_target"
+      "list_suggested_contributions",
+      "respond_suggested_contribution"
     ],
     "UC08": [
       "get_claim",
@@ -573,18 +615,22 @@
       "record_manual_proof",
       "decide_claim",
       "list_notifications",
-      "list_admin_inbox",
-      "create_ai_governance_run",
-      "list_ai_governance_runs",
-      "get_ai_governance_run",
-      "list_ai_governance_run_items",
-      "cancel_ai_governance_run",
-      "retry_ai_governance_run",
       "ai_list_scholar_candidates",
       "ai_disambiguate_scholars",
       "get_admin_entity_context",
       "batch_link_contributions",
-      "ai_dismiss_candidate"
+      "ai_dismiss_candidate",
+      "list_admin_inbox",
+      "list_ai_governance_runs",
+      "get_ai_governance_run",
+      "list_ai_governance_run_items",
+      "get_ai_governance_overview",
+      "update_ai_governance_policy",
+      "trigger_ai_governance_sweep",
+      "list_ai_governance_cases",
+      "decide_ai_governance_case",
+      "list_ai_governance_decisions",
+      "undo_ai_governance_decision"
     ],
     "UC09": [
       "edit_portal",
@@ -601,9 +647,9 @@
       "list_notifications",
       "submit_governance_issue",
       "release_binding",
-      "get_scholar_portal",
       "get_admin_entity_context",
-      "get_admin_organization"
+      "get_admin_organization",
+      "get_scholar_portal"
     ],
     "UC10": [
       "get_statistics",
@@ -612,16 +658,21 @@
       "get_admin_overview",
       "get_collaboration_overview",
       "get_collaboration_teams",
-      "get_collaboration_team_detail"
+      "get_collaboration_team_detail",
+      "get_keyword_insights",
+      "get_public_home_overview"
     ],
     "UC11": [
       "get_collaboration_graph",
       "get_shortest_path",
       "get_edge_evidence",
+      "get_scholar_collaboration",
+      "find_direct_collaboration_path",
       "get_collaboration_overview",
       "get_collaboration_teams",
       "get_collaboration_team_detail",
-      "get_collaboration_team_edge_evidence"
+      "get_collaboration_team_edge_evidence",
+      "find_collaboration_path"
     ],
     "UC12": [
       "set_account_status",
@@ -639,11 +690,13 @@
       "expire_pending_accounts",
       "decide_privacy_request",
       "release_binding",
+      "get_admin_overview",
+      "get_collection_task_records",
       "set_account_role",
       "list_admin_inbox",
       "get_audit_log",
-      "get_admin_overview",
-      "get_collection_task_records"
+      "generate_benchmark_dataset",
+      "get_health"
     ]
   }
 }

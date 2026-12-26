@@ -1,7 +1,7 @@
 {
-  "version": "2.2.0",
-  "total_operations": 130,
-  "http_operations": 127,
+  "version": "3.0.0",
+  "total_operations": 138,
+  "http_operations": 135,
   "internal_only_operations": 3,
   "operations": [
     {
@@ -437,32 +437,6 @@
       ],
       "rules": [
         "DI09"
-      ]
-    },
-    {
-      "operation_id": "process_batch",
-      "module": "03-etl-pipeline",
-      "wave": "wave1",
-      "exposure": "internal_only",
-      "method": null,
-      "path": null,
-      "auth": "internal",
-      "idempotent": true,
-      "mutates": true,
-      "actor": "source_worker",
-      "output": "BatchResult",
-      "requirements": [
-        "FR03",
-        "FR04",
-        "FR14"
-      ],
-      "use_cases": [
-        "UC02"
-      ],
-      "rules": [
-        "DI08",
-        "DI09",
-        "DI13"
       ]
     },
     {
@@ -2001,6 +1975,7 @@
       "requirements": [
         "FR03",
         "FR04",
+        "FR07",
         "FR08",
         "FR16"
       ],
@@ -2291,7 +2266,7 @@
     },
     {
       "operation_id": "get_admin_overview",
-      "module": "08-ops-audit-notify",
+      "module": "08-audit-ops",
       "wave": "wave2",
       "exposure": "http",
       "method": "GET",
@@ -2351,6 +2326,7 @@
       "output": "CollectionTaskRecords",
       "requirements": [
         "FR01",
+        "FR03",
         "FR14"
       ],
       "use_cases": [
@@ -2399,7 +2375,8 @@
       "actor": "admin",
       "output": "CollectionEstimateResult",
       "requirements": [
-        "FR01"
+        "FR01",
+        "FR02"
       ],
       "use_cases": [
         "UC01"
@@ -2603,7 +2580,7 @@
     },
     {
       "operation_id": "get_scholar_collaboration",
-      "module": "07-stats-collaboration",
+      "module": "07-stats-coauthor",
       "wave": "wave2",
       "exposure": "http",
       "method": "GET",
@@ -2614,20 +2591,20 @@
       "actor": "public_visitor",
       "output": "ScholarCollaborationGraph",
       "requirements": [
-        "FR07"
+        "FR07",
+        "FR13"
       ],
       "use_cases": [
-        "UC05"
+        "UC11"
       ],
       "rules": [
-        "DI20",
-        "DI22",
+        "DI21",
         "DI23"
       ]
     },
     {
       "operation_id": "find_direct_collaboration_path",
-      "module": "07-stats-collaboration",
+      "module": "07-stats-coauthor",
       "wave": "wave2",
       "exposure": "http",
       "method": "POST",
@@ -2638,14 +2615,15 @@
       "actor": "public_visitor",
       "output": "DirectCollaborationPath",
       "requirements": [
-        "FR07"
+        "FR07",
+        "FR13"
       ],
       "use_cases": [
-        "UC05"
+        "UC11"
       ],
       "rules": [
-        "DI20",
-        "DI22"
+        "DI21",
+        "DI23"
       ]
     },
     {
@@ -2682,19 +2660,19 @@
       "auth": "admin",
       "idempotent": true,
       "mutates": true,
-      "output": "AccountView",
       "actor": "admin",
+      "output": "AccountView",
       "requirements": [
         "FR01",
         "FR15"
       ],
-      "rules": [
-        "DI01",
-        "DI03"
-      ],
       "use_cases": [
         "UC01",
         "UC12"
+      ],
+      "rules": [
+        "DI01",
+        "DI03"
       ]
     },
     {
@@ -2707,22 +2685,22 @@
       "auth": "admin",
       "idempotent": false,
       "mutates": false,
-      "output": "AdminInbox",
       "actor": "admin",
+      "output": "AdminInbox",
       "requirements": [
         "FR10",
         "FR11",
         "FR15",
         "FR16"
       ],
+      "use_cases": [
+        "UC08",
+        "UC12"
+      ],
       "rules": [
         "DI12",
         "DI18",
         "DI19"
-      ],
-      "use_cases": [
-        "UC08",
-        "UC12"
       ]
     },
     {
@@ -2735,40 +2713,16 @@
       "auth": "admin",
       "idempotent": false,
       "mutates": false,
-      "output": "AuditEntry",
       "actor": "admin",
+      "output": "AuditEntry",
       "requirements": [
         "FR15"
       ],
-      "rules": [
-        "DI19"
-      ],
       "use_cases": [
         "UC12"
-      ]
-    },
-    {
-      "operation_id": "create_ai_governance_run",
-      "module": "03-etl-pipeline",
-      "wave": "wave2",
-      "exposure": "http",
-      "method": "POST",
-      "path": "/api/v1/admin/ai/runs",
-      "auth": "admin",
-      "idempotent": false,
-      "mutates": true,
-      "output": "AiGovernanceRun",
-      "actor": "admin",
-      "requirements": [
-        "FR04",
-        "FR11"
       ],
       "rules": [
-        "DI11",
-        "DI14"
-      ],
-      "use_cases": [
-        "UC08"
+        "DI19"
       ]
     },
     {
@@ -2781,18 +2735,19 @@
       "auth": "admin",
       "idempotent": false,
       "mutates": false,
-      "output": "AiGovernanceRunPage",
       "actor": "admin",
+      "output": "AiGovernanceRunPage",
       "requirements": [
         "FR04",
         "FR11"
       ],
-      "rules": [
-        "DI11",
-        "DI14"
-      ],
       "use_cases": [
         "UC08"
+      ],
+      "rules": [
+        "DI11",
+        "DI14",
+        "DI33"
       ]
     },
     {
@@ -2805,18 +2760,19 @@
       "auth": "admin",
       "idempotent": false,
       "mutates": false,
-      "output": "AiGovernanceRun",
       "actor": "admin",
+      "output": "AiGovernanceRun",
       "requirements": [
         "FR04",
         "FR11"
       ],
-      "rules": [
-        "DI11",
-        "DI14"
-      ],
       "use_cases": [
         "UC08"
+      ],
+      "rules": [
+        "DI11",
+        "DI14",
+        "DI33"
       ]
     },
     {
@@ -2829,66 +2785,19 @@
       "auth": "admin",
       "idempotent": false,
       "mutates": false,
+      "actor": "admin",
       "output": "AiGovernanceRunItemPage",
-      "actor": "admin",
       "requirements": [
         "FR04",
         "FR11"
       ],
-      "rules": [
-        "DI11",
-        "DI14"
-      ],
       "use_cases": [
         "UC08"
-      ]
-    },
-    {
-      "operation_id": "cancel_ai_governance_run",
-      "module": "03-etl-pipeline",
-      "wave": "wave2",
-      "exposure": "http",
-      "method": "POST",
-      "path": "/api/v1/admin/ai/runs/{run_id}/cancel",
-      "auth": "admin",
-      "idempotent": false,
-      "mutates": true,
-      "output": "AiGovernanceRun",
-      "actor": "admin",
-      "requirements": [
-        "FR04",
-        "FR11"
       ],
       "rules": [
         "DI11",
-        "DI14"
-      ],
-      "use_cases": [
-        "UC08"
-      ]
-    },
-    {
-      "operation_id": "retry_ai_governance_run",
-      "module": "03-etl-pipeline",
-      "wave": "wave2",
-      "exposure": "http",
-      "method": "POST",
-      "path": "/api/v1/admin/ai/runs/{run_id}/retry",
-      "auth": "admin",
-      "idempotent": false,
-      "mutates": true,
-      "output": "AiGovernanceRun",
-      "actor": "admin",
-      "requirements": [
-        "FR04",
-        "FR11"
-      ],
-      "rules": [
-        "DI11",
-        "DI14"
-      ],
-      "use_cases": [
-        "UC08"
+        "DI14",
+        "DI33"
       ]
     },
     {
@@ -2901,16 +2810,17 @@
       "auth": "owner",
       "idempotent": false,
       "mutates": false,
-      "output": "Scholar",
       "actor": "active_owner",
+      "output": "Scholar",
       "requirements": [
+        "FR08",
         "FR11"
-      ],
-      "rules": [
-        "DI12"
       ],
       "use_cases": [
         "UC09"
+      ],
+      "rules": [
+        "DI12"
       ]
     },
     {
@@ -2923,17 +2833,17 @@
       "auth": "session",
       "idempotent": false,
       "mutates": false,
-      "output": "ScholarBindingStatus",
       "actor": "authenticated",
+      "output": "ScholarBindingStatus",
       "requirements": [
         "FR09"
+      ],
+      "use_cases": [
+        "UC07"
       ],
       "rules": [
         "DI18",
         "DI32"
-      ],
-      "use_cases": [
-        "UC07"
       ]
     },
     {
@@ -2983,7 +2893,8 @@
       ],
       "rules": [
         "DI21",
-        "DI23"
+        "DI23",
+        "DI34"
       ]
     },
     {
@@ -3008,7 +2919,8 @@
       ],
       "rules": [
         "DI21",
-        "DI23"
+        "DI23",
+        "DI34"
       ]
     },
     {
@@ -3031,7 +2943,8 @@
       ],
       "rules": [
         "DI21",
-        "DI23"
+        "DI23",
+        "DI34"
       ]
     },
     {
@@ -3054,7 +2967,8 @@
       ],
       "rules": [
         "DI21",
-        "DI22"
+        "DI22",
+        "DI35"
       ]
     },
     {
@@ -3070,6 +2984,7 @@
       "actor": "public",
       "output": "PublicHomeOverview",
       "requirements": [
+        "FR06",
         "FR12"
       ],
       "use_cases": [
@@ -3078,7 +2993,290 @@
       "rules": [
         "DI21",
         "DI22",
+        "DI23",
+        "DI35"
+      ]
+    },
+    {
+      "operation_id": "generate_benchmark_dataset",
+      "module": "08-audit-ops",
+      "wave": "wave2",
+      "exposure": "internal_only",
+      "method": null,
+      "path": null,
+      "auth": "operator",
+      "idempotent": false,
+      "mutates": true,
+      "actor": "deployment_operator",
+      "output": "DatasetResult",
+      "requirements": [
+        "FR15"
+      ],
+      "use_cases": [
+        "UC12"
+      ],
+      "rules": [
+        "DI25",
+        "DI28",
+        "DI36"
+      ]
+    },
+    {
+      "operation_id": "get_health",
+      "module": "08-audit-ops",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/health",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "HealthResponse",
+      "requirements": [
+        "FR15"
+      ],
+      "use_cases": [
+        "UC12"
+      ],
+      "rules": [
+        "DI24",
+        "DI27",
+        "DI36"
+      ]
+    },
+    {
+      "operation_id": "find_collaboration_path",
+      "module": "07-stats-coauthor",
+      "wave": "wave1",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/collaboration/path",
+      "auth": "public",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "public",
+      "output": "PathResult",
+      "requirements": [
+        "FR13"
+      ],
+      "use_cases": [
+        "UC11"
+      ],
+      "rules": [
+        "DI21",
         "DI23"
+      ]
+    },
+    {
+      "operation_id": "get_ai_governance_overview",
+      "module": "03-etl-pipeline",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/ai/governance/overview",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "AiGovernanceOverview",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "rules": [
+        "DI33"
+      ]
+    },
+    {
+      "operation_id": "update_ai_governance_policy",
+      "module": "03-etl-pipeline",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "PUT",
+      "path": "/api/v1/admin/ai/governance/policy",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": true,
+      "actor": "admin",
+      "output": "AiGovernancePolicy",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "rules": [
+        "DI33"
+      ]
+    },
+    {
+      "operation_id": "trigger_ai_governance_sweep",
+      "module": "03-etl-pipeline",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/ai/governance/sweep",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": true,
+      "actor": "admin",
+      "output": "AiSweepResult",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "rules": [
+        "DI33"
+      ]
+    },
+    {
+      "operation_id": "list_ai_governance_cases",
+      "module": "03-etl-pipeline",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/ai/governance/cases",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "AiGovernanceCasePage",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "rules": [
+        "DI33"
+      ]
+    },
+    {
+      "operation_id": "decide_ai_governance_case",
+      "module": "03-etl-pipeline",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/ai/governance/cases/{case_id}/decide",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": true,
+      "actor": "admin",
+      "output": "AiDecisionResult",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "rules": [
+        "DI33"
+      ]
+    },
+    {
+      "operation_id": "list_ai_governance_decisions",
+      "module": "03-etl-pipeline",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/admin/ai/governance/decisions",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "admin",
+      "output": "AiDecisionPage",
+      "requirements": [
+        "FR04",
+        "FR11",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "rules": [
+        "DI33"
+      ]
+    },
+    {
+      "operation_id": "undo_ai_governance_decision",
+      "module": "03-etl-pipeline",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/admin/ai/governance/decisions/{decision_id}/undo",
+      "auth": "admin",
+      "idempotent": false,
+      "mutates": true,
+      "actor": "admin",
+      "output": "AiUndoResult",
+      "requirements": [
+        "FR04",
+        "FR11",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "rules": [
+        "DI33"
+      ]
+    },
+    {
+      "operation_id": "list_suggested_contributions",
+      "module": "03-etl-pipeline",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "GET",
+      "path": "/api/v1/portal/suggested-contributions",
+      "auth": "session",
+      "idempotent": false,
+      "mutates": false,
+      "actor": "authenticated",
+      "output": "SuggestedContributions",
+      "requirements": [
+        "FR09",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "rules": [
+        "DI18",
+        "DI33"
+      ]
+    },
+    {
+      "operation_id": "respond_suggested_contribution",
+      "module": "03-etl-pipeline",
+      "wave": "wave2",
+      "exposure": "http",
+      "method": "POST",
+      "path": "/api/v1/portal/suggested-contributions/{case_id}/respond",
+      "auth": "session",
+      "idempotent": false,
+      "mutates": true,
+      "actor": "authenticated",
+      "output": "AiAppliedDecision",
+      "requirements": [
+        "FR09",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "rules": [
+        "DI18",
+        "DI33"
       ]
     }
   ]

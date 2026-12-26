@@ -30,7 +30,8 @@
       "optional_inputs": [
         "display_name"
       ],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "body_schema": "RegisterRequest"
     },
     {
       "id": "activate_account",
@@ -446,7 +447,8 @@
         "batch_size",
         "data_scope",
         "preview_id",
-        "mapping_version"
+        "mapping_version",
+        "estimated_total"
       ],
       "output": "CollectionTask",
       "rules": [
@@ -463,11 +465,13 @@
         "mapping_version"
       ],
       "optional_inputs": [
-        "preview_id"
+        "preview_id",
+        "estimated_total"
       ],
       "conditional_inputs": [
         "preview_id required iff source acquisition method is file; data_scope is real or simulated, never mixed"
-      ]
+      ],
+      "body_schema": "CreateCollectionTaskRequest"
     },
     {
       "id": "get_collection_task",
@@ -554,44 +558,6 @@
       "conditional_inputs": []
     },
     {
-      "id": "process_batch",
-      "requirements": [
-        "FR03",
-        "FR04",
-        "FR14"
-      ],
-      "use_cases": [
-        "UC02"
-      ],
-      "actor": "source_worker",
-      "input_fields": [
-        "task_id",
-        "execution_version",
-        "batch_seq",
-        "source_envelopes",
-        "cursor"
-      ],
-      "output": "BatchResult",
-      "rules": [
-        "DI08",
-        "DI09",
-        "DI13"
-      ],
-      "success": "按 (task_id, batch_seq) 唯一回执原子提交规范数据、来源、计数、进度和发布待办；重投返回原回执",
-      "exceptions": "409 stopped_or_stale_execution; 503 storage_failure",
-      "mutates": true,
-      "required_inputs": [
-        "task_id",
-        "execution_version",
-        "batch_seq",
-        "source_envelopes"
-      ],
-      "optional_inputs": [
-        "cursor"
-      ],
-      "conditional_inputs": []
-    },
-    {
       "id": "list_review_cases",
       "requirements": [
         "FR03",
@@ -606,7 +572,8 @@
         "case_type",
         "severity",
         "page_size",
-        "cursor"
+        "cursor",
+        "status"
       ],
       "output": "ReviewCasePage",
       "rules": [
@@ -620,9 +587,20 @@
         "severity",
         "case_type",
         "page_size",
-        "cursor"
+        "cursor",
+        "status"
       ],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "parameter_schemas": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "resolved"
+          ],
+          "default": "open"
+        }
+      }
     },
     {
       "id": "resolve_review_case",
@@ -1120,7 +1098,16 @@
         "cursor",
         "scope"
       ],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "parameter_schemas": {
+        "scope": {
+          "type": "string",
+          "enum": [
+            "mine",
+            "review"
+          ]
+        }
+      }
     },
     {
       "id": "request_email_challenge",
@@ -1289,7 +1276,8 @@
         "expected_version",
         "control_channel",
         "materials",
-        "email"
+        "email",
+        "multi_portal_reason"
       ],
       "output": "ClaimApplication",
       "rules": [
@@ -1305,11 +1293,13 @@
         "materials"
       ],
       "optional_inputs": [
-        "email"
+        "email",
+        "multi_portal_reason"
       ],
       "conditional_inputs": [
         "email required iff control_channel=email"
-      ]
+      ],
+      "body_schema": "SupplementClaimRequest"
     },
     {
       "id": "withdraw_claim",
@@ -1791,7 +1781,16 @@
         "cursor",
         "scope"
       ],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "parameter_schemas": {
+        "scope": {
+          "type": "string",
+          "enum": [
+            "mine",
+            "admin"
+          ]
+        }
+      }
     },
     {
       "id": "set_publication",
@@ -2078,7 +2077,7 @@
         "DI23"
       ],
       "success": "在完整过滤子图上确定性BFS返回最短路径及边证据；下架后逐边核对公开状态，不暴露已下架论文（DI21/DI23）",
-      "exceptions": "422 RANGE_TOO_LARGE; 422 ENDPOINT_OUTSIDE_SCOPE; 503 VIEW_REBUILDING",
+      "exceptions": "409 QUERY_CHANGED，410 CURSOR_EXPIRED，422 INVALID_INPUT、RANGE_TOO_LARGE 或 ENDPOINT_OUTSIDE_SCOPE，503 VIEW_REBUILDING",
       "mutates": false,
       "required_inputs": [
         "source_scholar_id",
@@ -2086,7 +2085,14 @@
         "graph_query"
       ],
       "optional_inputs": [],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "body_schema": "PathRequest",
+      "error_statuses": [
+        "409",
+        "410",
+        "422",
+        "503"
+      ]
     },
     {
       "id": "get_edge_evidence",
@@ -2263,22 +2269,46 @@
       "actor": "public",
       "input_fields": [
         "system",
-        "system_version"
+        "system_version",
+        "parent_id",
+        "active",
+        "page_size",
+        "cursor"
       ],
       "output": "TopicPage",
       "rules": [
         "DI15",
         "DI20"
       ],
-      "success": "返回指定体系生效的分类树及未分类选项",
+      "success": "按分类体系与版本分页查询学科，默认返回启用的学科。",
       "exceptions": "422 unknown_system",
       "mutates": false,
       "required_inputs": [
         "system",
         "system_version"
       ],
-      "optional_inputs": [],
-      "conditional_inputs": []
+      "optional_inputs": [
+        "parent_id",
+        "active",
+        "page_size",
+        "cursor"
+      ],
+      "conditional_inputs": [],
+      "parameter_schemas": {
+        "active": {
+          "type": "boolean",
+          "default": true
+        },
+        "page_size": {
+          "type": "integer",
+          "default": 20,
+          "description": "服务端限制在 1 至 50。"
+        },
+        "cursor": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      }
     },
     {
       "id": "search_organizations",
@@ -2516,7 +2546,16 @@
         "cursor",
         "scope"
       ],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "parameter_schemas": {
+        "scope": {
+          "type": "string",
+          "enum": [
+            "mine",
+            "admin"
+          ]
+        }
+      }
     },
     {
       "id": "get_dispute",
@@ -2640,6 +2679,7 @@
       "requirements": [
         "FR03",
         "FR04",
+        "FR07",
         "FR08",
         "FR16"
       ],
@@ -3101,12 +3141,19 @@
         "source_id"
       ],
       "optional_inputs": [],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "parameter_schemas": {
+        "source_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
     },
     {
       "id": "get_collection_task_records",
       "requirements": [
         "FR01",
+        "FR03",
         "FR14"
       ],
       "use_cases": [
@@ -3129,7 +3176,13 @@
         "task_id"
       ],
       "optional_inputs": [],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "parameter_schemas": {
+        "task_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
     },
     {
       "id": "lookup_collection_entities",
@@ -3142,9 +3195,9 @@
       ],
       "actor": "admin",
       "input_fields": [
-        "lookup_kind",
+        "kind",
         "q",
-        "lookup_limit"
+        "limit"
       ],
       "output": "CollectionLookupResult",
       "rules": [
@@ -3155,18 +3208,39 @@
       "exceptions": "401 unauthenticated; 403 forbidden; 422 invalid_input; 503 upstream_unavailable",
       "mutates": false,
       "required_inputs": [
-        "lookup_kind",
+        "kind",
         "q"
       ],
       "optional_inputs": [
-        "lookup_limit"
+        "limit"
       ],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "parameter_schemas": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "institution",
+            "funder",
+            "field"
+          ]
+        },
+        "q": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      }
     },
     {
       "id": "estimate_collection_scope",
       "requirements": [
-        "FR01"
+        "FR01",
+        "FR02"
       ],
       "use_cases": [
         "UC01"
@@ -3189,7 +3263,8 @@
         "scope"
       ],
       "optional_inputs": [],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "body_schema": "EstimateCollectionScopeRequest"
     },
     {
       "id": "ai_extract_awards",
@@ -3202,7 +3277,7 @@
       ],
       "actor": "admin",
       "input_fields": [
-        "raw_announcement_text",
+        "raw_text",
         "announcement_url",
         "award_system",
         "award_year",
@@ -3217,7 +3292,7 @@
       "exceptions": "401 unauthenticated; 403 forbidden; 422 invalid_input",
       "mutates": false,
       "required_inputs": [
-        "raw_announcement_text",
+        "raw_text",
         "announcement_url"
       ],
       "optional_inputs": [
@@ -3225,7 +3300,8 @@
         "award_year",
         "source_code"
       ],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "body_schema": "AiExtractAwardsRequest"
     },
     {
       "id": "ai_list_scholar_candidates",
@@ -3264,7 +3340,46 @@
       ],
       "conditional_inputs": [
         "kind 与 pair_kind 只能传入一个，默认 all"
-      ]
+      ],
+      "parameter_schemas": {
+        "organization_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "all",
+            "contribution_link",
+            "scholar_merge"
+          ],
+          "default": "all"
+        },
+        "pair_kind": {
+          "type": "string",
+          "enum": [
+            "all",
+            "contribution_link",
+            "scholar_merge"
+          ],
+          "default": "all",
+          "description": "kind 的别名，不能同时传入两者"
+        },
+        "q": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        }
+      }
     },
     {
       "id": "ai_disambiguate_scholars",
@@ -3304,7 +3419,8 @@
       "conditional_inputs": [
         "提供 primary_scholar_id 或非空且不重复的 candidate_scholar_ids，合并时只能选择一位主学者。",
         "secondary_scholar_id 与 1 至 50 个 contribution_ids 二选一。提供机构时，署名必须属于该机构。"
-      ]
+      ],
+      "body_schema": "AiDisambiguateScholarsRequest"
     },
     {
       "id": "get_correction_target",
@@ -3332,7 +3448,20 @@
         "target_id"
       ],
       "optional_inputs": [],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "parameter_schemas": {
+        "target_type": {
+          "type": "string",
+          "enum": [
+            "achievement",
+            "scholar"
+          ]
+        },
+        "target_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
     },
     {
       "id": "get_admin_entity_context",
@@ -3362,7 +3491,21 @@
         "entity_id"
       ],
       "optional_inputs": [],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "parameter_schemas": {
+        "entity_type": {
+          "type": "string",
+          "enum": [
+            "achievement",
+            "scholar",
+            "organization"
+          ]
+        },
+        "entity_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
     },
     {
       "id": "get_admin_organization",
@@ -3388,7 +3531,13 @@
         "org_id"
       ],
       "optional_inputs": [],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "parameter_schemas": {
+        "org_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
     },
     {
       "id": "list_admin_privacy_requests",
@@ -3418,7 +3567,23 @@
         "status",
         "page_size"
       ],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "parameter_schemas": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "submitted",
+            "approved",
+            "rejected",
+            "withdrawn"
+          ]
+        },
+        "page_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      }
     },
     {
       "id": "batch_link_contributions",
@@ -3454,15 +3619,17 @@
         "evidence_url",
         "evidence_note"
       ],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "body_schema": "BatchLinkContributionsRequest"
     },
     {
       "id": "get_scholar_collaboration",
       "requirements": [
-        "FR07"
+        "FR07",
+        "FR13"
       ],
       "use_cases": [
-        "UC05"
+        "UC11"
       ],
       "actor": "public_visitor",
       "input_fields": [
@@ -3471,12 +3638,11 @@
         "year_to",
         "topic_id",
         "org_id",
-        "collaborator_limit"
+        "limit"
       ],
       "output": "ScholarCollaborationGraph",
       "rules": [
-        "DI20",
-        "DI22",
+        "DI21",
         "DI23"
       ],
       "success": "以指定学者为中心返回直接合作者列表、1.5 跳诱导关系子图（含中心—合作者及合作者—合作者边）及用于统一边证据分页的 EvidenceOnly 快照元数据，不受全图规模门槛阻断",
@@ -3490,17 +3656,43 @@
         "year_to",
         "topic_id",
         "org_id",
-        "collaborator_limit"
+        "limit"
       ],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "parameter_schemas": {
+        "scholar_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "year_from": {
+          "type": "integer"
+        },
+        "year_to": {
+          "type": "integer"
+        },
+        "topic_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "org_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      }
     },
     {
       "id": "find_direct_collaboration_path",
       "requirements": [
-        "FR07"
+        "FR07",
+        "FR13"
       ],
       "use_cases": [
-        "UC05"
+        "UC11"
       ],
       "actor": "public_visitor",
       "input_fields": [
@@ -3514,8 +3706,8 @@
       ],
       "output": "DirectCollaborationPath",
       "rules": [
-        "DI20",
-        "DI22"
+        "DI21",
+        "DI23"
       ],
       "success": "无需预加载全图，直接按需双向 BFS 计算两位公开学者间最短合著路径与逐边论文证据",
       "exceptions": "404 not_found; 422 invalid_input; 503 view_rebuilding",
@@ -3531,7 +3723,13 @@
         "org_id",
         "max_hops"
       ],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "body_schema": "DirectPathRequest",
+      "error_statuses": [
+        "404",
+        "422",
+        "503"
+      ]
     },
     {
       "id": "ai_dismiss_candidate",
@@ -3575,7 +3773,8 @@
         "scholar_merge 需提供另一位学者的 secondary_scholar_id",
         "contribution_link 需提供 organization_id 和非空 raw_name",
         "提供 primary_scholar_id 或非空且不重复的 candidate_scholar_ids，合并时只能选择一位主学者。"
-      ]
+      ],
+      "body_schema": "AiDismissCandidateRequest"
     },
     {
       "id": "set_account_role",
@@ -3609,7 +3808,14 @@
         "expected_version",
         "reason"
       ],
-      "optional_inputs": []
+      "optional_inputs": [],
+      "body_schema": "SetAccountRoleRequest",
+      "parameter_schemas": {
+        "account_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
     },
     {
       "id": "list_admin_inbox",
@@ -3646,7 +3852,35 @@
         "q",
         "offset",
         "limit"
-      ]
+      ],
+      "parameter_schemas": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "all",
+            "claim",
+            "submission",
+            "correction",
+            "privacy",
+            "dispute"
+          ],
+          "default": "all"
+        },
+        "q": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        }
+      }
     },
     {
       "id": "get_audit_log",
@@ -3674,45 +3908,6 @@
       "optional_inputs": []
     },
     {
-      "id": "create_ai_governance_run",
-      "actor": "admin",
-      "requirements": [
-        "FR04",
-        "FR11"
-      ],
-      "rules": [
-        "DI11",
-        "DI14"
-      ],
-      "use_cases": [
-        "UC08"
-      ],
-      "output": "AiGovernanceRun",
-      "success": "创建并排队执行 AI 治理任务",
-      "exceptions": "401 未登录，403 权限不足，422 参数无效，409 版本或状态冲突",
-      "mutates": true,
-      "conditional_inputs": [
-        "指定机构时范围为 organization，未指定时为 all_active_orgs。"
-      ],
-      "input_fields": [
-        "mode",
-        "scope_type",
-        "organization_id",
-        "tasks",
-        "min_confidence",
-        "max_items"
-      ],
-      "required_inputs": [],
-      "optional_inputs": [
-        "mode",
-        "scope_type",
-        "organization_id",
-        "tasks",
-        "min_confidence",
-        "max_items"
-      ]
-    },
-    {
       "id": "list_ai_governance_runs",
       "actor": "admin",
       "requirements": [
@@ -3721,24 +3916,58 @@
       ],
       "rules": [
         "DI11",
-        "DI14"
+        "DI14",
+        "DI33"
       ],
       "use_cases": [
         "UC08"
       ],
       "output": "AiGovernanceRunPage",
-      "success": "按创建时间倒序查询 AI 治理任务",
-      "exceptions": "401 未登录，403 权限不足，422 参数无效",
+      "success": "按创建时间倒序读取历史任务。status 与 item_kind 仅在明细列表中参与过滤。",
+      "exceptions": "400 请求参数无效，401 未登录，403 非管理员",
       "mutates": false,
       "conditional_inputs": [],
       "input_fields": [
         "offset",
-        "limit"
+        "limit",
+        "status",
+        "item_kind"
       ],
       "required_inputs": [],
       "optional_inputs": [
         "offset",
-        "limit"
+        "limit",
+        "status",
+        "item_kind"
+      ],
+      "parameter_schemas": {
+        "limit": {
+          "type": "integer",
+          "format": "int64",
+          "default": 20,
+          "description": "服务端限制在 1 至 100。"
+        },
+        "offset": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0,
+          "description": "负值按 0 处理。"
+        },
+        "status": {
+          "type": "string"
+        },
+        "item_kind": {
+          "type": "string"
+        }
+      },
+      "error_statuses": [
+        "400",
+        "401",
+        "403",
+        "503"
+      ],
+      "text_errors": [
+        "400"
       ]
     },
     {
@@ -3750,14 +3979,15 @@
       ],
       "rules": [
         "DI11",
-        "DI14"
+        "DI14",
+        "DI33"
       ],
       "use_cases": [
         "UC08"
       ],
       "output": "AiGovernanceRun",
       "success": "读取 AI 治理任务进度",
-      "exceptions": "401 未登录，403 权限不足，422 参数无效，404 记录不存在",
+      "exceptions": "400 请求参数无效，401 未登录，403 非管理员，404 历史任务不存在",
       "mutates": false,
       "conditional_inputs": [],
       "input_fields": [
@@ -3766,7 +3996,17 @@
       "required_inputs": [
         "run_id"
       ],
-      "optional_inputs": []
+      "optional_inputs": [],
+      "error_statuses": [
+        "400",
+        "401",
+        "403",
+        "404",
+        "503"
+      ],
+      "text_errors": [
+        "400"
+      ]
     },
     {
       "id": "list_ai_governance_run_items",
@@ -3777,14 +4017,15 @@
       ],
       "rules": [
         "DI11",
-        "DI14"
+        "DI14",
+        "DI33"
       ],
       "use_cases": [
         "UC08"
       ],
       "output": "AiGovernanceRunItemPage",
       "success": "按状态和类型查询治理明细",
-      "exceptions": "401 未登录，403 权限不足，422 参数无效，404 记录不存在",
+      "exceptions": "400 请求参数无效，401 未登录，403 非管理员，404 历史任务不存在",
       "mutates": false,
       "conditional_inputs": [],
       "input_fields": [
@@ -3802,66 +4043,43 @@
         "item_kind",
         "offset",
         "limit"
+      ],
+      "parameter_schemas": {
+        "limit": {
+          "type": "integer",
+          "format": "int64",
+          "default": 20,
+          "description": "服务端限制在 1 至 100。"
+        },
+        "offset": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0,
+          "description": "负值按 0 处理。"
+        },
+        "status": {
+          "type": "string"
+        },
+        "item_kind": {
+          "type": "string"
+        }
+      },
+      "error_statuses": [
+        "400",
+        "401",
+        "403",
+        "404",
+        "503"
+      ],
+      "text_errors": [
+        "400"
       ]
-    },
-    {
-      "id": "cancel_ai_governance_run",
-      "actor": "admin",
-      "requirements": [
-        "FR04",
-        "FR11"
-      ],
-      "rules": [
-        "DI11",
-        "DI14"
-      ],
-      "use_cases": [
-        "UC08"
-      ],
-      "output": "AiGovernanceRun",
-      "success": "请求取消排队或执行中的任务",
-      "exceptions": "401 未登录，403 权限不足，422 参数无效，404 记录不存在，409 版本或状态冲突",
-      "mutates": true,
-      "conditional_inputs": [],
-      "input_fields": [
-        "run_id"
-      ],
-      "required_inputs": [
-        "run_id"
-      ],
-      "optional_inputs": []
-    },
-    {
-      "id": "retry_ai_governance_run",
-      "actor": "admin",
-      "requirements": [
-        "FR04",
-        "FR11"
-      ],
-      "rules": [
-        "DI11",
-        "DI14"
-      ],
-      "use_cases": [
-        "UC08"
-      ],
-      "output": "AiGovernanceRun",
-      "success": "将已结束任务的失败项重新排队",
-      "exceptions": "401 未登录，403 权限不足，422 参数无效，404 记录不存在，409 版本或状态冲突",
-      "mutates": true,
-      "conditional_inputs": [],
-      "input_fields": [
-        "run_id"
-      ],
-      "required_inputs": [
-        "run_id"
-      ],
-      "optional_inputs": []
     },
     {
       "id": "get_scholar_portal",
       "actor": "active_owner",
       "requirements": [
+        "FR08",
         "FR11"
       ],
       "rules": [
@@ -3881,7 +4099,13 @@
       "required_inputs": [
         "scholar_id"
       ],
-      "optional_inputs": []
+      "optional_inputs": [],
+      "parameter_schemas": {
+        "scholar_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
     },
     {
       "id": "get_scholar_binding_status",
@@ -3907,7 +4131,13 @@
       "required_inputs": [
         "scholar_id"
       ],
-      "optional_inputs": []
+      "optional_inputs": [],
+      "parameter_schemas": {
+        "scholar_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
     },
     {
       "id": "get_collaboration_overview",
@@ -3941,7 +4171,23 @@
         "year_from",
         "year_to"
       ],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "parameter_schemas": {
+        "org_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "topic_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "year_from": {
+          "type": "integer"
+        },
+        "year_to": {
+          "type": "integer"
+        }
+      }
     },
     {
       "id": "get_collaboration_teams",
@@ -3966,7 +4212,8 @@
       "output": "CollaborationTeams",
       "rules": [
         "DI21",
-        "DI23"
+        "DI23",
+        "DI34"
       ],
       "success": "按可选机构、主题、年份、聚类粒度、数量上限与检索词返回团队聚合超图（含预计算坐标、跨团边、规模分桶与匹配团队列表）及 EvidenceOnly 快照信封；高频大校切片读取离线星图（atlas），其余切片走实时聚类引擎（realtime）",
       "exceptions": "400 invalid_request; 503 view_rebuilding",
@@ -3981,7 +4228,50 @@
         "max_teams",
         "q"
       ],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "parameter_schemas": {
+        "org_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "topic_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "year_from": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 2100
+        },
+        "year_to": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 2100
+        },
+        "granularity": {
+          "type": "string",
+          "enum": [
+            "coarse",
+            "standard",
+            "fine"
+          ],
+          "default": "standard"
+        },
+        "max_teams": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3500,
+          "default": 2000
+        },
+        "q": {
+          "type": "string",
+          "maxLength": 100
+        }
+      },
+      "error_statuses": [
+        "400",
+        "503"
+      ]
     },
     {
       "id": "get_collaboration_team_detail",
@@ -4002,7 +4292,8 @@
       "output": "CollaborationTeamDetail",
       "rules": [
         "DI21",
-        "DI23"
+        "DI23",
+        "DI34"
       ],
       "success": "绑定超图快照 data_version 下钻返回团队内部学者网络（含核心带头人标志与对外桥梁团队引用）及新签发的学者级 EvidenceOnly 快照元数据，供直接复用学者边证据分页接口",
       "exceptions": "400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding",
@@ -4014,7 +4305,28 @@
       "optional_inputs": [
         "limit"
       ],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "parameter_schemas": {
+        "team_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "data_version": {
+          "type": "integer"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 200,
+          "default": 120
+        }
+      },
+      "error_statuses": [
+        "400",
+        "404",
+        "410",
+        "503"
+      ]
     },
     {
       "id": "get_collaboration_team_edge_evidence",
@@ -4035,7 +4347,8 @@
       "output": "AchievementPage",
       "rules": [
         "DI21",
-        "DI23"
+        "DI23",
+        "DI34"
       ],
       "success": "绑定超图快照 data_version 分页返回跨团队合著论文证据（复用 AchievementPage / Resp_AchievementPage）；逐页实时核对 published 状态与双方团队公开作者存在性",
       "exceptions": "400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding",
@@ -4049,7 +4362,35 @@
         "page_size",
         "cursor"
       ],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "parameter_schemas": {
+        "source_team_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "target_team_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "data_version": {
+          "type": "integer"
+        },
+        "page_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 20
+        },
+        "cursor": {
+          "type": "string"
+        }
+      },
+      "error_statuses": [
+        "400",
+        "404",
+        "410",
+        "503"
+      ]
     },
     {
       "id": "get_keyword_insights",
@@ -4073,7 +4414,8 @@
       "output": "KeywordInsights",
       "rules": [
         "DI21",
-        "DI22"
+        "DI22",
+        "DI35"
       ],
       "success": "按成果类型、年份、学科和机构汇总热词。归并同义词后排名，返回原词、年度覆盖率、完整序列和同比变化。",
       "exceptions": "422 INVALID_INPUT，503 VIEW_REBUILDING",
@@ -4089,11 +4431,17 @@
         "sort_by",
         "top_n"
       ],
-      "conditional_inputs": []
+      "conditional_inputs": [],
+      "body_schema": "KeywordInsightsQuery",
+      "error_statuses": [
+        "422",
+        "503"
+      ]
     },
     {
       "id": "get_public_home_overview",
       "requirements": [
+        "FR06",
         "FR12"
       ],
       "use_cases": [
@@ -4105,7 +4453,8 @@
       "rules": [
         "DI21",
         "DI22",
-        "DI23"
+        "DI23",
+        "DI35"
       ],
       "success": "汇总真实公开成果、学科、机构、热词、学者和近期成果。团队星图未就绪时返回空快照。",
       "exceptions": "服务不可用时返回统一错误响应。",
@@ -4113,7 +4462,528 @@
       "required_inputs": [],
       "optional_inputs": [],
       "conditional_inputs": []
+    },
+    {
+      "id": "generate_benchmark_dataset",
+      "actor": "deployment_operator",
+      "requirements": [
+        "FR15"
+      ],
+      "rules": [
+        "DI25",
+        "DI28",
+        "DI36"
+      ],
+      "use_cases": [
+        "UC12"
+      ],
+      "input_fields": [
+        "command",
+        "path"
+      ],
+      "required_inputs": [
+        "command"
+      ],
+      "optional_inputs": [
+        "path"
+      ],
+      "conditional_inputs": [],
+      "mutates": true,
+      "output": "DatasetResult",
+      "success": "gen-dataset 校验归档种子并输出报告，或生成种子、演示集、基准集及查询文件并打印输出路径。",
+      "exceptions": "参数、归档校验或文件读写失败时返回非零退出码。"
+    },
+    {
+      "id": "get_health",
+      "requirements": [
+        "FR15"
+      ],
+      "use_cases": [
+        "UC12"
+      ],
+      "actor": "public",
+      "input_fields": [],
+      "output": "HealthResponse",
+      "rules": [
+        "DI24",
+        "DI27",
+        "DI36"
+      ],
+      "success": "数据库可达时返回服务状态与当前渠道能力。",
+      "exceptions": "503 DATABASE_UNAVAILABLE 或 REQUEST_TIMEOUT",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [],
+      "conditional_inputs": [],
+      "error_statuses": [
+        "503"
+      ]
+    },
+    {
+      "id": "find_collaboration_path",
+      "requirements": [
+        "FR13"
+      ],
+      "use_cases": [
+        "UC11"
+      ],
+      "actor": "public",
+      "input_fields": [
+        "source_scholar_id",
+        "target_scholar_id",
+        "graph_query"
+      ],
+      "output": "PathResult",
+      "rules": [
+        "DI21",
+        "DI23"
+      ],
+      "success": "在完整过滤子图上确定性BFS返回最短路径及边证据；下架后逐边核对公开状态，不暴露已下架论文（DI21/DI23）",
+      "exceptions": "409 QUERY_CHANGED，410 CURSOR_EXPIRED，422 INVALID_INPUT、RANGE_TOO_LARGE 或 ENDPOINT_OUTSIDE_SCOPE，503 VIEW_REBUILDING",
+      "mutates": false,
+      "required_inputs": [
+        "source_scholar_id",
+        "target_scholar_id",
+        "graph_query"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": [],
+      "body_schema": "PathRequest",
+      "error_statuses": [
+        "409",
+        "410",
+        "422",
+        "503"
+      ]
+    },
+    {
+      "id": "get_ai_governance_overview",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "actor": "admin",
+      "input_fields": [],
+      "output": "AiGovernanceOverview",
+      "rules": [
+        "DI33"
+      ],
+      "success": "汇总案件、脏桶、当日用量、四类成果覆盖率、模型和策略。",
+      "exceptions": "401 未登录，403 非管理员，500 查询失败",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [],
+      "conditional_inputs": [],
+      "error_statuses": [
+        "401",
+        "403",
+        "503"
+      ]
+    },
+    {
+      "id": "update_ai_governance_policy",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "auto_enabled",
+        "auto_link_min_confidence",
+        "auto_merge_min_confidence",
+        "daily_token_limit",
+        "daily_cost_limit_fen",
+        "max_concurrency"
+      ],
+      "output": "AiGovernancePolicy",
+      "rules": [
+        "DI33"
+      ],
+      "success": "保存并返回自动治理策略。",
+      "exceptions": "401 未登录，403 权限或 CSRF 校验失败，422 输入无效",
+      "mutates": true,
+      "required_inputs": [
+        "auto_enabled",
+        "auto_link_min_confidence",
+        "auto_merge_min_confidence",
+        "daily_token_limit",
+        "daily_cost_limit_fen",
+        "max_concurrency"
+      ],
+      "optional_inputs": [],
+      "conditional_inputs": [],
+      "body_schema": "AiGovernancePolicy",
+      "error_statuses": [
+        "400",
+        "401",
+        "403",
+        "413",
+        "422",
+        "503"
+      ]
+    },
+    {
+      "id": "trigger_ai_governance_sweep",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "actor": "admin",
+      "input_fields": [],
+      "output": "AiSweepResult",
+      "rules": [
+        "DI33"
+      ],
+      "success": "重置失败或租约过期的脏桶，返回巡检是否新启动。",
+      "exceptions": "401 未登录，403 权限或 CSRF 校验失败，422 输入无效",
+      "mutates": true,
+      "required_inputs": [],
+      "optional_inputs": [],
+      "conditional_inputs": [],
+      "body_schema": "AiSweepRequest",
+      "success_status": "202",
+      "body_required": false,
+      "error_statuses": [
+        "400",
+        "401",
+        "403",
+        "422",
+        "503"
+      ],
+      "text_errors": [
+        "400"
+      ]
+    },
+    {
+      "id": "list_ai_governance_cases",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "state",
+        "case_kind",
+        "organization_id",
+        "q",
+        "limit",
+        "offset"
+      ],
+      "output": "AiGovernanceCasePage",
+      "rules": [
+        "DI33"
+      ],
+      "success": "分页查询案件、署名作品与候选学者。",
+      "exceptions": "400 查询参数无效，401 未登录，403 非管理员",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [
+        "state",
+        "case_kind",
+        "organization_id",
+        "q",
+        "limit",
+        "offset"
+      ],
+      "conditional_inputs": [],
+      "parameter_schemas": {
+        "state": {
+          "type": "string"
+        },
+        "case_kind": {
+          "type": "string"
+        },
+        "organization_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "q": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "format": "int64",
+          "default": 20,
+          "description": "服务端限制在 1 至 100。"
+        },
+        "offset": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0,
+          "description": "负值按 0 处理。"
+        }
+      },
+      "error_statuses": [
+        "400",
+        "401",
+        "403",
+        "503"
+      ],
+      "text_errors": [
+        "400"
+      ]
+    },
+    {
+      "id": "decide_ai_governance_case",
+      "requirements": [
+        "FR04",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "case_id",
+        "action",
+        "target_scholar_id",
+        "reason"
+      ],
+      "output": "AiDecisionResult",
+      "rules": [
+        "DI33"
+      ],
+      "success": "暂缓时只返回状态，执行裁决时返回决定编号和关联数。",
+      "exceptions": "401 未登录，403 权限或 CSRF 校验失败，422 输入无效，409 版本或状态冲突",
+      "mutates": true,
+      "required_inputs": [
+        "case_id",
+        "action"
+      ],
+      "optional_inputs": [
+        "target_scholar_id",
+        "reason"
+      ],
+      "conditional_inputs": [
+        "link 要求提供目标学者。merge 要求案件为双候选学者对，默认保留第一位。"
+      ],
+      "body_schema": "AiCaseDecision",
+      "error_statuses": [
+        "400",
+        "401",
+        "403",
+        "409",
+        "413",
+        "422",
+        "503"
+      ],
+      "text_errors": [
+        "400"
+      ]
+    },
+    {
+      "id": "list_ai_governance_decisions",
+      "requirements": [
+        "FR04",
+        "FR11",
+        "FR15"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "sort",
+        "decided_by_kind",
+        "decision_kind",
+        "undone",
+        "q",
+        "limit",
+        "offset"
+      ],
+      "output": "AiDecisionPage",
+      "rules": [
+        "DI33"
+      ],
+      "success": "按置信度或时间查询决定、撤销标志与投影进度。",
+      "exceptions": "400 查询参数无效，401 未登录，403 非管理员，422 排序参数无效",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [
+        "sort",
+        "decided_by_kind",
+        "decision_kind",
+        "undone",
+        "q",
+        "limit",
+        "offset"
+      ],
+      "conditional_inputs": [],
+      "parameter_schemas": {
+        "sort": {
+          "type": "string",
+          "enum": [
+            "confidence_asc",
+            "newest"
+          ],
+          "default": "confidence_asc"
+        },
+        "decided_by_kind": {
+          "type": "string"
+        },
+        "decision_kind": {
+          "type": "string"
+        },
+        "undone": {
+          "type": "boolean"
+        },
+        "q": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "format": "int64",
+          "default": 20,
+          "description": "服务端限制在 1 至 100。"
+        },
+        "offset": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0,
+          "description": "负值按 0 处理。"
+        }
+      },
+      "error_statuses": [
+        "400",
+        "401",
+        "403",
+        "422",
+        "503"
+      ],
+      "text_errors": [
+        "400"
+      ]
+    },
+    {
+      "id": "undo_ai_governance_decision",
+      "requirements": [
+        "FR04",
+        "FR11",
+        "FR16"
+      ],
+      "use_cases": [
+        "UC08"
+      ],
+      "actor": "admin",
+      "input_fields": [
+        "decision_id",
+        "add_exclusion",
+        "reason"
+      ],
+      "output": "AiUndoResult",
+      "rules": [
+        "DI33"
+      ],
+      "success": "同一事务内恢复关联并登记撤销决定。",
+      "exceptions": "401 未登录，403 权限或 CSRF 校验失败，409 UNDO_CONFLICT，422 输入无效",
+      "mutates": true,
+      "required_inputs": [
+        "decision_id",
+        "add_exclusion"
+      ],
+      "optional_inputs": [
+        "reason"
+      ],
+      "conditional_inputs": [],
+      "body_schema": "AiUndoRequest",
+      "error_statuses": [
+        "400",
+        "401",
+        "403",
+        "404",
+        "409",
+        "413",
+        "422",
+        "503"
+      ],
+      "text_errors": [
+        "400"
+      ]
+    },
+    {
+      "id": "list_suggested_contributions",
+      "requirements": [
+        "FR09",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "actor": "authenticated",
+      "input_fields": [],
+      "output": "SuggestedContributions",
+      "rules": [
+        "DI18",
+        "DI33"
+      ],
+      "success": "按当前账号有效绑定返回最多 100 条疑似成果。",
+      "exceptions": "401 未登录，500 查询失败",
+      "mutates": false,
+      "required_inputs": [],
+      "optional_inputs": [],
+      "conditional_inputs": [],
+      "error_statuses": [
+        "401",
+        "503"
+      ]
+    },
+    {
+      "id": "respond_suggested_contribution",
+      "requirements": [
+        "FR09",
+        "FR11"
+      ],
+      "use_cases": [
+        "UC07"
+      ],
+      "actor": "authenticated",
+      "input_fields": [
+        "case_id",
+        "action",
+        "scholar_id"
+      ],
+      "output": "AiAppliedDecision",
+      "rules": [
+        "DI18",
+        "DI33"
+      ],
+      "success": "确认或拒绝当前绑定学者的成果建议。",
+      "exceptions": "401 未登录，403 CSRF 校验失败，409 无法唯一确定绑定学者，422 输入无效",
+      "mutates": true,
+      "required_inputs": [
+        "case_id",
+        "action"
+      ],
+      "optional_inputs": [
+        "scholar_id"
+      ],
+      "conditional_inputs": [],
+      "body_schema": "SuggestionResponse",
+      "error_statuses": [
+        "400",
+        "401",
+        "403",
+        "409",
+        "413",
+        "422",
+        "503"
+      ],
+      "text_errors": [
+        "400"
+      ]
     }
   ],
-  "version": "2.2"
+  "version": "3.0"
 }

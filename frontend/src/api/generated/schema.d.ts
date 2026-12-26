@@ -48,6 +48,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/accounts/{account_id}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * set_account_role (wave1)
+         * @description 修改账号角色并撤销角色变更账号的会话
+         *
+         *     规则：DI01, DI03；异常：401 未登录，403 权限不足，422 参数无效，404 记录不存在，409 版本或状态冲突
+         */
+        post: operations["set_account_role"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/accounts/{account_id}/status": {
         parameters: {
             query?: never;
@@ -114,6 +136,314 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/ai/disambiguate-scholars": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * ai_disambiguate_scholars (wave2)
+         * @description 综合跨源成果、机构与合作者信号执行只读 AI 消歧研判并返回结构化理由，不直接修改数据库
+         *
+         *     规则：DI11, DI14；异常：401 unauthenticated; 403 forbidden; 404 not_found; 422 invalid_input
+         */
+        post: operations["ai_disambiguate_scholars"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/dismiss-candidate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * ai_dismiss_candidate (wave2)
+         * @description 保存排除决定并记录审计。学者合并按无序学者对排除，署名关联按学者、机构和去除首尾空格并转小写的署名排除。
+         *
+         *     规则：DI11, DI14；异常：401 unauthenticated; 403 forbidden; 404 not_found; 422 invalid_input
+         */
+        post: operations["ai_dismiss_candidate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/extract-awards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * ai_extract_awards (wave2)
+         * @description 将非结构化获奖公告解析为待人工核验记录并执行规则预检，不直接写入权威库
+         *
+         *     规则：DI09, DI10；异常：401 unauthenticated; 403 forbidden; 422 invalid_input
+         */
+        post: operations["ai_extract_awards"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/governance/cases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * list_ai_governance_cases (wave2)
+         * @description 分页查询案件、署名作品与候选学者。
+         *
+         *     规则：DI33；异常：400 查询参数无效，401 未登录，403 非管理员
+         */
+        get: operations["list_ai_governance_cases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/governance/cases/{case_id}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * decide_ai_governance_case (wave2)
+         * @description 暂缓时只返回状态，执行裁决时返回决定编号和关联数。
+         *
+         *     规则：DI33；异常：401 未登录，403 权限或 CSRF 校验失败，422 输入无效，409 版本或状态冲突
+         */
+        post: operations["decide_ai_governance_case"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/governance/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * list_ai_governance_decisions (wave2)
+         * @description 按置信度或时间查询决定、撤销标志与投影进度。
+         *
+         *     规则：DI33；异常：400 查询参数无效，401 未登录，403 非管理员，422 排序参数无效
+         */
+        get: operations["list_ai_governance_decisions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/governance/decisions/{decision_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * undo_ai_governance_decision (wave2)
+         * @description 同一事务内恢复关联并登记撤销决定。
+         *
+         *     规则：DI33；异常：401 未登录，403 权限或 CSRF 校验失败，409 UNDO_CONFLICT，422 输入无效
+         */
+        post: operations["undo_ai_governance_decision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/governance/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * get_ai_governance_overview (wave2)
+         * @description 汇总案件、脏桶、当日用量、四类成果覆盖率、模型和策略。
+         *
+         *     规则：DI33；异常：401 未登录，403 非管理员，500 查询失败
+         */
+        get: operations["get_ai_governance_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/governance/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * update_ai_governance_policy (wave2)
+         * @description 保存并返回自动治理策略。
+         *
+         *     规则：DI33；异常：401 未登录，403 权限或 CSRF 校验失败，422 输入无效
+         */
+        put: operations["update_ai_governance_policy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/governance/sweep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * trigger_ai_governance_sweep (wave2)
+         * @description 重置失败或租约过期的脏桶，返回巡检是否新启动。
+         *
+         *     规则：DI33；异常：401 未登录，403 权限或 CSRF 校验失败，422 输入无效
+         */
+        post: operations["trigger_ai_governance_sweep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * list_ai_governance_runs (wave2)
+         * @description 按创建时间倒序读取历史任务。status 与 item_kind 仅在明细列表中参与过滤。
+         *
+         *     规则：DI11, DI14, DI33；异常：400 请求参数无效，401 未登录，403 非管理员
+         */
+        get: operations["list_ai_governance_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * get_ai_governance_run (wave2)
+         * @description 读取 AI 治理任务进度
+         *
+         *     规则：DI11, DI14, DI33；异常：400 请求参数无效，401 未登录，403 非管理员，404 历史任务不存在
+         */
+        get: operations["get_ai_governance_run"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/runs/{run_id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * list_ai_governance_run_items (wave2)
+         * @description 按状态和类型查询治理明细
+         *
+         *     规则：DI11, DI14, DI33；异常：400 请求参数无效，401 未登录，403 非管理员，404 历史任务不存在
+         */
+        get: operations["list_ai_governance_run_items"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai/scholar-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * ai_list_scholar_candidates (wave2)
+         * @description 按机构和候选类型召回学者合并与署名关联候选，按未关联署名总数降序返回署名组，每组最多展示 50 条样本。
+         *
+         *     规则：DI11, DI14；异常：401 unauthenticated; 403 forbidden; 422 invalid_input
+         */
+        get: operations["ai_list_scholar_candidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/audit-logs": {
         parameters: {
             query?: never;
@@ -128,6 +458,28 @@ export interface paths {
          *     规则：DI19；异常：422 date_range; 403 unauthorized
          */
         get: operations["query_audit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/audit-logs/{audit_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * get_audit_log (wave1)
+         * @description 读取单条审计日志
+         *
+         *     规则：DI19；异常：401 未登录，403 权限不足，422 参数无效，404 记录不存在
+         */
+        get: operations["get_audit_log"];
         put?: never;
         post?: never;
         delete?: never;
@@ -280,6 +632,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/collection-tasks/{task_id}/records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * get_collection_task_records (wave2)
+         * @description 返回指定采集任务的最新入库成果样本、隔离记录样本与隔离原因统计
+         *
+         *     规则：DI07, DI10；异常：401 unauthenticated; 403 forbidden; 404 not_found
+         */
+        get: operations["get_collection_task_records"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/collection-tasks/{task_id}/resume": {
         parameters: {
             query?: never;
@@ -318,6 +692,72 @@ export interface paths {
          *     规则：DI09；异常：422 invalid_input; 409 version_or_state_conflict
          */
         post: operations["stop_collection_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/collection/estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * estimate_collection_scope (wave2)
+         * @description 校验采集参数并实时测算命中总量、预计请求数与耗时
+         *
+         *     规则：DI07, DI23；异常：401 unauthenticated; 403 forbidden; 422 invalid_scope; 503 upstream_unavailable
+         */
+        post: operations["estimate_collection_scope"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/collection/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * lookup_collection_entities (wave2)
+         * @description 代理检索全球开放学术机构、基金与学科字典，返回标准化 ID 与名称
+         *
+         *     规则：DI07, DI23；异常：401 unauthenticated; 403 forbidden; 422 invalid_input; 503 upstream_unavailable
+         */
+        get: operations["lookup_collection_entities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/contributions/batch-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * batch_link_contributions (wave2)
+         * @description 批量将未关联成果贡献挂接至目标学者，同步刷新受影响学者版本与索引事件并返回逐项结果
+         *
+         *     规则：DI11, DI14, DI17；异常：401 unauthenticated; 403 forbidden; 422 invalid_input
+         */
+        post: operations["batch_link_contributions"];
         delete?: never;
         options?: never;
         head?: never;
@@ -434,6 +874,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/entities/{entity_type}/{entity_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * get_admin_entity_context (wave2)
+         * @description 返回后台合并、拆分与字段治理所需的当前版本、来源记录、贡献关系与人工覆盖状态
+         *
+         *     规则：DI14, DI17；异常：401 unauthenticated; 403 forbidden; 404 not_found
+         */
+        get: operations["get_admin_entity_context"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/field-decisions/clear": {
         parameters: {
             query?: never;
@@ -522,6 +984,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * list_admin_inbox (wave1)
+         * @description 按关键词统计各类待办并返回所选类型的分页结果
+         *
+         *     规则：DI12, DI18, DI19；异常：401 未登录，403 权限不足，422 参数无效
+         */
+        get: operations["list_admin_inbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/organizations": {
         parameters: {
             query?: never;
@@ -566,6 +1050,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/organizations/{org_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * get_admin_organization (wave2)
+         * @description 完整回显标准机构名称、别名、国家代码、机构邮箱域名与来源映射
+         *
+         *     规则：DI12, DI14；异常：401 unauthenticated; 403 forbidden; 404 not_found
+         */
+        get: operations["get_admin_organization"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * get_admin_overview (wave2)
+         * @description 返回后台运行总览聚合（成果规模、待审积压、采集与投影状态、最近任务与数据源健康度）
+         *
+         *     规则：DI01, DI26；异常：401 unauthenticated; 403 forbidden
+         */
+        get: operations["get_admin_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/ownership-disputes/{dispute_id}/decision": {
         parameters: {
             query?: never;
@@ -582,6 +1110,28 @@ export interface paths {
          *     规则：DI14, DI18；异常：403 involved; 409 stale_binding
          */
         post: operations["decide_ownership_dispute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/privacy-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * list_admin_privacy_requests (wave2)
+         * @description 返回排除回避案件后的管理员隐私异议待办摘要列表
+         *
+         *     规则：DI04, DI32；异常：401 unauthenticated; 403 forbidden
+         */
+        get: operations["list_admin_privacy_requests"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -808,6 +1358,28 @@ export interface paths {
          *     规则：DI07, DI09；异常：422 invalid_input; 409 version_or_state_conflict
          */
         post: operations["save_source"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * get_source (wave2)
+         * @description 按公开 UUID 返回单个数据源完整配置与状态
+         *
+         *     规则：DI07, DI23；异常：401 unauthenticated; 403 forbidden; 404 not_found
+         */
+        get: operations["get_source"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1392,6 +1964,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/collaboration/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * get_collaboration_overview (wave2)
+         * @description 按可选机构、主题和年份范围返回代表性合作聚类骨架子图（representative_clusters）及 EvidenceOnly 快照信封元数据，不影响 /collaboration/graph 与 /collaboration/shortest-path 的 DI23 全图规则
+         *
+         *     规则：DI21, DI23；异常：422 invalid_input; 503 view_rebuilding
+         */
+        get: operations["get_collaboration_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaboration/path": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * find_collaboration_path (wave1)
+         * @description 在完整过滤子图上确定性BFS返回最短路径及边证据；下架后逐边核对公开状态，不暴露已下架论文（DI21/DI23）
+         *
+         *     规则：DI21, DI23；异常：409 QUERY_CHANGED，410 CURSOR_EXPIRED，422 INVALID_INPUT、RANGE_TOO_LARGE 或 ENDPOINT_OUTSIDE_SCOPE，503 VIEW_REBUILDING
+         */
+        post: operations["find_collaboration_path"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaboration/path-direct": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * find_direct_collaboration_path (wave2)
+         * @description 无需预加载全图，直接按需双向 BFS 计算两位公开学者间最短合著路径与逐边论文证据
+         *
+         *     规则：DI21, DI23；异常：404 not_found; 422 invalid_input; 503 view_rebuilding
+         */
+        post: operations["find_direct_collaboration_path"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaboration/scholars/{scholar_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * get_scholar_collaboration (wave2)
+         * @description 以指定学者为中心返回直接合作者列表、1.5 跳诱导关系子图（含中心—合作者及合作者—合作者边）及用于统一边证据分页的 EvidenceOnly 快照元数据，不受全图规模门槛阻断
+         *
+         *     规则：DI21, DI23；异常：404 not_found; 422 invalid_input; 503 view_rebuilding
+         */
+        get: operations["get_scholar_collaboration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/collaboration/shortest-path": {
         parameters: {
             query?: never;
@@ -1405,9 +2065,97 @@ export interface paths {
          * get_shortest_path (wave1)
          * @description 在完整过滤子图上确定性BFS返回最短路径及边证据；下架后逐边核对公开状态，不暴露已下架论文（DI21/DI23）
          *
-         *     规则：DI21, DI23；异常：422 RANGE_TOO_LARGE; 422 ENDPOINT_OUTSIDE_SCOPE; 503 VIEW_REBUILDING
+         *     规则：DI21, DI23；异常：409 QUERY_CHANGED，410 CURSOR_EXPIRED，422 INVALID_INPUT、RANGE_TOO_LARGE 或 ENDPOINT_OUTSIDE_SCOPE，503 VIEW_REBUILDING
          */
         post: operations["get_shortest_path"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaboration/team-edges/{source_team_id}/{target_team_id}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * get_collaboration_team_edge_evidence (wave2)
+         * @description 绑定超图快照 data_version 分页返回跨团队合著论文证据（复用 AchievementPage / Resp_AchievementPage）；逐页实时核对 published 状态与双方团队公开作者存在性
+         *
+         *     规则：DI21, DI23, DI34；异常：400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding
+         */
+        get: operations["get_collaboration_team_edge_evidence"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaboration/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * get_collaboration_teams (wave2)
+         * @description 按可选机构、主题、年份、聚类粒度、数量上限与检索词返回团队聚合超图（含预计算坐标、跨团边、规模分桶与匹配团队列表）及 EvidenceOnly 快照信封；高频大校切片读取离线星图（atlas），其余切片走实时聚类引擎（realtime）
+         *
+         *     规则：DI21, DI23, DI34；异常：400 invalid_request; 503 view_rebuilding
+         */
+        get: operations["get_collaboration_teams"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaboration/teams/{team_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * get_collaboration_team_detail (wave2)
+         * @description 绑定超图快照 data_version 下钻返回团队内部学者网络（含核心带头人标志与对外桥梁团队引用）及新签发的学者级 EvidenceOnly 快照元数据，供直接复用学者边证据分页接口
+         *
+         *     规则：DI21, DI23, DI34；异常：400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding
+         */
+        get: operations["get_collaboration_team_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/correction-targets/{target_type}/{target_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * get_correction_target (wave2)
+         * @description 返回目标成果或学者的当前版本与可更正字段当前值，消除手填版本号与抄写当前值
+         *
+         *     规则：DI15, DI17；异常：401 unauthenticated; 403 forbidden; 404 not_found
+         */
+        get: operations["get_correction_target"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1496,6 +2244,28 @@ export interface paths {
          *     规则：DI12, DI13, DI15, DI30；异常：422 invalid_input; 409 version_or_state_conflict
          */
         post: operations["submit_governance_issue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * get_health (wave1)
+         * @description 数据库可达时返回服务状态与当前渠道能力。
+         *
+         *     规则：DI24, DI27, DI36；异常：503 DATABASE_UNAVAILABLE 或 REQUEST_TIMEOUT
+         */
+        get: operations["get_health"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1662,6 +2432,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/portal/suggested-contributions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * list_suggested_contributions (wave2)
+         * @description 按当前账号有效绑定返回最多 100 条疑似成果。
+         *
+         *     规则：DI18, DI33；异常：401 未登录，500 查询失败
+         */
+        get: operations["list_suggested_contributions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal/suggested-contributions/{case_id}/respond": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * respond_suggested_contribution (wave2)
+         * @description 确认或拒绝当前绑定学者的成果建议。
+         *
+         *     规则：DI18, DI33；异常：401 未登录，403 CSRF 校验失败，409 无法唯一确定绑定学者，422 输入无效
+         */
+        post: operations["respond_suggested_contribution"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/privacy-requests": {
         parameters: {
             query?: never;
@@ -1722,6 +2536,28 @@ export interface paths {
          *     规则：DI32；异常：403 not_requester_or_invalid_token; 404 missing; 409 version_or_state_conflict; 422 invalid_input
          */
         post: operations["withdraw_privacy_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/home-overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * get_public_home_overview (wave1)
+         * @description 汇总真实公开成果、学科、机构、热词、学者和近期成果。团队星图未就绪时返回空快照。
+         *
+         *     规则：DI21, DI22, DI23, DI35；异常：服务不可用时返回统一错误响应。
+         */
+        get: operations["get_public_home_overview"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1794,6 +2630,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scholars/{scholar_id}/binding-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * get_scholar_binding_status (wave1)
+         * @description 查询学者绑定状态及当前账号是否为持有人
+         *
+         *     规则：DI18, DI32；异常：401 未登录，403 权限不足，422 参数无效，404 记录不存在
+         */
+        get: operations["get_scholar_binding_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scholars/{scholar_id}/binding/release": {
         parameters: {
             query?: never;
@@ -1823,7 +2681,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 读取本人绑定的学者门户 */
+        /**
+         * get_scholar_portal (wave1)
+         * @description 读取本人绑定的学者门户
+         *
+         *     规则：DI12；异常：401 未登录，403 权限不足，422 参数无效，404 记录不存在
+         */
         get: operations["get_scholar_portal"];
         put?: never;
         post?: never;
@@ -1877,6 +2740,28 @@ export interface paths {
          *     规则：DI20, DI21；异常：422 invalid; 400 bad_cursor; 409 query_changed; 410 cursor_expired
          */
         post: operations["search_scholars"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/statistics/keyword-insights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * get_keyword_insights (wave1)
+         * @description 按成果类型、年份、学科和机构汇总热词。归并同义词后排名，返回原词、年度覆盖率、完整序列和同比变化。
+         *
+         *     规则：DI21, DI22, DI35；异常：422 INVALID_INPUT，503 VIEW_REBUILDING
+         */
+        post: operations["get_keyword_insights"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1980,568 +2865,11 @@ export interface paths {
         };
         /**
          * list_topics (wave1)
-         * @description 返回指定体系生效的分类树及未分类选项
+         * @description 按分类体系与版本分页查询学科，默认返回启用的学科。
          *
          *     规则：DI15, DI20；异常：422 unknown_system
          */
         get: operations["list_topics"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/overview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 获取后台运行总览聚合 */
-        get: operations["get_admin_overview"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/sources/{source_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 获取单个数据源详情 */
-        get: operations["get_source"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/collection-tasks/{task_id}/records": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 获取采集任务入库样本与隔离原因明细 */
-        get: operations["get_collection_task_records"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/collection/lookup": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 实时检索全球开放学术机构、基金与学科 */
-        get: operations["lookup_collection_entities"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/collection/estimate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 预估采集范围命中量与请求耗时 */
-        post: operations["estimate_collection_scope"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/ai/extract-awards": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** AI 提取非结构化获奖公告草稿并执行规则预检 */
-        post: operations["ai_extract_awards"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/ai/scholar-candidates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 召回跨语种学者消歧与未关联贡献候选 */
-        get: operations["ai_list_scholar_candidates"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/ai/disambiguate-scholars": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 只读 AI 研判两位学者或未关联贡献是否为同一人 */
-        post: operations["ai_disambiguate_scholars"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/correction-targets/{target_type}/{target_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 获取信息更正目标的当前版本与字段值 */
-        get: operations["get_correction_target"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/entities/{entity_type}/{entity_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 获取后台治理实体完整上下文（版本、来源、贡献与字段覆盖） */
-        get: operations["get_admin_entity_context"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/organizations/{org_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 获取标准机构完整详情（含别名、邮箱域名与来源映射） */
-        get: operations["get_admin_organization"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/privacy-requests": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 获取管理员隐私异议待办列表 */
-        get: operations["list_admin_privacy_requests"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/contributions/batch-link": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 批量关联未挂接成果贡献至目标学者 */
-        post: operations["batch_link_contributions"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/collaboration/scholars/{scholar_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 获取学者中心直接合作者与 1.5 跳诱导合著子图
-         * @description 以指定学者为中心返回直接合作者列表、1.5 跳诱导子图（同时包含中心—合作者与合作者—合作者边），以及用于统一边证据分页的 EvidenceOnly 快照元数据（data_version、snapshot_id、expires_at、generated_at、cutoff_at、data_scope、real_count、simulated_count）。不受全图规模门槛阻断。
-         */
-        get: operations["get_scholar_collaboration"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/collaboration/path-direct": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 独立计算两位公开学者之间的最短合著路径与逐边证据 */
-        post: operations["find_direct_collaboration_path"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/ai/dismiss-candidate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 忽略学者合并或署名关联候选并记录审计 */
-        post: operations["ai_dismiss_candidate"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/accounts/{account_id}/role": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 修改账号角色并撤销角色变更账号的会话 */
-        post: operations["set_account_role"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/ai/runs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 按创建时间倒序查询 AI 治理任务 */
-        get: operations["list_ai_governance_runs"];
-        put?: never;
-        /** 创建并排队执行 AI 治理任务 */
-        post: operations["create_ai_governance_run"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/ai/runs/{run_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 读取 AI 治理任务进度 */
-        get: operations["get_ai_governance_run"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/ai/runs/{run_id}/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 请求取消排队或执行中的任务 */
-        post: operations["cancel_ai_governance_run"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/ai/runs/{run_id}/items": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 按状态和类型查询治理明细 */
-        get: operations["list_ai_governance_run_items"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/ai/runs/{run_id}/retry": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 将已结束任务的失败项重新排队 */
-        post: operations["retry_ai_governance_run"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/audit-logs/{audit_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 读取单条审计日志 */
-        get: operations["get_audit_log"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/inbox": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 按关键词统计各类待办并返回所选类型的分页结果 */
-        get: operations["list_admin_inbox"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/scholars/{scholar_id}/binding-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 查询学者绑定状态及当前账号是否为持有人 */
-        get: operations["get_scholar_binding_status"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/collaboration/overview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 获取合作网络代表性聚类骨架总览
-         * @description 按可选机构、主题和年份筛选返回代表性合作聚类骨架子图（representative_clusters）及 EvidenceOnly 快照元数据；不改变 /collaboration/graph 与 /collaboration/shortest-path 上既有的 DI23 全图规则。
-         *
-         *     规则：DI21, DI23；异常：422 invalid_input; 503 view_rebuilding
-         */
-        get: operations["get_collaboration_overview"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/collaboration/teams": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 获取团队聚合超图（Level 0）
-         * @description 按可选机构、主题、年份、聚类粒度（coarse/standard/fine）、返回团队上限与检索词返回研究团队聚合超图、预计算坐标、MSF 与每团 Top-6 跨团边、规模分桶及 EvidenceOnly 快照元数据。全库与万人大校无附加筛选时读取离线预计算星图（source=atlas），其余切片走实时聚类引擎（source=realtime）。
-         *
-         *     规则：DI21, DI23；异常：400 invalid_request; 503 view_rebuilding
-         */
-        get: operations["get_collaboration_teams"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/collaboration/teams/{team_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 下钻获取研究团队内部学者网络（Level 1）
-         * @description 绑定超图快照 data_version 下钻返回目标团队内部学者网络（含核心带头人标志与对外桥梁团队引用），并签发新学者级 EvidenceOnly 快照以复用 /collaboration/edges/{source_scholar_id}/{target_scholar_id}/evidence。
-         *
-         *     规则：DI21, DI23；异常：400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding
-         */
-        get: operations["get_collaboration_team_detail"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/collaboration/team-edges/{source_team_id}/{target_team_id}/evidence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 分页获取跨团队合著边论文证据
-         * @description 绑定超图快照 data_version 按游标分页返回两团队之间的跨团合著论文证据；逐页实时核对 achievements.publication_status = 'published' 与双方团队公开作者存在性。响应体复用既有 Resp_AchievementPage（AchievementPage，同 /collaboration/edges/{source_scholar_id}/{target_scholar_id}/evidence）。
-         *
-         *     规则：DI21, DI23；异常：400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding
-         */
-        get: operations["get_collaboration_team_edge_evidence"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/statistics/keyword-insights": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * 查询热词洞察
-         * @description 按成果类型、年份、学科和机构汇总热词。归并同义词后排名，返回原词、年度覆盖率、完整序列和同比变化。
-         */
-        post: operations["get_keyword_insights"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/public/home-overview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 查询公开首页概览
-         * @description 汇总真实公开成果、学科、机构、热词、学者和近期成果。团队星图未就绪时返回空快照。
-         */
-        get: operations["get_public_home_overview"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2860,15 +3188,20 @@ export interface components {
             system_version?: string;
         };
         GraphQuery: {
+            /** @description 最晚为 UTC 当前年份的下一年，起年不得晚于止年。 */
             year_from?: number;
+            /** @description 最晚为 UTC 当前年份的下一年，起年不得晚于止年。 */
             year_to?: number;
+            /** @description 省略时使用空数组。 */
             topic_ids?: string[];
+            /** @description 省略时使用空数组。 */
             organization_ids?: string[];
             /**
              * @default real
-             * @enum {unknown}
+             * @enum {string}
              */
             data_scope: "real" | "simulated" | "mixed";
+            /** @description 正 i64 的十进制表示，无前导零。 */
             data_version?: string;
         };
         TopicSpec: {
@@ -3104,19 +3437,354 @@ export interface components {
                 status: "active" | "revoked";
             }[];
         };
+        PathRequest: {
+            /** Format: uuid */
+            source_scholar_id: string;
+            /** Format: uuid */
+            target_scholar_id: string;
+            graph_query: components["schemas"]["GraphQuery"];
+        };
+        GraphFiltersView: {
+            year_from?: number | null;
+            year_to?: number | null;
+            topic_ids?: string[];
+            organization_ids?: string[];
+            /** @enum {string} */
+            data_scope?: "real" | "simulated" | "mixed";
+        };
+        LocalPerson: {
+            /** Format: uuid */
+            scholar_id: string;
+            name: string;
+            affiliation: string | null;
+        };
+        LocalEvidence: {
+            /** Format: uuid */
+            source_id: string;
+            /** Format: uuid */
+            target_id: string;
+            weight: number;
+            evidence: {
+                /** Format: uuid */
+                achievement_id: string;
+                title: string;
+                statistical_year: number | null;
+            }[];
+        };
+        DirectPathRequest: {
+            /** Format: uuid */
+            from_scholar_id: string;
+            /** Format: uuid */
+            to_scholar_id: string;
+            year_from?: number | null;
+            year_to?: number | null;
+            topic_id?: string | null;
+            org_id?: string | null;
+            /** @default 4 */
+            max_hops: number | null;
+        };
+        CreateCollectionTaskRequest: {
+            /**
+             * Format: uuid
+             * @description See DI rules on its operation
+             */
+            source_id: string;
+            /** @description source-specific query, allowed years or registered document URL/file; no arbitrary domains */
+            scope: {
+                [key: string]: unknown;
+            };
+            estimated_total?: number | null;
+            /** @description See DI rules on its operation */
+            batch_size: number;
+            /**
+             * @description See DI rules on its operation
+             * @enum {string}
+             */
+            data_scope: "real" | "simulated";
+            /**
+             * Format: uuid
+             * @description See DI rules on its operation
+             */
+            preview_id?: string;
+            /** @description See DI rules on its operation */
+            mapping_version: string;
+        };
+        RegisterRequest: {
+            /** @description See DI rules on its operation */
+            username: string;
+            /** @description See DI rules on its operation */
+            password: string;
+            /**
+             * Format: email
+             * @description See DI rules on its operation
+             */
+            email: string;
+            /** @description 省略或全为空白时使用用户名 */
+            display_name?: string;
+        };
+        SupplementClaimRequest: {
+            /** @description create source/topic/mapping/submission/correction uses0 when no object ID; existing-object mutation requires>=1 */
+            expected_version: number;
+            /**
+             * @description See DI rules on its operation
+             * @enum {string}
+             */
+            control_channel: "email" | "orcid" | "manual";
+            materials: components["schemas"]["Material"][];
+            /**
+             * Format: email
+             * @description See DI rules on its operation
+             */
+            email?: string;
+            multi_portal_reason?: string | null;
+        };
+        EstimateCollectionScopeRequest: {
+            /** Format: uuid */
+            source_id: string;
+            scope: {
+                [key: string]: unknown;
+            };
+        };
+        AiExtractAwardsRequest: {
+            raw_text: string;
+            announcement_url: string;
+            award_system?: string | null;
+            award_year?: number | null;
+            source_code?: string | null;
+        };
+        AiDisambiguateScholarsRequest: ({
+            /** Format: uuid */
+            primary_scholar_id?: string;
+            /** Format: uuid */
+            secondary_scholar_id?: string | null;
+            contribution_ids?: string[];
+            raw_name?: string | null;
+            candidate_scholar_ids?: string[];
+            /** Format: uuid */
+            organization_id?: string | null;
+        } & ({
+            /** Format: uuid */
+            secondary_scholar_id: string;
+            contribution_ids?: unknown;
+            candidate_scholar_ids?: unknown;
+        } | {
+            secondary_scholar_id?: null;
+            contribution_ids: unknown;
+        })) & ({
+            candidate_scholar_ids?: unknown;
+        } | {
+            candidate_scholar_ids: unknown;
+        });
+        BatchLinkContributionsRequest: {
+            /** Format: uuid */
+            scholar_id: string;
+            contribution_ids: string[];
+            reason: string;
+            evidence_url?: string | null;
+            evidence_note?: string | null;
+        };
+        AiDismissCandidateRequest: ({
+            /** @constant */
+            pair_kind: "scholar_merge";
+            /** Format: uuid */
+            primary_scholar_id?: string;
+            /** Format: uuid */
+            secondary_scholar_id: string;
+            reason?: string | null;
+            /** Format: uuid */
+            organization_id?: string | null;
+            raw_name?: string | null;
+            candidate_scholar_ids?: string[];
+        } & ({
+            candidate_scholar_ids?: unknown;
+        } | {
+            candidate_scholar_ids: unknown;
+        })) | ({
+            /** @constant */
+            pair_kind: "contribution_link";
+            /** Format: uuid */
+            primary_scholar_id?: string;
+            /** Format: uuid */
+            organization_id: string;
+            raw_name: string;
+            reason?: string | null;
+            /** Format: uuid */
+            secondary_scholar_id?: string | null;
+            candidate_scholar_ids?: string[];
+        } & ({
+            candidate_scholar_ids?: unknown;
+        } | {
+            candidate_scholar_ids: unknown;
+        }));
+        SetAccountRoleRequest: {
+            /** @enum {string} */
+            role: "admin" | "user";
+            expected_version: number;
+            reason: string;
+        };
+        KeywordInsightsQuery: {
+            /**
+             * @default paper
+             * @enum {string}
+             */
+            type: "paper" | "patent" | "project" | "award";
+            year_from?: number | null;
+            year_to?: number | null;
+            topic_ids?: string[];
+            organization_ids?: string[];
+            /**
+             * @default real
+             * @enum {string}
+             */
+            data_scope: "real" | "simulated" | "mixed";
+            /**
+             * @default total
+             * @enum {string}
+             */
+            sort_by: "total" | "latest" | "growth";
+            /** @default 20 */
+            top_n: number;
+        };
+        AiGovernancePolicy: {
+            auto_enabled: boolean;
+            /** Format: float */
+            auto_link_min_confidence: number;
+            /** Format: float */
+            auto_merge_min_confidence: number;
+            /** Format: int64 */
+            daily_token_limit: number;
+            /** Format: int32 */
+            daily_cost_limit_fen: number;
+            max_concurrency: number;
+        };
+        AiCoverage: {
+            confirmed: number;
+            unresolved: number;
+            coverage_rate: number;
+        };
+        AiSweepRequest: Record<string, never>;
+        AiCaseWork: {
+            /** Format: uuid */
+            contribution_id: string;
+            /** Format: uuid */
+            achievement_id: string;
+            /** @enum {string} */
+            type: "paper" | "patent" | "project" | "award";
+            title: string;
+            year: number | null;
+            name: string;
+            coauthors: string[];
+        };
+        AiCaseCandidate: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            orcid: string | null;
+            organization_name: string | null;
+            score: number | null;
+            coauthor_overlap: string[];
+            embedding_similarity: number | null;
+            sample_titles: string[];
+        };
+        AiGovernanceCase: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            case_kind: "contribution_micro_cluster" | "scholar_pair";
+            /** @enum {string} */
+            state: "unassessed" | "awaiting_evidence" | "needs_human_review" | "resolved";
+            display_label: string;
+            name_key: string;
+            defer_reason: string | null;
+            waiting_reason: string | null;
+            priority_score: number;
+            candidate_count: number;
+            evidence_version: number;
+            attempts: number;
+            last_error: string | null;
+            /** Format: date-time */
+            updated_at: string;
+            organization_id: string | null;
+            organization_name: string | null;
+            works: components["schemas"]["AiCaseWork"][];
+            candidates: components["schemas"]["AiCaseCandidate"][];
+        };
+        AiCaseDecision: {
+            /** @enum {string} */
+            action: "link" | "merge" | "keep_separate" | "defer";
+            target_scholar_id?: string | null;
+            /** @default 管理员裁决 */
+            reason: string | null;
+        };
+        AiDeferredDecision: {
+            /** @enum {string} */
+            state: "needs_human_review" | "awaiting_evidence";
+        };
+        AiDecisionItem: {
+            /** Format: uuid */
+            id: string;
+            case_id: string | null;
+            display_label: string;
+            target_scholar_id: string | null;
+            target_scholar_name: string | null;
+            /** @enum {string} */
+            decision_kind: "link_contributions" | "merge_scholar" | "keep_separate" | "exclude" | "undo";
+            /** @enum {string} */
+            decided_by_kind: "rule" | "ai" | "human" | "scholar_self";
+            actor: string | null;
+            actor_id: string | null;
+            model: string | null;
+            prompt_tokens: number;
+            completion_tokens: number;
+            confidence: number | null;
+            rationale: string;
+            /** Format: date-time */
+            created_at: string;
+            undone: boolean;
+            target_summary: {
+                [key: string]: unknown;
+            };
+            /** @enum {string} */
+            projection_status: "syncing" | "synced";
+        };
+        AiUndoRequest: {
+            add_exclusion: boolean;
+            /** @default 管理员撤销 */
+            reason: string | null;
+        };
+        AiUndoConflict: {
+            /** @enum {string} */
+            code: "UNDO_CONFLICT";
+            message: string;
+            conflicts: string[];
+        };
+        SuggestedContribution: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            scholar_id: string;
+            name: string;
+            organization_name: string;
+            works: components["schemas"]["AiCaseWork"][];
+        };
+        SuggestionResponse: {
+            /** @enum {string} */
+            action: "confirm" | "reject";
+            scholar_id?: string | null;
+        };
         ErrorResponse: {
             code: string;
             message: string;
             request_id: string;
             retryable: boolean;
-            details?: Record<string, never>;
+            details?: {
+                [key: string]: unknown;
+            };
         };
-        /** @description Baseline 2.2 response contract for Acknowledgement */
         Resp_Acknowledgement: {
             request_id: string;
             message: string;
         };
-        /** @description Baseline 2.2 response contract for AccountPending */
         Resp_AccountPending: {
             /** Format: uuid */
             id: string;
@@ -3127,7 +3795,6 @@ export interface components {
             /** Format: date-time */
             reservation_expires_at: string;
         };
-        /** @description Baseline 2.2 response contract for AccountActive */
         Resp_AccountActive: {
             /** Format: uuid */
             id: string;
@@ -3136,7 +3803,6 @@ export interface components {
             username: string;
             display_name: string;
         };
-        /** @description Baseline 2.2 response contract for AccountView */
         Resp_AccountView: {
             /** Format: uuid */
             id: string;
@@ -3151,7 +3817,6 @@ export interface components {
             created_at: string;
             active_bindings?: components["schemas"]["AccountBinding"][];
         };
-        /** @description Baseline 2.2 response contract for SessionView */
         Resp_SessionView: {
             account: components["schemas"]["Resp_AccountView"];
             /** Format: uuid */
@@ -3172,7 +3837,6 @@ export interface components {
             }[];
             csrf_token: string;
         };
-        /** @description Baseline 2.2 response contract for DataSource */
         Resp_DataSource: {
             /** Format: uuid */
             id: string;
@@ -3202,7 +3866,6 @@ export interface components {
             next_due_at: string;
             credential_ref?: string | null;
         };
-        /** @description Baseline 2.2 response contract for CollectionTask */
         Resp_CollectionTask: {
             /** Format: uuid */
             id: string;
@@ -3241,7 +3904,6 @@ export interface components {
                 [key: string]: unknown;
             };
         };
-        /** @description Baseline 2.2 response contract for ImportPreview */
         Resp_ImportPreview: {
             /** Format: uuid */
             preview_id: string;
@@ -3257,7 +3919,6 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
         };
-        /** @description Baseline 2.2 response contract for BatchResult */
         Resp_BatchResult: {
             /** Format: uuid */
             task_id: string;
@@ -3277,7 +3938,6 @@ export interface components {
             saved_at: string;
             publication_pending: boolean;
         };
-        /** @description Baseline 2.2 response contract for Scholar */
         Resp_Scholar: {
             /** Format: uuid */
             id: string;
@@ -3296,7 +3956,6 @@ export interface components {
             ordered_achievement_ids: string[];
             portal_version: number;
         };
-        /** @description Baseline 2.2 response contract for Contribution */
         Resp_Contribution: {
             /** Format: uuid */
             id: string;
@@ -3310,7 +3969,6 @@ export interface components {
             evidence_ref: string;
             version: number;
         };
-        /** @description Baseline 2.2 response contract for Topic */
         Resp_Topic: {
             /** Format: uuid */
             id: string;
@@ -3322,7 +3980,6 @@ export interface components {
             active: boolean;
             version: number;
         };
-        /** @description Baseline 2.2 response contract for Mapping */
         Resp_Mapping: {
             /** Format: uuid */
             id: string;
@@ -3336,7 +3993,6 @@ export interface components {
             status: string;
             version: number;
         };
-        /** @description Baseline 2.2 response contract for ReclassificationTask */
         Resp_ReclassificationTask: {
             /** Format: uuid */
             id: string;
@@ -3351,7 +4007,6 @@ export interface components {
             created_at: string;
             ended_at: string | null;
         };
-        /** @description Baseline 2.2 response contract for ClaimApplication */
         Resp_ClaimApplication: {
             /** Format: uuid */
             id: string;
@@ -3385,21 +4040,18 @@ export interface components {
             applicant_email_masked?: string;
             verification_channel?: string;
         };
-        /** @description Baseline 2.2 response contract for ChallengeView */
         Resp_ChallengeView: {
             challenge_id: string;
             /** Format: date-time */
             expires_at: string;
             retry_after_seconds: number;
         };
-        /** @description Baseline 2.2 response contract for AuthorizationRedirect */
         Resp_AuthorizationRedirect: {
             /** @description external registered authorization URL */
             redirect_url: string;
             /** Format: date-time */
             expires_at: string;
         };
-        /** @description Baseline 2.2 response contract for OwnershipDispute */
         Resp_OwnershipDispute: {
             /** Format: uuid */
             id: string;
@@ -3426,7 +4078,6 @@ export interface components {
             current_holder_username?: string;
             current_holder_display_name?: string;
         };
-        /** @description Baseline 2.2 response contract for Submission */
         Resp_Submission: {
             /** Format: uuid */
             id: string;
@@ -3453,7 +4104,6 @@ export interface components {
             submitter_username?: string;
             submitter_display_name?: string;
         };
-        /** @description Baseline 2.2 response contract for Correction */
         Resp_Correction: {
             /** Format: uuid */
             id: string;
@@ -3481,7 +4131,6 @@ export interface components {
             submitter_username?: string;
             submitter_display_name?: string;
         };
-        /** @description Baseline 2.2 response contract for ReviewCase */
         Resp_ReviewCase: {
             /** Format: uuid */
             id: string;
@@ -3511,7 +4160,6 @@ export interface components {
             quarantine_reason: string | null;
             target_summary?: components["schemas"]["ReviewTargetSummary"] | null;
         };
-        /** @description Baseline 2.2 response contract for Achievement */
         Resp_Achievement: {
             /** Format: uuid */
             id: string;
@@ -3544,7 +4192,6 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
-        /** @description Baseline 2.2 response contract for PublicationResult */
         Resp_PublicationResult: {
             /** Format: uuid */
             target_id: string;
@@ -3553,7 +4200,6 @@ export interface components {
             public_visibility_version: number;
             views_rebuilding: boolean;
         };
-        /** @description Baseline 2.2 response contract for MergeResult */
         Resp_MergeResult: {
             /** Format: uuid */
             survivor_id: string;
@@ -3563,7 +4209,6 @@ export interface components {
             change_id: string;
             public_visibility_version: number;
         };
-        /** @description Baseline 2.2 response contract for SplitResult */
         Resp_SplitResult: {
             /** Format: uuid */
             original_id: string;
@@ -3572,7 +4217,6 @@ export interface components {
             change_id: string;
             public_visibility_version: number;
         };
-        /** @description Baseline 2.2 response contract for StatisticsResult */
         Resp_StatisticsResult: {
             statistic: string;
             rows: components["schemas"]["StatisticsRow"][];
@@ -3594,7 +4238,6 @@ export interface components {
             cutoff_at: string;
             affected_partitions_rebuilt_at: string | null;
         };
-        /** @description Baseline 2.2 response contract for GraphResult */
         Resp_GraphResult: {
             nodes: {
                 /** Format: uuid */
@@ -3613,21 +4256,25 @@ export interface components {
             total_edges: number;
             display_truncated: boolean;
             data_version: number;
-            filters: {
-                [key: string]: unknown;
-            };
-            data_scope: string;
+            filters: components["schemas"]["GraphFiltersView"];
+            /** @enum {string} */
+            data_scope: "real" | "simulated" | "mixed";
             real_count: number;
             simulated_count: number;
-            snapshot_id: string | null;
-            expires_at: string | null;
+            snapshot_id: string;
+            /** Format: date-time */
+            expires_at: string;
             /** Format: date-time */
             generated_at: string;
             /** Format: date-time */
             cutoff_at: string;
+            /**
+             * Format: date-time
+             * @description 当前展示图固定返回 null。
+             * @constant
+             */
             affected_partitions_rebuilt_at: string | null;
         };
-        /** @description Baseline 2.2 response contract for PathResult */
         Resp_PathResult: {
             found: boolean;
             ordered_scholar_ids: string[];
@@ -3643,17 +4290,18 @@ export interface components {
             display_graph: components["schemas"]["Resp_GraphResult"] | null;
             data_version: number;
             public_visibility_version: number;
-            data_scope: string;
+            /** @enum {string} */
+            data_scope: "real" | "simulated" | "mixed";
             real_count: number;
             simulated_count: number;
-            snapshot_id: string | null;
-            expires_at: string | null;
+            snapshot_id: string;
+            /** Format: date-time */
+            expires_at: string;
             /** Format: date-time */
             generated_at: string;
             /** Format: date-time */
             cutoff_at: string;
         };
-        /** @description Baseline 2.2 response contract for Notification */
         Resp_Notification: {
             /** Format: uuid */
             id: string;
@@ -3669,7 +4317,6 @@ export interface components {
             created_at: string;
             read_at: string | null;
         };
-        /** @description Baseline 2.2 response contract for DeliveryAttempt */
         Resp_DeliveryAttempt: {
             /** Format: uuid */
             id: string;
@@ -3690,7 +4337,6 @@ export interface components {
             template_label?: string;
             error_label?: string;
         };
-        /** @description Baseline 2.2 response contract for Capabilities */
         Resp_Capabilities: {
             registration: boolean;
             claim_email: boolean;
@@ -3698,7 +4344,6 @@ export interface components {
             claim_manual: boolean;
             maintenance: boolean;
         };
-        /** @description Baseline 2.2 response contract for AchievementDetailOrRedirect */
         Resp_AchievementDetailOrRedirect: {
             /** @enum {string} */
             kind: "detail" | "merged" | "split";
@@ -3706,7 +4351,6 @@ export interface components {
             replacement_ids: string[];
             public_message: string | null;
         };
-        /** @description Baseline 2.2 response contract for ScholarDetailOrRedirect */
         Resp_ScholarDetailOrRedirect: {
             /** @enum {string} */
             kind: "detail" | "merged";
@@ -3714,13 +4358,11 @@ export interface components {
             replacement_ids: string[];
             public_message: string | null;
         };
-        /** @description Baseline 2.2 response contract for SubmissionOrCorrection */
         Resp_SubmissionOrCorrection: {
             /** @enum {string} */
             record_type: "submission" | "correction";
             record: components["schemas"]["Resp_Submission"] | components["schemas"]["Resp_Correction"];
         };
-        /** @description Baseline 2.2 response contract for StoredImportFile */
         Resp_StoredImportFile: {
             file_ref: string;
             sha256: string;
@@ -3731,7 +4373,6 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
         };
-        /** @description Baseline 2.2 response contract for CandidateResult */
         Resp_CandidateResult: {
             target_type: string;
             /** Format: uuid */
@@ -3741,7 +4382,6 @@ export interface components {
             version: number;
             review_case_id: string | null;
         };
-        /** @description Baseline 2.2 response contract for MaintenanceResult */
         Resp_MaintenanceResult: {
             processed_count: number;
             removed_count: number;
@@ -3749,7 +4389,6 @@ export interface components {
             /** Format: uuid */
             run_id: string;
         };
-        /** @description Baseline 2.2 response contract for AdminAchievementOrScholar */
         Resp_AdminAchievementOrScholar: {
             target_type: string;
             achievement: components["schemas"]["Resp_Achievement"] | null;
@@ -3758,7 +4397,6 @@ export interface components {
                 [key: string]: unknown;
             };
         };
-        /** @description Baseline 2.2 response contract for PublicAchievement */
         Resp_PublicAchievement: {
             /** Format: uuid */
             id: string;
@@ -3791,7 +4429,6 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
-        /** @description Baseline 2.2 response contract for AchievementPage */
         Resp_AchievementPage: {
             items: components["schemas"]["PublicAchievement"][];
             next_cursor: string | null;
@@ -3809,7 +4446,6 @@ export interface components {
             visibility_adjusted: boolean;
             removed_in_page: number;
         };
-        /** @description Baseline 2.2 response contract for SourcePage */
         Resp_SourcePage: {
             items: components["schemas"]["Resp_DataSource"][];
             next_cursor: string | null;
@@ -3817,7 +4453,6 @@ export interface components {
             /** @description count current query at first page */
             total: number;
         };
-        /** @description Baseline 2.2 response contract for ReviewCasePage */
         Resp_ReviewCasePage: {
             items: components["schemas"]["Resp_ReviewCase"][];
             next_cursor: string | null;
@@ -3825,7 +4460,6 @@ export interface components {
             /** @description count current query at first page */
             total: number;
         };
-        /** @description Baseline 2.2 response contract for ClaimPage */
         Resp_ClaimPage: {
             items: components["schemas"]["Resp_ClaimApplication"][];
             next_cursor: string | null;
@@ -3833,7 +4467,6 @@ export interface components {
             /** @description count current query at first page */
             total: number;
         };
-        /** @description Baseline 2.2 response contract for SubmissionPage */
         Resp_SubmissionPage: {
             items: (components["schemas"]["Resp_Submission"] | components["schemas"]["Resp_Correction"])[];
             next_cursor: string | null;
@@ -3841,7 +4474,6 @@ export interface components {
             /** @description count current query at first page */
             total: number;
         };
-        /** @description Baseline 2.2 response contract for NotificationPage */
         Resp_NotificationPage: {
             items: components["schemas"]["Resp_Notification"][];
             next_cursor: string | null;
@@ -3849,7 +4481,6 @@ export interface components {
             /** @description count current query at first page */
             total: number;
         };
-        /** @description Baseline 2.2 response contract for AuditPage */
         Resp_AuditPage: {
             items: components["schemas"]["Resp_AuditEntry"][];
             next_cursor: string | null;
@@ -3857,7 +4488,6 @@ export interface components {
             /** @description count current query at first page */
             total: number;
         };
-        /** @description Baseline 2.2 response contract for TopicPage */
         Resp_TopicPage: {
             items: components["schemas"]["Resp_Topic"][];
             next_cursor: string | null;
@@ -3865,7 +4495,6 @@ export interface components {
             /** @description count current query at first page */
             total: number;
         };
-        /** @description Baseline 2.2 response contract for OrganizationPage */
         Resp_OrganizationPage: {
             items: components["schemas"]["Resp_Organization"][];
             next_cursor: string | null;
@@ -3873,7 +4502,6 @@ export interface components {
             /** @description count current query at first page */
             total: number;
         };
-        /** @description Baseline 2.2 response contract for AccountPage */
         Resp_AccountPage: {
             items: components["schemas"]["Resp_AccountView"][];
             next_cursor: string | null;
@@ -3881,7 +4509,6 @@ export interface components {
             /** @description count current query at first page */
             total: number;
         };
-        /** @description Baseline 2.2 response contract for CollectionTaskPage */
         Resp_CollectionTaskPage: {
             items: components["schemas"]["Resp_CollectionTask"][];
             next_cursor: string | null;
@@ -3889,7 +4516,6 @@ export interface components {
             /** @description count current query at first page */
             total: number;
         };
-        /** @description Baseline 2.2 response contract for MappingPage */
         Resp_MappingPage: {
             items: components["schemas"]["Resp_Mapping"][];
             next_cursor: string | null;
@@ -3897,7 +4523,6 @@ export interface components {
             /** @description count current query at first page */
             total: number;
         };
-        /** @description Baseline 2.2 response contract for DisputePage */
         Resp_DisputePage: {
             items: components["schemas"]["Resp_OwnershipDispute"][];
             next_cursor: string | null;
@@ -3905,7 +4530,6 @@ export interface components {
             /** @description count current query at first page */
             total: number;
         };
-        /** @description Baseline 2.2 response contract for DeliveryAttemptPage */
         Resp_DeliveryAttemptPage: {
             items: components["schemas"]["Resp_DeliveryAttempt"][];
             next_cursor: string | null;
@@ -3913,7 +4537,6 @@ export interface components {
             /** @description count current query at first page */
             total: number;
         };
-        /** @description Baseline 2.2 response contract for AchievementSearchResult */
         Resp_AchievementSearchResult: {
             results: components["schemas"]["Resp_AchievementSummary"][];
             total: number;
@@ -3939,7 +4562,6 @@ export interface components {
             visibility_adjusted: boolean;
             removed_in_page: number;
         };
-        /** @description Baseline 2.2 response contract for ScholarSearchResult */
         Resp_ScholarSearchResult: {
             results: components["schemas"]["Resp_ScholarSummary"][];
             total: number;
@@ -3965,7 +4587,6 @@ export interface components {
             visibility_adjusted: boolean;
             removed_in_page: number;
         };
-        /** @description Baseline 2.2 response contract for AuditEntry */
         Resp_AuditEntry: {
             /** Format: uuid */
             id: string;
@@ -3991,7 +4612,6 @@ export interface components {
             target_label?: string | null;
             operation_label?: string;
         };
-        /** @description Baseline 2.2 response contract for Organization */
         Resp_Organization: {
             /** Format: uuid */
             id: string;
@@ -4001,7 +4621,6 @@ export interface components {
             }[];
             version: number;
         };
-        /** @description Baseline 2.2 response contract for AchievementSummary */
         Resp_AchievementSummary: {
             /** Format: uuid */
             id: string;
@@ -4017,7 +4636,6 @@ export interface components {
             data_scope: string;
             missing_fields: string[];
         };
-        /** @description Baseline 2.2 response contract for ScholarSummary */
         Resp_ScholarSummary: {
             /** Format: uuid */
             id: string;
@@ -4032,7 +4650,6 @@ export interface components {
             missing_fields: string[];
             aliases: string[];
         };
-        /** @description Baseline 2.2 response contract for PublicScholar */
         Resp_PublicScholar: {
             /** Format: uuid */
             id: string;
@@ -4059,7 +4676,6 @@ export interface components {
                 statistical_year?: number | null;
             }[];
         };
-        /** @description Baseline 2.2 response contract for PrivacyRequest */
         Resp_PrivacyRequest: {
             /** Format: uuid */
             id: string;
@@ -4080,7 +4696,6 @@ export interface components {
             applicant_display_name?: string | null;
             scholar_name?: string;
         };
-        /** @description Baseline 2.2 response contract for OwnershipBinding */
         Resp_OwnershipBinding: {
             /** Format: uuid */
             id: string;
@@ -4363,28 +4978,11 @@ export interface components {
         };
         Resp_DirectCollaborationPath: {
             found: boolean;
-            hops?: number | null;
-            path_nodes: {
-                /** Format: uuid */
-                scholar_id: string;
-                name: string;
-                affiliation?: string | null;
-            }[];
-            path_edges: {
-                /** Format: uuid */
-                source_id: string;
-                /** Format: uuid */
-                target_id: string;
-                weight: number;
-                evidence: {
-                    /** Format: uuid */
-                    achievement_id: string;
-                    title: string;
-                    statistical_year?: number | null;
-                }[];
-            }[];
+            hops: number | null;
+            path_nodes: components["schemas"]["LocalPerson"][];
+            path_edges: components["schemas"]["LocalEvidence"][];
             stats_version: number;
-            reason?: string | null;
+            reason: string | null;
         };
         AiCandidateScholar: {
             /** Format: uuid */
@@ -4889,29 +5487,6 @@ export interface components {
             /** Format: date-time */
             cutoff_at: string;
         };
-        KeywordInsightsQuery: {
-            /**
-             * @default paper
-             * @enum {string}
-             */
-            type: "paper" | "patent" | "project" | "award";
-            year_from?: number | null;
-            year_to?: number | null;
-            topic_ids?: string[];
-            organization_ids?: string[];
-            /**
-             * @default real
-             * @enum {string}
-             */
-            data_scope: "real" | "simulated" | "mixed";
-            /**
-             * @default total
-             * @enum {string}
-             */
-            sort_by: "total" | "latest" | "growth";
-            /** @default 20 */
-            top_n: number;
-        };
         KeywordInsightPoint: {
             year: number;
             count: number;
@@ -5044,6 +5619,92 @@ export interface components {
             /** Format: date-time */
             generated_at: string;
         };
+        Resp_DatasetResult: string | {
+            counts_by_kind: {
+                [key: string]: number;
+            };
+            patents_pending_linkage: number;
+            missing_source_url: number;
+            missing_source_fields: number;
+        };
+        Resp_HealthResponse: {
+            /** @enum {string} */
+            status: "ok";
+            /** @enum {string} */
+            database: "ok";
+            capabilities: components["schemas"]["Resp_Capabilities"];
+        };
+        Resp_AiGovernancePolicy: components["schemas"]["AiGovernancePolicy"];
+        Resp_AiGovernanceOverview: {
+            cases: {
+                unassessed: number;
+                awaiting_evidence: number;
+                needs_human_review: number;
+                resolved: number;
+                dirty_buckets: number;
+                failed_buckets: number;
+            };
+            today: {
+                prompt_tokens: number;
+                completion_tokens: number;
+                estimated_cost_fen: number;
+                estimated_cost_yuan: number;
+                request_count: number;
+                auto_decisions: number;
+            };
+            coverage: {
+                paper: components["schemas"]["AiCoverage"];
+                patent: components["schemas"]["AiCoverage"];
+                project: components["schemas"]["AiCoverage"];
+                award: components["schemas"]["AiCoverage"];
+            };
+            llm: {
+                configured: boolean;
+                model: string | null;
+            };
+            embedding: {
+                configured: boolean;
+                model: string;
+                dimensions: number;
+            };
+            policy: components["schemas"]["AiGovernancePolicy"];
+        };
+        Resp_AiSweepResult: {
+            started: boolean;
+            /** @constant */
+            running: true;
+            reset: number;
+        };
+        Resp_AiAppliedDecision: {
+            /** @enum {string} */
+            state: "resolved" | "awaiting_evidence";
+            /** Format: uuid */
+            decision_id: string;
+            linked: number;
+        };
+        Resp_AiDecisionResult: components["schemas"]["AiDeferredDecision"] | components["schemas"]["Resp_AiAppliedDecision"];
+        Resp_AiGovernanceCasePage: {
+            items: components["schemas"]["AiGovernanceCase"][];
+            total: number;
+            limit: number;
+            offset: number;
+        };
+        Resp_AiDecisionPage: {
+            items: components["schemas"]["AiDecisionItem"][];
+            total: number;
+            limit: number;
+            offset: number;
+        };
+        Resp_AiUndoResult: {
+            /** Format: uuid */
+            undo_decision_id: string;
+            restored_contributions: number;
+            restored_scholars: string[];
+            affected_achievements: string[];
+        };
+        Resp_SuggestedContributions: {
+            items: components["schemas"]["SuggestedContribution"][];
+        };
     };
     responses: never;
     parameters: never;
@@ -5115,6 +5776,51 @@ export interface operations {
                 };
             };
             /** @description 403 unauthorized */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    set_account_role: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 24小时幂等键（DI17：16–128个可见ASCII字符；作用域=操作者+操作+目标ID+键） */
+                "Idempotency-Key": string;
+            };
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    role: "admin" | "user";
+                    expected_version: number;
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 修改账号角色并撤销角色变更账号的会话 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AccountView"];
+                };
+            };
+            /** @description 401 未登录，403 权限不足，422 参数无效，404 记录不存在，409 版本或状态冲突 */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5271,6 +5977,1059 @@ export interface operations {
             };
         };
     };
+    ai_disambiguate_scholars: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": ({
+                    /** Format: uuid */
+                    primary_scholar_id?: string;
+                    /** Format: uuid */
+                    secondary_scholar_id?: string | null;
+                    contribution_ids?: string[];
+                    raw_name?: string | null;
+                    candidate_scholar_ids?: string[];
+                    /** Format: uuid */
+                    organization_id?: string | null;
+                } & ({
+                    /** Format: uuid */
+                    secondary_scholar_id: string;
+                    contribution_ids?: unknown;
+                    candidate_scholar_ids?: unknown;
+                } | {
+                    secondary_scholar_id?: null;
+                    contribution_ids: unknown;
+                })) & ({
+                    candidate_scholar_ids?: unknown;
+                } | {
+                    candidate_scholar_ids: unknown;
+                });
+            };
+        };
+        responses: {
+            /** @description 综合跨源成果、机构与合作者信号执行只读 AI 消歧研判并返回结构化理由，不直接修改数据库 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiDisambiguateResult"];
+                };
+            };
+            /** @description 401 unauthenticated; 403 forbidden; 404 not_found; 422 invalid_input */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ai_dismiss_candidate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": ({
+                    /** @constant */
+                    pair_kind: "scholar_merge";
+                    /** Format: uuid */
+                    primary_scholar_id?: string;
+                    /** Format: uuid */
+                    secondary_scholar_id: string;
+                    reason?: string | null;
+                    /** Format: uuid */
+                    organization_id?: string | null;
+                    raw_name?: string | null;
+                    candidate_scholar_ids?: string[];
+                } & ({
+                    candidate_scholar_ids?: unknown;
+                } | {
+                    candidate_scholar_ids: unknown;
+                })) | ({
+                    /** @constant */
+                    pair_kind: "contribution_link";
+                    /** Format: uuid */
+                    primary_scholar_id?: string;
+                    /** Format: uuid */
+                    organization_id: string;
+                    raw_name: string;
+                    reason?: string | null;
+                    /** Format: uuid */
+                    secondary_scholar_id?: string | null;
+                    candidate_scholar_ids?: string[];
+                } & ({
+                    candidate_scholar_ids?: unknown;
+                } | {
+                    candidate_scholar_ids: unknown;
+                }));
+            };
+        };
+        responses: {
+            /** @description 保存排除决定并记录审计。学者合并按无序学者对排除，署名关联按学者、机构和去除首尾空格并转小写的署名排除。 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiDismissCandidateResult"];
+                };
+            };
+            /** @description 401 unauthenticated; 403 forbidden; 404 not_found; 422 invalid_input */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ai_extract_awards: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    raw_text: string;
+                    announcement_url: string;
+                    award_system?: string | null;
+                    award_year?: number | null;
+                    source_code?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description 将非结构化获奖公告解析为待人工核验记录并执行规则预检，不直接写入权威库 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiExtractAwardsResult"];
+                };
+            };
+            /** @description 401 unauthenticated; 403 forbidden; 422 invalid_input */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_ai_governance_cases: {
+        parameters: {
+            query?: {
+                state?: string;
+                case_kind?: string;
+                organization_id?: string;
+                q?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 分页查询案件、署名作品与候选学者。 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiGovernanceCasePage"];
+                };
+            };
+            /** @description 参数或 JSON 格式错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description 400 查询参数无效，401 未登录，403 非管理员 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 查询参数无效，401 未登录，403 非管理员 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 查询参数无效，401 未登录，403 非管理员 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 查询参数无效，401 未登录，403 非管理员 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    decide_ai_governance_case: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    action: "link" | "merge" | "keep_separate" | "defer";
+                    target_scholar_id?: string | null;
+                    /** @default 管理员裁决 */
+                    reason?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description 暂缓时只返回状态，执行裁决时返回决定编号和关联数。 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiDecisionResult"];
+                };
+            };
+            /** @description 参数或 JSON 格式错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，422 输入无效，409 版本或状态冲突 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，422 输入无效，409 版本或状态冲突 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，422 输入无效，409 版本或状态冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，422 输入无效，409 版本或状态冲突 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，422 输入无效，409 版本或状态冲突 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，422 输入无效，409 版本或状态冲突 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，422 输入无效，409 版本或状态冲突 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_ai_governance_decisions: {
+        parameters: {
+            query?: {
+                sort?: "confidence_asc" | "newest";
+                decided_by_kind?: string;
+                decision_kind?: string;
+                undone?: boolean;
+                q?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按置信度或时间查询决定、撤销标志与投影进度。 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiDecisionPage"];
+                };
+            };
+            /** @description 参数或 JSON 格式错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description 400 查询参数无效，401 未登录，403 非管理员，422 排序参数无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 查询参数无效，401 未登录，403 非管理员，422 排序参数无效 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 查询参数无效，401 未登录，403 非管理员，422 排序参数无效 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 查询参数无效，401 未登录，403 非管理员，422 排序参数无效 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 查询参数无效，401 未登录，403 非管理员，422 排序参数无效 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_ai_governance_decision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                decision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    add_exclusion: boolean;
+                    /** @default 管理员撤销 */
+                    reason?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description 同一事务内恢复关联并登记撤销决定。 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiUndoResult"];
+                };
+            };
+            /** @description 参数或 JSON 格式错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，409 UNDO_CONFLICT，422 输入无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，409 UNDO_CONFLICT，422 输入无效 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，409 UNDO_CONFLICT，422 输入无效 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 存在后续依赖，撤销事务已回滚。 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiUndoConflict"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，409 UNDO_CONFLICT，422 输入无效 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，409 UNDO_CONFLICT，422 输入无效 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，409 UNDO_CONFLICT，422 输入无效 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，409 UNDO_CONFLICT，422 输入无效 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_ai_governance_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 汇总案件、脏桶、当日用量、四类成果覆盖率、模型和策略。 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiGovernanceOverview"];
+                };
+            };
+            /** @description 401 未登录，403 非管理员，500 查询失败 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 非管理员，500 查询失败 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 非管理员，500 查询失败 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 非管理员，500 查询失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_ai_governance_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    auto_enabled: boolean;
+                    /** Format: float */
+                    auto_link_min_confidence: number;
+                    /** Format: float */
+                    auto_merge_min_confidence: number;
+                    /** Format: int64 */
+                    daily_token_limit: number;
+                    /** Format: int32 */
+                    daily_cost_limit_fen: number;
+                    max_concurrency: number;
+                };
+            };
+        };
+        responses: {
+            /** @description 保存并返回自动治理策略。 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiGovernancePolicy"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，422 输入无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，422 输入无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，422 输入无效 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，422 输入无效 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，422 输入无效 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，422 输入无效 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，422 输入无效 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    trigger_ai_governance_sweep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description 重置失败或租约过期的脏桶，返回巡检是否新启动。 */
+            202: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiSweepResult"];
+                };
+            };
+            /** @description 参数或 JSON 格式错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，422 输入无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，422 输入无效 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，422 输入无效 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，422 输入无效 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 权限或 CSRF 校验失败，422 输入无效 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_ai_governance_runs: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+                status?: string;
+                item_kind?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按创建时间倒序读取历史任务。status 与 item_kind 仅在明细列表中参与过滤。 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiGovernanceRunPage"];
+                };
+            };
+            /** @description 参数或 JSON 格式错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description 400 请求参数无效，401 未登录，403 非管理员 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 请求参数无效，401 未登录，403 非管理员 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 请求参数无效，401 未登录，403 非管理员 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 请求参数无效，401 未登录，403 非管理员 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_ai_governance_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 读取 AI 治理任务进度 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiGovernanceRun"];
+                };
+            };
+            /** @description 参数或 JSON 格式错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description 400 请求参数无效，401 未登录，403 非管理员，404 历史任务不存在 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 请求参数无效，401 未登录，403 非管理员，404 历史任务不存在 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 请求参数无效，401 未登录，403 非管理员，404 历史任务不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 请求参数无效，401 未登录，403 非管理员，404 历史任务不存在 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 请求参数无效，401 未登录，403 非管理员，404 历史任务不存在 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_ai_governance_run_items: {
+        parameters: {
+            query?: {
+                status?: string;
+                item_kind?: string;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按状态和类型查询治理明细 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiGovernanceRunItemPage"];
+                };
+            };
+            /** @description 参数或 JSON 格式错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description 400 请求参数无效，401 未登录，403 非管理员，404 历史任务不存在 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 请求参数无效，401 未登录，403 非管理员，404 历史任务不存在 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 请求参数无效，401 未登录，403 非管理员，404 历史任务不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 请求参数无效，401 未登录，403 非管理员，404 历史任务不存在 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 请求参数无效，401 未登录，403 非管理员，404 历史任务不存在 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ai_list_scholar_candidates: {
+        parameters: {
+            query?: {
+                organization_id?: string;
+                kind?: "all" | "contribution_link" | "scholar_merge";
+                pair_kind?: "all" | "contribution_link" | "scholar_merge";
+                q?: string;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按机构和候选类型召回学者合并与署名关联候选，按未关联署名总数降序返回署名组，每组最多展示 50 条样本。 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiScholarCandidatesResult"];
+                };
+            };
+            /** @description 401 unauthenticated; 403 forbidden; 422 invalid_input */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     query_audit: {
         parameters: {
             query: {
@@ -5300,6 +7059,39 @@ export interface operations {
                 };
             };
             /** @description 422 date_range; 403 unauthorized */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_audit_log: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                audit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 读取单条审计日志 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AuditEntry"];
+                };
+            };
+            /** @description 401 未登录，403 权限不足，422 参数无效，404 记录不存在 */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5603,7 +7395,7 @@ export interface operations {
                      * @description See DI rules on its operation
                      * @enum {string}
                      */
-                    data_scope: "real" | "simulated" | "mixed";
+                    data_scope: "real" | "simulated";
                     /**
                      * Format: uuid
                      * @description See DI rules on its operation
@@ -5660,6 +7452,39 @@ export interface operations {
                 };
             };
             /** @description 404 missing */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_collection_task_records: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 返回指定采集任务的最新入库成果样本、隔离记录样本与隔离原因统计 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_CollectionTaskRecords"];
+                };
+            };
+            /** @description 401 unauthenticated; 403 forbidden; 404 not_found */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5748,6 +7573,127 @@ export interface operations {
                 };
             };
             /** @description 422 invalid_input; 409 version_or_state_conflict */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    estimate_collection_scope: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    source_id: string;
+                    scope: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description 校验采集参数并实时测算命中总量、预计请求数与耗时 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_CollectionEstimateResult"];
+                };
+            };
+            /** @description 401 unauthenticated; 403 forbidden; 422 invalid_scope; 503 upstream_unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    lookup_collection_entities: {
+        parameters: {
+            query: {
+                kind: "institution" | "funder" | "field";
+                q: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 代理检索全球开放学术机构、基金与学科字典，返回标准化 ID 与名称 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_CollectionLookupResult"];
+                };
+            };
+            /** @description 401 unauthenticated; 403 forbidden; 422 invalid_input; 503 upstream_unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    batch_link_contributions: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 24小时幂等键（DI17：16–128个可见ASCII字符；作用域=操作者+操作+目标ID+键） */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    scholar_id: string;
+                    contribution_ids: string[];
+                    reason: string;
+                    evidence_url?: string | null;
+                    evidence_note?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description 批量将未关联成果贡献挂接至目标学者，同步刷新受影响学者版本与索引事件并返回逐项结果 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_BatchLinkContributionsResult"];
+                };
+            };
+            /** @description 401 unauthenticated; 403 forbidden; 422 invalid_input */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5986,6 +7932,40 @@ export interface operations {
             };
         };
     };
+    get_admin_entity_context: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entity_type: "achievement" | "scholar" | "organization";
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 返回后台合并、拆分与字段治理所需的当前版本、来源记录、贡献关系与人工覆盖状态 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AdminEntityContext"];
+                };
+            };
+            /** @description 401 unauthenticated; 403 forbidden; 404 not_found */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     clear_manual_override: {
         parameters: {
             query?: never;
@@ -6203,6 +8183,42 @@ export interface operations {
             };
         };
     };
+    list_admin_inbox: {
+        parameters: {
+            query?: {
+                kind?: "all" | "claim" | "submission" | "correction" | "privacy" | "dispute";
+                q?: string;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按关键词统计各类待办并返回所选类型的分页结果 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AdminInbox"];
+                };
+            };
+            /** @description 401 未登录，403 权限不足，422 参数无效 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     save_organization: {
         parameters: {
             query?: never;
@@ -6303,6 +8319,70 @@ export interface operations {
             };
         };
     };
+    get_admin_organization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 完整回显标准机构名称、别名、国家代码、机构邮箱域名与来源映射 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AdminOrganizationDetail"];
+                };
+            };
+            /** @description 401 unauthenticated; 403 forbidden; 404 not_found */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_admin_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 返回后台运行总览聚合（成果规模、待审积压、采集与投影状态、最近任务与数据源健康度） */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AdminOverview"];
+                };
+            };
+            /** @description 401 unauthenticated; 403 forbidden */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     decide_ownership_dispute: {
         parameters: {
             query?: never;
@@ -6340,6 +8420,40 @@ export interface operations {
                 };
             };
             /** @description 403 involved; 409 stale_binding */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_admin_privacy_requests: {
+        parameters: {
+            query?: {
+                status?: "submitted" | "approved" | "rejected" | "withdrawn";
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 返回排除回避案件后的管理员隐私异议待办摘要列表 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AdminPrivacyRequestPage"];
+                };
+            };
+            /** @description 401 unauthenticated; 403 forbidden */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6479,7 +8593,7 @@ export interface operations {
         };
         responses: {
             /** @description 后台重分类非人工冻结项，完成后切换公开版本 */
-            202: {
+            200: {
                 headers: {
                     "X-Request-Id": string;
                     "Cache-Control": "no-store";
@@ -6540,6 +8654,7 @@ export interface operations {
                 severity?: "S1" | "S2" | "S3";
                 page_size?: number;
                 cursor?: string;
+                status?: "open" | "resolved";
             };
             header?: never;
             path?: never;
@@ -6832,6 +8947,39 @@ export interface operations {
                 };
             };
             /** @description 422 invalid_input; 409 version_or_state_conflict */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_source: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按公开 UUID 返回单个数据源完整配置与状态 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_DataSource"];
+                };
+            };
+            /** @description 401 unauthenticated; 403 forbidden; 404 not_found */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -7452,7 +9600,6 @@ export interface operations {
                 claim_status?: string;
                 page_size?: number;
                 cursor?: string;
-                /** @description 查询视角：mine 仅本人申请（管理员亦可用），review 审核队列 */
                 scope?: "mine" | "review";
             };
             header?: never;
@@ -7987,7 +10134,43 @@ export interface operations {
             };
         };
     };
-    get_shortest_path: {
+    get_collaboration_overview: {
+        parameters: {
+            query?: {
+                org_id?: string;
+                topic_id?: string;
+                year_from?: number;
+                year_to?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按可选机构、主题和年份范围返回代表性合作聚类骨架子图（representative_clusters）及 EvidenceOnly 快照信封元数据，不影响 /collaboration/graph 与 /collaboration/shortest-path 的 DI23 全图规则 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_CollaborationOverview"];
+                };
+            };
+            /** @description 422 invalid_input; 503 view_rebuilding */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    find_collaboration_path: {
         parameters: {
             query?: never;
             header?: never;
@@ -7997,15 +10180,9 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /**
-                     * Format: uuid
-                     * @description See DI rules on its operation
-                     */
+                    /** Format: uuid */
                     source_scholar_id: string;
-                    /**
-                     * Format: uuid
-                     * @description See DI rules on its operation
-                     */
+                    /** Format: uuid */
                     target_scholar_id: string;
                     graph_query: components["schemas"]["GraphQuery"];
                 };
@@ -8023,7 +10200,469 @@ export interface operations {
                     "application/json": components["schemas"]["Resp_PathResult"];
                 };
             };
-            /** @description 422 RANGE_TOO_LARGE; 422 ENDPOINT_OUTSIDE_SCOPE; 503 VIEW_REBUILDING */
+            /** @description 409 QUERY_CHANGED，410 CURSOR_EXPIRED，422 INVALID_INPUT、RANGE_TOO_LARGE 或 ENDPOINT_OUTSIDE_SCOPE，503 VIEW_REBUILDING */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 409 QUERY_CHANGED，410 CURSOR_EXPIRED，422 INVALID_INPUT、RANGE_TOO_LARGE 或 ENDPOINT_OUTSIDE_SCOPE，503 VIEW_REBUILDING */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 409 QUERY_CHANGED，410 CURSOR_EXPIRED，422 INVALID_INPUT、RANGE_TOO_LARGE 或 ENDPOINT_OUTSIDE_SCOPE，503 VIEW_REBUILDING */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 409 QUERY_CHANGED，410 CURSOR_EXPIRED，422 INVALID_INPUT、RANGE_TOO_LARGE 或 ENDPOINT_OUTSIDE_SCOPE，503 VIEW_REBUILDING */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 409 QUERY_CHANGED，410 CURSOR_EXPIRED，422 INVALID_INPUT、RANGE_TOO_LARGE 或 ENDPOINT_OUTSIDE_SCOPE，503 VIEW_REBUILDING */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    find_direct_collaboration_path: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    from_scholar_id: string;
+                    /** Format: uuid */
+                    to_scholar_id: string;
+                    year_from?: number | null;
+                    year_to?: number | null;
+                    topic_id?: string | null;
+                    org_id?: string | null;
+                    /** @default 4 */
+                    max_hops?: number | null;
+                };
+            };
+        };
+        responses: {
+            /** @description 无需预加载全图，直接按需双向 BFS 计算两位公开学者间最短合著路径与逐边论文证据 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_DirectCollaborationPath"];
+                };
+            };
+            /** @description 404 not_found; 422 invalid_input; 503 view_rebuilding */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 404 not_found; 422 invalid_input; 503 view_rebuilding */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 404 not_found; 422 invalid_input; 503 view_rebuilding */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 404 not_found; 422 invalid_input; 503 view_rebuilding */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_scholar_collaboration: {
+        parameters: {
+            query?: {
+                year_from?: number;
+                year_to?: number;
+                topic_id?: string;
+                org_id?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                scholar_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 以指定学者为中心返回直接合作者列表、1.5 跳诱导关系子图（含中心—合作者及合作者—合作者边）及用于统一边证据分页的 EvidenceOnly 快照元数据，不受全图规模门槛阻断 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_ScholarCollaborationGraph"];
+                };
+            };
+            /** @description 404 not_found; 422 invalid_input; 503 view_rebuilding */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_shortest_path: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    source_scholar_id: string;
+                    /** Format: uuid */
+                    target_scholar_id: string;
+                    graph_query: components["schemas"]["GraphQuery"];
+                };
+            };
+        };
+        responses: {
+            /** @description 在完整过滤子图上确定性BFS返回最短路径及边证据；下架后逐边核对公开状态，不暴露已下架论文（DI21/DI23） */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_PathResult"];
+                };
+            };
+            /** @description 409 QUERY_CHANGED，410 CURSOR_EXPIRED，422 INVALID_INPUT、RANGE_TOO_LARGE 或 ENDPOINT_OUTSIDE_SCOPE，503 VIEW_REBUILDING */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 409 QUERY_CHANGED，410 CURSOR_EXPIRED，422 INVALID_INPUT、RANGE_TOO_LARGE 或 ENDPOINT_OUTSIDE_SCOPE，503 VIEW_REBUILDING */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 409 QUERY_CHANGED，410 CURSOR_EXPIRED，422 INVALID_INPUT、RANGE_TOO_LARGE 或 ENDPOINT_OUTSIDE_SCOPE，503 VIEW_REBUILDING */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 409 QUERY_CHANGED，410 CURSOR_EXPIRED，422 INVALID_INPUT、RANGE_TOO_LARGE 或 ENDPOINT_OUTSIDE_SCOPE，503 VIEW_REBUILDING */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 409 QUERY_CHANGED，410 CURSOR_EXPIRED，422 INVALID_INPUT、RANGE_TOO_LARGE 或 ENDPOINT_OUTSIDE_SCOPE，503 VIEW_REBUILDING */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_collaboration_team_edge_evidence: {
+        parameters: {
+            query: {
+                data_version: number;
+                page_size?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                source_team_id: string;
+                target_team_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 绑定超图快照 data_version 分页返回跨团队合著论文证据（复用 AchievementPage / Resp_AchievementPage）；逐页实时核对 published 状态与双方团队公开作者存在性 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AchievementPage"];
+                };
+            };
+            /** @description 400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_collaboration_teams: {
+        parameters: {
+            query?: {
+                org_id?: string;
+                topic_id?: string;
+                year_from?: number;
+                year_to?: number;
+                granularity?: "coarse" | "standard" | "fine";
+                max_teams?: number;
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按可选机构、主题、年份、聚类粒度、数量上限与检索词返回团队聚合超图（含预计算坐标、跨团边、规模分桶与匹配团队列表）及 EvidenceOnly 快照信封；高频大校切片读取离线星图（atlas），其余切片走实时聚类引擎（realtime） */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_CollaborationTeams"];
+                };
+            };
+            /** @description 400 invalid_request; 503 view_rebuilding */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 invalid_request; 503 view_rebuilding */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 invalid_request; 503 view_rebuilding */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_collaboration_team_detail: {
+        parameters: {
+            query: {
+                data_version: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                team_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 绑定超图快照 data_version 下钻返回团队内部学者网络（含核心带头人标志与对外桥梁团队引用）及新签发的学者级 EvidenceOnly 快照元数据，供直接复用学者边证据分页接口 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_CollaborationTeamDetail"];
+                };
+            };
+            /** @description 400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 400 invalid_request; 404 resource_not_found; 410 cursor_expired; 503 view_rebuilding */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_correction_target: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_type: "achievement" | "scholar";
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 返回目标成果或学者的当前版本与可更正字段当前值，消除手填版本号与抄写当前值 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_CorrectionTargetContext"];
+                };
+            };
+            /** @description 401 unauthenticated; 403 forbidden; 404 not_found */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -8225,6 +10864,46 @@ export interface operations {
                 };
             };
             /** @description 422 invalid_input; 409 version_or_state_conflict */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_health: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 数据库可达时返回服务状态与当前渠道能力。 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_HealthResponse"];
+                };
+            };
+            /** @description 503 DATABASE_UNAVAILABLE 或 REQUEST_TIMEOUT */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 503 DATABASE_UNAVAILABLE 或 REQUEST_TIMEOUT */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -8535,6 +11214,160 @@ export interface operations {
             };
         };
     };
+    list_suggested_contributions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按当前账号有效绑定返回最多 100 条疑似成果。 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_SuggestedContributions"];
+                };
+            };
+            /** @description 401 未登录，500 查询失败 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，500 查询失败 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，500 查询失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    respond_suggested_contribution: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    action: "confirm" | "reject";
+                    scholar_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description 确认或拒绝当前绑定学者的成果建议。 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_AiAppliedDecision"];
+                };
+            };
+            /** @description 参数或 JSON 格式错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 CSRF 校验失败，409 无法唯一确定绑定学者，422 输入无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 CSRF 校验失败，409 无法唯一确定绑定学者，422 输入无效 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 CSRF 校验失败，409 无法唯一确定绑定学者，422 输入无效 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 CSRF 校验失败，409 无法唯一确定绑定学者，422 输入无效 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 CSRF 校验失败，409 无法唯一确定绑定学者，422 输入无效 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 CSRF 校验失败，409 无法唯一确定绑定学者，422 输入无效 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 401 未登录，403 CSRF 校验失败，409 无法唯一确定绑定学者，422 输入无效 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     submit_privacy_request: {
         parameters: {
             query?: never;
@@ -8677,6 +11510,37 @@ export interface operations {
             };
         };
     };
+    get_public_home_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 汇总真实公开成果、学科、机构、热词、学者和近期成果。团队星图未就绪时返回空快照。 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_PublicHomeOverview"];
+                };
+            };
+            /** @description 服务不可用时返回统一错误响应。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_review_case: {
         parameters: {
             query?: never;
@@ -8784,6 +11648,39 @@ export interface operations {
             };
         };
     };
+    get_scholar_binding_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scholar_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 查询学者绑定状态及当前账号是否为持有人 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_ScholarBindingStatus"];
+                };
+            };
+            /** @description 401 未登录，403 权限不足，422 参数无效，404 记录不存在 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     release_binding: {
         parameters: {
             query?: never;
@@ -8843,13 +11740,15 @@ export interface operations {
             /** @description 读取本人绑定的学者门户 */
             200: {
                 headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Resp_Scholar"];
                 };
             };
-            /** @description Error */
+            /** @description 401 未登录，403 权限不足，422 参数无效，404 记录不存在 */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -8971,6 +11870,59 @@ export interface operations {
                 };
             };
             /** @description 422 invalid; 400 bad_cursor; 409 query_changed; 410 cursor_expired */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_keyword_insights: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeywordInsightsQuery"];
+            };
+        };
+        responses: {
+            /** @description 按成果类型、年份、学科和机构汇总热词。归并同义词后排名，返回原词、年度覆盖率、完整序列和同比变化。 */
+            200: {
+                headers: {
+                    "X-Request-Id": string;
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resp_KeywordInsights"];
+                };
+            };
+            /** @description 422 INVALID_INPUT，503 VIEW_REBUILDING */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 422 INVALID_INPUT，503 VIEW_REBUILDING */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 422 INVALID_INPUT，503 VIEW_REBUILDING */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -9162,6 +12114,10 @@ export interface operations {
             query: {
                 system: "topic" | "moe-2022";
                 system_version: string;
+                parent_id?: string;
+                active?: boolean;
+                page_size?: number;
+                cursor?: string;
             };
             header?: never;
             path?: never;
@@ -9169,7 +12125,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 返回指定体系生效的分类树及未分类选项 */
+            /** @description 按分类体系与版本分页查询学科，默认返回启用的学科。 */
             200: {
                 headers: {
                     "X-Request-Id": string;
@@ -9181,1266 +12137,6 @@ export interface operations {
                 };
             };
             /** @description 422 unknown_system */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_admin_overview: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_AdminOverview"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_source: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_DataSource"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_collection_task_records: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_CollectionTaskRecords"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    lookup_collection_entities: {
-        parameters: {
-            query: {
-                kind: "institution" | "funder" | "field";
-                q: string;
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_CollectionLookupResult"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    estimate_collection_scope: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** Format: uuid */
-                    source_id: string;
-                    scope: {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_CollectionEstimateResult"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    ai_extract_awards: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    raw_text: string;
-                    announcement_url: string;
-                    award_system?: string | null;
-                    award_year?: number | null;
-                    source_code?: string | null;
-                };
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_AiExtractAwardsResult"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    ai_list_scholar_candidates: {
-        parameters: {
-            query?: {
-                organization_id?: string;
-                kind?: "all" | "contribution_link" | "scholar_merge";
-                pair_kind?: "all" | "contribution_link" | "scholar_merge";
-                q?: string;
-                offset?: number;
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_AiScholarCandidatesResult"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    ai_disambiguate_scholars: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": ({
-                    /** Format: uuid */
-                    primary_scholar_id?: string;
-                    /** Format: uuid */
-                    secondary_scholar_id?: string | null;
-                    contribution_ids?: string[];
-                    raw_name?: string | null;
-                    candidate_scholar_ids?: string[];
-                    /** Format: uuid */
-                    organization_id?: string | null;
-                } & ({
-                    /** Format: uuid */
-                    secondary_scholar_id: string;
-                    contribution_ids?: unknown;
-                    candidate_scholar_ids?: unknown;
-                } | {
-                    secondary_scholar_id?: null;
-                    contribution_ids: unknown;
-                })) & ({
-                    candidate_scholar_ids?: unknown;
-                } | {
-                    candidate_scholar_ids: unknown;
-                });
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_AiDisambiguateResult"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_correction_target: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                target_type: "achievement" | "scholar";
-                target_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_CorrectionTargetContext"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_admin_entity_context: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                entity_type: "achievement" | "scholar" | "organization";
-                entity_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_AdminEntityContext"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_admin_organization: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_AdminOrganizationDetail"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    list_admin_privacy_requests: {
-        parameters: {
-            query?: {
-                status?: "submitted" | "approved" | "rejected" | "withdrawn";
-                page_size?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_AdminPrivacyRequestPage"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    batch_link_contributions: {
-        parameters: {
-            query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** Format: uuid */
-                    scholar_id: string;
-                    contribution_ids: string[];
-                    reason: string;
-                    evidence_url?: string | null;
-                    evidence_note?: string | null;
-                };
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_BatchLinkContributionsResult"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_scholar_collaboration: {
-        parameters: {
-            query?: {
-                year_from?: number;
-                year_to?: number;
-                topic_id?: string;
-                org_id?: string;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                scholar_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_ScholarCollaborationGraph"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    find_direct_collaboration_path: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** Format: uuid */
-                    from_scholar_id: string;
-                    /** Format: uuid */
-                    to_scholar_id: string;
-                    year_from?: number | null;
-                    year_to?: number | null;
-                    /** Format: uuid */
-                    topic_id?: string | null;
-                    /** Format: uuid */
-                    org_id?: string | null;
-                    max_hops?: number | null;
-                };
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_DirectCollaborationPath"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    ai_dismiss_candidate: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": ({
-                    /** @constant */
-                    pair_kind: "scholar_merge";
-                    /** Format: uuid */
-                    primary_scholar_id?: string;
-                    /** Format: uuid */
-                    secondary_scholar_id: string;
-                    reason?: string | null;
-                    /** Format: uuid */
-                    organization_id?: string | null;
-                    raw_name?: string | null;
-                    candidate_scholar_ids?: string[];
-                } & ({
-                    candidate_scholar_ids?: unknown;
-                } | {
-                    candidate_scholar_ids: unknown;
-                })) | ({
-                    /** @constant */
-                    pair_kind: "contribution_link";
-                    /** Format: uuid */
-                    primary_scholar_id?: string;
-                    /** Format: uuid */
-                    organization_id: string;
-                    raw_name: string;
-                    reason?: string | null;
-                    /** Format: uuid */
-                    secondary_scholar_id?: string | null;
-                    candidate_scholar_ids?: string[];
-                } & ({
-                    candidate_scholar_ids?: unknown;
-                } | {
-                    candidate_scholar_ids: unknown;
-                }));
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_AiDismissCandidateResult"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    set_account_role: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description 24小时幂等键（DI17：16–128个可见ASCII字符；作用域=操作者+操作+目标ID+键） */
-                "Idempotency-Key": string;
-            };
-            path: {
-                account_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** @enum {string} */
-                    role: "admin" | "user";
-                    expected_version: number;
-                    reason: string;
-                };
-            };
-        };
-        responses: {
-            /** @description 修改账号角色并撤销角色变更账号的会话 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_AccountView"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    list_ai_governance_runs: {
-        parameters: {
-            query?: {
-                offset?: number;
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 按创建时间倒序查询 AI 治理任务 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_AiGovernanceRunPage"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    create_ai_governance_run: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /**
-                     * @default dry_run
-                     * @enum {string}
-                     */
-                    mode?: "dry_run" | "apply";
-                    /** @enum {string} */
-                    scope_type?: "all_active_orgs" | "organization";
-                    /** Format: uuid */
-                    organization_id?: string | null;
-                    /**
-                     * @default [
-                     *       "contribution_link",
-                     *       "scholar_merge",
-                     *       "review_cases"
-                     *     ]
-                     */
-                    tasks?: ("contribution_link" | "scholar_merge" | "review_cases")[];
-                    /** @default 0.9 */
-                    min_confidence?: number;
-                    /** @default 500 */
-                    max_items?: number;
-                };
-            };
-        };
-        responses: {
-            /** @description 创建并排队执行 AI 治理任务 */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_AiGovernanceRun"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_ai_governance_run: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 读取 AI 治理任务进度 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_AiGovernanceRun"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    cancel_ai_governance_run: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 请求取消排队或执行中的任务 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_AiGovernanceRun"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    list_ai_governance_run_items: {
-        parameters: {
-            query?: {
-                status?: "pending" | "processing" | "applied" | "dry_run_ready" | "dismissed" | "manual_review" | "skipped" | "failed" | "cancelled";
-                item_kind?: "contribution_group" | "scholar_pair" | "review_case";
-                offset?: number;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 按状态和类型查询治理明细 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_AiGovernanceRunItemPage"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    retry_ai_governance_run: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 将已结束任务的失败项重新排队 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_AiGovernanceRun"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_audit_log: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                audit_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 读取单条审计日志 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_AuditEntry"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    list_admin_inbox: {
-        parameters: {
-            query?: {
-                kind?: "all" | "claim" | "submission" | "correction" | "privacy" | "dispute";
-                q?: string;
-                offset?: number;
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 按关键词统计各类待办并返回所选类型的分页结果 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_AdminInbox"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_scholar_binding_status: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                scholar_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 查询学者绑定状态及当前账号是否为持有人 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_ScholarBindingStatus"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_collaboration_overview: {
-        parameters: {
-            query?: {
-                org_id?: string;
-                topic_id?: string;
-                year_from?: number;
-                year_to?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    "X-Request-Id": string;
-                    "Cache-Control": "no-store";
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_CollaborationOverview"];
-                };
-            };
-            /** @description 422 invalid_input; 503 view_rebuilding */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_collaboration_teams: {
-        parameters: {
-            query?: {
-                org_id?: string;
-                topic_id?: string;
-                year_from?: number;
-                year_to?: number;
-                granularity?: "coarse" | "standard" | "fine";
-                max_teams?: number;
-                q?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    "X-Request-Id": string;
-                    "Cache-Control": "no-store";
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_CollaborationTeams"];
-                };
-            };
-            /** @description INVALID_REQUEST */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description VIEW_REBUILDING */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_collaboration_team_detail: {
-        parameters: {
-            query: {
-                data_version: number;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                team_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    "X-Request-Id": string;
-                    "Cache-Control": "no-store";
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_CollaborationTeamDetail"];
-                };
-            };
-            /** @description INVALID_REQUEST */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description RESOURCE_NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description CURSOR_EXPIRED */
-            410: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description VIEW_REBUILDING */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_collaboration_team_edge_evidence: {
-        parameters: {
-            query: {
-                data_version: number;
-                page_size?: number;
-                cursor?: string;
-            };
-            header?: never;
-            path: {
-                source_team_id: string;
-                target_team_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    "X-Request-Id": string;
-                    "Cache-Control": "no-store";
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_AchievementPage"];
-                };
-            };
-            /** @description INVALID_REQUEST */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description RESOURCE_NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description CURSOR_EXPIRED */
-            410: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description VIEW_REBUILDING */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_keyword_insights: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["KeywordInsightsQuery"];
-            };
-        };
-        responses: {
-            /** @description 按成果类型、年份、学科和机构汇总热词。归并同义词后排名，返回原词、年度覆盖率、完整序列和同比变化。 */
-            200: {
-                headers: {
-                    "X-Request-Id": string;
-                    "Cache-Control": "no-store";
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_KeywordInsights"];
-                };
-            };
-            /** @description 筛选参数无效或引用不存在。 */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description 统计视图正在重建。 */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description 422 INVALID_INPUT，503 VIEW_REBUILDING */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_public_home_overview: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 汇总真实公开成果、学科、机构、热词、学者和近期成果。团队星图未就绪时返回空快照。 */
-            200: {
-                headers: {
-                    "X-Request-Id": string;
-                    "Cache-Control": "no-store";
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Resp_PublicHomeOverview"];
-                };
-            };
-            /** @description 服务不可用时返回统一错误响应。 */
             default: {
                 headers: {
                     [name: string]: unknown;

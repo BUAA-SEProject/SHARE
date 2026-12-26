@@ -1,13 +1,7 @@
-"""Zero-dependency repository integrity check for SHARE (Baseline 2.2 / Architecture 1.4).
+"""SHARE 基线 3.0 / 架构 2.0（Baseline 3.0 / Architecture 2.0）完整性检查。
 
-Checks:
-1. Relative Markdown links in root docs, docs/dev/, docs/course/, openspec/ and dist/提交操作说明.md.
-2. JSON syntax for design-input contracts, unified OpenAPI 3.1 / operation-routing, OpenSearch v2 mappings, and component-design snapshots.
-3. 100% 1-to-1 bijection between operations.json (97 ops), operation-routing.json, and openapi.json (HTTP + internal_only).
-4. acceptance.json retains all scenarios with honest execution status counts.
-5. PlantUML/PNG pairing under docs/dev/architecture/models and docs/dev/design-input/models.
-6. Office ZIP/XML integrity for docs/course/deliverables/5-component/docx/*.docx.
-7. Secret pattern scan across Markdown, SQL, JSON, Rust, TS, shell, YAML and .env.example files.
+检查本地链接、JSON、138 项操作与 Rust 路由、验收状态、模型配图、
+课程文档 ZIP/XML 结构和敏感信息。仅依赖 Python 标准库。
 """
 from pathlib import Path
 from urllib.parse import unquote
@@ -41,10 +35,11 @@ MD_FOLDERS = [
 ]
 
 SECRET_PATTERNS = [
-    r'(?i)sk-[a-z0-9]{24,}',
+    r'(?i)\bsk-[a-z0-9]{24,}',
     r'-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----',
-    r'(?i)Bearer\s+[a-z0-9._-]{24,}',
+    r'(?i)\bBearer[ \t]+[a-z0-9._-]{24,}',
 ]
+PLACEHOLDER = re.compile(r'(?i)(?:sk-|Bearer\s+)(?:x+|0+|(?:example|placeholder|redacted|dummy|test|token|[._-])+)$')
 
 
 def check_links():
@@ -69,6 +64,95 @@ def check_links():
     return len(files), link_count, errors
 
 
+HTTP_METHODS = {'get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace'}
+# 字符串内部的括号和注释不参与配对，保留普通路径字面量供后续解析。
+RUST_TOKENS = re.compile(
+    r"'(?:\\.|[^'\\])'|"
+    r'//[^\n]*|/\*.*?\*/|r(?P<hashes>#+)".*?"(?P=hashes)|"(?:\\.|[^"\\])*"|'
+    r'#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]|\.route\s*\(|[(){};]|[^\s,(){};"/.#\']+|.',
+    re.S,
+)
+
+
+def rust_routes(source):
+    """跳过测试项，按配对括号提取 Axum 调用，支持方法链和嵌套 layer。"""
+    tokens = iter(match.group() for match in RUST_TOKENS.finditer(source)
+                  if not match.group().startswith(('//', '/*')))
+    for token in tokens:
+        if token.startswith('#') and 'cfg' in token:
+            for item in tokens:
+                if item == ';':
+                    break
+                if item == '{':
+                    depth = 1
+                    for part in tokens:
+                        depth += (part == '{') - (part == '}')
+                        if not depth:
+                            break
+                    break
+        elif token.startswith('.route'):
+            args = []
+            depth = 1
+            for part in tokens:
+                depth += (part == '(' or part.startswith('.route')) - (part == ')')
+                if not depth:
+                    break
+                args.append(part)
+            match = re.fullmatch(r'\s*"(/[^"]*)"\s*,.*', ''.join(args), re.S)
+            if depth or not match:
+                raise ValueError('无法解析 .route() 的路径或括号')
+            path = match.group(1)
+            verbs = []
+            depth = 0
+            for part in args:
+                if part == '(':
+                    depth += 1
+                elif part == ')':
+                    depth -= 1
+                elif not depth and part.split('::')[-1] in HTTP_METHODS:
+                    verbs.append(part.split('::')[-1])
+            if not verbs:
+                raise ValueError(f'无法识别 {path} 的 HTTP 方法')
+            for method in verbs:
+                yield method.upper(), path
+
+
+def check_rust_routes(openapi, routing):
+    errors = []
+    actual = {}
+    for folder in ('backend/apps', 'backend/crates'):
+        for file in sorted((ROOT / folder).glob('*/src/**/*.rs')):
+            if 'tests' in file.parts or file.stem == 'tests' or file.stem.endswith('_tests'):
+                continue
+            source = file.read_text(encoding='utf-8')
+            if '.route' not in source:
+                continue
+            try:
+                for key in rust_routes(source):
+                    if key in actual:
+                        errors.append(f'重复注册 {key}，见 {file.relative_to(ROOT)} 和 {actual[key]}')
+                    actual[key] = file.relative_to(ROOT)
+            except ValueError as exc:
+                errors.append(f'{file.relative_to(ROOT)} {exc}')
+    expected = {(method.upper(), path): op['operationId']
+                for path, methods in openapi['paths'].items()
+                for method, op in methods.items() if method in HTTP_METHODS}
+    for key in sorted(actual.keys() - expected.keys()):
+        errors.append(f'OpenAPI 缺少 {key}，见 {actual[key]}')
+    for key in sorted(expected.keys() - actual.keys()):
+        errors.append(f'Rust 缺少 {key}，对应 {expected[key]}')
+    for route in routing:
+        if route['exposure'] == 'http':
+            key = route['method'], route['path'].removeprefix('/api/v1')
+            if expected.get(key) != route['operation_id'] or not route['path'].startswith('/api/v1/'):
+                errors.append(f"路由表与 OpenAPI 不符 {route['operation_id']}")
+    if openapi['servers'][0]['url'] != '/api/v1':
+        errors.append('OpenAPI 基础路径应为 /api/v1')
+    if len(expected) != 135:
+        errors.append(f'应有 135 个 HTTP 方法与路径组合，实际为 {len(expected)}')
+    return len(actual), errors
+
+
 def check_json_and_openapi():
     json_files = sorted((ROOT / 'docs/dev/design-input/contracts').glob('*.json'))
     json_files += sorted((ROOT / 'docs/dev/contracts').glob('*.json'))
@@ -82,27 +166,42 @@ def check_json_and_openapi():
             errors.append(f"{jf.relative_to(ROOT)}: {exc}")
 
     ops = json.loads((ROOT / 'docs/dev/design-input/contracts/operations.json').read_text(encoding='utf-8'))['operations']
-    routing = json.loads((ROOT / 'docs/dev/contracts/operation-routing.json').read_text(encoding='utf-8'))['operations']
+    manifest = json.loads((ROOT / 'docs/dev/contracts/operation-routing.json').read_text(encoding='utf-8'))
+    routing = manifest['operations']
     openapi = json.loads((ROOT / 'docs/dev/contracts/openapi.json').read_text(encoding='utf-8'))
 
+    if openapi['openapi'] != '3.1.0' or openapi['info']['version'] != '3.0.0' or manifest['version'] != '3.0.0':
+        errors.append('统一契约版本与基线 3.0 不符')
+    for key, expected in [('total_operations', 138), ('http_operations', 135), ('internal_only_operations', 3)]:
+        if manifest[key] != expected:
+            errors.append(f'路由表 {key} 应为 {expected}')
     op_ids = {o['id'] for o in ops}
     rt_ids = {r['operation_id'] for r in routing}
     oa_http_ids = {
         op_obj['operationId']
         for path_item in openapi.get('paths', {}).values()
         for m, op_obj in path_item.items()
-        if m in ('get', 'post', 'put', 'patch', 'delete')
+        if m in HTTP_METHODS
     }
     oa_int_ids = {x['operation_id'] for x in openapi.get('x-internal-operations', [])}
     oa_all_ids = oa_http_ids | oa_int_ids
 
+    if not (len(op_ids) == len(ops) == len(rt_ids) == len(routing) == 138
+            and len(oa_http_ids) == 135 and len(openapi['x-internal-operations']) == 3
+            and oa_int_ids == {'set_admin_role', 'expire_pending_accounts', 'generate_benchmark_dataset'}):
+        errors.append('操作编号重复或基线 3.0 的操作数量与内部操作清单不符')
+    rust_count, route_errors = check_rust_routes(openapi, routing)
+    errors.extend(route_errors)
     if op_ids != rt_ids:
         errors.append(f"operations.json vs operation-routing.json mismatch: {op_ids ^ rt_ids}")
     if op_ids != oa_all_ids:
         errors.append(f"operations.json vs openapi.json mismatch: {op_ids ^ oa_all_ids}")
 
-    # Deep OpenAPI schema hygiene checks (prevent literal field names / wrong scalar types)
+    # 防止字段表达式误作属性名，校验关键类型及引用。
     schemas = openapi.get('components', {}).get('schemas', {})
+    for ref in re.findall(r'"\$ref":\s*"([^"]+)"', json.dumps(openapi)):
+        if not ref.startswith('#/components/schemas/') or ref.split('/')[-1] not in schemas:
+            errors.append(f'无法解析 OpenAPI 模式引用 {ref}')
     for sname, sdef in schemas.items():
         for pname in (sdef.get('properties') or {}):
             if any(ch in pname for ch in '=|()[]: '):
@@ -159,7 +258,7 @@ def check_json_and_openapi():
     statuses = {}
     for c in acc:
         statuses[c['status']] = statuses.get(c['status'], 0) + 1
-    return len(json_files), len(op_ids), len(oa_http_ids), len(oa_int_ids), statuses, errors
+    return len(json_files), len(op_ids), len(oa_http_ids), len(oa_int_ids), rust_count, statuses, errors
 
 
 def check_puml_pairs():
@@ -200,25 +299,26 @@ def check_secrets():
         ROOT / 'docker-compose.yml',
         ROOT / 'Makefile',
     ]
-    for folder in ['docs/dev/component-design', 'docs/dev/architecture', 'docs/dev/contracts', 'docs/dev/agentic', 'openspec', 'infra', 'backend/crates', 'backend/apps', 'frontend/src']:
+    for folder in ['docs/dev/component-design', 'docs/dev/architecture', 'docs/dev/contracts', 'docs/dev/agentic', 'openspec', 'infra', 'backend/crates', 'backend/apps', 'frontend/src', 'scripts', '.github', 'docs/dev/design-input']:
         base = ROOT / folder
         if base.exists():
             for p in base.rglob('*'):
-                if p.is_file() and p.suffix in {'.md', '.sql', '.json', '.sh', '.yml', '.yaml', '.puml', '.rs', '.ts', '.vue', '.toml'}:
+                if p.is_file() and p.suffix in {'.md', '.sql', '.json', '.sh', '.yml', '.yaml', '.puml', '.rs', '.ts', '.vue', '.toml', '.py', '.ps1', '.js', '.mjs'}:
                     scan_paths.append(p)
     findings = []
     for p in sorted(set(scan_paths)):
         if not p.exists():
             continue
         text = p.read_text(encoding='utf-8', errors='ignore')
-        if any(re.search(pat, text) for pat in SECRET_PATTERNS):
+        if any(not PLACEHOLDER.fullmatch(match.group())
+               for pattern in SECRET_PATTERNS for match in re.finditer(pattern, text)):
             findings.append(str(p.relative_to(ROOT)))
     return len(scan_paths), findings
 
 
 def main():
     md_files, link_count, link_errors = check_links()
-    json_count, total_ops, http_ops, int_ops, acc_statuses, json_errors = check_json_and_openapi()
+    json_count, total_ops, http_ops, int_ops, rust_count, acc_statuses, json_errors = check_json_and_openapi()
     puml_pairs, puml_missing = check_puml_pairs()
     docx_count, docx_errors = check_component_docx()
     secret_scanned, secret_findings = check_secrets()
@@ -228,6 +328,7 @@ def main():
         'local_links_checked': link_count,
         'json_files_checked': json_count,
         'operations_bijection': {'total': total_ops, 'http': http_ops, 'internal_only': int_ops},
+        'rust_http_routes': rust_count,
         'acceptance_statuses': acc_statuses,
         'puml_png_pairs': puml_pairs,
         'component_docx_checked': docx_count,

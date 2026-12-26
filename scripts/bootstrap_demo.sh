@@ -21,6 +21,8 @@ PG_DB="${POSTGRES_DB:-share}"
 API_PORT="${API_PORT:-8000}"
 API_BASE="http://127.0.0.1:${API_PORT}/api/v1"
 MAILPIT_API="http://127.0.0.1:${MAILPIT_UI_PORT:-8025}/api/v1"
+OPENSEARCH_BASE="${OPENSEARCH_URL:-http://127.0.0.1:${OPENSEARCH_PORT:-9200}}"
+OPENSEARCH_BASE="${OPENSEARCH_BASE%/}"
 
 echo "==> [1/7] Resetting PostgreSQL schema and OpenSearch indices..."
 docker compose exec -T postgres psql -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 <<'SQL'
@@ -28,10 +30,12 @@ DROP SCHEMA public CASCADE;
 CREATE SCHEMA public;
 GRANT ALL ON SCHEMA public TO CURRENT_USER;
 SQL
-docker compose exec -T postgres psql -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 < infra/postgres/migrations/0001_initial_schema.sql >/dev/null
+for migration in infra/postgres/migrations/*.sql; do
+  docker compose exec -T postgres psql -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 < "$migration" >/dev/null
+done
 
-curl -fsS -XDELETE http://127.0.0.1:9200/share_works >/dev/null || true
-curl -fsS -XDELETE http://127.0.0.1:9200/share_scholars >/dev/null || true
+curl -fsS -XDELETE "${OPENSEARCH_BASE}/share_works" >/dev/null || true
+curl -fsS -XDELETE "${OPENSEARCH_BASE}/share_scholars" >/dev/null || true
 ./infra/opensearch/init-index.sh
 python3 infra/rustfs/init-buckets.py
 curl -fsS -XDELETE "${MAILPIT_API}/messages" >/dev/null || true
@@ -231,7 +235,7 @@ kill "$PROJ_PID" 2>/dev/null || true
 wait "$PROJ_PID" 2>/dev/null || true
 PROJ_PID=""
 
-curl -fsS -XPOST "http://127.0.0.1:9200/share_works,share_scholars/_refresh" >/dev/null
+curl -fsS -XPOST "${OPENSEARCH_BASE}/share_works,share_scholars/_refresh" >/dev/null
 
 echo "=== FINAL REAL DATA COUNTS ==="
 docker compose exec -T postgres psql -U "$PG_USER" -d "$PG_DB" -c \
@@ -240,6 +244,6 @@ docker compose exec -T postgres psql -U "$PG_USER" -d "$PG_DB" -c \
   "SELECT data_scope, publication_status, count(*) FROM scholars GROUP BY 1,2 ORDER BY 1,2;"
 docker compose exec -T postgres psql -U "$PG_USER" -d "$PG_DB" -c \
   "SELECT consumer_name, status, count(*) FROM outbox_consumer_deliveries GROUP BY 1,2 ORDER BY 1,2;"
-echo "OpenSearch share_works count:    $(curl -fsS http://127.0.0.1:9200/share_works/_count)"
-echo "OpenSearch share_scholars count: $(curl -fsS http://127.0.0.1:9200/share_scholars/_count)"
+echo "OpenSearch share_works count:    $(curl -fsS "${OPENSEARCH_BASE}/share_works/_count")"
+echo "OpenSearch share_scholars count: $(curl -fsS "${OPENSEARCH_BASE}/share_scholars/_count")"
 echo "Bootstrap completed successfully!"

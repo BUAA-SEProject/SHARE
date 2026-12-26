@@ -476,5 +476,136 @@
         "withdrawn"
       ]
     ]
+  },
+  "governance_case": {
+    "states": [
+      "unassessed",
+      "awaiting_evidence",
+      "needs_human_review",
+      "resolved"
+    ],
+    "transitions": [
+      [
+        "unassessed",
+        "证据不足",
+        "awaiting_evidence"
+      ],
+      [
+        "unassessed",
+        "需要复核",
+        "needs_human_review"
+      ],
+      [
+        "unassessed",
+        "完成裁决",
+        "resolved"
+      ],
+      [
+        "awaiting_evidence",
+        "补充证据后转人工",
+        "needs_human_review"
+      ],
+      [
+        "needs_human_review",
+        "暂缓署名关联",
+        "awaiting_evidence"
+      ],
+      [
+        "awaiting_evidence",
+        "关联或排除",
+        "resolved"
+      ],
+      [
+        "needs_human_review",
+        "完成裁决",
+        "resolved"
+      ],
+      [
+        "resolved",
+        "撤销署名决定",
+        "awaiting_evidence"
+      ],
+      [
+        "resolved",
+        "撤销学者对决定",
+        "needs_human_review"
+      ]
+    ]
+  },
+  "governance_decision": {
+    "definition": "由决定流的 undone 标志区分。撤销时另记一条 undo 决定。",
+    "states": [
+      "active",
+      "undone"
+    ],
+    "transitions": [
+      [
+        "active",
+        "undo",
+        "undone"
+      ],
+      [
+        "active",
+        "UNDO_CONFLICT",
+        "active"
+      ]
+    ]
+  },
+  "governance_dirty_bucket": {
+    "definition": "由租约、重试时间和失败次数推导。处理成功后删除脏桶记录。",
+    "states": [
+      "dirty",
+      "leased",
+      "retry_wait",
+      "failed",
+      "removed"
+    ],
+    "transitions": [
+      [
+        "dirty",
+        "领取 90 秒租约",
+        "leased"
+      ],
+      [
+        "leased",
+        "续租",
+        "leased"
+      ],
+      [
+        "leased",
+        "租约过期或证据更新",
+        "dirty"
+      ],
+      [
+        "leased",
+        "等待重试",
+        "retry_wait"
+      ],
+      [
+        "retry_wait",
+        "到达重试时间",
+        "dirty"
+      ],
+      [
+        "leased",
+        "累计失败达到 5 次",
+        "failed"
+      ],
+      [
+        "failed",
+        "巡检重置",
+        "dirty"
+      ],
+      [
+        "retry_wait",
+        "巡检重置",
+        "dirty"
+      ],
+      [
+        "leased",
+        "版本一致且处理完成",
+        "removed"
+      ]
+    ]
   }
 }

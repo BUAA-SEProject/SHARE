@@ -48,7 +48,9 @@ else
 fi
 schema_ready=$(run_sql -Atc "SELECT to_regclass('public.data_sources') IS NOT NULL")
 if [[ "$schema_ready" == f ]]; then
-  run_sql < infra/postgres/migrations/0001_initial_schema.sql >/dev/null
+  for migration in infra/postgres/migrations/*.sql; do
+    run_sql < "$migration" >/dev/null
+  done
 fi
 python3 infra/rustfs/init-buckets.py >/dev/null
 

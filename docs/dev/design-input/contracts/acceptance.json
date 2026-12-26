@@ -1,5 +1,5 @@
 {
-  "version": "2.2",
+  "version": "3.0",
   "cases": [
     {
       "id": "AC01",
@@ -13,7 +13,7 @@
       "given": "无账号，SMTP测试替身可用",
       "when": "合法注册、激活、登录",
       "then": "pending不能登录；有效激活后active；普通用户没有管理权限",
-      "status": "not_executed",
+      "status": "module_verified",
       "operations": [
         "register",
         "activate_account",
@@ -21,7 +21,8 @@
         "login",
         "logout",
         "get_session"
-      ]
+      ],
+      "evidence_ref": "backend/crates/share-mod-auth/tests/acceptance_auth.rs"
     },
     {
       "id": "AC02",
@@ -56,12 +57,13 @@
       "given": "已有登录会话和一个有效重置令牌",
       "when": "重置后重放令牌并使用旧会话",
       "then": "只第一次改密码；重放拒绝；所有旧会话失效",
-      "status": "not_executed",
+      "status": "module_verified",
       "operations": [
         "confirm_password_reset",
         "request_password_reset",
         "change_password"
-      ]
+      ],
+      "evidence_ref": "backend/crates/share-mod-auth/tests/acceptance_auth.rs"
     },
     {
       "id": "AC04",
@@ -75,10 +77,11 @@
       "given": "只剩一个active管理员",
       "when": "执行撤角色或自禁",
       "then": "拒绝且保留管理员；记录管理失败审计",
-      "status": "not_executed",
+      "status": "module_verified",
       "operations": [
         "set_admin_role"
-      ]
+      ],
+      "evidence_ref": "backend/crates/share-mod-auth/tests/acceptance_auth.rs"
     },
     {
       "id": "AC05",
@@ -111,13 +114,14 @@
         "AT03",
         "AT14"
       ],
-      "operation": "process_batch",
+      "operation": "create_collection_task",
       "given": "10000条输入分成10批，每批1000条，含重复来源",
       "when": "同批重放并注入写入失败",
       "then": "重放不增成果；失败不推进游标；四类计数可核对",
       "status": "not_executed",
       "operations": [
-        "process_batch"
+        "create_collection_task",
+        "get_collection_task_records"
       ]
     },
     {
@@ -146,19 +150,21 @@
       "id": "AC08",
       "requirements": [
         "FR03",
-        "FR04"
+        "FR04",
+        "FR07"
       ],
       "original_acceptance": [
         "AT03",
         "AT04"
       ],
-      "operation": "process_batch",
+      "operation": "create_collection_task",
       "given": "无作者论文、缺申请号专利、合并单元格奖项",
       "when": "执行来源清洗",
       "then": "论文可入库且无虚构学者；专利待关联；奖项人员单位不冒充完成单位",
       "status": "not_executed",
       "operations": [
-        "process_batch"
+        "create_collection_task",
+        "get_collection_task_records"
       ]
     },
     {
@@ -187,7 +193,8 @@
     {
       "id": "AC10",
       "requirements": [
-        "FR05"
+        "FR05",
+        "FR14"
       ],
       "original_acceptance": [
         "AT05"
@@ -331,6 +338,7 @@
     {
       "id": "AC17",
       "requirements": [
+        "FR09",
         "FR10",
         "FR15"
       ],
@@ -378,7 +386,7 @@
       "given": "已绑定用户有补录草稿",
       "when": "提交、修改冻结稿、管理员批准",
       "then": "提交前后均不公开；冻结稿不能改；合格批准后发布并记录来源",
-      "status": "not_executed",
+      "status": "module_verified",
       "operations": [
         "submit_submission",
         "save_submission",
@@ -386,7 +394,8 @@
         "decide_submission",
         "list_submissions_and_corrections",
         "get_submission_or_correction"
-      ]
+      ],
+      "evidence_ref": "backend/crates/share-mod-governance/tests/wave2a_governance.rs"
     },
     {
       "id": "AC20",
@@ -410,6 +419,8 @@
     {
       "id": "AC21",
       "requirements": [
+        "FR04",
+        "FR07",
         "FR16"
       ],
       "original_acceptance": [
@@ -428,6 +439,8 @@
     {
       "id": "AC22",
       "requirements": [
+        "FR04",
+        "FR07",
         "FR16"
       ],
       "original_acceptance": [
@@ -466,6 +479,7 @@
     {
       "id": "AC24",
       "requirements": [
+        "FR04",
         "FR08",
         "FR16"
       ],
@@ -549,11 +563,13 @@
       "given": "A-B、B-C；另有同长A-D-C，ID B小于D",
       "when": "查询A到C，再过滤去除B-C/D-C",
       "then": "先A-B-C两跳且证据可读；随后found=false；A到A为0跳",
-      "status": "not_executed",
+      "status": "module_verified",
       "operations": [
         "get_shortest_path",
-        "get_edge_evidence"
-      ]
+        "get_edge_evidence",
+        "find_collaboration_path"
+      ],
+      "evidence_ref": "backend/crates/share-mod-stats/tests/query_regressions.rs"
     },
     {
       "id": "AC29",
@@ -576,6 +592,7 @@
     {
       "id": "AC30",
       "requirements": [
+        "FR10",
         "FR15"
       ],
       "original_acceptance": [
@@ -795,6 +812,7 @@
       "requirements": [
         "FR03",
         "FR04",
+        "FR07",
         "FR08",
         "FR16"
       ],
@@ -892,6 +910,7 @@
     {
       "id": "AC46",
       "requirements": [
+        "FR06",
         "FR07",
         "FR15"
       ],
@@ -920,10 +939,11 @@
       "given": "pending超过24小时，没有业务关联",
       "when": "清理后重新注册同用户名邮箱",
       "then": "清理释放唯一性，旧激活令牌无效，保留最小审计",
-      "status": "not_executed",
+      "status": "module_verified",
       "operations": [
         "expire_pending_accounts"
-      ]
+      ],
+      "evidence_ref": "backend/crates/share-mod-auth/tests/acceptance_auth.rs"
     },
     {
       "id": "AC48",
@@ -939,12 +959,13 @@
       "given": "修改目标与版本必需",
       "when": "缺target_id或错误创建/更新版本",
       "then": "422，不能产生无目标更正或不明确的更新",
-      "status": "not_executed",
+      "status": "module_verified",
       "operations": [
         "save_correction",
         "submit_correction",
         "withdraw_correction"
-      ]
+      ],
+      "evidence_ref": "backend/crates/share-mod-governance/tests/wave2a_governance.rs"
     },
     {
       "id": "AC49",
@@ -1040,10 +1061,11 @@
       "given": "两条重复记录非身份字段无冲突",
       "when": "提供空field_choices合并",
       "then": "允许空对象；存在冲突时缺对应选择422",
-      "status": "not_executed",
+      "status": "module_verified",
       "operations": [
         "merge_achievements"
-      ]
+      ],
+      "evidence_ref": "backend/crates/share-mod-governance/tests/wave2b_governance.rs"
     },
     {
       "id": "AC54",
@@ -1191,13 +1213,14 @@
       "given": "匿名访客提交的异议A（持一次性withdraw_token）与登录用户提交的correct_profile异议B",
       "when": "他人尝试撤回A；原访客凭withdraw_token撤回A；涉事管理员与合格管理员分别调用get_privacy_request读取B；合格管理员以缺失patch和合法patch分别审批B",
       "then": "他人撤回403；原访客撤回A转withdrawn且不可再审批；涉事管理员读取B返回403，合格管理员可读材料与版本；B缺patch返回422，携合法patch批准后按DI13写入字段级人工值并留审计",
-      "status": "not_executed",
+      "status": "module_verified",
       "operations": [
         "submit_privacy_request",
         "get_privacy_request",
         "withdraw_privacy_request",
         "decide_privacy_request"
-      ]
+      ],
+      "evidence_ref": "backend/crates/share-mod-governance/tests/wave2b_governance.rs"
     },
     {
       "id": "AC61",
@@ -1232,10 +1255,11 @@
       "given": "管理员持有另一普通账号的当前版本",
       "when": "使用相同幂等键和理由两次授予管理员角色",
       "then": "返回更新后的账号，原会话失效，重放不重复修改版本。",
-      "status": "not_executed",
+      "status": "module_verified",
       "operations": [
         "set_account_role"
-      ]
+      ],
+      "evidence_ref": "backend/crates/share-mod-auth/tests/http_password_and_admin.rs"
     },
     {
       "id": "AC63",
@@ -1247,51 +1271,64 @@
         "AT04",
         "AT11"
       ],
-      "operation": "create_ai_governance_run",
-      "given": "指定范围没有活动任务",
-      "when": "提交空对象，再次在同一范围创建任务",
-      "then": "首次返回 202，任务以 dry_run 模式排队。同一范围已有活动任务时返回 409。",
+      "operation": "list_ai_governance_runs",
+      "given": "库中有历史治理任务和不同状态的明细。",
+      "when": "管理员分页查询任务，读取详情并按状态和类型查询明细。",
+      "then": "任务与明细的 id 和 public_id 一致。过滤只影响明细，查询不改变历史任务。",
       "status": "not_executed",
       "operations": [
-        "create_ai_governance_run"
+        "list_ai_governance_runs",
+        "get_ai_governance_run",
+        "list_ai_governance_run_items"
       ]
     },
     {
       "id": "AC64",
       "requirements": [
         "FR04",
-        "FR11"
+        "FR11",
+        "FR16"
       ],
       "original_acceptance": [
         "AT04",
         "AT11"
       ],
-      "operation": "cancel_ai_governance_run",
-      "given": "任务正在执行且有未处理项",
-      "when": "管理员请求取消",
-      "then": "返回更新后的任务，取消标志为真，待处理项转为 cancelled。",
+      "operation": "trigger_ai_governance_sweep",
+      "given": "自动治理已启用，有待处理的脏桶、可自动关联的署名和需人工裁决的案件。",
+      "when": "触发巡检，核对案件与决定流，裁决待复核案件并分别撤销无冲突和存在后续依赖的决定。",
+      "then": "巡检返回 202。自动与人工决定均可追溯。撤销在同一事务中恢复关联并返回撤销编号和恢复数量。有依赖时返回 409 UNDO_CONFLICT，原关联保持不变。",
       "status": "not_executed",
       "operations": [
-        "cancel_ai_governance_run"
+        "trigger_ai_governance_sweep",
+        "get_ai_governance_overview",
+        "list_ai_governance_cases",
+        "decide_ai_governance_case",
+        "list_ai_governance_decisions",
+        "undo_ai_governance_decision"
       ]
     },
     {
       "id": "AC65",
       "requirements": [
         "FR04",
+        "FR09",
         "FR11"
       ],
       "original_acceptance": [
         "AT04",
+        "AT09",
         "AT11"
       ],
-      "operation": "retry_ai_governance_run",
-      "given": "已结束任务包含失败项，范围内没有活动任务",
-      "when": "管理员请求重试",
-      "then": "失败项恢复 pending，任务恢复 queued，已成功的明细保持不变。",
+      "operation": "respond_suggested_contribution",
+      "given": "账号有有效门户绑定和疑似成果，另有需模型复核的案件。",
+      "when": "读取建议，分别确认、拒绝并尝试响应其他门户的建议。管理员调整当日预算后触发达到限额的模型请求。",
+      "then": "建议仅对有效绑定可见。确认建立关联，拒绝排除相应候选。无法唯一确定目标时返回 409。预算不足时停止新增模型调用，概览显示当日用量。",
       "status": "not_executed",
       "operations": [
-        "retry_ai_governance_run"
+        "respond_suggested_contribution",
+        "list_suggested_contributions",
+        "update_ai_governance_policy",
+        "get_ai_governance_overview"
       ]
     },
     {
@@ -1308,12 +1345,13 @@
       "given": "存在多个已发布真实合著聚类且可选指定机构、主题或年份筛选条件",
       "when": "依次请求合作网络总览 get_collaboration_overview 与学者 1.5 跳子图 get_scholar_collaboration，并使用返回的 data_version 查询边证据 get_edge_evidence",
       "then": "总览返回 selection=representative_clusters 的骨架子图与完整 EvidenceOnly 快照信封；学者子图包含中心—合作者及合作者—合作者诱导边与同构快照元数据；全图 /collaboration/graph 与 /collaboration/shortest-path 仍保持 DI23 完整性规则",
-      "status": "not_executed",
+      "status": "module_verified",
       "operations": [
         "get_collaboration_overview",
         "get_scholar_collaboration",
         "get_edge_evidence"
-      ]
+      ],
+      "evidence_ref": "backend/crates/share-mod-stats/tests/query_regressions.rs"
     },
     {
       "id": "AC67",
@@ -1348,11 +1386,12 @@
       "given": "已通过 get_collaboration_teams 获得有效 data_version 与团队 team_id",
       "when": "携带该 data_version 与可选 limit（10..200）调用 get_collaboration_team_detail，并测试未知 team_id 与过期 data_version",
       "then": "有效请求返回该团队概要、truncated 标志、内部学者节点（含 is_leader 与 bridge_teams）、内部边与新签发的学者级 EvidenceOnly 快照元数据（可复用 get_edge_evidence）；团队不存在返回 404，快照过期返回 410，重建中返回 503",
-      "status": "not_executed",
+      "status": "module_verified",
       "operations": [
         "get_collaboration_team_detail",
         "get_edge_evidence"
-      ]
+      ],
+      "evidence_ref": "backend/crates/share-mod-stats/tests/query_regressions.rs"
     },
     {
       "id": "AC69",
@@ -1370,7 +1409,50 @@
       "operations": [
         "get_collaboration_team_edge_evidence"
       ]
+    },
+    {
+      "id": "AC70",
+      "requirements": [
+        "FR06",
+        "FR12",
+        "FR13"
+      ],
+      "original_acceptance": [
+        "AT12",
+        "AT13"
+      ],
+      "operation": "get_public_home_overview",
+      "given": "真实公开数据包含多年度、多机构和不同学科的成果。",
+      "when": "切换首页两种发现模式，以相同范围核对概览，再按类型、年度、学科和机构查询关键词。",
+      "then": "两种模式下同一范围的成果总数一致。热词年度计数、覆盖率与该范围的公开成果一致，未填写关键词的成果仍计入分母。",
+      "status": "not_executed",
+      "operations": [
+        "get_public_home_overview",
+        "get_keyword_insights",
+        "get_statistics"
+      ]
+    },
+    {
+      "id": "AC71",
+      "requirements": [
+        "FR01",
+        "FR15"
+      ],
+      "original_acceptance": [
+        "AT15"
+      ],
+      "operation": "get_health",
+      "given": "准备空库和有回滚版本的部署环境。",
+      "when": "检查八个模块 CLI 的入口，按序应用 0001 至 0020，生成基准集，停止工作进程并进行增量发布与回滚演练。",
+      "then": "空库初始化后通过模式检查。已有库只执行缺失迁移。发布与回滚均原子切换版本，服务恢复后健康检查返回 ok，采集和投影可继续运行。",
+      "status": "not_executed",
+      "operations": [
+        "get_health",
+        "generate_benchmark_dataset",
+        "set_admin_role",
+        "expire_pending_accounts"
+      ]
     }
   ],
-  "revision": "2026-12-01：基线2.2收敛与终审修补（97操作/115字段/60AC）；SP03改精确置顶+加权BM25，DI20明确total为索引查询时刻命中数"
+  "revision": "2026-12-26 基线 3.0。AC63 至 AC65 覆盖历史查询、可逆治理和门户建议。AC70、AC71 覆盖首页与关键词、迁移和发布。模块验证依据为已执行的后端测试。"
 }
