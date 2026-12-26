@@ -1306,6 +1306,17 @@ async fn cost_reduction_db_gates_no_self_dirty_and_llm_memo() {
     .unwrap();
     assert!(has_sig);
 
+    // 2b. 桶清空后再次触发增量回填：已建索引的历史学者/未归属署名不得被重新灌回脏桶队列。
+    let rebackfill = indexer::backfill_governance_index(&pool).await.unwrap();
+    assert_eq!(rebackfill.scholars, 0);
+    assert_eq!(rebackfill.contributions, 0);
+    assert_eq!(rebackfill.buckets, 0);
+    let after_sweep: i64 = sqlx::query_scalar("SELECT count(*) FROM governance_dirty_buckets")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(after_sweep, 0, "增量巡检回填不得把已处理的历史桶重新灌回队列");
+
     // 3. 人工重新入队同一个未变脏桶：命中 candidate_payload->'llm_sig' 缓存，0 次新增 LLM 调用。
     let mut tx = pool.begin().await.unwrap();
     indexer::enqueue_dirty_bucket(&mut tx, Some(1), "full:wang|chao", "recheck")

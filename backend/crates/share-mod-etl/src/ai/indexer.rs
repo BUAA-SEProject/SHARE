@@ -178,11 +178,10 @@ pub(super) async fn refresh(tx: &mut PgTx<'_>, ids: &[i64]) -> sqlx::Result<()> 
     Ok(())
 }
 
-pub(crate) async fn refresh_people_and_collect(
+async fn collect_scholar_buckets(
     tx: &mut PgTx<'_>,
     ids: &[i64],
 ) -> sqlx::Result<Vec<(Option<i64>, String)>> {
-    refresh(tx, ids).await?;
     if ids.is_empty() {
         return Ok(vec![]);
     }
@@ -212,6 +211,14 @@ pub(crate) async fn refresh_people_and_collect(
     .bind(ids)
     .fetch_all(&mut **tx)
     .await
+}
+
+pub(crate) async fn refresh_people_and_collect(
+    tx: &mut PgTx<'_>,
+    ids: &[i64],
+) -> sqlx::Result<Vec<(Option<i64>, String)>> {
+    refresh(tx, ids).await?;
+    collect_scholar_buckets(tx, ids).await
 }
 
 pub(crate) async fn changed_people(tx: &mut PgTx<'_>, ids: &[i64]) -> sqlx::Result<()> {
@@ -339,39 +346,51 @@ pub(crate) async fn wake_works(tx: &mut PgTx<'_>, works: &[i64]) -> sqlx::Result
     Ok(people)
 }
 
+/// 真增量回填：仅补齐缺失 `scholar_name_keys` 的活跃学者与缺失 `canonical_name_key` 的未归属署名，
+/// 并仅为本次补齐索引的记录入队对应脏桶，避免「立即增量巡检」把全库已处理并清空的历史桶重新灌回队列。
 pub async fn backfill_governance_index(pool: &PgPool) -> Result<BackfillSummary> {
     let mut summary = BackfillSummary::default();
     let mut cursor = 0i64;
+    let mut touched_scholars = Vec::new();
     loop {
         let mut tx = pool.begin().await.map_err(db)?;
-        let ids: Vec<i64> =
-            sqlx::query_scalar("SELECT id FROM scholars WHERE id>$1 ORDER BY id LIMIT 512")
-                .bind(cursor)
-                .fetch_all(&mut *tx)
-                .await
-                .map_err(db)?;
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT s.id FROM scholars s
+             WHERE s.id>$1
+               AND s.publication_status IN ('candidate','published')
+               AND NOT EXISTS(SELECT 1 FROM scholar_name_keys k WHERE k.scholar_id=s.id)
+             ORDER BY s.id LIMIT 512",
+        )
+        .bind(cursor)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db)?;
         let Some(&last) = ids.last() else { break };
         cursor = last;
         refresh(&mut tx, &ids).await.map_err(db)?;
         tx.commit().await.map_err(db)?;
         summary.scholars += ids.len();
+        touched_scholars.extend(ids);
     }
-    let mut tx = pool.begin().await.map_err(db)?;
-    let rows = sqlx::query_as(
-        "SELECT m.organization_id,k.name_key FROM scholar_name_keys k
- JOIN scholar_org_memberships m USING(scholar_id) GROUP BY m.organization_id,k.name_key
- HAVING count(*)>=2 OR k.name_key LIKE 'initial:%'",
-    )
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(db)?;
-    summary.buckets = queue(&mut tx, &rows, "scholar", false).await.map_err(db)?;
-    tx.commit().await.map_err(db)?;
+    for chunk in touched_scholars.chunks(1024) {
+        let mut tx = pool.begin().await.map_err(db)?;
+        let rows = collect_scholar_buckets(&mut tx, chunk).await.map_err(db)?;
+        summary.buckets += queue(&mut tx, &rows, "scholar", false).await.map_err(db)?;
+        tx.commit().await.map_err(db)?;
+    }
     cursor = 0;
     loop {
         let mut tx = pool.begin().await.map_err(db)?;
-        let credits:Vec<(i64,String)>=sqlx::query_as("SELECT id,raw_name FROM contributions WHERE id>$1 AND status='unresolved' AND scholar_id IS NULL ORDER BY id LIMIT 4096")
- .bind(cursor).fetch_all(&mut *tx).await.map_err(db)?;
+        let credits: Vec<(i64, String)> = sqlx::query_as(
+            "SELECT id,raw_name FROM contributions
+             WHERE id>$1 AND status='unresolved' AND scholar_id IS NULL
+               AND canonical_name_key IS NULL
+             ORDER BY id LIMIT 4096",
+        )
+        .bind(cursor)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db)?;
         let Some(last) = credits.last() else { break };
         cursor = last.0;
         summary.contributions += credits.len();
