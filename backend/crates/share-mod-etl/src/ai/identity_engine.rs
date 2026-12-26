@@ -2,8 +2,9 @@
 use super::{
     embedding::{cosine, mean},
     name_key::{
-        NameKeyKind, names_hard_conflict, names_orcid_compatible, names_orcid_review_worthy,
-        parse_name, pure_han_name, scholar_credit_name_compatible, scholars_name_compatible,
+        NameKeyKind, extracted_han_name, names_hard_conflict, names_orcid_compatible,
+        names_orcid_review_worthy, parse_name, scholar_credit_name_compatible,
+        scholars_name_compatible,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -1044,7 +1045,7 @@ impl Block {
                     }
                 };
                 let works: Vec<i64> = group.iter().map(|c| c.work).collect();
-                let group_han = group.iter().find_map(|c| pure_han_name(&c.name));
+                let group_han = group.iter().find_map(|c| extracted_han_name(&c.name));
                 let group_orcid = group[0].orcid.as_deref();
                 accept_link(
                     &mut link,
@@ -1836,7 +1837,7 @@ impl Block {
         }) {
             return Err(Review::Mapping);
         }
-        let group_han = group.iter().find_map(|c| pure_han_name(&c.name));
+        let group_han = group.iter().find_map(|c| extracted_han_name(&c.name));
         let orcid_conflict = first.orcid.as_ref().is_some_and(|o| {
             let existing = s.orcids();
             !existing.is_empty() && !existing.contains(o)
@@ -1917,7 +1918,7 @@ impl Block {
         // 例外人工裁决（如 identity_guardrail / mapping_or_occupation）仍须展示同 ORCID /
         // 同机构同名替代候选及冲突映射学者，避免人工审核界面显示“暂无候选学者”。
         if out.review.is_some() {
-            let group_han = group.iter().find_map(|c| pure_han_name(&c.name));
+            let group_han = group.iter().find_map(|c| extracted_han_name(&c.name));
             let mut extras = vec![];
             for s in people {
                 if ranked.iter().any(|(r, _)| r.id == s.id)
@@ -2093,7 +2094,7 @@ impl Block {
         let titles: Vec<String> = works.iter().map(|id| self.works[id].brief_capped()).collect();
         let compact_titles: Vec<String> =
             works.iter().map(|id| self.works[id].prompt_brief()).collect();
-        let group_han = group.iter().find_map(|c| pure_han_name(&c.name));
+        let group_han = group.iter().find_map(|c| extracted_han_name(&c.name));
         let group_orcid = first.orcid.clone();
         AttrPrep::NeedsLlm(Box::new(PendingLlm {
             out,
@@ -2365,7 +2366,7 @@ impl Block {
             {
                 AttrPrep::Done(mut link) => {
                     let works: Vec<i64> = group.iter().map(|c| c.work).collect();
-                    let group_han = group.iter().find_map(|c| pure_han_name(&c.name));
+                    let group_han = group.iter().find_map(|c| extracted_han_name(&c.name));
                     let group_orcid = group[0].orcid.as_deref();
                     accept_link(
                         &mut link,
@@ -2407,7 +2408,7 @@ impl BucketAccepted {
         group_orcid: Option<&str>,
     ) -> bool {
         if let Some(h2) = group_han
-            && pure_han_name(&s.name).is_none()
+            && extracted_han_name(&s.name).is_none()
             && self
                 .han
                 .get(&s.id)
@@ -2444,7 +2445,7 @@ impl BucketAccepted {
         for &w in works {
             self.linked.entry(w).or_default().insert(s.id);
         }
-        if pure_han_name(&s.name).is_none()
+        if extracted_han_name(&s.name).is_none()
             && let Some(h) = group_han
         {
             self.han.entry(s.id).or_insert_with(|| h.to_owned());

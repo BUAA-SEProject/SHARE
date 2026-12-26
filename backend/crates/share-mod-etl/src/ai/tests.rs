@@ -3309,3 +3309,141 @@ async fn release_owned_leases_clears_only_current_worker_without_burning_attempt
     assert_eq!(reclaimed.len(), 1);
     assert_eq!(reclaimed[0].0, claimed[0].0);
 }
+
+#[tokio::test]
+async fn bilingual_han_conflict_prevents_same_scholar_collision_in_bucket() {
+    assert_eq!(
+        name_key::extracted_han_name("Kaiyue 凯玥 WU 吴").as_deref(),
+        Some("吴凯玥")
+    );
+    assert_eq!(
+        name_key::extracted_han_name("Kai-Yue 凯玥 Wu 吴").as_deref(),
+        Some("吴凯玥")
+    );
+
+    // 复现线上清华 full:wu|kaiyue：同一英文学者 Kaiyue Wu 同时和“吴恺悦”及中英混排“Kaiyue 凯玥 WU 吴”共享合作者，
+    // 规划层必须识别混排汉字“吴凯玥”与“吴恺悦”互斥，不得把二者同时归属到同一学者。
+    let mut s1 = scholar(1, "Kaiyue Wu");
+    s1.orcid = Some("0009-0007-2883-7952".into());
+    s1.works = [1].into();
+    s1.team.confirmed = [101, 102, 201, 202].into();
+    let mut s2 = scholar(2, "Kaiyue Wu");
+    s2.orcid = Some("0009-0002-5699-7324".into());
+    s2.works = [2].into();
+    s2.team.confirmed = [201, 202].into();
+    let mut b = Block {
+        org: Some(1),
+        key: parse_name("Kaiyue Wu").canonical_key,
+        people: vec![s1, s2],
+        works: (1..=4)
+            .map(|id| (id, Work { id, kind: "paper".into(), ..Default::default() }))
+            .collect(),
+        credits: vec![
+            Credit {
+                id: 10,
+                work: 3,
+                name: "吴恺悦".into(),
+                orgs: [1].into(),
+                team: Team {
+                    confirmed: [101, 102].into(),
+                    raw: Default::default(),
+                },
+                ..Default::default()
+            },
+            Credit {
+                id: 11,
+                work: 4,
+                name: "Kaiyue 凯玥 WU 吴".into(),
+                orgs: [1].into(),
+                team: Team {
+                    confirmed: [201, 202].into(),
+                    raw: Default::default(),
+                },
+                ..Default::default()
+            },
+        ],
+    };
+    let vectors: Vectors = (1..=4).map(|id| (id, vec![1., 0.])).collect();
+    let m = Probe {
+        vectors,
+        ..Default::default()
+    };
+    let plan = b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(plan.links.len(), 2);
+    assert_eq!(plan.links[0].target, Some(b.people[0].public_id));
+    assert_eq!(
+        plan.links[1].target,
+        Some(b.people[1].public_id),
+        "中英混排吴凯玥应识别与吴恺悦互斥，自动避开学者1并归属到学者2"
+    );
+
+    // 若桶内仅有学者1，则第二条必须拦截留空（不再强行双归属导致落库回滚）。
+    b.people.truncate(1);
+    let plan_single = b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(plan_single.links[0].target, Some(b.people[0].public_id));
+    assert_eq!(plan_single.links[1].target, None);
+}
+
+#[tokio::test]
+#[ignore = "需要已应用 0009 的独立 PostgreSQL 测试库"]
+async fn bilingual_confirmed_name_blocks_conflicting_han_promotion_and_commits_cleanly() {
+    let pool = governance_pool().await;
+    sqlx::raw_sql(
+        "INSERT INTO organizations(canonical_name,normalized_name) VALUES ('清华大学','清华大学');
+         INSERT INTO scholars(name,normalized_name,orcid,publication_status) VALUES
+           ('Kaiyue Wu','kaiyue wu','0009-0007-2883-7952','published'),
+           ('Kaiyue Wu','kaiyue wu','0009-0002-5699-7324','published'),
+           ('合作甲','合作甲',NULL,'published'),
+           ('合作乙','合作乙',NULL,'published'),
+           ('合作丙','合作丙',NULL,'published'),
+           ('合作丁','合作丁',NULL,'published');
+         INSERT INTO achievements(type,title,normalized_title,publication_status) VALUES
+           ('paper','历史论文甲','历史论文甲','published'),
+           ('paper','历史论文乙','历史论文乙','published'),
+           ('patent','待归属专利吴恺悦','待归属专利吴恺悦','published'),
+           ('paper','待归属论文吴凯玥','待归属论文吴凯玥','published');
+         -- 学者1已有中英混排已确认署名 Kai-Yue 凯玥 Wu 吴，且与合作甲乙丙丁均有共著；学者2与合作丙丁共著
+         INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,affiliation_org_id,status) VALUES
+           (1,1,'Kai-Yue 凯玥 Wu 吴','author',1,'confirmed'),
+           (1,3,'合作甲','author',1,'confirmed'),
+           (1,4,'合作乙','author',1,'confirmed'),
+           (1,5,'合作丙','author',1,'confirmed'),
+           (1,6,'合作丁','author',1,'confirmed'),
+           (2,2,'Kaiyue Wu','author',1,'confirmed'),
+           (2,5,'合作丙','author',1,'confirmed'),
+           (2,6,'合作丁','author',1,'confirmed'),
+           (3,3,'合作甲','inventor',1,'confirmed'),
+           (3,4,'合作乙','inventor',1,'confirmed'),
+           (4,5,'合作丙','author',1,'confirmed'),
+           (4,6,'合作丁','author',1,'confirmed');
+         INSERT INTO contributions(achievement_id,raw_name,role_code,affiliation_org_id) VALUES
+           (3,'吴恺悦','inventor',1),
+           (4,'Kaiyue 凯玥 WU 吴','author',1);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    indexer::backfill_governance_index(&pool).await.unwrap();
+    let m = Probe::default();
+    runner::run_fixture(&pool, &m).await.unwrap();
+
+    let (dirty_left, s1_name, s2_name): (i64, String, String) = sqlx::query_as(
+        "SELECT
+           (SELECT count(*) FROM governance_dirty_buckets),
+           (SELECT name FROM scholars WHERE id=1),
+           (SELECT name FROM scholars WHERE id=2)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(dirty_left, 0, "同桶双语汉字互斥必须一次干净提交，不得反复冲突回滚");
+    assert_eq!(
+        s1_name, "Kaiyue Wu",
+        "学者1已存在混排汉字吴凯玥，不得因归属吴恺悦而被误提升为吴恺悦"
+    );
+    assert_eq!(
+        s2_name, "吴凯玥",
+        "学者2仅含规范混排汉字吴凯玥，应干净提升展示中文名吴凯玥"
+    );
+}

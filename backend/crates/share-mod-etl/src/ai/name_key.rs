@@ -224,6 +224,12 @@ pub fn pure_han_name(name: &str) -> Option<String> {
         .then_some(compact)
 }
 
+/// 提取纯汉字姓名或中英混排双语署名中的规范汉字姓名（如 `"Kaiyue 凯玥 WU 吴"` -> `"吴凯玥"`），
+/// 与 `names_hard_conflict` 保持完全一致，防止同桶规划与中文名提升漏检混排汉字冲突。
+pub fn extracted_han_name(name: &str) -> Option<String> {
+    pure_han_name(name).or_else(|| parse_name(name).han_name)
+}
+
 /// 判断一个纯汉字姓名是否与学者当前展示名相容（可用于从英文/混排主名提升为中文主名）。
 pub fn pure_han_compatible(current: &str, han: &str) -> bool {
     let Some(han) = pure_han_name(han) else {

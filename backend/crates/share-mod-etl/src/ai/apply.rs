@@ -143,7 +143,7 @@ async fn link(
         WHERE public_id=ANY($1)").bind(reviews).bind(decision).bind(run).execute(&mut **tx).await.map_err(db)?;
     let alias_hint = rows
         .iter()
-        .find_map(|r| name_key::pure_han_name(&r.raw_name))
+        .find_map(|r| name_key::extracted_han_name(&r.raw_name))
         .unwrap_or_else(|| rows.first().map(|r| r.raw_name.clone()).unwrap_or_default());
     update_linked_scholars(
         tx,
@@ -153,7 +153,7 @@ async fn link(
         &alias_hint,
     )
     .await?;
-    if let Some(han) = rows.iter().find_map(|r| name_key::pure_han_name(&r.raw_name)) {
+    if let Some(han) = rows.iter().find_map(|r| name_key::extracted_han_name(&r.raw_name)) {
         maybe_promote_han_name(tx, key, &han).await?;
     }
     finish_effects(tx, decision).await?;
@@ -221,7 +221,7 @@ async fn maybe_promote_han_name(tx: &mut PgTx<'_>, scholar_id: i64, han: &str) -
     .map_err(db)?;
     let mut hans = std::collections::BTreeSet::new();
     for raw in confirmed_names.iter().chain(cur_aliases.iter()) {
-        if let Some(h) = name_key::pure_han_name(raw) {
+        if let Some(h) = name_key::extracted_han_name(raw) {
             hans.insert(h);
         }
     }
@@ -494,7 +494,7 @@ async fn apply_merge_tx_inner(
     {
         let mut hans = std::collections::BTreeSet::new();
         for row in &rows {
-            if let Some(n) = row["name"].as_str().and_then(name_key::pure_han_name) {
+            if let Some(n) = row["name"].as_str().and_then(name_key::extracted_han_name) {
                 hans.insert(n);
             }
             for alias in row["aliases"]
@@ -503,7 +503,7 @@ async fn apply_merge_tx_inner(
                 .flatten()
                 .filter_map(Value::as_str)
             {
-                if let Some(n) = name_key::pure_han_name(alias) {
+                if let Some(n) = name_key::extracted_han_name(alias) {
                     hans.insert(n);
                 }
             }
@@ -516,7 +516,7 @@ async fn apply_merge_tx_inner(
         .await
         .map_err(db)?;
         for raw in &confirmed_names {
-            if let Some(n) = name_key::pure_han_name(raw) {
+            if let Some(n) = name_key::extracted_han_name(raw) {
                 hans.insert(n);
             }
         }
