@@ -9,7 +9,7 @@ Guarantees:
 from pathlib import Path
 import json
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 ROUTING_PATH = ROOT / 'docs/dev/contracts/operation-routing.json'
 ACC_PATH = ROOT / 'docs/dev/design-input/contracts/acceptance.json'
 OPENSPEC_DIR = ROOT / 'openspec'

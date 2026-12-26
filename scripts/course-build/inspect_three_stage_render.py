@@ -2,8 +2,19 @@ from pathlib import Path
 import json,math
 import fitz
 from PIL import Image,ImageDraw,ImageFont
-R=Path(__file__).resolve().parents[1];Q=R/'tmp/design-readiness/qa';P=Q/'pages';P.mkdir(exist_ok=True)
-font=ImageFont.truetype('C:/Windows/Fonts/msyh.ttc',14); records=[];thumbs=[];issues=[]
+R=Path(__file__).resolve().parents[2];Q=R/'tmp/design-readiness/qa';P=Q/'pages';P.mkdir(parents=True,exist_ok=True)
+def load_font(size=14):
+ for candidate in [
+  Path.home()/'Library/Fonts/msyh.ttc',
+  Path('/System/Library/Fonts/STHeiti Medium.ttc'),
+  Path('/System/Library/Fonts/PingFang.ttc'),
+  Path('C:/Windows/Fonts/msyh.ttc'),
+ ]:
+  if candidate.exists():
+   try:return ImageFont.truetype(str(candidate),size)
+   except OSError:continue
+ return ImageFont.load_default()
+font=load_font(14); records=[];thumbs=[];issues=[]
 for i,file in enumerate(sorted(Q.glob('*.pdf'))):
  d=fitz.open(file);texts=[]
  for j,page in enumerate(d):

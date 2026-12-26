@@ -19,7 +19,7 @@ Run `uv run --with jsonschema python3 scripts/validate_design_input.py` afterwar
 from pathlib import Path
 import json
 
-R = Path(__file__).resolve().parents[1]
+R = Path(__file__).resolve().parents[2]
 C = R / 'docs/dev/design-input/contracts'
 
 

@@ -1,10 +1,16 @@
 {
   "archive": "01组-自定义名称8-需求分析成果.zip",
-  "version": "2.3课堂版",
+  "date": "2026-12-26",
+  "version": "Baseline 3.0（2026-12-26）",
+  "baseline_version": "Baseline 3.0",
+  "slides_version": "2.3课堂版",
   "files": 40,
+  "office_files_checked": 6,
+  "pdf_files_checked": 1,
   "ppt_included": true,
-  "sha256": "8b351094f9b707721a72ab93f10c3fcff87ae8d616cf1b1f7e75e5ee9daa85b2",
-  "bytes": 7602709,
+  "pdf_included": true,
+  "sha256": "7d012766a18360a9285abd13394d884c678a045028c02d430bee78088b4d6949",
+  "bytes": 7239975,
   "contents": [
     "00-提交说明-01组-自定义名称8.md",
     "01-需求分析报告-01组-自定义名称8.docx",
@@ -48,5 +54,5 @@
     "09-提交材料自查清单-01组-自定义名称8.docx"
   ],
   "status": "passed",
-  "scope": "文件齐全、哈希一致、Office结构可读；不代表已上传或课堂评审通过"
+  "scope": "文件齐全、哈希一致、Office XML与PDF头可读；不代表已上传或课堂评审通过"
 }

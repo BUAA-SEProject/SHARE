@@ -3,7 +3,7 @@ from pathlib import Path
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 import hashlib,json,re,zipfile,tempfile
-R=Path(__file__).resolve().parents[1];content={}
+R=Path(__file__).resolve().parents[2];content={}
 exclude={'events.jsonl','stderr.log','session.v4.jsonl.zstd','before.zip','cordis.patch.yml'}
 def add(p):
  assert p.is_relative_to(R)

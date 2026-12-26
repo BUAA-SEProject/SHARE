@@ -12,7 +12,7 @@ Changes (see design-input DI21 and DI32, review 2026-11-17):
 from pathlib import Path
 import json
 
-R = Path(__file__).resolve().parents[1]
+R = Path(__file__).resolve().parents[2]
 C = R / 'docs/dev/design-input/contracts'
 
 

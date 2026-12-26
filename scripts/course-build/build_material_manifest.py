@@ -7,7 +7,7 @@ from pathlib import Path
 from datetime import datetime, timezone, timedelta
 import hashlib, json
 
-R = Path(__file__).resolve().parents[1]
+R = Path(__file__).resolve().parents[2]
 OUT = R / 'docs/dev/evidence/current-material-manifest.json'
 SKIP_DIRS = [R / 'docs/dev/records']
 SKIP_NAMES = {'.DS_Store', 'Thumbs.db'}

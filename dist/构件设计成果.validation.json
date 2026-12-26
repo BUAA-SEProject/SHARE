@@ -1,0 +1,136 @@
+{
+  "date": "2026-12-26",
+  "version": "Baseline 3.0 / Architecture 2.0 / Schema v2.20（2026-12-26）",
+  "baseline_version": "Baseline 3.0",
+  "architecture_version": "Architecture 2.0",
+  "schema_version": "Schema v2.20",
+  "status": "passed",
+  "package": "01组-自定义名称8-构件设计成果.zip",
+  "bytes": 6129883,
+  "sha256": "ca10795dc6006218fed55283e6617eeb6aeb05d3259019f5c9960884dc60eb56",
+  "file_count": 19,
+  "files": [
+    "01-数据库设计说明书-自定义名称8.docx",
+    "01-数据库设计说明书-自定义名称8.pdf",
+    "02-数据库DDL-自定义名称8.sql",
+    "02-检索索引映射-自定义名称8.json",
+    "02-检索验收样例-自定义名称8.json",
+    "03-E-R图-自定义名称8.png",
+    "03-E-R图-自定义名称8.puml",
+    "04-UI设计说明书-自定义名称8.docx",
+    "04-UI设计说明书-自定义名称8.pdf",
+    "05-UI原型文件-自定义名称8.html",
+    "06-接口设计说明书-自定义名称8.docx",
+    "06-接口设计说明书-自定义名称8.pdf",
+    "07-OpenAPI文档-自定义名称8.json",
+    "08-组内过程记录-自定义名称8.docx",
+    "08-组内过程记录-自定义名称8.pdf",
+    "09-AI使用声明-自定义名称8.docx",
+    "09-AI使用声明-自定义名称8.pdf",
+    "10-其他构件设计说明书-自定义名称8.docx",
+    "10-其他构件设计说明书-自定义名称8.pdf"
+  ],
+  "file_manifest": [
+    {
+      "name": "01-数据库设计说明书-自定义名称8.docx",
+      "bytes": 400894,
+      "sha256": "a0fc6fa996fb7e5e81f1063cb37a7d92f71732424f601808ad1735b6d05d603f"
+    },
+    {
+      "name": "01-数据库设计说明书-自定义名称8.pdf",
+      "bytes": 2219184,
+      "sha256": "00039f0347fcbf4088477a6afbf4e8ef0a8928dc59852a6d3fd0bfef7af2fb3a"
+    },
+    {
+      "name": "02-数据库DDL-自定义名称8.sql",
+      "bytes": 96153,
+      "sha256": "9cdac7d8cdbebd75e520e1c2026c87cda220ca8a1b6e452f9e15a7ea9265e039"
+    },
+    {
+      "name": "02-检索索引映射-自定义名称8.json",
+      "bytes": 6690,
+      "sha256": "36c3195fc4c5f954cdcf216e462fc47aed705bea3ee916e5ac91a2e38bdaa9e4"
+    },
+    {
+      "name": "02-检索验收样例-自定义名称8.json",
+      "bytes": 10231,
+      "sha256": "19548d0618665e5b1f7c2fa17b9f303e2032cdbacc62d64a5ec5dfe34f9cf40d"
+    },
+    {
+      "name": "03-E-R图-自定义名称8.png",
+      "bytes": 335565,
+      "sha256": "07ddebd5887d5ecf7016c98ec8c1885807ffa8a7fcd15a7064db7a54d1bdaa35"
+    },
+    {
+      "name": "03-E-R图-自定义名称8.puml",
+      "bytes": 30665,
+      "sha256": "ad04468a01dbf0f512577aa140d96ec37195666ec12447e6f0b4d58a148ca22e"
+    },
+    {
+      "name": "04-UI设计说明书-自定义名称8.docx",
+      "bytes": 52096,
+      "sha256": "f202c331bd34d966a86fc403d525863ff382be3c7cac9e512cd7c1ae587fd37f"
+    },
+    {
+      "name": "04-UI设计说明书-自定义名称8.pdf",
+      "bytes": 930419,
+      "sha256": "c1926e455b4bb52dc319715396e06a6761ec5a3b5eb185f6e6e10a2a88ca45a3"
+    },
+    {
+      "name": "05-UI原型文件-自定义名称8.html",
+      "bytes": 55866,
+      "sha256": "b1cb0a038c1b914bb66519011d52ef36ef50eb50bc6d9996a012a91d639fd0ca"
+    },
+    {
+      "name": "06-接口设计说明书-自定义名称8.docx",
+      "bytes": 62968,
+      "sha256": "c01b29b1103afb3507a077d47aa90b0f3215c6a7ad8ca6e3b449288564a913b3"
+    },
+    {
+      "name": "06-接口设计说明书-自定义名称8.pdf",
+      "bytes": 1420680,
+      "sha256": "9075fb9a0b2da1b8683f51a7c4516e55edec230e34984e0c49c7b44d4247b1a4"
+    },
+    {
+      "name": "07-OpenAPI文档-自定义名称8.json",
+      "bytes": 797979,
+      "sha256": "0aa9ee6059a692ad46942fc4268350b81a41d7631cb6b54fc3b13f4e9d0248fd"
+    },
+    {
+      "name": "08-组内过程记录-自定义名称8.docx",
+      "bytes": 45629,
+      "sha256": "3b17467f070236f7ddd6348a8b0734f8c4dfdf07e3cc09057b00ed90ce575577"
+    },
+    {
+      "name": "08-组内过程记录-自定义名称8.pdf",
+      "bytes": 591805,
+      "sha256": "ca59e53b6207cf366debe842d1870a2b37f0e83b3ca45bfcdea3e0d1f98d8fd2"
+    },
+    {
+      "name": "09-AI使用声明-自定义名称8.docx",
+      "bytes": 43152,
+      "sha256": "ee794925bd95ac1c892a2db722cbd2cd6b13353efec0c7e57c5b9bee8ac66325"
+    },
+    {
+      "name": "09-AI使用声明-自定义名称8.pdf",
+      "bytes": 432119,
+      "sha256": "11e62ddbcbc14d7217c103ba137ede914b65c1f3291e969c1f4f077aab113d09"
+    },
+    {
+      "name": "10-其他构件设计说明书-自定义名称8.docx",
+      "bytes": 52943,
+      "sha256": "1fea1a3ccc602898d8eb6c5d28ff4e08e492e8caf22c02c59a2c44653f2365a2"
+    },
+    {
+      "name": "10-其他构件设计说明书-自定义名称8.pdf",
+      "bytes": 869424,
+      "sha256": "3b4c12b253da0b9dd07f04e643024e56fb56856ad93c6dfb959cd730fa432ba3"
+    }
+  ],
+  "office_files_checked": 6,
+  "pdf_files_checked": 6,
+  "json_files_checked": 3,
+  "model_pairs": 1,
+  "office_zip_validation": "passed (all 6 DOCX passed ZIP CRC and XML/RELS parse)",
+  "scope": "6 DOCX + 6 PDF + DDL/OpenSearch/ER(puml+png)/UI prototype/OpenAPI; byte SHA-256 verification, Office ZIP/XML parse, PDF header check, JSON parse, model pair check"
+}

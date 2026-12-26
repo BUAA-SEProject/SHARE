@@ -6,7 +6,7 @@ from docx.shared import Inches,Pt,RGBColor
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from PIL import Image
-R=Path(__file__).resolve().parents[1]
+R=Path(__file__).resolve().parents[2]
 B=R/'docs/dev/requirements/3-analysis'
 OUT=R/'docs/course/deliverables/3-analysis';OUT.mkdir(parents=True,exist_ok=True)
 src=B/'01-需求分析报告.md'

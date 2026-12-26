@@ -1,11 +1,17 @@
 {
-  "date": "2026-11-17",
-  "version": "architecture 1.3",
+  "date": "2026-12-26",
+  "version": "Architecture 2.0（Baseline 3.0 / 2026-12-26）",
+  "architecture_version": "Architecture 2.0",
+  "baseline_version": "Baseline 3.0",
   "status": "passed",
   "package": "01组-自定义名称8-架构设计成果.zip",
-  "sha256": "63ebc657abd7ebe6c64ea509bb31551e0418517f5cdd6a083c7f293c095e23fa",
+  "bytes": 2394740,
+  "sha256": "4fb12525fb24a64727f1214441735e50a627b5455d8ead22a5981ca1b6033367",
+  "file_count": 17,
   "files": [
     "00-提交说明-01组-自定义名称8.md",
+    "01-调研系统架构-01组-自定义名称8.png",
+    "01-调研系统架构-01组-自定义名称8.puml",
     "01-软件架构调研分析报告-01组-自定义名称8.docx",
     "02-系统架构设计说明书-01组-自定义名称8.docx",
     "03-逻辑架构图-01组-自定义名称8.png",
@@ -13,6 +19,8 @@
     "04-部署架构拓扑图-01组-自定义名称8.png",
     "04-部署架构拓扑图-01组-自定义名称8.puml",
     "05-架构决策记录ADR-01组-自定义名称8.docx",
+    "05-运行视图-01组-自定义名称8.png",
+    "05-运行视图-01组-自定义名称8.puml",
     "06-汇报PPT-01组-自定义名称8.pdf",
     "06-汇报PPT-01组-自定义名称8.pptx",
     "07-组内过程记录-01组-自定义名称8.docx",
@@ -20,7 +28,21 @@
     "09-AI使用声明-01组-自定义名称8.docx"
   ],
   "office_files_checked": 7,
-  "model_pairs": 2,
-  "scope": "nine course items, flat naming, byte comparison, Office XML parse, model source/PNG pairs",
-  "system_acceptance": "not_executed"
+  "pdf_files_checked": 1,
+  "model_pairs": 4,
+  "model_pair_names": [
+    "01-调研系统架构-01组-自定义名称8",
+    "03-逻辑架构图-01组-自定义名称8",
+    "04-部署架构拓扑图-01组-自定义名称8",
+    "05-运行视图-01组-自定义名称8"
+  ],
+  "scope": "nine course items (4 architecture model pairs 01/03/04/05 + 7 DOCX/PPTX deliverables with PPTX backup PDF), flat naming, byte SHA-256 comparison, Office XML parse, PDF header check, model source/PNG pairs",
+  "acceptance_summary": {
+    "total": 71,
+    "status_counts": {
+      "module_verified": 12,
+      "not_executed": 59
+    }
+  },
+  "system_acceptance": "partially_executed"
 }
