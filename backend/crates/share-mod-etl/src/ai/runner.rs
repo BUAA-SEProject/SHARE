@@ -655,7 +655,16 @@ async fn persist(tx: &mut PgTx<'_>, mut c: Exception<'_>) -> Result<()> {
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
  ON CONFLICT(case_key) DO UPDATE SET organization_id=excluded.organization_id,name_key=excluded.name_key,
  display_label=excluded.display_label,state=excluded.state,waiting_reason=excluded.waiting_reason,
- candidate_count=excluded.candidate_count,candidate_payload=excluded.candidate_payload,evidence_version=g.evidence_version+1,
+ candidate_count=excluded.candidate_count,
+ candidate_payload=CASE
+   WHEN NOT (excluded.candidate_payload ? 'ai_review')
+        AND g.candidate_payload ? 'ai_review'
+        AND excluded.candidate_payload->>'llm_sig' IS NOT NULL
+        AND excluded.candidate_payload->>'llm_sig' = g.candidate_payload->>'llm_sig'
+   THEN excluded.candidate_payload || jsonb_build_object('ai_review', g.candidate_payload->'ai_review')
+   ELSE excluded.candidate_payload
+ END,
+ evidence_version=g.evidence_version+1,
  updated_at=now() RETURNING id")
  .bind(kind).bind(key).bind(c.org).bind(c.key).bind(c.label).bind(state)
  .bind(c.review.map_or("insufficient_evidence",Review::reason)).bind(count).bind(c.payload)
@@ -908,6 +917,15 @@ async fn save(
                 json!({"ids":ids,"scores":link.scores,"orgs":orgs,"name_keys":keys});
             if let Some(sig) = &link.llm_sig {
                 payload["llm_sig"] = json!(sig);
+            }
+            if link.review.is_some()
+                && (link.answer.model.is_some() || !link.answer.reason.trim().is_empty())
+            {
+                payload["ai_review"] = json!({
+                    "choice": link.answer.choice,
+                    "confidence": (link.answer.confidence * 1000.0).round() / 1000.0,
+                    "reason": link.answer.reason.trim(),
+                });
             }
             persist(
                 tx,

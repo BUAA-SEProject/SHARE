@@ -82,6 +82,236 @@ static COMMON: LazyLock<HashSet<&str>> = LazyLock::new(|| {
     "王李张刘陈杨黄赵吴周徐孙马朱胡郭何林高罗郑梁谢宋唐许韩冯邓曹彭曾肖田董潘袁蔡蒋余于杜叶程魏苏吕丁任卢姚沈钟姜崔谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严赖覃洪武莫孔汤向常温康施文牛樊葛邢安齐易乔伍庞颜倪庄聂章鲁岳翟殷詹申欧耿关兰焦俞左柳甘祝包宁尚符舒阮柯纪梅童毕单季裴霍涂成苗谷盛曲翁冉骆蓝路游辛靳穆祁凌房牟卓池邝饶喻柴荣车华戴傅闵费骞沙萧隋阎庹应席项芦迟虞屈娄蒙燕尉景蒲支植解区查仇盖朴柏乐缪种冼折繁".chars().filter_map(surname).chain(COMPOUND.iter().map(|v|v.1)).collect()
 });
 
+fn decode_html_entity(entity: &str) -> Option<String> {
+    if let Some(hex) = entity
+        .strip_prefix("#x")
+        .or_else(|| entity.strip_prefix("#X"))
+    {
+        let code = u32::from_str_radix(hex, 16).ok()?;
+        let ch = char::from_u32(code).filter(|c| !c.is_control())?;
+        return Some(ch.to_string());
+    }
+    if let Some(dec) = entity.strip_prefix('#') {
+        let code = dec.parse::<u32>().ok()?;
+        let ch = char::from_u32(code).filter(|c| !c.is_control())?;
+        return Some(ch.to_string());
+    }
+    let lower = entity.to_ascii_lowercase();
+    let mapped = match lower.as_str() {
+        "aacute" | "agrave" | "acirc" | "atilde" | "auml" | "aring" | "amacr" | "abreve"
+        | "aogon" => "a",
+        "aelig" => "ae",
+        "ccedil" | "cacute" | "ccaron" => "c",
+        "dcaron" | "dstrok" => "d",
+        "eacute" | "egrave" | "ecirc" | "euml" | "emacr" | "edot" | "eogon" | "ecaron" => "e",
+        "gbreve" => "g",
+        "iacute" | "igrave" | "icirc" | "iuml" | "imacr" | "iogon" | "inodot" => "i",
+        "lstrok" => "l",
+        "ntilde" | "nacute" | "ncaron" => "n",
+        "oacute" | "ograve" | "ocirc" | "otilde" | "ouml" | "oslash" | "omacr" | "odblac" => "o",
+        "oelig" => "oe",
+        "racute" | "rcaron" => "r",
+        "sacute" | "scaron" | "scedil" => "s",
+        "szlig" => "ss",
+        "tcaron" | "tcedil" => "t",
+        "uacute" | "ugrave" | "ucirc" | "uuml" | "umacr" | "uring" | "udblac" => "u",
+        "yacute" | "yuml" => "y",
+        "zacute" | "zdot" | "zcaron" => "z",
+        "quot" | "ldquo" | "rdquo" => "\"",
+        "apos" | "lsquo" | "rsquo" => "'",
+        "nbsp" | "ensp" | "emsp" | "thinsp" => " ",
+        "middot" => "·",
+        "amp" => "&",
+        "ndash" | "mdash" => "-",
+        _ => return None,
+    };
+    Some(mapped.to_owned())
+}
+
+fn decode_html_entities(text: &str) -> String {
+    if !text.contains('&') {
+        return text.to_owned();
+    }
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'&'
+            && let Some(rel_end) = text[i + 1..].find(';')
+            && (2..=12).contains(&rel_end)
+            && let Some(decoded) = decode_html_entity(&text[i + 1..i + 1 + rel_end])
+        {
+            out.push_str(&decoded);
+            i += rel_end + 2;
+            continue;
+        }
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn strip_template_noise(text: &str) -> String {
+    if !text.contains('$') {
+        return text.to_owned();
+    }
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'$' {
+            let mut j = i + 1;
+            if j < bytes.len() && bytes[j] == b'!' {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'{' {
+                if let Some(rel) = text[j + 1..].find('}') {
+                    out.push(' ');
+                    i = j + 1 + rel + 1;
+                    continue;
+                }
+            } else if j < bytes.len()
+                && (bytes[j].is_ascii_alphabetic() || bytes[j] == b'_')
+            {
+                while j < bytes.len()
+                    && (bytes[j].is_ascii_alphanumeric() || matches!(bytes[j], b'_' | b'.'))
+                {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'(' {
+                    let mut depth = 0usize;
+                    let mut k = j;
+                    while k < bytes.len() {
+                        match bytes[k] {
+                            b'(' => depth += 1,
+                            b')' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    k += 1;
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                        k += 1;
+                    }
+                    if depth == 0 {
+                        out.push(' ');
+                        i = k;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn strip_quoted_middle_nickname(text: &str) -> String {
+    if !text.contains('"') && !text.contains('“') {
+        return text.to_owned();
+    }
+    let has_name_char = |s: &str| {
+        s.chars()
+            .any(|c| c.is_ascii_alphabetic() || matches!(c, '\u{3400}'..='\u{9fff}'))
+    };
+    let mut cur = text.to_owned();
+    loop {
+        let mut replaced = false;
+        for (open, close) in [('"', '"'), ('“', '”')] {
+            if let Some(start) = cur.find(open) {
+                let after_open = start + open.len_utf8();
+                if let Some(rel_end) = cur[after_open..].find(close) {
+                    let inner = &cur[after_open..after_open + rel_end];
+                    let end = after_open + rel_end + close.len_utf8();
+                    let before = &cur[..start];
+                    let after = &cur[end..];
+                    if !inner.trim().is_empty()
+                        && inner.chars().count() <= 24
+                        && has_name_char(before)
+                        && has_name_char(after)
+                    {
+                        cur = format!("{before} {after}");
+                        replaced = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if !replaced {
+            break;
+        }
+    }
+    cur
+}
+
+fn is_superscript_digit(c: char) -> bool {
+    matches!(
+        c,
+        '⁰' | '¹' | '²' | '³' | '⁴' | '⁵' | '⁶' | '⁷' | '⁸' | '⁹'
+    )
+}
+
+fn is_footnote_symbol(c: char) -> bool {
+    matches!(c, '*' | '†' | '‡' | '§' | '¶')
+}
+
+fn strip_trailing_footnotes(text: &str) -> &str {
+    let trimmed = text.trim_end();
+    let mut cut = trimmed.len();
+    for (idx, ch) in trimmed.char_indices().rev() {
+        if ch.is_ascii_digit()
+            || is_superscript_digit(ch)
+            || is_footnote_symbol(ch)
+            || matches!(ch, ',' | ';' | '，' | '；')
+            || ch.is_whitespace()
+        {
+            cut = idx;
+        } else {
+            break;
+        }
+    }
+    if cut == trimmed.len() || cut == 0 {
+        return trimmed;
+    }
+    let prefix = &trimmed[..cut];
+    let suffix = &trimmed[cut..];
+    let prefix_ends_name = prefix
+        .chars()
+        .next_back()
+        .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '\u{3400}'..='\u{9fff}'));
+    if !prefix_ends_name {
+        return trimmed;
+    }
+    let has_marker = suffix
+        .chars()
+        .any(|c| c.is_ascii_digit() || is_superscript_digit(c) || is_footnote_symbol(c));
+    let attached = !suffix.starts_with(char::is_whitespace);
+    let explicit_footnote = suffix
+        .chars()
+        .any(|c| is_superscript_digit(c) || is_footnote_symbol(c) || matches!(c, ',' | ';' | '，' | '；'));
+    if has_marker && (attached || explicit_footnote) {
+        prefix
+    } else {
+        trimmed
+    }
+}
+
+/// 清洗上游元数据常见脏字符（HTML 实体如 `&ntilde;`/`&uuml;`/`&quot;`、Velocity 模板残片、
+/// 夹在姓名中间的引号昵称如 `Xuhai "Orson" Xu`、以及紧贴姓名的角标/机构编号如 `WANG Guan-bo2,3`、`CHEN Yu²`），
+/// 不误伤正常拼音/汉字姓名及以空格分隔的纯测试编号（如 `Scholar 1`）。
+pub fn clean_raw_name(name: &str) -> String {
+    let decoded = decode_html_entities(name);
+    let no_tpl = strip_template_noise(&decoded);
+    let no_nick = strip_quoted_middle_nickname(&no_tpl);
+    let stripped = strip_trailing_footnotes(&no_nick);
+    stripped.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn fold_diacritic(c: char) -> char {
     match c {
         'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => 'a',
@@ -103,7 +333,8 @@ fn fold_diacritic(c: char) -> char {
     }
 }
 fn fold_latin(text: &str) -> String {
-    text.chars()
+    clean_raw_name(text)
+        .chars()
         .flat_map(char::to_lowercase)
         .map(fold_diacritic)
         .collect()

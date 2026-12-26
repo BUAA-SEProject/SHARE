@@ -171,18 +171,30 @@ async fn polluted_mapping_override_allowed(
         {
             return Ok(false);
         }
+        let auth_orcid = row
+            .orcid
+            .as_deref()
+            .and_then(crate::paper::normalize_orcid);
         let s_orcids: std::collections::BTreeSet<String> = row
             .orcid
             .iter()
             .chain(&row.observed)
             .filter_map(|v| crate::paper::normalize_orcid(v))
             .collect();
-        let same_orcid = !credit_orcids.is_empty() && credit_orcids.is_subset(&s_orcids);
+        let same_auth_orcid = if credit_orcids.len() == 1 {
+            let co = credit_orcids.iter().next().unwrap().as_str();
+            match auth_orcid.as_deref() {
+                Some(mo) => co == mo,
+                None => s_orcids.len() == 1 && s_orcids.contains(co),
+            }
+        } else {
+            false
+        };
         let orcid_conflict =
             !credit_orcids.is_empty() && !s_orcids.is_empty() && !credit_orcids.is_subset(&s_orcids);
         let name_conflict =
             !name_key::scholar_credit_name_compatible(&row.name, &row.aliases, raw_name);
-        if !(orcid_conflict || (name_conflict && !same_orcid)) {
+        if !(orcid_conflict || (name_conflict && !same_auth_orcid)) {
             return Ok(false);
         }
     }
@@ -709,11 +721,19 @@ async fn apply_link_tx_inner(
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect();
-    let same_orcid_ai_ok = flags.allow_orcid_name_review
-        && d.source == "ai"
-        && !scholar_orcids.is_empty()
-        && !credit_orcids.is_empty()
-        && credit_orcids.is_subset(&scholar_orcids);
+    let kept_auth_orcid = kept["orcid"]
+        .as_str()
+        .and_then(crate::paper::normalize_orcid);
+    let same_auth_orcid = if credit_orcids.len() == 1 {
+        let co = credit_orcids.iter().next().unwrap().as_str();
+        match kept_auth_orcid.as_deref() {
+            Some(mo) => co == mo,
+            None => scholar_orcids.len() == 1 && scholar_orcids.contains(co),
+        }
+    } else {
+        false
+    };
+    let same_orcid_ai_ok = flags.allow_orcid_name_review && d.source == "ai" && same_auth_orcid;
     let mut seen = std::collections::HashSet::new();
     if orcid_conflict {
         return Err(conflict());

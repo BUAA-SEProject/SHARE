@@ -2612,6 +2612,157 @@ async fn identity_guardrail_populates_orcid_and_mapped_candidates_for_human_revi
 }
 
 #[test]
+fn cleans_html_entities_nicknames_footnotes_and_template_noise() {
+    use super::name_key::{
+        clean_raw_name, names_orcid_compatible, names_orcid_review_worthy, parse_name,
+        scholar_credit_name_compatible,
+    };
+
+    for (dirty, clean_ref, expected_key) in [
+        ("Josep Pe&ntilde;uelas", "Josep Peñuelas", "full:penuelas|josep"),
+        ("Roland B&uuml;rgmann", "Roland Bürgmann", "full:burgmann|roland"),
+        ("Xuhai &quot;Orson&quot; Xu", "Xuhai Xu", "full:xu|xuhai"),
+        ("WANG Guan-bo2,3", "Guanbo Wang", "full:wang|guanbo"),
+        ("Li Ming 1,2*", "Ming Li", "full:li|ming"),
+    ] {
+        assert_eq!(parse_name(dirty).canonical_key, expected_key, "{dirty}");
+        assert_eq!(
+            parse_name(dirty).canonical_key,
+            parse_name(clean_ref).canonical_key,
+            "{dirty} vs {clean_ref}"
+        );
+        assert!(
+            scholar_credit_name_compatible(clean_ref, &[], dirty),
+            "{dirty} 应与 {clean_ref} 自动兼容"
+        );
+    }
+
+    assert_eq!(clean_raw_name("CHEN Yu²"), "CHEN Yu");
+    assert_eq!(
+        parse_name("CHEN Yu²").canonical_key,
+        parse_name("CHEN Yu").canonical_key
+    );
+    assert!(!names_orcid_compatible("CHEN Yu²", "Yuehua Chen"));
+    assert_eq!(parse_name("\"Wei Zhang\"").canonical_key, "full:zhang|wei");
+    assert_eq!(clean_raw_name("Scholar 1"), "Scholar 1");
+
+    let alim_dirty = "Alim $StringUtils.gbEncoding($!{author.mingCn}) Ruzi 阿里木&middot;肉孜";
+    assert_eq!(clean_raw_name(alim_dirty), "Alim Ruzi 阿里木·肉孜");
+    assert!(names_orcid_review_worthy("Alim Ruzi", alim_dirty));
+    assert!(
+        parse_name("Xiao-Feng 晓锋 Li 王")
+            .canonical_key
+            .starts_with("literal:"),
+        "异姓双语署名必须保持 literal 拦截"
+    );
+}
+
+#[tokio::test]
+async fn polluted_observed_orcid_does_not_mask_authoritative_orcid_conflict() {
+    // 复现线上 #247502：李政主 ORCID 为 A，但历史污染 observed 混入了 Linshuo Zheng 的 ORCID B。
+    let mut li_zheng = scholar(1, "李政");
+    li_zheng.orcid = Some("0000-0002-1518-5605".into());
+    li_zheng.observed = [
+        "0000-0002-1518-5605".into(),
+        "0000-0003-2383-7607".into(),
+    ]
+    .into();
+    let mut linshuo = scholar(2, "Linshuo Zheng");
+    linshuo.orcid = Some("0000-0003-2383-7607".into());
+
+    let credit = Credit {
+        id: 30,
+        work: 3,
+        name: "Linshuo Zheng".into(),
+        orgs: [1].into(),
+        orcid: Some("0000-0003-2383-7607".into()),
+        mapped: [1].into(),
+        ..Default::default()
+    };
+
+    // 1. 无兼容候选时直接丢弃污染映射、0 LLM 调用、不进人工队列。
+    let mut b_only_polluted = block();
+    b_only_polluted.key = parse_name("Linshuo Zheng").canonical_key;
+    b_only_polluted.people = vec![li_zheng.clone()];
+    b_only_polluted.credits = vec![credit.clone()];
+    let probe0 = Probe::default();
+    let plan0 = b_only_polluted.solve(&probe0, &settings()).await.unwrap();
+    assert_eq!(plan0.links[0].review, None);
+    assert_eq!(plan0.links[0].target, None);
+    assert!(
+        probe0.requests.lock().unwrap().is_empty(),
+        "observed 历史污染不得误触同 ORCID AI 复核"
+    );
+
+    // 2. 存在真主学者时，丢弃污染映射并直接归属给权威 ORCID 一致的真主。
+    let mut b_with_owner = block();
+    b_with_owner.key = parse_name("Linshuo Zheng").canonical_key;
+    b_with_owner.people = vec![li_zheng, linshuo.clone()];
+    b_with_owner.credits = vec![credit];
+    let probe1 = Probe::default();
+    let plan1 = b_with_owner.solve(&probe1, &settings()).await.unwrap();
+    assert_eq!(plan1.links[0].review, None);
+    assert_eq!(plan1.links[0].target, Some(linshuo.public_id));
+    assert!(plan1.links[0].allow_polluted_mapping_override);
+    assert!(probe1.requests.lock().unwrap().is_empty());
+
+    // 3. 合法多 ORCID 合并后的同名兼容学者（王伟持有 A 与 observed B，来稿 Wang Wei 持 B）仍保持零 LLM 直通。
+    let mut wang_wei = scholar(3, "王伟");
+    wang_wei.orcid = Some("0000-0001-1111-1111".into());
+    wang_wei.observed = [
+        "0000-0001-1111-1111".into(),
+        "0000-0002-2222-2222".into(),
+    ]
+    .into();
+    let mut b_multi = block();
+    b_multi.key = parse_name("Wang Wei").canonical_key;
+    b_multi.people = vec![wang_wei.clone()];
+    b_multi.credits = vec![Credit {
+        id: 31,
+        work: 4,
+        name: "Wang Wei".into(),
+        orgs: [1].into(),
+        orcid: Some("0000-0002-2222-2222".into()),
+        mapped: [3].into(),
+        ..Default::default()
+    }];
+    let probe2 = Probe::default();
+    let plan2 = b_multi.solve(&probe2, &settings()).await.unwrap();
+    assert_eq!(plan2.links[0].target, Some(wang_wei.public_id));
+    assert!(!plan2.links[0].allow_polluted_mapping_override);
+    assert!(probe2.requests.lock().unwrap().is_empty());
+
+    // 4. 同权威 ORCID 的编码/模板脏名送入 AI 复核时，应清洗 subject.name 并在不确定时保留 answer 理由。
+    let mut alim = scholar(4, "Alim Ruzi");
+    alim.orcid = Some("0000-0002-2962-3282".into());
+    alim.works = [1].into();
+    let mut b_alim = block();
+    b_alim.key = parse_name("Alim Ruzi").canonical_key;
+    b_alim.people = vec![alim];
+    b_alim.credits = vec![Credit {
+        id: 32,
+        work: 2,
+        name: "Alim $StringUtils.gbEncoding($!{author.mingCn}) Ruzi 阿里木&middot;肉孜".into(),
+        orgs: [1].into(),
+        orcid: Some("0000-0002-2962-3282".into()),
+        mapped: [4].into(),
+        ..Default::default()
+    }];
+    let probe3 = Probe {
+        choice: 0,
+        confidence: Some(0.55),
+        vectors: [1, 2].into_iter().map(|id| (id, vec![1., 0.])).collect(),
+        ..Default::default()
+    };
+    let plan3 = b_alim.solve(&probe3, &settings()).await.unwrap();
+    assert_eq!(plan3.links[0].review, Some(Review::Identity));
+    assert!((plan3.links[0].answer.confidence - 0.55).abs() < 1e-4);
+    let reqs = probe3.requests.lock().unwrap();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0]["subject"]["name"], "Alim Ruzi 阿里木·肉孜");
+}
+
+#[test]
 fn classify_release_separates_rate_limit_from_hard_failures() {
     use share_core::AppError;
 
@@ -3567,7 +3718,9 @@ async fn polluted_mapping_override_and_same_orcid_ai_review_db_lifecycle() {
          INSERT INTO scholars(name,normalized_name,orcid,publication_status) VALUES
            ('王琳琳','王琳琳','0000-0002-2033-9277','published'),
            ('Liang Wang','liang wang','0000-0002-5897-4401','published'),
-           ('Minlei Zhang','minlei zhang','0000-0001-5842-9107','published');
+           ('Minlei Zhang','minlei zhang','0000-0001-5842-9107','published'),
+           ('Josep Peñuelas','josep penuelas','0000-0002-7215-0150','published'),
+           ('Alim Ruzi','alim ruzi','0000-0002-2962-3282','published');
          WITH ds AS (
            INSERT INTO data_sources(source_code,name,acquisition_method,allowed_types,entrypoints,allowed_hosts,use_basis,mapping_version,status)
            VALUES ('openalex_polluted_test','OpenAlex','api',ARRAY['paper'],ARRAY['https://api.openalex.org/works'],ARRAY['api.openalex.org'],'public','v1','enabled')
@@ -3579,7 +3732,9 @@ async fn polluted_mapping_override_and_same_orcid_ai_review_db_lifecycle() {
          FROM ds, (VALUES
            (1::bigint, 'https://openalex.org/A_POLLUTED_1'),
            (1::bigint, 'https://openalex.org/A_POLLUTED_2'),
-           (3::bigint, 'https://openalex.org/A_MINLEI')
+           (3::bigint, 'https://openalex.org/A_MINLEI'),
+           (4::bigint, 'https://openalex.org/A_JOSEP'),
+           (5::bigint, 'https://openalex.org/A_ALIM')
          ) AS v(s_id, ext_key);
          INSERT INTO achievements(type,title,normalized_title,publication_status) VALUES
            ('paper','历史论文甲','历史论文甲','published'),
@@ -3587,15 +3742,21 @@ async fn polluted_mapping_override_and_same_orcid_ai_review_db_lifecycle() {
            ('paper','历史论文丙','历史论文丙','published'),
            ('paper','待归属污染映射有真主','待归属污染映射有真主','published'),
            ('paper','待归属污染映射无真主','待归属污染映射无真主','published'),
-           ('paper','待归属同ORCID异名','待归属同ORCID异名','published');
-         INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,affiliation_org_id,status) VALUES
-           (1,1,'王琳琳','author',1,'confirmed'),
-           (2,2,'Liang Wang','author',1,'confirmed'),
-           (3,3,'Minlei Zhang','author',1,'confirmed');
+           ('paper','待归属同ORCID异名','待归属同ORCID异名','published'),
+           ('paper','历史污染observed论文','历史污染observed论文','published'),
+           ('paper','待归属HTML实体姓名','待归属HTML实体姓名','published'),
+           ('paper','待归属AI不确定留痕','待归属AI不确定留痕','published');
+         INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,affiliation_org_id,status,evidence) VALUES
+           (1,1,'王琳琳','author',1,'confirmed','[]'::jsonb),
+           (7,1,'王琳琳','author',1,'confirmed',jsonb_build_array(jsonb_build_object('orcid','0000-0002-5897-4401'))),
+           (2,2,'Liang Wang','author',1,'confirmed','[]'::jsonb),
+           (3,3,'Minlei Zhang','author',1,'confirmed','[]'::jsonb);
          INSERT INTO contributions(achievement_id,raw_name,role_code,affiliation_org_id,source_author_key,evidence) VALUES
            (4,'Liang Wang','author',1,'https://openalex.org/A_POLLUTED_1',jsonb_build_array(jsonb_build_object('orcid','0000-0002-5897-4401'))),
            (5,'Lu Wang','author',1,'https://openalex.org/A_POLLUTED_2',jsonb_build_array(jsonb_build_object('orcid','0000-0002-9999-8888'))),
-           (6,'Min Zhang','author',1,'https://openalex.org/A_MINLEI',jsonb_build_array(jsonb_build_object('orcid','0000-0001-5842-9107')));",
+           (6,'Min Zhang','author',1,'https://openalex.org/A_MINLEI',jsonb_build_array(jsonb_build_object('orcid','0000-0001-5842-9107'))),
+           (8,'Josep Pe&ntilde;uelas','author',1,'https://openalex.org/A_JOSEP',jsonb_build_array(jsonb_build_object('orcid','0000-0002-7215-0150'))),
+           (9,'Alim $StringUtils.gbEncoding($!{author.mingCn}) Ruzi 阿里木&middot;肉孜','author',1,'https://openalex.org/A_ALIM',jsonb_build_array(jsonb_build_object('orcid','0000-0002-2962-3282')));",
     )
     .execute(&pool)
     .await
@@ -3617,16 +3778,27 @@ async fn polluted_mapping_override_and_same_orcid_ai_review_db_lifecycle() {
     .unwrap();
 
     indexer::backfill_governance_index(&pool).await.unwrap();
-    struct HighConfProbe {
+    struct SelectiveProbe {
         vectors: Vectors,
     }
     #[async_trait::async_trait]
-    impl Models for HighConfProbe {
+    impl Models for SelectiveProbe {
         type Error = share_core::AppError;
         async fn embed(&self, _: &HashMap<i64, String>) -> Result<Vectors, Self::Error> {
             Ok(self.vectors.clone())
         }
-        async fn judge(&self, _: &str, _: Value, _: &LlmOptions) -> Result<Answer, Self::Error> {
+        async fn judge(&self, _: &str, data: Value, _: &LlmOptions) -> Result<Answer, Self::Error> {
+            let subj = data["subject"]["name"].as_str().unwrap_or("");
+            if subj.contains("Alim") {
+                return Ok(Answer {
+                    choice: 0,
+                    confidence: 0.52,
+                    reason: "双语音译但缺合作者佐证".into(),
+                    model: Some("test-flash".into()),
+                    prompt_tokens: 110,
+                    completion_tokens: 18,
+                });
+            }
             Ok(Answer {
                 choice: 1,
                 confidence: 0.94,
@@ -3637,34 +3809,69 @@ async fn polluted_mapping_override_and_same_orcid_ai_review_db_lifecycle() {
             })
         }
     }
-    let m = HighConfProbe {
-        vectors: (1..=6).map(|id| (id, vec![1., 0.])).collect(),
+    let m = SelectiveProbe {
+        vectors: (1..=9).map(|id| (id, vec![1., 0.])).collect(),
     };
+    // 测试库默认 max_concurrency=4，本用例共 5 个脏桶，连续跑两轮确保全部出队完毕。
+    runner::run_fixture(&pool, &m).await.unwrap();
     runner::run_fixture(&pool, &m).await.unwrap();
 
-    let (liang_scholar, lu_state, min_scholar, minlei_aliases, minlei_polluted_key, human_left): (
-        Option<i64>,
-        String,
-        Option<i64>,
-        Vec<String>,
-        i64,
-        i64,
-    ) = sqlx::query_as(
+    #[derive(sqlx::FromRow)]
+    struct LifecycleOutcome {
+        liang_scholar: Option<i64>,
+        lu_state: String,
+        min_scholar: Option<i64>,
+        minlei_aliases: Vec<String>,
+        minlei_polluted_key: i64,
+        josep_scholar: Option<i64>,
+        alim_review_reason: Option<String>,
+        human_left: i64,
+    }
+    let out: LifecycleOutcome = sqlx::query_as(
         "SELECT
-           (SELECT scholar_id FROM contributions WHERE achievement_id=4),
-           (SELECT state FROM governance_cases WHERE name_key='full:wang|lu'),
-           (SELECT scholar_id FROM contributions WHERE achievement_id=6),
-           (SELECT aliases FROM scholars WHERE id=3),
-           (SELECT count(*) FROM scholar_name_keys WHERE scholar_id=3 AND name_key='full:zhang|min'),
-           (SELECT count(*) FROM governance_cases WHERE state='needs_human_review')",
+           (SELECT scholar_id FROM contributions WHERE achievement_id=4) AS liang_scholar,
+           (SELECT state FROM governance_cases WHERE name_key='full:wang|lu') AS lu_state,
+           (SELECT scholar_id FROM contributions WHERE achievement_id=6) AS min_scholar,
+           (SELECT aliases FROM scholars WHERE id=3) AS minlei_aliases,
+           (SELECT count(*) FROM scholar_name_keys WHERE scholar_id=3 AND name_key='full:zhang|min') AS minlei_polluted_key,
+           (SELECT scholar_id FROM contributions WHERE achievement_id=8) AS josep_scholar,
+           (SELECT candidate_payload->'ai_review'->>'reason' FROM governance_cases WHERE state='needs_human_review' LIMIT 1) AS alim_review_reason,
+           (SELECT count(*) FROM governance_cases WHERE state='needs_human_review') AS human_left",
     )
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(liang_scholar, Some(2), "污染映射 Liang Wang 应跳过王琳琳并归属到同 ORCID 的真主学者2");
-    assert_eq!(lu_state, "awaiting_evidence", "无兼容候选的污染映射历史人工单应自动降级清出人工队列");
-    assert_eq!(min_scholar, Some(3), "同 ORCID 异名 Min Zhang 经高置信 AI 复核应成功归属至 Minlei Zhang");
-    assert!(!minlei_aliases.iter().any(|a| a == "Min Zhang"), "同 ORCID 缩写复核放行不得污染学者别名");
-    assert_eq!(minlei_polluted_key, 0, "同 ORCID 缩写复核放行不得污染 scholar_name_keys");
-    assert_eq!(human_left, 0, "全部 3 类场景均不应滞留人工审核队列");
+    assert_eq!(
+        out.liang_scholar,
+        Some(2),
+        "即便王琳琳历史 observed 混入了 Liang Wang 的 ORCID，权威主 ORCID 冲突仍应放行改挂真主学者2"
+    );
+    assert_eq!(
+        out.lu_state, "awaiting_evidence",
+        "无兼容候选的污染映射历史人工单应自动降级清出人工队列"
+    );
+    assert_eq!(
+        out.min_scholar,
+        Some(3),
+        "同 ORCID 异名 Min Zhang 经高置信 AI 复核应成功归属至 Minlei Zhang"
+    );
+    assert!(
+        !out.minlei_aliases.iter().any(|a| a == "Min Zhang"),
+        "同 ORCID 缩写复核放行不得污染学者别名"
+    );
+    assert_eq!(
+        out.minlei_polluted_key, 0,
+        "同 ORCID 缩写复核放行不得污染 scholar_name_keys"
+    );
+    assert_eq!(
+        out.josep_scholar,
+        Some(4),
+        "HTML 实体姓名 Josep Pe&ntilde;uelas 应零 LLM 直接归属至 Josep Peñuelas"
+    );
+    assert_eq!(
+        out.alim_review_reason.as_deref(),
+        Some("双语音译但缺合作者佐证"),
+        "AI 不确定转人工案件应在 candidate_payload.ai_review 中留存复核理由"
+    );
+    assert_eq!(out.human_left, 1, "仅 Alim 不确定样本应保留人工审核队列");
 }
