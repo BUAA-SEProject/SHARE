@@ -109,9 +109,17 @@ fn is_cn_peak(utc_now: chrono::DateTime<Utc>) -> bool {
     weekday && !holiday && ((9..12).contains(&hour) || (14..18).contains(&hour))
 }
 
+fn peak_pause_enabled(allow_peak: Option<&str>) -> bool {
+    allow_peak.is_some_and(|v| {
+        let t = v.trim();
+        t == "0" || t.eq_ignore_ascii_case("false")
+    })
+}
+
+/// 高峰期暂停默认关闭（全天候允许调用 LLM）；仅在显式配置 `AI_GOVERNANCE_ALLOW_PEAK=false` / `0`
+/// 时按工作日 09:00-12:00、14:00-18:00 暂缓调用。
 pub(crate) fn llm_allowed_now() -> bool {
-    std::env::var("AI_GOVERNANCE_ALLOW_PEAK")
-        .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+    !peak_pause_enabled(std::env::var("AI_GOVERNANCE_ALLOW_PEAK").ok().as_deref())
         || !is_cn_peak(Utc::now())
 }
 
@@ -598,4 +606,11 @@ fn holiday_and_weekend_are_off_peak() {
     // 闲时原样返回
     let off = Utc.with_ymd_and_hms(2026, 10, 8, 4, 30, 0).unwrap();
     assert_eq!(next_off_peak_utc(off), off);
+
+    // 高峰期暂停默认关闭；仅显式设为 false / 0 时启用
+    assert!(!peak_pause_enabled(None));
+    assert!(!peak_pause_enabled(Some("true")));
+    assert!(!peak_pause_enabled(Some("1")));
+    assert!(peak_pause_enabled(Some("false")));
+    assert!(peak_pause_enabled(Some("0")));
 }
