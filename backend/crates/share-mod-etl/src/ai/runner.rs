@@ -867,14 +867,35 @@ async fn save(
                 &members,
                 &orgs,
                 run_id,
+                apply::LinkFlags {
+                    allow_polluted_mapping_override: link.allow_polluted_mapping_override,
+                    allow_orcid_name_review: link.allow_orcid_name_review,
+                },
                 &mut defer,
             )
             .await?;
             delta.add(d);
         } else {
             let ids: Vec<_> = link.scores.iter().map(|s| s.id).collect();
-            // 0 候选且无人工复核原因时不再写入僵尸 awaiting_evidence 工单。
+            // 0 候选且无人工复核原因时不再写入僵尸 awaiting_evidence 工单；
+            // 若此前存在历史 needs_human_review 工单（如污染来源映射已被自动剔除且无兼容候选），同步降级结清。
             if ids.is_empty() && link.review.is_none() {
+                let credit_uuids: Vec<Uuid> = rows.iter().map(|c| c.public_id).collect();
+                sqlx::query(
+                    "UPDATE governance_cases
+                     SET state='awaiting_evidence', waiting_reason='insufficient_evidence',
+                         candidate_count=0, updated_at=now()
+                     WHERE case_kind='contribution_micro_cluster'
+                       AND state='needs_human_review'
+                       AND id IN (
+                         SELECT case_id FROM governance_case_members
+                         WHERE member_kind='contribution' AND member_public_id=ANY($1)
+                       )",
+                )
+                .bind(&credit_uuids)
+                .execute(&mut **tx)
+                .await
+                .map_err(db)?;
                 continue;
             }
             let mut keys = BTreeSet::from([block.key.clone()]);

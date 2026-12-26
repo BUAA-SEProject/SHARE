@@ -114,6 +114,81 @@ pub(super) struct DeferredIndex {
     pub works: Vec<i64>,
 }
 
+#[derive(Default, Clone, Copy, Debug)]
+pub(super) struct LinkFlags {
+    pub allow_polluted_mapping_override: bool,
+    pub allow_orcid_name_review: bool,
+}
+
+/// 事务内严格复核待归属署名的冲突来源映射确实全部为“已被污染的活跃映射”
+/// （目标学者与署名存在 ORCID 冲突，或非同 ORCID 下姓名不兼容）；若含停用/跨范围映射则仍拒绝放行。
+async fn polluted_mapping_override_allowed(
+    tx: &mut PgTx<'_>,
+    credit_public_id: Uuid,
+    raw_name: &str,
+    credit_orcids: &std::collections::BTreeSet<String>,
+    data_scope: &str,
+    target_scholar_id: i64,
+) -> Result<bool> {
+    #[derive(FromRow)]
+    struct ConflictMap {
+        sm_status: String,
+        scholar_scope: String,
+        pub_status: String,
+        name: String,
+        aliases: Vec<String>,
+        orcid: Option<String>,
+        observed: Vec<String>,
+    }
+    let rows: Vec<ConflictMap> = sqlx::query_as(
+        "SELECT sm.status AS sm_status, s.data_scope AS scholar_scope, s.publication_status AS pub_status,
+                s.name, s.aliases, s.orcid,
+                ARRAY(SELECT DISTINCT c2.evidence->0->>'orcid' FROM contributions c2
+                      WHERE c2.scholar_id=s.id AND c2.status='confirmed'
+                        AND c2.evidence->0->>'orcid' IS NOT NULL) AS observed
+         FROM contributions x
+         JOIN scholar_source_mappings sm ON sm.external_author_key=x.source_author_key
+         JOIN scholars s ON s.id=sm.scholar_id
+         WHERE x.public_id=$1
+           AND (sm.status<>'active' OR sm.scholar_id<>$2)
+           AND (NOT jsonb_path_exists(x.evidence,'$[*].source_record_id') OR EXISTS(
+             SELECT FROM source_records r
+             WHERE r.source_id=sm.source_id AND r.achievement_id=x.achievement_id
+               AND x.evidence @> jsonb_build_array(jsonb_build_object('source_record_id',r.public_id))))",
+    )
+    .bind(credit_public_id)
+    .bind(target_scholar_id)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(db)?;
+    if rows.is_empty() {
+        return Ok(true);
+    }
+    for row in rows {
+        if row.sm_status != "active"
+            || row.scholar_scope != data_scope
+            || !matches!(row.pub_status.as_str(), "published" | "candidate")
+        {
+            return Ok(false);
+        }
+        let s_orcids: std::collections::BTreeSet<String> = row
+            .orcid
+            .iter()
+            .chain(&row.observed)
+            .filter_map(|v| crate::paper::normalize_orcid(v))
+            .collect();
+        let same_orcid = !credit_orcids.is_empty() && credit_orcids.is_subset(&s_orcids);
+        let orcid_conflict =
+            !credit_orcids.is_empty() && !s_orcids.is_empty() && !credit_orcids.is_subset(&s_orcids);
+        let name_conflict =
+            !name_key::scholar_credit_name_compatible(&row.name, &row.aliases, raw_name);
+        if !(orcid_conflict || (name_conflict && !same_orcid)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn link(
     tx: &mut PgTx<'_>,
@@ -123,6 +198,7 @@ async fn link(
     (key, target): (i64, Uuid),
     rows: &[Credit],
     reviews: &[Uuid],
+    flags: LinkFlags,
     defer: Option<&mut DeferredIndex>,
 ) -> Result<()> {
     let ids: Vec<_> = rows.iter().map(|c| c.public_id).collect();
@@ -141,10 +217,13 @@ async fn link(
         ai_run_id=$3,resolved_by_kind=CASE WHEN $3::bigint IS NULL THEN 'human' ELSE 'system_ai' END,
         reviewer_account_id=(SELECT actor_account_id FROM governance_decisions WHERE id=$2)
         WHERE public_id=ANY($1)").bind(reviews).bind(decision).bind(run).execute(&mut **tx).await.map_err(db)?;
-    let alias_hint = rows
-        .iter()
-        .find_map(|r| name_key::extracted_han_name(&r.raw_name))
-        .unwrap_or_else(|| rows.first().map(|r| r.raw_name.clone()).unwrap_or_default());
+    let alias_hint = if flags.allow_orcid_name_review {
+        String::new()
+    } else {
+        rows.iter()
+            .find_map(|r| name_key::extracted_han_name(&r.raw_name))
+            .unwrap_or_else(|| rows.first().map(|r| r.raw_name.clone()).unwrap_or_default())
+    };
     update_linked_scholars(
         tx,
         &[target],
@@ -153,7 +232,9 @@ async fn link(
         &alias_hint,
     )
     .await?;
-    if let Some(han) = rows.iter().find_map(|r| name_key::extracted_han_name(&r.raw_name)) {
+    if !flags.allow_orcid_name_review
+        && let Some(han) = rows.iter().find_map(|r| name_key::extracted_han_name(&r.raw_name))
+    {
         maybe_promote_han_name(tx, key, &han).await?;
     }
     finish_effects(tx, decision).await?;
@@ -556,9 +637,11 @@ pub(super) async fn apply_link_tx(
     members: &[(Uuid, i64)],
     orgs: &[i64],
 ) -> Result<Uuid> {
-    Ok(apply_link_tx_with_run(tx, d, target, members, orgs, None)
-        .await?
-        .0)
+    Ok(
+        apply_link_tx_with_run(tx, d, target, members, orgs, None, LinkFlags::default())
+            .await?
+            .0,
+    )
 }
 
 pub(super) async fn apply_link_tx_with_run(
@@ -568,10 +651,12 @@ pub(super) async fn apply_link_tx_with_run(
     members: &[(Uuid, i64)],
     orgs: &[i64],
     run_id: Option<i64>,
+    flags: LinkFlags,
 ) -> Result<(Uuid, RunDelta)> {
-    apply_link_tx_inner(tx, d, target, members, orgs, run_id, None).await
+    apply_link_tx_inner(tx, d, target, members, orgs, run_id, flags, None).await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn apply_link_tx_deferred(
     tx: &mut PgTx<'_>,
     d: &Decision<'_>,
@@ -579,11 +664,13 @@ pub(super) async fn apply_link_tx_deferred(
     members: &[(Uuid, i64)],
     orgs: &[i64],
     run_id: Option<i64>,
+    flags: LinkFlags,
     defer: &mut DeferredIndex,
 ) -> Result<(Uuid, RunDelta)> {
-    apply_link_tx_inner(tx, d, target, members, orgs, run_id, Some(defer)).await
+    apply_link_tx_inner(tx, d, target, members, orgs, run_id, flags, Some(defer)).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn apply_link_tx_inner(
     tx: &mut PgTx<'_>,
     d: &Decision<'_>,
@@ -591,6 +678,7 @@ async fn apply_link_tx_inner(
     members: &[(Uuid, i64)],
     orgs: &[i64],
     run_id: Option<i64>,
+    flags: LinkFlags,
     defer: Option<&mut DeferredIndex>,
 ) -> Result<(Uuid, RunDelta)> {
     let people = people(tx, &[target]).await?;
@@ -621,23 +709,53 @@ async fn apply_link_tx_inner(
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect();
+    let same_orcid_ai_ok = flags.allow_orcid_name_review
+        && d.source == "ai"
+        && !scholar_orcids.is_empty()
+        && !credit_orcids.is_empty()
+        && credit_orcids.is_subset(&scholar_orcids);
     let mut seen = std::collections::HashSet::new();
-    if orcid_conflict
-        || rows.iter().any(|r| {
-            kept["data_scope"] != r.data_scope
-                || r.excluded
-                || r.occupied
-                || !seen.insert(r.achievement_id)
-                || d.source != "human"
-                    && (r.blocked
-                        || !name_key::scholar_credit_name_compatible(
-                            kept_name,
-                            &kept_aliases,
-                            &r.raw_name,
-                        ))
-        })
-    {
+    if orcid_conflict {
         return Err(conflict());
+    }
+    for r in &rows {
+        if kept["data_scope"] != r.data_scope
+            || r.excluded
+            || r.occupied
+            || !seen.insert(r.achievement_id)
+        {
+            return Err(conflict());
+        }
+        if d.source != "human" {
+            if r.blocked {
+                let r_orcids: std::collections::BTreeSet<String> = r
+                    .orcids
+                    .iter()
+                    .filter_map(|s| crate::paper::normalize_orcid(s))
+                    .collect();
+                let override_ok = flags.allow_polluted_mapping_override
+                    && polluted_mapping_override_allowed(
+                        tx,
+                        r.public_id,
+                        &r.raw_name,
+                        &r_orcids,
+                        &r.data_scope,
+                        key,
+                    )
+                    .await?;
+                if !override_ok {
+                    return Err(conflict());
+                }
+            }
+            if !name_key::scholar_credit_name_compatible(kept_name, &kept_aliases, &r.raw_name) {
+                let han_conflict = std::iter::once(kept_name)
+                    .chain(kept_aliases.iter().map(String::as_str))
+                    .any(|n| name_key::names_hard_conflict(n, &r.raw_name));
+                if !(same_orcid_ai_ok && !han_conflict) {
+                    return Err(conflict());
+                }
+            }
+        }
     }
     let member_ids: Vec<_> = rows.iter().map(|r| r.public_id).collect();
     let reviews:Vec<Uuid>=sqlx::query_scalar("SELECT public_id FROM review_cases WHERE status='open' AND severity IN ('S1','S2')
@@ -665,7 +783,18 @@ async fn apply_link_tx_inner(
     };
     let summary = json!({"scholar_id":target,"name":kept["name"],"contribution_ids":member_ids,"display_label":d.label});
     let (decision, public) = d.record(tx, "link_contributions", summary, run).await?;
-    link(tx, decision, run, d.source, (key, target), &rows, &reviews, defer).await?;
+    link(
+        tx,
+        decision,
+        run,
+        d.source,
+        (key, target),
+        &rows,
+        &reviews,
+        flags,
+        defer,
+    )
+    .await?;
     resolve_related(tx, decision, "contribution", &member_ids).await?;
     Ok((public, delta))
 }
