@@ -334,6 +334,7 @@ impl RunDelta {
 pub(super) struct MergeFlags {
     pub allow_overlap: bool,
     pub allow_multi_orcid: bool,
+    pub allow_orcid_review: bool,
 }
 
 pub(super) async fn apply_merge_tx(
@@ -420,14 +421,37 @@ async fn apply_merge_tx_inner(
             .await
             .map_err(db)?
         };
+        let row_aliases = |row: &Value| -> Vec<String> {
+            row["aliases"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        };
+        let (n0, a0) = (rows[0]["name"].as_str().unwrap(), row_aliases(&rows[0]));
+        let (n1, a1) = (rows[1]["name"].as_str().unwrap(), row_aliases(&rows[1]));
+        let han_conflict = std::iter::once(n0)
+            .chain(a0.iter().map(String::as_str))
+            .any(|x| {
+                std::iter::once(n1)
+                    .chain(a1.iter().map(String::as_str))
+                    .any(|y| name_key::names_hard_conflict(x, y))
+            });
+        let name_blocked = if han_conflict {
+            true
+        } else if flags.allow_orcid_review && ids.len() == 1 && d.source == "ai" {
+            !name_key::names_orcid_review_worthy(n0, n1)
+                || !name_key::effective_full_names_review_worthy(n0, &a0, n1, &a1)
+        } else {
+            !name_key::scholars_name_compatible(n0, &a0, n1, &a1)
+        };
         if excluded_pair
             || overlap_blocked
             || (!flags.allow_multi_orcid && ids.len() > 1)
             || aliases(kept["name"].as_str().unwrap(), &rows).len() > 20
-            || name_key::names_hard_conflict(
-                rows[0]["name"].as_str().unwrap(),
-                rows[1]["name"].as_str().unwrap(),
-            )
+            || name_blocked
         {
             return Err(conflict());
         }
@@ -589,6 +613,14 @@ async fn apply_link_tx_inner(
     // 或引入与学者已有集合冲突的新 ORCID 时才拦阻，避免误杀无 ORCID 署名。
     let orcid_conflict = credit_orcids.len() > 1
         || (!scholar_orcids.is_empty() && !credit_orcids.is_subset(&scholar_orcids));
+    let kept_name = kept["name"].as_str().unwrap();
+    let kept_aliases: Vec<String> = kept["aliases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
     let mut seen = std::collections::HashSet::new();
     if orcid_conflict
         || rows.iter().any(|r| {
@@ -598,9 +630,10 @@ async fn apply_link_tx_inner(
                 || !seen.insert(r.achievement_id)
                 || d.source != "human"
                     && (r.blocked
-                        || name_key::names_hard_conflict(
+                        || !name_key::scholar_credit_name_compatible(
+                            kept_name,
+                            &kept_aliases,
                             &r.raw_name,
-                            kept["name"].as_str().unwrap(),
                         ))
         })
     {

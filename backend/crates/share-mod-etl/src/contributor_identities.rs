@@ -215,20 +215,27 @@ impl Identities {
         }
     }
 
-    fn mapped(&mut self, key: &str, orcid: Option<&str>) -> Option<Identity> {
+    fn mapped(&mut self, key: &str, raw_name: &str, orcid: Option<&str>) -> Option<Identity> {
         let identity = *self.keys.get(key)?;
-        if let Identity::Linked(index) = identity
-            && let Some(value) = orcid
-        {
+        if let Identity::Linked(index) = identity {
             let person = &mut self.people[index];
-            if let Some(previous) = &person.orcid {
-                if previous != value {
-                    return Some(Identity::Blocked);
+            // 防止 OpenAlex 脏作者 ID 把纯汉字冲突或完全不同姓名的论文强行挂到同一学者并污染 ORCID。
+            if crate::ai::name_key::names_hard_conflict(&person.name, raw_name)
+                || (!crate::ai::name_key::names_orcid_compatible(&person.name, raw_name)
+                    && !crate::ai::name_key::names_orcid_review_worthy(&person.name, raw_name))
+            {
+                return Some(Identity::Blocked);
+            }
+            if let Some(value) = orcid {
+                if let Some(previous) = &person.orcid {
+                    if previous != value {
+                        return Some(Identity::Blocked);
+                    }
+                } else if !self.owners.contains_key(value) {
+                    person.orcid = Some(value.into());
+                    self.owners.insert(value.into(), index);
+                    self.backfills.push(index);
                 }
-            } else if !self.owners.contains_key(value) {
-                person.orcid = Some(value.into());
-                self.owners.insert(value.into(), index);
-                self.backfills.push(index);
             }
         }
         Some(identity)
@@ -244,7 +251,7 @@ impl Identities {
         let Some(key) = p.key.as_deref().filter(|_| !ambiguous(&p.normalized)) else {
             return Ok(Identity::Unknown);
         };
-        if let Some(identity) = self.mapped(key, p.orcid.as_deref()) {
+        if let Some(identity) = self.mapped(key, p.name, p.orcid.as_deref()) {
             return Ok(identity);
         }
         let Some(orgs) = create_orgs.filter(|_| record.trusted && p.stable) else {
@@ -523,16 +530,30 @@ mod tests {
             ("c".into(), Identity::Blocked),
         ]);
         identities.owners.insert("taken".into(), 1);
-        assert_eq!(identities.mapped("a", Some("taken")), Some(same));
+        assert_eq!(identities.mapped("a", "Ming Li", Some("taken")), Some(same));
         assert!(identities.backfills.is_empty());
-        assert_eq!(identities.mapped("a", Some("free")), Some(same));
-        assert_eq!(identities.mapped("b", Some("free")), Some(same));
         assert_eq!(
-            identities.mapped("b", Some("other")),
+            identities.mapped("a", "Xiaowen Wang", Some("polluted")),
             Some(Identity::Blocked)
         );
         assert_eq!(
-            identities.mapped("c", Some("free")),
+            identities.mapped("a", "李敏", Some("polluted")),
+            Some(Identity::Blocked)
+        );
+        assert_eq!(
+            identities.mapped("a", "黎明", Some("polluted")),
+            Some(Identity::Blocked)
+        );
+        assert!(identities.backfills.is_empty());
+        assert!(!identities.owners.contains_key("polluted"));
+        assert_eq!(identities.mapped("a", "李明", Some("free")), Some(same));
+        assert_eq!(identities.mapped("b", "M. Li", Some("free")), Some(same));
+        assert_eq!(
+            identities.mapped("b", "Ming Li", Some("other")),
+            Some(Identity::Blocked)
+        );
+        assert_eq!(
+            identities.mapped("c", "李明", Some("free")),
             Some(Identity::Blocked)
         );
         assert_eq!(identities.backfills, [index]);

@@ -697,6 +697,7 @@ async fn save_pairs(
             let flags = apply::MergeFlags {
                 allow_overlap: p.allow_overlap,
                 allow_multi_orcid: p.allow_multi_orcid,
+                allow_orcid_review: p.allow_orcid_review,
             };
             let (_, d) = if let Some(defer_ref) = defer.as_deref_mut() {
                 apply::apply_merge_tx_deferred(
@@ -864,7 +865,7 @@ async fn save(
     defer.scholars.dedup();
     defer.works.sort_unstable();
     defer.works.dedup();
-    let scholar_buckets = indexer::refresh_people_and_collect(tx, &defer.scholars)
+    let scholar_buckets = indexer::refresh_people_and_collect_delta(tx, &defer.scholars)
         .await
         .map_err(db)?;
     let credit_buckets = indexer::index_work_credits_and_collect(tx, &defer.works)
@@ -1216,6 +1217,7 @@ pub(super) async fn review_identity_with_options(
         };
         if pair.review.is_none() {
             pair.allow_overlap = allow_overlap;
+            pair.allow_orcid_review = !allow_overlap;
             pair.answer = answer;
         }
     }
@@ -1365,8 +1367,9 @@ async fn global(online: &Online, policy: &Policy) -> Result<usize> {
             };
             let mut tx = pool.begin().await.map_err(db)?;
             let mut delta = apply::RunDelta::default();
+            let mut commit_ok = true;
             if lock_snapshot(&mut tx, &people, policy, run_id.is_some()).await? {
-                delta = save_pairs(
+                match save_pairs(
                     &mut tx,
                     &people,
                     &pairs,
@@ -1375,34 +1378,52 @@ async fn global(online: &Online, policy: &Policy) -> Result<usize> {
                     llm_reviewed.then_some(ORCID_REVIEW_VERSION),
                     None,
                 )
-                .await?;
-                for (a, b) in distinct_pairs {
-                    sqlx::query(
-                        "INSERT INTO disambiguation_exclusions(pair_kind,primary_scholar_id,secondary_scholar_id,reason,source_kind)
-                         VALUES ('scholar_pair',LEAST($1,$2),GREATEST($1,$2),'Layer 0 拼写复核判定非同一人','system_ai')
-                         ON CONFLICT DO NOTHING",
-                    )
-                    .bind(a)
-                    .bind(b)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(db)?;
-                    // 同步结案可能残留的历史 needs_human_review 案件，避免继续滞留在人工巡检队列。
-                    let key = format!("pair:{}:{}", a.min(b), a.max(b));
-                    sqlx::query(
-                        "UPDATE governance_cases SET state='resolved',waiting_reason='excluded_by_ai',updated_at=now()
-                         WHERE case_kind='scholar_pair' AND case_key=$1 AND state<>'resolved'",
-                    )
-                    .bind(&key)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(db)?;
+                .await
+                {
+                    Ok(d) => {
+                        delta = d;
+                        for (a, b) in distinct_pairs {
+                            sqlx::query(
+                                "INSERT INTO disambiguation_exclusions(pair_kind,primary_scholar_id,secondary_scholar_id,reason,source_kind)
+                                 VALUES ('scholar_pair',LEAST($1,$2),GREATEST($1,$2),'Layer 0 拼写复核判定非同一人','system_ai')
+                                 ON CONFLICT DO NOTHING",
+                            )
+                            .bind(a)
+                            .bind(b)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(db)?;
+                            // 同步结案可能残留的历史 needs_human_review 案件，避免继续滞留在人工巡检队列。
+                            let key = format!("pair:{}:{}", a.min(b), a.max(b));
+                            sqlx::query(
+                                "UPDATE governance_cases SET state='resolved',waiting_reason='excluded_by_ai',updated_at=now()
+                                 WHERE case_kind='scholar_pair' AND case_key=$1 AND state<>'resolved'",
+                            )
+                            .bind(&key)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(db)?;
+                        }
+                    }
+                    Err(AppError::Conflict { message, .. }) => {
+                        commit_ok = false;
+                        tracing::warn!(
+                            cursor = *cursor,
+                            %message,
+                            "Layer-0 ORCID 组提交触发冲突保护，已跳过并推进游标避免卡死"
+                        );
+                    }
+                    Err(err) => return Err(err),
                 }
             }
-            tx.commit().await.map_err(db)?;
-            if let Some(id) = run_id {
-                runs::record_counts(pool, id, delta.decisions, delta.linked, delta.merged, delta.resolved)
-                    .await?;
+            if commit_ok {
+                tx.commit().await.map_err(db)?;
+                if let Some(id) = run_id {
+                    runs::record_counts(pool, id, delta.decisions, delta.linked, delta.merged, delta.resolved)
+                        .await?;
+                }
+            } else {
+                tx.rollback().await.map_err(db)?;
             }
         }
         CURSOR.store(*cursor, Ordering::Relaxed);

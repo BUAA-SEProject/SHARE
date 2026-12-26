@@ -26,7 +26,7 @@ fn keys(s: &mut Scholar) {
     s.keys = std::iter::once(&s.name)
         .chain(&s.aliases)
         .chain(&s.keys)
-        .map(|n| parse_name(n).canonical_key)
+        .filter_map(|n| share_mod_etl::name_key::indexable_name_key(&s.name, n).map(|(k, _)| k))
         .collect()
 }
 impl Index {

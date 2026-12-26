@@ -1,7 +1,9 @@
 use super::{
     configured_model,
     indexer::CREDIT_ORGS,
-    name_key::{names_hard_conflict, parse_name},
+    name_key::{
+        indexable_name_key, parse_name, scholar_credit_name_compatible, scholars_name_compatible,
+    },
     name_match,
 };
 use crate::scholar_tx::{Result, db, invalid};
@@ -182,12 +184,13 @@ impl Catalog {
         for row in rows {
             let s = &row.scholar;
             for name in std::iter::once(&s.name).chain(&s.aliases) {
-                let key = parse_name(name).canonical_key;
-                catalog
-                    .names
-                    .entry((row.organization_id, key))
-                    .or_default()
-                    .insert(s.id);
+                if let Some((key, _)) = indexable_name_key(&s.name, name) {
+                    catalog
+                        .names
+                        .entry((row.organization_id, key))
+                        .or_default()
+                        .insert(s.id);
+                }
             }
             catalog.members.insert((row.organization_id, s.id), row);
         }
@@ -237,7 +240,9 @@ impl Catalog {
                 continue;
             };
             let s = &row.scholar;
-            if s.excluded_names.contains(&raw) || names_hard_conflict(&raw, &s.name) {
+            if s.excluded_names.contains(&raw)
+                || !scholar_credit_name_compatible(&s.name, &s.aliases, &raw)
+            {
                 continue;
             }
             let reason = if mapped.contains(&id) {
@@ -309,7 +314,12 @@ impl Catalog {
                 first.scholar.clone(),
                 self.members[&(org, b)].scholar.clone(),
             ];
-            if names_hard_conflict(&candidates[0].name, &candidates[1].name) {
+            if !scholars_name_compatible(
+                &candidates[0].name,
+                &candidates[0].aliases,
+                &candidates[1].name,
+                &candidates[1].aliases,
+            ) {
                 continue;
             }
             candidates[1].match_reason = "canonical".into();

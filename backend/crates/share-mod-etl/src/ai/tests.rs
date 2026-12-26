@@ -1525,6 +1525,7 @@ async fn human_merge_handles_overlap_exclusion_and_dual_orcid_with_undo() {
         apply::MergeFlags {
             allow_overlap: false,
             allow_multi_orcid: true,
+            allow_orcid_review: false,
         },
     )
     .await
@@ -2394,6 +2395,7 @@ async fn db_apply_link_succeeds_on_multi_orcid_merged_scholar_and_rejects_third_
         apply::MergeFlags {
             allow_overlap: false,
             allow_multi_orcid: true,
+            allow_orcid_review: false,
         },
     )
     .await
@@ -2535,4 +2537,474 @@ async fn rate_limited_release_cools_down_without_incrementing_attempts() {
     assert_eq!(last_error.as_deref(), Some("UPSTREAM_RATE_LIMITED"));
     assert!(has_cooldown, "429 限流须写入约 60 秒冷却窗口");
     assert!(lease_cleared, "释放桶须清空租约");
+}
+
+#[test]
+fn strict_name_guard_blocks_english_and_prefix_snowball_but_keeps_legitimate_variants() {
+    use super::name_key::{
+        indexable_name_key, names_orcid_compatible, scholar_credit_name_compatible,
+        scholars_name_compatible,
+    };
+
+    // 1. 绝不允许不同英文全名、中英拼音不匹配、或中文单字名做双字名前缀串并。
+    for (a, b) in [
+        ("Jian Zhang", "Jing Zhang"),
+        ("Jian Zhang", "Jianyu Zhang"),
+        ("Jian Zhang", "Jian-Yu Zhang"),
+        ("Jian Zhang", "Mingjian Zhang"),
+        ("Jian Zhang", "张靖"),
+        ("张建", "Jianyu Zhang"),
+        ("Ying Li", "Yinghong Li"),
+        ("Ying Li", "Yue Li"),
+        ("Yue Li", "Yuemei Li"),
+        ("Bing Liu", "Bo Liu"),
+        ("Bo Li", "Bo-Yuan Li"),
+        ("Sifeng Liu", "Si Liu"),
+        ("Yonghua Hu", "Yong Hu"),
+        ("Yanan Luo", "Yan Luo"),
+        ("Xiaojie Wang", "Xia Wang"),
+        ("董进", "Jin Song Dong"),
+        ("刘宇航", "Yuzhan Liu"),
+        ("琦王", "Qiang Wang"),
+        ("Lin Gu", "Yi Xu"),
+        ("Chao M. Wang", "Chao K. Wang"),
+        ("H. K. Huang", "Hao-Ran Huang"),
+        ("Jian K. Zhang", "Jianyu Zhang"),
+        ("Y. 伟 Zheng 郑", "郑云"),
+    ] {
+        assert!(
+            !names_orcid_compatible(a, b),
+            "不应放行不兼容全名: {a} <-> {b}"
+        );
+        assert!(
+            !names_orcid_compatible(b, a),
+            "不应放行不兼容全名(对称): {b} <-> {a}"
+        );
+    }
+
+    // 2. 合法变体必须继续放行（独立单字母中间名、双常见姓倒序、双字母缩写、ü/lv/lyu、中英混排）。
+    for (a, b) in [
+        ("Chao Wang", "Chao M. Wang"),
+        ("王超", "Chao M. Wang"),
+        ("Chao Wang", "Wang, Chao M."),
+        ("Chao M. Wang", "Wang, Chao M."),
+        ("Yang Liu", "Liu Yang"),
+        ("李阳", "Li Yang"),
+        ("杨莉", "Li Yang"),
+        ("H. R. Huang", "Hao-Ran Huang"),
+        ("W -T Ye", "Wentao Ye"),
+        ("X. C. Xie", "谢心澄"),
+        ("Zhi Lu", "Zhi Lyu"),
+        ("Y. 云 Zheng 郑", "郑云"),
+        ("H. Huang", "黄浩"),
+        ("John M. Smith", "John Michael Smith"),
+        ("Chao M. Wang", "Chao Ming Wang"),
+        ("Jian Y. Zhang", "Jian-Yu Zhang"),
+        ("Jian Y. Zhang", "张建宇"),
+    ] {
+        assert!(names_orcid_compatible(a, b), "合法变体应兼容: {a} <-> {b}");
+        assert!(
+            names_orcid_compatible(b, a),
+            "合法变体应兼容(对称): {b} <-> {a}"
+        );
+    }
+
+    // 3. 首字母主名桥接防护：主名 J. Zhang 且已吸纳 Jian Zhang 后，绝不能再合并或归属 Jing Zhang。
+    let jian_aliases = vec!["Jian Zhang".to_owned()];
+    assert!(scholars_name_compatible("J. Zhang", &jian_aliases, "张建", &[]));
+    assert!(!scholars_name_compatible("J. Zhang", &jian_aliases, "Jing Zhang", &[]));
+    assert!(!scholars_name_compatible("J. Zhang", &jian_aliases, "Jianyu Zhang", &[]));
+    assert!(scholar_credit_name_compatible("J. Zhang", &jian_aliases, "张建"));
+    assert!(!scholar_credit_name_compatible("J. Zhang", &jian_aliases, "Jing Zhang"));
+    // 双字母缩写主名桥接防护：H. R. Huang 吸纳 Hao-Ran Huang 后不得再合并 Hui-Rong Huang。
+    let hr_aliases = vec!["Hao-Ran Huang".to_owned()];
+    assert!(scholars_name_compatible("H. R. Huang", &hr_aliases, "黄浩然", &[]));
+    assert!(!scholars_name_compatible("H. R. Huang", &hr_aliases, "Hui-Rong Huang", &[]));
+
+    // 4. indexable_name_key：全名学者不写 initial:*，不写不兼容脏署名；纯缩写主名不派生冲突 full:*。
+    assert_eq!(
+        indexable_name_key("Jian Zhang", "Jian Zhang"),
+        Some(("full:zhang|jian".into(), "canonical"))
+    );
+    assert_eq!(indexable_name_key("Jian Zhang", "J. Zhang"), None);
+    assert_eq!(indexable_name_key("Jian Zhang", "Jing Zhang"), None);
+    assert_eq!(indexable_name_key("Jian Zhang", "Jianyu Zhang"), None);
+    assert_eq!(indexable_name_key("Jian Zhang", "Xiaowen Wang"), None);
+    assert_eq!(
+        indexable_name_key("李阳", "Li Yang"),
+        Some(("full:yang|li".into(), "canonical"))
+    );
+    assert_eq!(
+        indexable_name_key("H. Huang", "H. Huang"),
+        Some(("initial:huang|h".into(), "initial"))
+    );
+    assert_eq!(indexable_name_key("H. Huang", "Hao Huang"), None);
+}
+
+#[tokio::test]
+async fn engine_blocks_cross_name_merges_multi_orcid_links_and_initial_bridge() {
+    let vecs: Vectors = (1..=10).map(|id| (id, vec![1.0, 0.0])).collect();
+    let probe = || Probe {
+        choice: 1,
+        confidence: Some(0.99),
+        vectors: vecs.clone(),
+        ..Default::default()
+    };
+
+    // 1. 即使两人同时携带相同的 initial:* 或污染 full:* 键且有 5 位共同确认合作者，
+    //    普通规则合并、普通 LLM 合并、多 ORCID 合并与未归属署名归属均须彻底拦截不同全名。
+    for (bucket_key, name_a, name_b) in [
+        ("initial:zhang|j", "Jian Zhang", "Jing Zhang"),
+        ("full:zhang|jing", "Jian Zhang", "Jing Zhang"),
+        ("full:zhang|jian", "Jian Zhang", "Jianyu Zhang"),
+        ("full:zhang|jing", "Jian Zhang", "张靖"),
+        ("initial:liu|b", "Bing Liu", "Bo Liu"),
+    ] {
+        let mut b = block();
+        b.key = bucket_key.into();
+        let mut s1 = scholar(1, name_a);
+        let mut s2 = scholar(2, name_b);
+        s1.works = [1, 3].into();
+        s2.works = [2, 4].into();
+        s1.keys.insert(bucket_key.into());
+        s2.keys.insert(bucket_key.into());
+        s1.team.confirmed = [101, 102, 103, 104, 105].into();
+        s2.team.confirmed = [101, 102, 103, 104, 105].into();
+        b.people = vec![s1.clone(), s2.clone()];
+        b.credits = vec![Credit {
+            id: 20,
+            public_id: Uuid::from_u128(20),
+            version: 1,
+            name: name_b.into(),
+            scope: "real".into(),
+            work: 5,
+            orgs: [1].into(),
+            team: Team {
+                confirmed: [101, 102, 103].into(),
+                raw: Default::default(),
+            },
+            ..Default::default()
+        }];
+        b.works = (1..=6)
+            .map(|id| {
+                (
+                    id,
+                    Work {
+                        id,
+                        kind: "paper".into(),
+                        title: format!("paper {id}"),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect();
+
+        let p = b.solve(&probe(), &settings()).await.unwrap();
+        assert!(p.pairs.is_empty(), "普通合并必须拦截 {name_a} / {name_b}");
+        assert!(
+            p.links.iter().all(|l| l.target != Some(s1.public_id)),
+            "署名 {name_b} 绝不可归属给 {name_a}"
+        );
+
+        // 多 ORCID 路径同样必须拦截。
+        b.people[0].orcid = Some("0000-0001-1111-1111".into());
+        b.people[1].orcid = Some("0000-0002-2222-2222".into());
+        b.credits.clear();
+        let p_multi = b.solve(&probe(), &settings()).await.unwrap();
+        assert!(
+            p_multi.pairs.is_empty(),
+            "多 ORCID 合并必须拦截 {name_a} / {name_b}"
+        );
+    }
+
+    // 2. 簇内传递性首字母桥接防护：J. Zhang 吸收 Jian Zhang 后，绝不可再顺手吸收同桶的 Jing Zhang。
+    let mut b = block();
+    b.key = "initial:zhang|j".into();
+    let mut init_s = scholar(1, "J. Zhang");
+    init_s.works = [1, 4, 5].into(); // 高产幸存者，合并后主名仍为 J. Zhang
+    let mut jian = scholar(2, "Jian Zhang");
+    jian.works = [2, 6].into();
+    let mut jing = scholar(3, "Jing Zhang");
+    jing.works = [3, 7].into();
+    for s in [&mut init_s, &mut jian, &mut jing] {
+        s.team.confirmed = [101, 102, 103].into();
+    }
+    b.people = vec![init_s, jian, jing];
+    b.works = (1..=8)
+        .map(|id| {
+            (
+                id,
+                Work {
+                    id,
+                    kind: "paper".into(),
+                    title: format!("paper {id}"),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    let p = b.solve(&probe(), &settings()).await.unwrap();
+    assert_eq!(
+        p.pairs.len(),
+        1,
+        "J. Zhang 最多只能吸收一位兼容全名学者，绝不可桥接吸收两位不同全名学者"
+    );
+}
+
+#[tokio::test]
+#[ignore = "需要已应用 0009 的独立 PostgreSQL 测试库"]
+async fn indexer_clean_keys_delta_wakeup_and_repair_undo_lifecycle() {
+    let pool = governance_pool().await;
+    sqlx::raw_sql(
+        "INSERT INTO organizations(canonical_name,normalized_name) VALUES ('甲校','甲校'),('乙校','乙校'),('丙校','丙校');
+         INSERT INTO scholars(name,normalized_name,aliases,publication_status) VALUES
+           ('Jian Zhang','jian zhang',ARRAY['Jing Zhang','J. Zhang'],'published'),
+           ('Jian Zhang','jian zhang',ARRAY[]::text[],'published'),
+           ('Jian Zhang','jian zhang',ARRAY[]::text[],'published'),
+           ('Jing Zhang','jing zhang',ARRAY[]::text[],'published'),
+           ('H. Huang','h. huang',ARRAY[]::text[],'published'),
+           ('Zhenpo Wang','zhenpo wang',ARRAY[]::text[],'published'),
+           ('Zhengpo Wang','zhengpo wang',ARRAY[]::text[],'published');
+         UPDATE scholars SET orcid='0000-0002-1111-1111' WHERE id IN (6);
+         INSERT INTO achievements(type,title,normalized_title,publication_status) VALUES
+           ('paper','甲校论文1','甲校论文1','published'),
+           ('paper','乙校论文2','乙校论文2','published'),
+           ('paper','丙校论文3','丙校论文3','published'),
+           ('paper','错挂论文4','错挂论文4','published'),
+           ('paper','缩写论文5','缩写论文5','published'),
+           ('paper','待归属专利6','待归属专利6','published'),
+           ('paper','同ORCID拼写7','同ORCID拼写7','published'),
+           ('paper','同ORCID拼写8','同ORCID拼写8','published'),
+           ('paper','乙校独立论文9','乙校独立论文9','published'),
+           ('paper','丙校独立论文10','丙校独立论文10','published'),
+           ('paper','甲校独立论文11','甲校独立论文11','published');
+         INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,affiliation_org_id,status,evidence) VALUES
+           (1,1,'Jian Zhang','author',1,'confirmed','[]'),
+           (2,1,'Jianyu Zhang','author',2,'confirmed','[]'),
+           (3,1,'J. Zhang','author',3,'confirmed','[]'),
+           (4,1,'Xiaowen Wang','author',1,'confirmed','[]'),
+           (9,2,'Jian Zhang','author',2,'confirmed','[]'),
+           (10,3,'Jian Zhang','author',3,'confirmed','[]'),
+           (11,4,'Jing Zhang','author',1,'confirmed','[]'),
+           (5,5,'H. Huang','author',1,'confirmed','[]'),
+           (7,6,'Zhenpo Wang','author',1,'confirmed','[{\"orcid\":\"0000-0002-1111-1111\"}]'),
+           (8,7,'Zhengpo Wang','author',1,'confirmed','[{\"orcid\":\"0000-0002-1111-1111\"}]');
+         INSERT INTO contributions(achievement_id,raw_name,role_code,affiliation_org_id) VALUES
+           (6,'Jian Zhang','author',1);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 1. refresh 必须剔除全名学者 1 身上的 Jing Zhang / Jianyu Zhang / Xiaowen Wang 与冗余 initial:zhang|j，
+    //    同时保留纯缩写学者 5 的 initial:huang|h。
+    let mut tx = pool.begin().await.unwrap();
+    indexer::refresh(&mut tx, &[1, 2, 3, 4, 5, 6, 7])
+        .await
+        .unwrap();
+    let s1_keys: Vec<String> = sqlx::query_scalar(
+        "SELECT name_key FROM scholar_name_keys WHERE scholar_id=1 ORDER BY name_key",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(s1_keys, vec!["full:zhang|jian".to_owned()]);
+    let s5_keys: Vec<String> = sqlx::query_scalar(
+        "SELECT name_key FROM scholar_name_keys WHERE scholar_id=5 ORDER BY name_key",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(s5_keys, vec!["initial:huang|h".to_owned()]);
+
+    // 2. 独行纯缩写学者 5（同校既无全名 Huang, H* 也无未归属缩写署名）不得再被 multi_scholars 盲目塞进 P3 队列；
+    //    随后当全名学者 黄浩 后到同一机构时，增量唤醒必须反向唤醒 (1, initial:huang|h) 消除到达顺序盲区。
+    let s5_buckets = indexer::refresh_people_and_collect(&mut tx, &[5])
+        .await
+        .unwrap();
+    assert!(s5_buckets.is_empty());
+    let hao_id: i64 = sqlx::query_scalar(
+        "INSERT INTO scholars(name,normalized_name,publication_status) VALUES ('黄浩','黄浩','published') RETURNING id",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,affiliation_org_id,status)
+         VALUES (6,$1,'黄浩','author',1,'confirmed')",
+    )
+    .bind(hao_id)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let hao_delta = indexer::refresh_people_and_collect_delta(&mut tx, &[hao_id])
+        .await
+        .unwrap();
+    assert!(
+        hao_delta.contains(&(Some(1), "initial:huang|h".to_owned())),
+        "全名学者后到时须反向唤醒已有纯缩写学者桶: {hao_delta:?}"
+    );
+    sqlx::query("DELETE FROM contributions WHERE scholar_id=$1")
+        .bind(hao_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM scholar_org_memberships WHERE scholar_id=$1")
+        .bind(hao_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM scholar_name_keys WHERE scholar_id=$1")
+        .bind(hao_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM scholars WHERE id=$1")
+        .bind(hao_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+
+    // 3. 学者 1 已在甲/乙/丙三校挂名：若只是重新刷新且无新增 (org, name_key)，增量唤醒返回 0 桶，绝不重炸乙/丙校！
+    let no_delta = indexer::refresh_people_and_collect_delta(&mut tx, &[1])
+        .await
+        .unwrap();
+    assert!(no_delta.is_empty());
+    tx.commit().await.unwrap();
+
+    // 4. 事务护栏校验：
+    //    (a) 自动合并 Jian Zhang (1) + Jing Zhang (4) 必须被 apply_merge_tx 拒绝；
+    //    (b) Layer-0 同 ORCID 拼写复核（allow_orcid_review=true）合并 Zhenpo Wang (6) + Zhengpo Wang (7) 必须放行！
+    let s_ids: Vec<Uuid> = sqlx::query_scalar("SELECT public_id FROM scholars ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    let bad_d = apply::Decision {
+        case_id: None,
+        actor: None,
+        source: "ai",
+        label: "Jian Zhang / Jing Zhang",
+        answer: &Answer::default(),
+    };
+    assert!(
+        apply::apply_merge_tx(&mut tx, &bad_d, s_ids[0], s_ids[3])
+            .await
+            .is_err()
+    );
+    let spell_d = apply::Decision {
+        case_id: None,
+        actor: None,
+        source: "ai",
+        label: "Zhenpo Wang / Zhengpo Wang",
+        answer: &Answer::default(),
+    };
+    assert!(
+        apply::apply_merge_tx_with_run(
+            &mut tx,
+            &spell_d,
+            s_ids[5],
+            s_ids[6],
+            None,
+            apply::MergeFlags {
+                allow_overlap: false,
+                allow_multi_orcid: false,
+                allow_orcid_review: true,
+            },
+        )
+        .await
+        .is_ok()
+    );
+    tx.rollback().await.unwrap();
+
+    // 5. 模拟线上已存在的历史误并 + 后续依赖合并 + 脏键 + 空 P3 桶，验证 repair::run_repair 预演与 --apply 无损回滚清理。
+    sqlx::raw_sql(
+        "INSERT INTO accounts(id,username,username_lower,display_name,email,email_normalized,password_hash,is_admin,status)
+         VALUES (99,'admin_test','admin_test','Admin','admin@test.local','admin@test.local','x',true,'active') ON CONFLICT DO NOTHING;
+         UPDATE ai_governance_policy SET auto_enabled=false WHERE id=1;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    // 先用人工来源模拟历史遗留误并（再改 decided_by_kind='ai' 模拟旧代码放行），再叠一次合法 Jian Zhang / Jian Zhang 合并。
+    let mut tx = pool.begin().await.unwrap();
+    let human_seed = apply::Decision {
+        case_id: None,
+        actor: Some(99),
+        source: "human",
+        label: "Jian Zhang / Jing Zhang",
+        answer: &Answer::default(),
+    };
+    let bad_pid = apply::apply_merge_tx(&mut tx, &human_seed, s_ids[0], s_ids[3])
+        .await
+        .unwrap();
+    sqlx::query("UPDATE governance_decisions SET decided_by_kind='ai',actor_account_id=NULL WHERE public_id=$1")
+        .bind(bad_pid)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let good_follow = apply::Decision {
+        case_id: None,
+        actor: None,
+        source: "ai",
+        label: "Jian Zhang / Jian Zhang",
+        answer: &Answer::default(),
+    };
+    apply::apply_merge_tx(&mut tx, &good_follow, s_ids[0], s_ids[1])
+        .await
+        .unwrap();
+    // 同 ORCID 拼写复核（Zhenpo Wang / Zhengpo Wang）合法保留，repair 不得误撤！
+    let valid_spell = apply::Decision {
+        case_id: None,
+        actor: None,
+        source: "ai",
+        label: "Zhenpo Wang / Zhengpo Wang",
+        answer: &Answer::default(),
+    };
+    apply::apply_merge_tx_with_run(
+        &mut tx,
+        &valid_spell,
+        s_ids[5],
+        s_ids[6],
+        None,
+        apply::MergeFlags {
+            allow_overlap: false,
+            allow_multi_orcid: false,
+            allow_orcid_review: true,
+        },
+    )
+    .await
+    .unwrap();
+    // 塞入一个空 P3 桶和一个污染键
+    sqlx::raw_sql(
+        "INSERT INTO scholar_name_keys(scholar_id,name_key,key_kind,source_kind)
+         VALUES (1,'full:zhang|jing','canonical','human'),(1,'initial:zhang|j','initial','human')
+         ON CONFLICT DO NOTHING;
+         INSERT INTO governance_dirty_buckets(organization_id,name_key,reason,priority_tier)
+         VALUES (1,'initial:huang|h','scholar',3) ON CONFLICT DO NOTHING;",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let dry = super::repair::run_repair(&pool, false).await.unwrap();
+    assert_eq!(dry.bad_seed_merges, 1);
+    assert_eq!(dry.collateral_decisions, 1);
+    assert_eq!(dry.total_to_undo, 2);
+
+    let applied = super::repair::run_repair(&pool, true).await.unwrap();
+    assert_eq!(applied.undone_ok, 2);
+    assert_eq!(applied.undone_blocked, 0);
+    let restored_ok: bool = sqlx::query_scalar(
+        "SELECT (SELECT publication_status='published' FROM scholars WHERE id=4)
+         AND (SELECT publication_status='published' FROM scholars WHERE id=2)
+         AND (SELECT publication_status='merged' AND merged_into_id=6 FROM scholars WHERE id=7)
+         AND NOT EXISTS (SELECT 1 FROM scholar_name_keys WHERE scholar_id=1 AND name_key IN ('full:zhang|jing','initial:zhang|j'))
+         AND NOT EXISTS (SELECT 1 FROM governance_dirty_buckets WHERE organization_id=1 AND name_key='initial:huang|h')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(restored_ok, "repair --apply 必须倒序无损还原误并并清除脏键与空 P3 桶");
 }

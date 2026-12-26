@@ -1,9 +1,9 @@
 //! 采集和回填都在学者行锁内刷新派生索引。回填只补缺，不接管采集租约。
-use super::name_key::{NameKeyKind, parse_name};
+use super::name_key::{NameKeyKind, indexable_name_key, parse_name};
 use crate::scholar_tx::{Result, db};
 use share_storage::PgTx;
 use sqlx::PgPool;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Debug, Default, serde::Serialize)]
 pub struct BackfillSummary {
@@ -115,31 +115,39 @@ fn key(name: &str) -> (String, &'static str) {
     )
 }
 
-pub(super) async fn refresh(tx: &mut PgTx<'_>, ids: &[i64]) -> sqlx::Result<()> {
+pub(crate) async fn refresh(tx: &mut PgTx<'_>, ids: &[i64]) -> sqlx::Result<()> {
     if ids.is_empty() {
         return Ok(());
     }
     let rows:Vec<(i64,String,Vec<String>,String)>=sqlx::query_as("SELECT id,name,aliases,publication_status FROM scholars WHERE id=ANY($1) ORDER BY id FOR NO KEY UPDATE")
         .bind(ids).fetch_all(&mut **tx).await?;
     let mut entries = BTreeMap::new();
+    let mut primary_names = HashMap::with_capacity(rows.len());
     for (id, name, aliases, status) in rows {
         if !matches!(status.as_str(), "candidate" | "published") {
             continue;
         }
-        for (n, source) in
-            std::iter::once((name, "source")).chain(aliases.into_iter().map(|a| (a, "human")))
-        {
-            let (k, kind) = key(&n);
-            entries.entry((id, k, kind)).or_insert(source.to_owned());
+        if let Some((k, kind)) = indexable_name_key(&name, &name) {
+            entries.entry((id, k, kind)).or_insert_with(|| "source".to_owned());
         }
+        for alias in aliases {
+            if let Some((k, kind)) = indexable_name_key(&name, &alias) {
+                entries.entry((id, k, kind)).or_insert_with(|| "human".to_owned());
+            }
+        }
+        primary_names.insert(id, name);
     }
     let bylines:Vec<(i64,String,String)>=sqlx::query_as("SELECT DISTINCT c.scholar_id,c.raw_name,c.decision_source
       FROM contributions c JOIN scholars s ON s.id=c.scholar_id WHERE c.scholar_id=ANY($1) AND c.status='confirmed'
       AND s.publication_status IN ('candidate','published') ORDER BY 3")
         .bind(ids).fetch_all(&mut **tx).await?;
-    for (id, name, source) in bylines {
-        let (k, kind) = key(&name);
-        entries.entry((id, k, kind)).or_insert(source);
+    for (id, raw_name, source) in bylines {
+        let Some(primary) = primary_names.get(&id) else {
+            continue;
+        };
+        if let Some((k, kind)) = indexable_name_key(primary, &raw_name) {
+            entries.entry((id, k, kind)).or_insert(source);
+        }
     }
     let mut people = vec![];
     let mut names = vec![];
@@ -178,39 +186,108 @@ pub(super) async fn refresh(tx: &mut PgTx<'_>, ids: &[i64]) -> sqlx::Result<()> 
     Ok(())
 }
 
-async fn collect_scholar_buckets(
+async fn snapshot_scholar_pairs(
     tx: &mut PgTx<'_>,
     ids: &[i64],
-) -> sqlx::Result<Vec<(Option<i64>, String)>> {
+) -> sqlx::Result<Vec<(i64, i64, String)>> {
     if ids.is_empty() {
         return Ok(vec![]);
     }
-    // 仅入队两类真实有活干的桶：① 同校同键存在 >=2 活跃学者（或首字母键）需评估分身合并；
-    // ② 存在同键待归属署名且其机构（含子机构/联合申请校）命中该学者机构，避免 1 人无待定署名空桶淹没队列。
+    sqlx::query_as(
+        "SELECT DISTINCT k.scholar_id, m.organization_id, k.name_key
+         FROM scholar_name_keys k
+         JOIN scholar_org_memberships m USING(scholar_id)
+         WHERE k.scholar_id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(&mut **tx)
+    .await
+}
+
+async fn collect_buckets_for_candidates(
+    tx: &mut PgTx<'_>,
+    candidates: &[(i64, i64, String)],
+) -> sqlx::Result<Vec<(Option<i64>, String)>> {
+    if candidates.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut sids = Vec::with_capacity(candidates.len());
+    let mut orgs = Vec::with_capacity(candidates.len());
+    let mut keys = Vec::with_capacity(candidates.len());
+    for (sid, org, k) in candidates {
+        sids.push(*sid);
+        orgs.push(*org);
+        keys.push(k.as_str());
+    }
+    // 仅入队真实有活干的桶，并全程走索引（避免相关子查询 LIKE 退化全表扫）：
+    // ① 同校存在 >=2 活跃学者（纯缩写键拆分为精确键与 varchar_pattern_ops 范围扫描两段 EXISTS）；
+    // ② 全名学者到达时反向检查同校是否已有匹配的纯缩写学者或待归属缩写署名（消除到达顺序盲区且不产生空 P3 噪音）；
+    // ③ 存在同键待归属署名且其机构（含子机构/联合申请校）命中该学者机构。
     sqlx::query_as(&format!(
         "WITH RECURSIVE local AS MATERIALIZED (
- SELECT DISTINCT m.organization_id org,k.name_key k FROM scholar_name_keys k JOIN scholar_org_memberships m USING(scholar_id)
- WHERE k.scholar_id=ANY($1)),
+ SELECT DISTINCT scholar_id, org, k FROM unnest($1::bigint[],$2::bigint[],$3::text[]) t(scholar_id, org, k)),
  org_scope(root_org,org) AS (
  SELECT DISTINCT org,org FROM local
  UNION SELECT s.root_org,r.child_org_id FROM org_scope s JOIN organization_relations r ON r.parent_org_id=s.org),
  multi_scholars AS (
- SELECT l.org,l.k FROM local l WHERE l.k LIKE 'initial:%' OR (
-  SELECT count(DISTINCT k2.scholar_id) FROM scholar_name_keys k2
-  JOIN scholar_org_memberships m2 ON m2.scholar_id=k2.scholar_id AND m2.organization_id=l.org
-  WHERE k2.name_key=l.k AND k2.key_kind IN ('canonical','initial'))>=2),
+ SELECT DISTINCT l.org,l.k FROM local l WHERE (
+  l.k LIKE 'initial:%' AND (
+   EXISTS(
+    SELECT 1 FROM scholar_name_keys k2
+    JOIN scholar_org_memberships m2 ON m2.scholar_id=k2.scholar_id AND m2.organization_id=l.org
+    WHERE k2.scholar_id<>l.scholar_id AND k2.name_key=l.k AND k2.key_kind IN ('canonical','initial'))
+   OR (
+    length(substring(l.k from 9))>=3 AND EXISTS(
+     SELECT 1 FROM scholar_name_keys k2
+     JOIN scholar_org_memberships m2 ON m2.scholar_id=k2.scholar_id AND m2.organization_id=l.org
+     WHERE k2.scholar_id<>l.scholar_id
+      AND k2.key_kind='canonical'
+      AND k2.name_key ~>=~ ('full:'||substring(l.k from 9))
+      AND k2.name_key ~<~ ('full:'||left(substring(l.k from 9),length(substring(l.k from 9))-1)||chr(ascii(right(l.k,1))+1))))))
+  OR (
+   l.k NOT LIKE 'initial:%' AND (
+    SELECT count(DISTINCT k2.scholar_id) FROM scholar_name_keys k2
+    JOIN scholar_org_memberships m2 ON m2.scholar_id=k2.scholar_id AND m2.organization_id=l.org
+    WHERE k2.name_key=l.k AND k2.key_kind IN ('canonical','initial'))>=2)),
+ full_initials AS MATERIALIZED (
+ SELECT DISTINCT l.scholar_id, l.org,
+  'initial:'||split_part(substring(l.k from 6),'|',1)||'|'||left(split_part(substring(l.k from 6),'|',2),1) AS init_k
+ FROM local l
+ WHERE l.k LIKE 'full:%|%' AND length(split_part(substring(l.k from 6),'|',2))>=1),
+ matched_initial_scholars AS (
+ SELECT DISTINCT fi.org, fi.init_k AS k FROM full_initials fi
+ WHERE EXISTS(
+  SELECT 1 FROM scholar_name_keys k2
+  JOIN scholar_org_memberships m2 ON m2.scholar_id=k2.scholar_id AND m2.organization_id=fi.org
+  WHERE k2.scholar_id<>fi.scholar_id AND k2.name_key=fi.init_k AND k2.key_kind='initial')),
  matched_credits AS (
- SELECT DISTINCT co.orgs[1] org,c.canonical_name_key k FROM local l
+ SELECT DISTINCT co.orgs[1] org,c.canonical_name_key k FROM (
+  SELECT DISTINCT org,k FROM local
+  UNION
+  SELECT DISTINCT org,init_k FROM full_initials
+ ) l
  JOIN contributions c ON c.canonical_name_key=l.k
  JOIN achievements a ON a.id=c.achievement_id
  CROSS JOIN LATERAL (SELECT ({CREDIT_ORGS})::bigint[] orgs) co
  WHERE c.status='unresolved' AND c.scholar_id IS NULL AND a.publication_status IN ('published','pending_review')
   AND EXISTS(SELECT 1 FROM org_scope os WHERE os.root_org=l.org AND os.org=ANY(co.orgs)))
- SELECT org,k FROM multi_scholars UNION SELECT org,k FROM matched_credits"
+ SELECT org,k FROM multi_scholars
+ UNION SELECT org,k FROM matched_initial_scholars
+ UNION SELECT org,k FROM matched_credits"
     ))
-    .bind(ids)
+    .bind(&sids)
+    .bind(&orgs)
+    .bind(&keys)
     .fetch_all(&mut **tx)
     .await
+}
+
+async fn collect_scholar_buckets(
+    tx: &mut PgTx<'_>,
+    ids: &[i64],
+) -> sqlx::Result<Vec<(Option<i64>, String)>> {
+    let pairs = snapshot_scholar_pairs(tx, ids).await?;
+    collect_buckets_for_candidates(tx, &pairs).await
 }
 
 pub(crate) async fn refresh_people_and_collect(
@@ -219,6 +296,29 @@ pub(crate) async fn refresh_people_and_collect(
 ) -> sqlx::Result<Vec<(Option<i64>, String)>> {
     refresh(tx, ids).await?;
     collect_scholar_buckets(tx, ids).await
+}
+
+/// 增量差集刷新与唤醒（供 AI 治理提交路径使用）：
+/// 仅针对本次合并/归属后按学者新增的 `(scholar_id, org, name_key)` 差集检查入队，
+/// 彻底避免跨校学者每次合并/归属都把无关外校已处理的历史桶全部重新炸回队列。
+pub(crate) async fn refresh_people_and_collect_delta(
+    tx: &mut PgTx<'_>,
+    ids: &[i64],
+) -> sqlx::Result<Vec<(Option<i64>, String)>> {
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let before: HashSet<(i64, i64, String)> = snapshot_scholar_pairs(tx, ids)
+        .await?
+        .into_iter()
+        .collect();
+    refresh(tx, ids).await?;
+    let delta: Vec<(i64, i64, String)> = snapshot_scholar_pairs(tx, ids)
+        .await?
+        .into_iter()
+        .filter(|entry| !before.contains(entry))
+        .collect();
+    collect_buckets_for_candidates(tx, &delta).await
 }
 
 pub(crate) async fn changed_people(tx: &mut PgTx<'_>, ids: &[i64]) -> sqlx::Result<()> {
@@ -319,7 +419,44 @@ pub(crate) async fn wake_works_collect(
     .bind(works)
     .fetch_all(&mut **tx)
     .await?;
-    let mut buckets = refresh_people_and_collect(tx, &people).await?;
+    let before: HashSet<(i64, i64, String)> = snapshot_scholar_pairs(tx, &people)
+        .await?
+        .into_iter()
+        .collect();
+    refresh(tx, &people).await?;
+    let work_orgs: HashSet<(i64, i64)> = if people.is_empty() {
+        HashSet::new()
+    } else {
+        sqlx::query_as(
+            "WITH RECURSIVE base AS (
+                SELECT c.scholar_id, f.org
+                FROM contributions c
+                CROSS JOIN LATERAL (
+                    SELECT c.affiliation_org_id org
+                    UNION ALL
+                    SELECT value::bigint FROM jsonb_array_elements_text(c.evidence->0->'org_ids')
+                ) f
+                WHERE c.achievement_id=ANY($1) AND c.status='confirmed'
+                  AND c.scholar_id IS NOT NULL AND f.org IS NOT NULL
+            ), tree AS (
+                SELECT scholar_id, org FROM base
+                UNION
+                SELECT t.scholar_id, r.parent_org_id FROM tree t JOIN organization_relations r ON r.child_org_id=t.org
+            )
+            SELECT DISTINCT scholar_id, org FROM tree",
+        )
+        .bind(works)
+        .fetch_all(&mut **tx)
+        .await?
+        .into_iter()
+        .collect()
+    };
+    let scoped: Vec<(i64, i64, String)> = snapshot_scholar_pairs(tx, &people)
+        .await?
+        .into_iter()
+        .filter(|entry| !before.contains(entry) || work_orgs.contains(&(entry.0, entry.1)))
+        .collect();
+    let mut buckets = collect_buckets_for_candidates(tx, &scoped).await?;
     let credits = sqlx::query_as(
         "SELECT id,raw_name FROM contributions WHERE achievement_id=ANY($1) AND status='unresolved' AND scholar_id IS NULL",
     )

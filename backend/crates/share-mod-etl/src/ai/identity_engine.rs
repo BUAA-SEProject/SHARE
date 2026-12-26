@@ -2,8 +2,8 @@
 use super::{
     embedding::{cosine, mean},
     name_key::{
-        names_hard_conflict, names_orcid_compatible, names_orcid_review_worthy, parse_name,
-        pure_han_name,
+        NameKeyKind, names_hard_conflict, names_orcid_compatible, names_orcid_review_worthy,
+        parse_name, pure_han_name, scholar_credit_name_compatible, scholars_name_compatible,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -261,6 +261,12 @@ impl Scholar {
     fn conflicts(&self, name: &str) -> bool {
         self.names().any(|n| names_hard_conflict(n, name))
     }
+    fn name_compatible(&self, other: &Self) -> bool {
+        scholars_name_compatible(&self.name, &self.aliases, &other.name, &other.aliases)
+    }
+    fn credit_name_compatible(&self, raw_name: &str) -> bool {
+        scholar_credit_name_compatible(&self.name, &self.aliases, raw_name)
+    }
 }
 #[derive(Default, Clone, Debug, Deserialize)]
 #[serde(default)]
@@ -316,6 +322,7 @@ pub struct Pair {
     pub answer: Answer,
     pub allow_overlap: bool,
     pub allow_multi_orcid: bool,
+    pub allow_orcid_review: bool,
     pub llm_sig: Option<String>,
 }
 #[derive(Debug, Default, Serialize, Clone)]
@@ -422,10 +429,7 @@ pub fn plan_global_orcid_merges(people: &[Scholar]) -> Vec<Pair> {
                     .iter()
                     .find_map(|m| {
                         conflict(m, s)
-                            .or_else(|| {
-                                (!names_orcid_compatible(&m.name, &s.name))
-                                    .then_some(Review::Identity)
-                            })
+                            .or_else(|| (!m.name_compatible(s)).then_some(Review::Identity))
                             .or_else(|| protection(m, s))
                     })
                     .or_else(|| {
@@ -435,8 +439,7 @@ pub fn plan_global_orcid_merges(people: &[Scholar]) -> Vec<Pair> {
                 // 纯外校学者、同论文不同姓名、或姓名明显无关的上游脏 ORCID 仅静默跳过，不污染本校管理员例外队列。
                 let skip_review = review.is_some()
                     && ((survivor.orgs.is_empty() && s.orgs.is_empty())
-                        || (review == Some(Review::Mapping)
-                            && !names_orcid_compatible(&survivor.name, &s.name))
+                        || (review == Some(Review::Mapping) && !survivor.name_compatible(s))
                         || (review == Some(Review::Identity)
                             && !names_orcid_review_worthy(&survivor.name, &s.name)));
                 if !skip_review {
@@ -448,6 +451,7 @@ pub fn plan_global_orcid_merges(people: &[Scholar]) -> Vec<Pair> {
                         answer: rule("同一数据范围内的规范 ORCID 一致"),
                         allow_overlap: false,
                         allow_multi_orcid: false,
+                        allow_orcid_review: false,
                         llm_sig: None,
                     });
                 }
@@ -746,7 +750,7 @@ impl Block {
             || !b.keys.contains(&self.key)
             || excluded(a, b)
             || !a.works.is_disjoint(&b.works)
-            || a.names().any(|n| b.conflicts(n))
+            || !a.name_compatible(b)
             || a.orcids().union(&b.orcids()).count() <= 1
         {
             return None;
@@ -1016,6 +1020,7 @@ impl Block {
                     &mut link,
                     &people,
                     &works,
+                    &group[0].name,
                     group_han.as_deref(),
                     group_orcid,
                     &mut accepted,
@@ -1055,6 +1060,7 @@ impl Block {
             || !b.orgs.contains(&org)
             || excluded(a, b)
             || conflict(a, b).is_some()
+            || !a.name_compatible(b)
         {
             return None;
         }
@@ -1067,8 +1073,7 @@ impl Block {
         if !(exact(a) && exact(b))
             && (!self.key.starts_with("initial:")
                 || shared == 0
-                || !(exact(a) || exact(b))
-                || !names_orcid_compatible(&a.name, &b.name))
+                || !(exact(a) || exact(b)))
         {
             return None;
         }
@@ -1176,7 +1181,7 @@ impl Block {
             if members[&a_id].iter().any(|x| {
                 members[&b_id]
                     .iter()
-                    .any(|y| excluded(x, y) || conflict(x, y).is_some())
+                    .any(|y| excluded(x, y) || conflict(x, y).is_some() || !x.name_compatible(y))
             }) {
                 continue;
             }
@@ -1208,6 +1213,7 @@ impl Block {
                     answer: rule("可信合作关系与研究方向一致"),
                     allow_overlap: false,
                     allow_multi_orcid: false,
+                    allow_orcid_review: false,
                     llm_sig: None,
                 });
                 if review.is_none() {
@@ -1254,9 +1260,9 @@ impl Block {
                         }
                     };
                     if members[&ea.id].iter().any(|x| {
-                        members[&eb.id]
-                            .iter()
-                            .any(|y| excluded(x, y) || conflict(x, y).is_some())
+                        members[&eb.id].iter().any(|y| {
+                            excluded(x, y) || conflict(x, y).is_some() || !x.name_compatible(y)
+                        })
                     }) {
                         drop_indices.push(idx);
                         continue;
@@ -1379,9 +1385,9 @@ impl Block {
                         continue;
                     }
                     if members[&surv_id].iter().any(|x| {
-                        members[&abs_id]
-                            .iter()
-                            .any(|y| excluded(x, y) || conflict(x, y).is_some())
+                        members[&abs_id].iter().any(|y| {
+                            excluded(x, y) || conflict(x, y).is_some() || !x.name_compatible(y)
+                        })
                     }) {
                         continue;
                     }
@@ -1430,6 +1436,7 @@ impl Block {
                         answer: result,
                         allow_overlap: false,
                         allow_multi_orcid: false,
+                        allow_orcid_review: false,
                         llm_sig: None,
                     });
                     if pair_review.is_none() {
@@ -1492,6 +1499,7 @@ impl Block {
                 answer: result,
                 allow_overlap: false,
                 allow_multi_orcid: false,
+                allow_orcid_review: false,
                 llm_sig: None,
             });
             if review.is_none() {
@@ -1594,6 +1602,7 @@ impl Block {
                             answer,
                             allow_overlap: false,
                             allow_multi_orcid: true,
+                            allow_orcid_review: false,
                             llm_sig: review.map(|_| sig),
                         });
                         if review.is_none() {
@@ -1704,9 +1713,9 @@ impl Block {
             let existing = s.orcids();
             !existing.is_empty() && !existing.contains(o)
         });
-        if group.iter().any(|c| s.conflicts(&c.name))
+        if group.iter().any(|c| !s.credit_name_compatible(&c.name))
             || orcid_conflict
-            || accepted.conflicts_target(s, group_han.as_deref(), first.orcid.as_deref())
+            || accepted.conflicts_target(s, &first.name, group_han.as_deref(), first.orcid.as_deref())
         {
             return if mapped { Err(Review::Identity) } else { Ok(false) };
         }
@@ -1795,13 +1804,18 @@ impl Block {
                     .orcid
                     .as_ref()
                     .is_some_and(|o| s.orcids().contains(o));
-                let name_conflicts = group.iter().any(|c| s.conflicts(&c.name));
+                let name_conflicts = group.iter().any(|c| !s.credit_name_compatible(&c.name));
                 let is_same_org_name = !first.orgs.is_disjoint(&s.orgs)
                     && (s.keys.contains(&self.key)
                         || (self.key.starts_with("initial:")
                             && names_orcid_compatible(&first.name, &s.name)))
                     && !name_conflicts
-                    && !accepted.conflicts_target(s, group_han.as_deref(), first.orcid.as_deref());
+                    && !accepted.conflicts_target(
+                        s,
+                        &first.name,
+                        group_han.as_deref(),
+                        first.orcid.as_deref(),
+                    );
                 if !(is_mapped || is_orcid_match || is_same_org_name) {
                     continue;
                 }
@@ -2110,6 +2124,7 @@ impl Block {
             if chunk.len() == 1 {
                 let (slot, pending) = chunk.into_iter().next().unwrap();
                 let works = pending.works.clone();
+                let first_name = pending.first_name.clone();
                 let han = pending.han.clone();
                 let orcid = pending.orcid.clone();
                 let mut link = self.run_single_llm(pending, models, settings).await?;
@@ -2117,6 +2132,7 @@ impl Block {
                     &mut link,
                     people,
                     &works,
+                    &first_name,
                     han.as_deref(),
                     orcid.as_deref(),
                     accepted,
@@ -2166,6 +2182,7 @@ impl Block {
                 .await?;
             for (pos, (slot, mut pending)) in chunk.into_iter().enumerate() {
                 let works = pending.works.clone();
+                let first_name = pending.first_name.clone();
                 let han = pending.han.clone();
                 let orcid = pending.orcid.clone();
                 let mut link = if let Some(answer) = answers.remove(&(pos + 1)) {
@@ -2178,6 +2195,7 @@ impl Block {
                     &mut link,
                     people,
                     &works,
+                    &first_name,
                     han.as_deref(),
                     orcid.as_deref(),
                     accepted,
@@ -2222,6 +2240,7 @@ impl Block {
                         &mut link,
                         people,
                         &works,
+                        &group[0].name,
                         group_han.as_deref(),
                         group_orcid,
                         accepted,
@@ -2244,6 +2263,7 @@ impl Block {
 struct BucketAccepted {
     linked: HashMap<i64, Ids>,
     han: HashMap<i64, String>,
+    full_name: HashMap<i64, String>,
     orcid: HashMap<i64, String>,
 }
 
@@ -2251,6 +2271,7 @@ impl BucketAccepted {
     fn conflicts_target(
         &self,
         s: &Scholar,
+        credit_name: &str,
         group_han: Option<&str>,
         group_orcid: Option<&str>,
     ) -> bool {
@@ -2260,6 +2281,15 @@ impl BucketAccepted {
                 .han
                 .get(&s.id)
                 .is_some_and(|h1| names_hard_conflict(h1, h2))
+        {
+            return true;
+        }
+        if parse_name(&s.name).kind == NameKeyKind::Initial
+            && parse_name(credit_name).kind == NameKeyKind::Canonical
+            && self
+                .full_name
+                .get(&s.id)
+                .is_some_and(|f1| !names_orcid_compatible(f1, credit_name))
         {
             return true;
         }
@@ -2276,6 +2306,7 @@ impl BucketAccepted {
         &mut self,
         s: &Scholar,
         works: &[i64],
+        credit_name: &str,
         group_han: Option<&str>,
         group_orcid: Option<&str>,
     ) {
@@ -2286,6 +2317,13 @@ impl BucketAccepted {
             && let Some(h) = group_han
         {
             self.han.entry(s.id).or_insert_with(|| h.to_owned());
+        }
+        if parse_name(&s.name).kind == NameKeyKind::Initial
+            && parse_name(credit_name).kind == NameKeyKind::Canonical
+        {
+            self.full_name
+                .entry(s.id)
+                .or_insert_with(|| credit_name.to_owned());
         }
         if s.orcids().is_empty()
             && let Some(o) = group_orcid
@@ -2299,6 +2337,7 @@ fn accept_link(
     link: &mut Attribution,
     people: &[Scholar],
     works: &[i64],
+    credit_name: &str,
     group_han: Option<&str>,
     group_orcid: Option<&str>,
     accepted: &mut BucketAccepted,
@@ -2309,12 +2348,12 @@ fn accept_link(
     let Some(s) = people.iter().find(|s| s.public_id == target) else {
         return;
     };
-    if accepted.conflicts_target(s, group_han, group_orcid) {
+    if accepted.conflicts_target(s, credit_name, group_han, group_orcid) {
         link.target = None;
         link.llm_sig = None;
         return;
     }
-    accepted.record(s, works, group_han, group_orcid);
+    accepted.record(s, works, credit_name, group_han, group_orcid);
 }
 
 enum AttrPrep<'a> {

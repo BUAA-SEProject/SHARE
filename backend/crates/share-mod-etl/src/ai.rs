@@ -18,6 +18,7 @@ pub mod identity_engine;
 pub(crate) mod indexer;
 pub mod name_key;
 pub(crate) mod profiles;
+pub(crate) mod repair;
 pub(crate) mod runner;
 pub(crate) mod runs;
 pub(crate) mod worker;

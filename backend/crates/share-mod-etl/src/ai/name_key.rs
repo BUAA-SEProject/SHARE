@@ -232,19 +232,62 @@ pub fn pure_han_compatible(current: &str, han: &str) -> bool {
     if names_hard_conflict(current, &han) {
         return false;
     }
-    if names_orcid_compatible(current, &han) {
-        return true;
-    }
-    // 兼容中英混排主名（如 "Y. 云 Zheng 郑" vs "郑云"）：剥离汉字后与该中文名拼音兼容即放行。
+    names_orcid_compatible(current, &han)
+}
+
+fn strip_han_latin_matching(mixed: &str, pure_han: &str) -> Option<String> {
     let is_han = |c: char| matches!(c, '\u{3400}'..='\u{9fff}');
-    if current.chars().any(is_han) {
-        let stripped = current.replace(is_han, " ");
-        if !stripped.trim().is_empty() && names_orcid_compatible(&stripped, &han) {
-            return true;
+    let mut saw_han = false;
+    for ch in mixed.chars() {
+        if is_han(ch) {
+            saw_han = true;
+            if !pure_han.contains(ch) {
+                return None;
+            }
         }
     }
-    false
+    if !saw_han {
+        return None;
+    }
+    let stripped = mixed.replace(is_han, " ");
+    let trimmed = stripped.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
+
+/// 提取拉丁名的 `(主名 token, 可选单字母中间名缩写)`，仅识别独立的单字母中间名（如 `Chao M. Wang` / `Wang, Chao M.`），
+/// 绝不把双字中文拼音名（如 `Jianyu` / `Jian-Yu` / `Bo-Yuan`）误当作前缀匹配。
+fn latin_base_and_middle_initial(name: &str) -> Option<(String, Option<char>)> {
+    let folded = fold_latin(name);
+    let tokens: Vec<&str> = folded
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if tokens.len() < 2 {
+        return None;
+    }
+    let given_tokens: Vec<&str> = if let Some((_, r)) = folded.split_once([',', '，']) {
+        r.split(|c: char| !c.is_ascii_alphabetic())
+            .filter(|s| !s.is_empty())
+            .collect()
+    } else {
+        let first = tokens[0];
+        let last = tokens[tokens.len() - 1];
+        if last.len() == 1 || (COMMON.contains(first) && !COMMON.contains(last) && first.len() > 1)
+        {
+            tokens[1..].to_vec()
+        } else {
+            tokens[..tokens.len() - 1].to_vec()
+        }
+    };
+    match given_tokens.as_slice() {
+        [first] if first.len() >= 2 => Some(((*first).to_owned(), None)),
+        [first, mid] if first.len() >= 2 && mid.len() == 1 => {
+            Some(((*first).to_owned(), mid.chars().next()))
+        }
+        _ => None,
+    }
+}
+
 pub fn names_orcid_compatible(a: &str, b: &str) -> bool {
     if names_hard_conflict(a, b) {
         return false;
@@ -256,11 +299,29 @@ pub fn names_orcid_compatible(a: &str, b: &str) -> bool {
     if x.canonical_key == "literal:" || y.canonical_key == "literal:" {
         return false;
     }
-    // 同 ORCID 下允许双常见姓反序（Yang Liu <-> Liu Yang）及全名带中间名/多字母缩写（Chao Wang <-> Chao M. Wang, Hao-Ran Huang <-> H. R. Huang），但绝不放行两个不同全名（Chen Wang vs 王超）。
+    // 兼容纯汉字与中英混排署名（如 "Y. 云 Zheng 郑" <-> "郑云"）：核对混排汉字均属于该纯汉字名后再按拉丁拼音核对。
+    if (x.surname_py.is_none() || y.surname_py.is_none())
+        && (pure_han_name(a).is_some() || pure_han_name(b).is_some())
+    {
+        if let Some(hb) = pure_han_name(b)
+            && let Some(la) = strip_han_latin_matching(a, &hb)
+            && names_orcid_compatible(&la, &hb)
+        {
+            return true;
+        }
+        if let Some(ha) = pure_han_name(a)
+            && let Some(lb) = strip_han_latin_matching(b, &ha)
+            && names_orcid_compatible(&ha, &lb)
+        {
+            return true;
+        }
+    }
+    // 允许双常见姓反序（Yang Liu <-> Liu Yang）、独立单字母中间名（Chao Wang <-> Chao M. Wang）
+    // 及多字母缩写（Hao-Ran Huang <-> H. R. Huang），但绝不放行不同全名或单/双字前缀串并（Jian vs Jianyu、Ying vs Yinghong）。
     let (Some(sx), Some(sy)) = (x.surname_py.as_deref(), y.surname_py.as_deref()) else {
         return false;
     };
-    // 只在 ORCID 核对时折叠 ü 的不同写法，检索键仍保留原拼音。
+    // 折叠 ü 的不同拼音写法（检索键仍保留原拼音）。
     let fold = |s: &str| {
         s.replace('ü', "u")
             .replace("lyu", "lu")
@@ -278,14 +339,48 @@ pub fn names_orcid_compatible(a: &str, b: &str) -> bool {
         if same(gx, gy) {
             return true;
         }
-        let (short, long) = if gx.len() <= gy.len() { (gx, gy) } else { (gy, gx) };
-        if short.len() >= 2 && long.starts_with(short) {
+        // 允许独立单字母中间名缩写（Chao Wang <-> Chao M. Wang、王超 <-> Chao M. Wang、
+        // John M. Smith <-> John Michael Smith、Jian Y. Zhang <-> Jian-Yu Zhang / 张建宇），
+        // 但严禁无中间名缩写的单字名直接做双字名前缀（Jian Zhang vs Jianyu Zhang、Bo Li vs Bo-Yuan Li）。
+        let base_x = if x.han_name.is_some() {
+            Some((gx.to_owned(), None))
+        } else {
+            latin_base_and_middle_initial(a)
+        };
+        let base_y = if y.han_name.is_some() {
+            Some((gy.to_owned(), None))
+        } else {
+            latin_base_and_middle_initial(b)
+        };
+        if let (Some((bx, mx)), Some((by, my))) = (&base_x, &base_y)
+            && (mx.is_some() || my.is_some())
+            && (mx.is_none() || my.is_none() || mx == my)
+            && same(bx, by)
+        {
+            return true;
+        }
+        let middle_expands = |with_mid: &Option<(String, Option<char>)>, full_g: &str| {
+            let Some((base, Some(mid))) = with_mid else {
+                return false;
+            };
+            let folded_base = fold(base);
+            let folded_full = fold(full_g);
+            folded_full
+                .strip_prefix(folded_base.as_str())
+                .is_some_and(|rest| rest.starts_with(*mid))
+        };
+        if middle_expands(&base_x, gy) || middle_expands(&base_y, gx) {
             return true;
         }
         // 多字母缩写（如 "H. R. Huang" / "W -T Ye" -> given_py="hr"/"wt" 对 "haoran"/"wentao"）
+        let (short, long) = if gx.len() <= gy.len() { (gx, gy) } else { (gy, gx) };
         if short.len() == 2
             && long.len() > 2
             && short.chars().next() == long.chars().next()
+            && short
+                .chars()
+                .nth(1)
+                .is_some_and(|second| long[1..].contains(second))
             && (is_double_initial(a) ^ is_double_initial(b))
         {
             return true;
@@ -293,6 +388,124 @@ pub fn names_orcid_compatible(a: &str, b: &str) -> bool {
         return false;
     }
     same(sx, sy) && x.given_initial == y.given_initial
+}
+
+fn effective_full_names<'a>(primary: &'a str, aliases: &'a [String]) -> Vec<&'a str> {
+    if parse_name(primary).kind == NameKeyKind::Canonical && !is_double_initial(primary) {
+        vec![primary]
+    } else {
+        aliases
+            .iter()
+            .map(String::as_str)
+            .filter(|a| {
+                parse_name(a).kind == NameKeyKind::Canonical
+                    && !is_double_initial(a)
+                    && names_orcid_compatible(primary, a)
+            })
+            .collect()
+    }
+}
+
+/// 校验双方有效全名集合在 Layer-0 同 ORCID 拼写复核语义下是否均满足 `names_orcid_review_worthy`（兼防首字母桥接）。
+pub fn effective_full_names_review_worthy(
+    name_a: &str,
+    aliases_a: &[String],
+    name_b: &str,
+    aliases_b: &[String],
+) -> bool {
+    let full_a = effective_full_names(name_a, aliases_a);
+    let full_b = effective_full_names(name_b, aliases_b);
+    for fa in &full_a {
+        for fb in &full_b {
+            if names_hard_conflict(fa, fb) || !names_orcid_review_worthy(fa, fb) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// 学者对姓名兼容性检查：
+/// 1) 任意纯汉字名硬冲突直接拒绝；
+/// 2) 双方主名必须兼容（彻底禁止 Jian Zhang vs Jing Zhang、Jian Zhang vs Jianyu Zhang、Jian Zhang vs 张靖 等串并）；
+/// 3) 防止首字母主名桥接（如主名为 J. Zhang 且已含别名 Jian Zhang 的学者再吸收 Jing Zhang）。
+pub fn scholars_name_compatible(
+    name_a: &str,
+    aliases_a: &[String],
+    name_b: &str,
+    aliases_b: &[String],
+) -> bool {
+    for na in std::iter::once(name_a).chain(aliases_a.iter().map(String::as_str)) {
+        for nb in std::iter::once(name_b).chain(aliases_b.iter().map(String::as_str)) {
+            if names_hard_conflict(na, nb) {
+                return false;
+            }
+        }
+    }
+    if !names_orcid_compatible(name_a, name_b) {
+        return false;
+    }
+    let full_a = effective_full_names(name_a, aliases_a);
+    let full_b = effective_full_names(name_b, aliases_b);
+    for fa in &full_a {
+        for fb in &full_b {
+            if !names_orcid_compatible(fa, fb) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// 待归属署名与候选学者的姓名兼容性检查：阻止不同全名署名归属及首字母主名桥接。
+pub fn scholar_credit_name_compatible(
+    scholar_name: &str,
+    scholar_aliases: &[String],
+    credit_name: &str,
+) -> bool {
+    for ns in std::iter::once(scholar_name).chain(scholar_aliases.iter().map(String::as_str)) {
+        if names_hard_conflict(ns, credit_name) {
+            return false;
+        }
+    }
+    if !names_orcid_compatible(scholar_name, credit_name) {
+        return false;
+    }
+    if parse_name(credit_name).kind == NameKeyKind::Canonical {
+        for fs in effective_full_names(scholar_name, scholar_aliases) {
+            if !names_orcid_compatible(fs, credit_name) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// 判定候选别名/历史署名能否写入 `scholar_name_keys`：
+/// - 主名本身总是入索引；
+/// - 非主名必须与主名兼容，彻底阻断 OpenAlex 脏署名污染其他姓名桶；
+/// - 全名学者不写冗余 `initial:*` 键（`load` 与 `index_credits_collect` 已支持 `full:{prefix}%` 前缀扩展）；
+/// - 纯缩写主名学者不从脏署名派生冲突的 `full:*` 键。
+pub fn indexable_name_key(primary_name: &str, candidate_name: &str) -> Option<(String, &'static str)> {
+    let primary = parse_name(primary_name);
+    let kind_str = |k: NameKeyKind| match k {
+        NameKeyKind::Canonical => "canonical",
+        NameKeyKind::Initial => "initial",
+    };
+    if candidate_name == primary_name {
+        return Some((primary.canonical_key, kind_str(primary.kind)));
+    }
+    if !names_orcid_compatible(primary_name, candidate_name) {
+        return None;
+    }
+    let cand = parse_name(candidate_name);
+    if cand.canonical_key == "literal:" {
+        return None;
+    }
+    if primary.kind != cand.kind {
+        return None;
+    }
+    Some((cand.canonical_key, kind_str(cand.kind)))
 }
 fn is_double_initial(name: &str) -> bool {
     let folded = fold_latin(name);
