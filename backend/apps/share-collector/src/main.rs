@@ -55,6 +55,27 @@ async fn run_pass(state: &AppState) -> (usize, Option<share_core::AppError>) {
     })
 }
 
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut sig) => {
+                let _ = sig.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
@@ -101,10 +122,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let ai_pool = connect_pg_pool(&config.database_url, 32).await?;
+    let cleanup_pool = ai_pool.clone();
     let ai_state = build_worker_state(ai_pool, config);
     let (stop, mut shutdown) = tokio::sync::watch::channel(false);
     let delay = Duration::from_millis(poll_ms);
-    let ai = tokio::spawn(async move {
+    let mut ai = tokio::spawn(async move {
         while !*shutdown.borrow() {
             match share_mod_etl::run_ai_governance_worker_tick(&ai_state).await {
                 Ok(0) => {}
@@ -117,7 +139,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
-    let signal = tokio::signal::ctrl_c();
+    let signal = shutdown_signal();
     tokio::pin!(signal);
     loop {
         let pass = run_pass(&state);
@@ -133,8 +155,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+    // 收到 SIGTERM / SIGINT 后立即停止继续领桶，短暂等待在途落库收尾后主动归还本进程持有的全部租约，
+    // 避免 systemctl restart 后新进程干等旧租约过期。
+    share_mod_etl::request_ai_governance_shutdown();
     let _ = stop.send(true);
-    ai.await?;
+    if tokio::time::timeout(Duration::from_secs(3), &mut ai)
+        .await
+        .is_err()
+    {
+        ai.abort();
+        let _ = ai.await;
+    }
+    match share_mod_etl::release_owned_ai_governance_leases(&cleanup_pool).await {
+        Ok(released) => tracing::info!(released, "停机已主动释放本进程持有的 AI 治理脏桶租约"),
+        Err(err) => tracing::warn!(error = %err, "停机释放 AI 治理脏桶租约失败"),
+    }
     Ok(())
 }
 

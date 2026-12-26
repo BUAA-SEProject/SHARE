@@ -28,6 +28,47 @@ pub(super) const GOVERNANCE_OPTIONS: LlmOptions = LlmOptions {
 const FRESH_SCHOLAR_EMBED_CAP: usize = 16;
 /// 单次连续流水线 tick 最多领取的脏桶数，消除每 256 桶排空 16->0 的长尾栅栏，同时保持 --ai-once 有界。
 const MAX_BUCKETS_PER_TICK: usize = 2048;
+/// 脏桶心跳续约间隔（秒）；配合 90 秒租约 TTL，即使遭遇 SIGKILL 也能在 90 秒内自动回收。
+const LEASE_HEARTBEAT_SECS: u64 = 30;
+
+static WORKER_LEASE_PREFIX: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+static SHUTDOWN_REQUESTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn worker_lease_prefix() -> &'static str {
+    WORKER_LEASE_PREFIX.get_or_init(|| format!("w-{}", Uuid::new_v4()))
+}
+
+fn new_lease_owner() -> String {
+    format!("{}:{}", worker_lease_prefix(), Uuid::new_v4())
+}
+
+pub(super) fn request_shutdown() {
+    SHUTDOWN_REQUESTED.store(true, std::sync::atomic::Ordering::Release);
+}
+
+fn shutdown_requested() -> bool {
+    SHUTDOWN_REQUESTED.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// 停机时立即释放本进程持有的所有脏桶租约（不触碰其他 worker 租约，也不增加 attempts）。
+pub(super) async fn release_owned_leases(pool: &PgPool) -> Result<u64> {
+    release_leases_with_prefix(pool, worker_lease_prefix()).await
+}
+
+async fn release_leases_with_prefix(pool: &PgPool, prefix: &str) -> Result<u64> {
+    let pattern = format!("{prefix}:%");
+    let res = sqlx::query(
+        "UPDATE governance_dirty_buckets
+         SET lease_owner=NULL, lease_until=NULL, claimed_version=NULL
+         WHERE lease_owner LIKE $1",
+    )
+    .bind(pattern)
+    .execute(pool)
+    .await
+    .map_err(db)?;
+    Ok(res.rows_affected())
+}
 
 fn de_opt_usize<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<usize, D::Error> {
     Ok(Option::<usize>::deserialize(d)?.unwrap_or(0))
@@ -312,6 +353,9 @@ struct Bucket {
 }
 
 async fn claim(pool: &PgPool) -> Result<Vec<Bucket>> {
+    if shutdown_requested() {
+        return Ok(vec![]);
+    }
     // 独立领取咨询锁替代 ai_governance_policy FOR UPDATE，并对齐部分索引 ix_gov_dirty_buckets_claim。
     let mut tx = pool.begin().await.map_err(db)?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('share_ai_claim:' || current_schema(), 0))")
@@ -337,7 +381,7 @@ async fn claim(pool: &PgPool) -> Result<Vec<Bucket>> {
     .await
     .map_err(db)?;
     let rows = sqlx::query_as(
-        "UPDATE governance_dirty_buckets SET lease_owner=$1,lease_until=now()+interval '5 minutes',claimed_version=evidence_version
+        "UPDATE governance_dirty_buckets SET lease_owner=$1,lease_until=now()+interval '90 seconds',claimed_version=evidence_version
  WHERE id IN (SELECT id FROM governance_dirty_buckets WHERE attempts<5
  AND (claimed_version IS NULL OR claimed_version<evidence_version)
  AND (next_retry_at IS NULL OR next_retry_at<=now()) AND lease_until IS NULL
@@ -345,7 +389,7 @@ async fn claim(pool: &PgPool) -> Result<Vec<Bucket>> {
  LIMIT (SELECT greatest(0,$2::bigint-count(*)) FROM governance_dirty_buckets WHERE lease_until>now()) FOR UPDATE SKIP LOCKED)
  RETURNING *",
     )
-    .bind(Uuid::new_v4().to_string())
+    .bind(new_lease_owner())
     .bind(i64::from(limit))
     .fetch_all(&mut *tx)
     .await
@@ -1105,9 +1149,9 @@ async fn run(
     let pool = &models.online.pool;
     let heartbeat = async {
         loop {
-            tokio::time::sleep(Duration::from_secs(60)).await;
+            tokio::time::sleep(Duration::from_secs(LEASE_HEARTBEAT_SECS)).await;
             let renewed = sqlx::query(
-                "UPDATE governance_dirty_buckets SET lease_until=now()+interval '5 minutes'
+                "UPDATE governance_dirty_buckets SET lease_until=now()+interval '90 seconds'
  WHERE id=$1 AND lease_owner=$2 AND lease_until>now()",
             )
             .bind(b.id)
@@ -1505,9 +1549,9 @@ async fn prepare_wave(pool: PgPool, online: Arc<Online>, rows: Vec<Bucket>) -> R
         let heartbeat_pool = pool.clone();
         let heartbeat = async move {
             loop {
-                tokio::time::sleep(Duration::from_secs(60)).await;
+                tokio::time::sleep(Duration::from_secs(LEASE_HEARTBEAT_SECS)).await;
                 let _ = sqlx::query(
-                    "UPDATE governance_dirty_buckets b SET lease_until=now()+interval '5 minutes'
+                    "UPDATE governance_dirty_buckets b SET lease_until=now()+interval '90 seconds'
                      FROM unnest($1::bigint[],$2::text[]) u(id,owner)
                      WHERE b.id=u.id AND b.lease_owner=u.owner AND b.lease_until>now()",
                 )
@@ -1572,7 +1616,12 @@ pub(super) async fn tick(pool: &PgPool) -> Result<usize> {
     // 双阶段流水线：prepare_wave（DB 快照装载 + DashScope 批量嵌入）与在途 Flash/落库任务完全并行，
     // 任意任务完成立刻回收并持续补槽，彻底消除等待嵌入或 256 桶排空栅栏造成的并发掉坑。
     loop {
-        if prep.is_none() && !paused && !queue_empty && claimed_in_tick < MAX_BUCKETS_PER_TICK {
+        if prep.is_none()
+            && !paused
+            && !queue_empty
+            && !shutdown_requested()
+            && claimed_in_tick < MAX_BUCKETS_PER_TICK
+        {
             let free_slots = max_conc.saturating_sub(jobs.len());
             let should_claim = jobs.is_empty()
                 || free_slots >= target_refill
@@ -1657,6 +1706,28 @@ pub(super) async fn tick(pool: &PgPool) -> Result<usize> {
         tokio::time::sleep(Duration::from_secs(RATE_LIMIT_WAVE_BREATHER_SECS)).await;
     }
     Ok(if paused { 0 } else { total })
+}
+
+#[cfg(test)]
+pub(super) async fn release_leases_with_prefix_for_test(
+    pool: &PgPool,
+    prefix: &str,
+) -> Result<u64> {
+    release_leases_with_prefix(pool, prefix).await
+}
+
+#[cfg(test)]
+pub(super) fn worker_lease_prefix_for_test() -> &'static str {
+    worker_lease_prefix()
+}
+
+#[cfg(test)]
+pub(super) async fn claim_for_test(pool: &PgPool) -> Result<Vec<(i64, String)>> {
+    Ok(claim(pool)
+        .await?
+        .into_iter()
+        .map(|b| (b.id, b.lease_owner))
+        .collect())
 }
 
 #[cfg(test)]

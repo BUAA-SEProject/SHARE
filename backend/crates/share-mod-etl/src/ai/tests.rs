@@ -3250,3 +3250,62 @@ async fn cost_reduction_gates_stable_sig_auto_merge_and_multi_orcid_batching() {
     assert_eq!(*mb.merge_batch_calls.lock().unwrap(), 1);
     assert_eq!(*mb.single_calls.lock().unwrap(), 0);
 }
+
+#[tokio::test]
+#[ignore = "需要已应用 0009 的独立 PostgreSQL 测试库"]
+async fn release_owned_leases_clears_only_current_worker_without_burning_attempts() {
+    let pool = governance_pool().await;
+    sqlx::raw_sql(
+        "INSERT INTO organizations(canonical_name,normalized_name) VALUES ('甲大学','甲大学');
+         INSERT INTO governance_dirty_buckets(organization_id,name_key,reason,priority_tier)
+         VALUES (1,'full:wang|one','ingest',1),(1,'full:wang|two','ingest',1);
+         UPDATE governance_dirty_buckets
+         SET lease_owner='w-other-worker:lease-1', lease_until=now()+interval '90 seconds', claimed_version=1
+         WHERE name_key='full:wang|two';",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 1. 本进程领取第一个桶，其 lease_owner 须带本进程前缀且 TTL <= 95 秒。
+    let claimed = runner::claim_for_test(&pool).await.unwrap();
+    assert_eq!(claimed.len(), 1);
+    let prefix = runner::worker_lease_prefix_for_test();
+    assert!(
+        claimed[0].1.starts_with(&format!("{prefix}:")),
+        "lease_owner 应携带进程级前缀以便停机精确归还"
+    );
+    let ttl_secs: f64 = sqlx::query_scalar(
+        "SELECT EXTRACT(EPOCH FROM (lease_until - now()))::double precision
+         FROM governance_dirty_buckets WHERE id=$1",
+    )
+    .bind(claimed[0].0)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(ttl_secs > 60.0 && ttl_secs <= 95.0, "租约 TTL 应为 90 秒左右，实际 {ttl_secs}");
+
+    // 2. 停机按本进程前缀归还租约：仅清本进程桶（attempts 保持 0），不误伤其他 worker 租约。
+    let released = runner::release_leases_with_prefix_for_test(&pool, prefix)
+        .await
+        .unwrap();
+    assert_eq!(released, 1);
+
+    let (mine_leased, mine_attempts, other_leased): (bool, i32, bool) = sqlx::query_as(
+        "SELECT
+           (SELECT lease_until IS NOT NULL FROM governance_dirty_buckets WHERE name_key='full:wang|one'),
+           (SELECT attempts FROM governance_dirty_buckets WHERE name_key='full:wang|one'),
+           (SELECT lease_owner='w-other-worker:lease-1' AND lease_until IS NOT NULL FROM governance_dirty_buckets WHERE name_key='full:wang|two')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!mine_leased);
+    assert_eq!(mine_attempts, 0);
+    assert!(other_leased, "不得误释放其他 worker 的租约");
+
+    // 3. 释放后立刻就能被重新领取（0 秒等待）。
+    let reclaimed = runner::claim_for_test(&pool).await.unwrap();
+    assert_eq!(reclaimed.len(), 1);
+    assert_eq!(reclaimed[0].0, claimed[0].0);
+}
