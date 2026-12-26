@@ -206,7 +206,7 @@ impl Models for Online {
         .await
         {
             Ok(ok) => ok,
-            Err(err) if is_paused(&err) => return Err(err),
+            Err(err) if is_paused(&err) || is_rate_limited(&err) => return Err(err),
             // 若模型批量响应格式异常，返回空表由调用方自动降级逐条补判，不丢弃整桶。
             Err(_) => return Ok(HashMap::new()),
         };
@@ -276,7 +276,7 @@ impl Models for Online {
         .await
         {
             Ok(ok) => ok,
-            Err(err) if is_paused(&err) => return Err(err),
+            Err(err) if is_paused(&err) || is_rate_limited(&err) => return Err(err),
             Err(_) => return Ok(HashMap::new()),
         };
         let pt_each = (usage.prompt + count - 1) / count;
@@ -1034,19 +1034,63 @@ async fn process_block(
     Ok(())
 }
 
-async fn release_bucket(pool: &PgPool, b: &Bucket, err: &AppError) -> Result<bool> {
-    let paused = is_paused(err);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReleaseAction {
+    Done,
+    Failed,
+    Paused,
+    RateLimited,
+}
+
+impl ReleaseAction {
+    fn pauses_wave(self) -> bool {
+        matches!(self, Self::Paused | Self::RateLimited)
+    }
+}
+
+pub(super) fn classify_release(err: &AppError) -> ReleaseAction {
+    if is_rate_limited(err) {
+        ReleaseAction::RateLimited
+    } else if is_paused(err) {
+        ReleaseAction::Paused
+    } else {
+        ReleaseAction::Failed
+    }
+}
+
+const RATE_LIMIT_BUCKET_COOLDOWN_SECS: i64 = 60;
+const RATE_LIMIT_WAVE_BREATHER_SECS: u64 = 5;
+
+async fn release_bucket(pool: &PgPool, b: &Bucket, err: &AppError) -> Result<ReleaseAction> {
+    let action = classify_release(err);
+    let keep_attempts = action != ReleaseAction::Failed;
+    let record_error = action != ReleaseAction::Paused;
     let code = err.to_response("").code;
-    let peak_retry_at =
-        (code == "PEAK_HOURS_PAUSED").then(|| super::budget::next_off_peak_utc(chrono::Utc::now()));
+    let retry_at = match action {
+        ReleaseAction::Paused if code == "PEAK_HOURS_PAUSED" => {
+            Some(super::budget::next_off_peak_utc(chrono::Utc::now()))
+        }
+        ReleaseAction::RateLimited => {
+            Some(chrono::Utc::now() + chrono::Duration::seconds(RATE_LIMIT_BUCKET_COOLDOWN_SECS))
+        }
+        _ => None,
+    };
     sqlx::query("UPDATE governance_dirty_buckets SET lease_owner=NULL,lease_until=NULL,claimed_version=NULL,
  attempts=CASE WHEN $3 THEN attempts ELSE attempts+1 END,
- last_error=CASE WHEN $3 THEN last_error ELSE $4 END,
- next_retry_at=CASE WHEN $5::timestamptz IS NOT NULL THEN $5
+ last_error=CASE WHEN $4 THEN $5 ELSE last_error END,
+ next_retry_at=CASE WHEN $6::timestamptz IS NOT NULL THEN $6
                     WHEN $3 THEN NULL ELSE now()+interval '30 seconds'*power(2,attempts) END
  WHERE id=$1 AND lease_owner=$2")
- .bind(b.id).bind(&b.lease_owner).bind(paused).bind(code).bind(peak_retry_at).execute(pool).await.map_err(db)?;
-    Ok(paused)
+ .bind(b.id)
+ .bind(&b.lease_owner)
+ .bind(keep_attempts)
+ .bind(record_error)
+ .bind(code)
+ .bind(retry_at)
+ .execute(pool)
+ .await
+ .map_err(db)?;
+    Ok(action)
 }
 
 async fn run(
@@ -1056,7 +1100,7 @@ async fn run(
     cached_llm: HashMap<String, String>,
     policy: Policy,
     rule_only: bool,
-) -> Result<bool> {
+) -> Result<ReleaseAction> {
     let pool = &models.online.pool;
     let heartbeat = async {
         loop {
@@ -1080,13 +1124,22 @@ async fn run(
         r = process_block(pool, &b, &block, &cached_llm, &policy, models.as_ref(), rule_only) => r,
         r = heartbeat => r
     };
-    let Err(err) = result else { return Ok(false) };
+    let Err(err) = result else {
+        return Ok(ReleaseAction::Done);
+    };
     release_bucket(pool, &b, &err).await
 }
 
 fn is_paused(err: &AppError) -> bool {
     matches!(err, AppError::Unprocessable {
         code: "BUDGET_EXHAUSTED" | "PEAK_HOURS_PAUSED",
+        ..
+    })
+}
+
+fn is_rate_limited(err: &AppError) -> bool {
+    matches!(err, AppError::Unavailable {
+        code: "UPSTREAM_RATE_LIMITED",
         ..
     })
 }
@@ -1147,7 +1200,7 @@ pub(super) async fn review_identity_with_options(
     });
     let answer = match models.judge(ORCID_PROMPT, data, opts).await {
         Ok(answer) => answer,
-        Err(err) if is_paused(&err) => return Ok(IdentityOutcome::Deferred),
+        Err(err) if is_paused(&err) || is_rate_limited(&err) => return Ok(IdentityOutcome::Deferred),
         Err(err) => return Err(err),
     };
     if answer.choice == 0 && answer.confidence >= 0.70 {
@@ -1365,6 +1418,7 @@ struct PreparedWave {
     loaded: Vec<(Bucket, Block, HashMap<String, String>)>,
     vectors: Arc<Vectors>,
     paused: bool,
+    rate_limited: bool,
     rule_only: bool,
 }
 
@@ -1372,6 +1426,7 @@ async fn prepare_wave(pool: PgPool, online: Arc<Online>, rows: Vec<Bucket>) -> R
     let mut loaded = Vec::with_capacity(rows.len());
     let mut combined = EmbedPlan::default();
     let mut paused = false;
+    let mut rate_limited = false;
     let peak_blocked = !super::budget::llm_allowed_now();
     let mut load_jobs = tokio::task::JoinSet::new();
     for row in rows {
@@ -1406,7 +1461,9 @@ async fn prepare_wave(pool: PgPool, online: Arc<Online>, rows: Vec<Bucket>) -> R
                 loaded.push((row, block, cached_llm));
             }
             (Err(err), _) | (_, Err(err)) => {
-                paused |= release_bucket(&pool, &row, &err).await?;
+                let act = release_bucket(&pool, &row, &err).await?;
+                paused |= act.pauses_wave();
+                rate_limited |= act == ReleaseAction::RateLimited;
             }
         }
     }
@@ -1415,6 +1472,7 @@ async fn prepare_wave(pool: PgPool, online: Arc<Online>, rows: Vec<Bucket>) -> R
             loaded,
             vectors: Arc::new(Vectors::new()),
             paused,
+            rate_limited,
             rule_only: peak_blocked,
         });
     }
@@ -1446,12 +1504,15 @@ async fn prepare_wave(pool: PgPool, online: Arc<Online>, rows: Vec<Bucket>) -> R
             Ok(v) => Arc::new(v),
             Err(err) => {
                 for (b, _, _) in &loaded {
-                    paused |= release_bucket(&pool, b, &err).await?;
+                    let act = release_bucket(&pool, b, &err).await?;
+                    paused |= act.pauses_wave();
+                    rate_limited |= act == ReleaseAction::RateLimited;
                 }
                 return Ok(PreparedWave {
                     loaded: Vec::new(),
                     vectors: Arc::new(Vectors::new()),
                     paused,
+                    rate_limited,
                     rule_only: peak_blocked,
                 });
             }
@@ -1461,6 +1522,7 @@ async fn prepare_wave(pool: PgPool, online: Arc<Online>, rows: Vec<Bucket>) -> R
         loaded,
         vectors: prefetched,
         paused,
+        rate_limited,
         rule_only: peak_blocked,
     })
 }
@@ -1478,6 +1540,7 @@ pub(super) async fn tick(pool: &PgPool) -> Result<usize> {
     let mut total = n;
     let mut claimed_in_tick = 0usize;
     let mut paused = false;
+    let mut rate_limited = false;
     let mut queue_empty = false;
     let mut jobs = tokio::task::JoinSet::new();
     let mut prep: Option<tokio::task::JoinHandle<Result<PreparedWave>>> = None;
@@ -1535,6 +1598,7 @@ pub(super) async fn tick(pool: &PgPool) -> Result<usize> {
                 prep = None;
                 let wave = res.map_err(|_| AppError::Internal("治理波次装载中断".into()))??;
                 paused |= wave.paused;
+                rate_limited |= wave.rate_limited;
                 if !wave.loaded.is_empty() {
                     let models = Arc::new(Preloaded {
                         online: online.clone(),
@@ -1554,16 +1618,41 @@ pub(super) async fn tick(pool: &PgPool) -> Result<usize> {
                 }
             }
             Some(first) = jobs.join_next(), if !jobs.is_empty() => {
-                paused |= first.map_err(|_| AppError::Internal("治理任务中断".into()))??;
+                let act = first.map_err(|_| AppError::Internal("治理任务中断".into()))??;
+                paused |= act.pauses_wave();
+                rate_limited |= act == ReleaseAction::RateLimited;
                 queue_empty = false;
                 while let Some(done) = jobs.try_join_next() {
-                    paused |= done.map_err(|_| AppError::Internal("治理任务中断".into()))??;
+                    let act = done.map_err(|_| AppError::Internal("治理任务中断".into()))??;
+                    paused |= act.pauses_wave();
+                    rate_limited |= act == ReleaseAction::RateLimited;
                 }
             }
             _ = refill_sleep, if wait_for_refill => {}
         }
     }
+    if rate_limited {
+        // 触发上游 429 限流时全局喘息数秒，避免外层轮询立刻满并发回打拥堵网关。
+        tokio::time::sleep(Duration::from_secs(RATE_LIMIT_WAVE_BREATHER_SECS)).await;
+    }
     Ok(if paused { 0 } else { total })
+}
+
+#[cfg(test)]
+pub(super) async fn release_bucket_for_test(
+    pool: &PgPool,
+    id: i64,
+    lease_owner: &str,
+    err: &AppError,
+) -> Result<ReleaseAction> {
+    let b = Bucket {
+        id,
+        organization_id: None,
+        name_key: String::new(),
+        evidence_version: 1,
+        lease_owner: lease_owner.to_owned(),
+    };
+    release_bucket(pool, &b, err).await
 }
 
 #[cfg(test)]

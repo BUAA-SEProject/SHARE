@@ -2463,3 +2463,65 @@ async fn identity_guardrail_populates_orcid_and_mapped_candidates_for_human_revi
         vec![mapped_conflict.public_id]
     );
 }
+
+#[test]
+fn classify_release_separates_rate_limit_from_hard_failures() {
+    use share_core::AppError;
+
+    let rl = AppError::Unavailable {
+        code: "UPSTREAM_RATE_LIMITED",
+        message: "限流".into(),
+        retryable: true,
+    };
+    let budget = AppError::Unprocessable {
+        code: "BUDGET_EXHAUSTED",
+        message: "预算耗尽".into(),
+    };
+    let peak = AppError::Unprocessable {
+        code: "PEAK_HOURS_PAUSED",
+        message: "高峰暂缓".into(),
+    };
+    let hard = crate::scholar_tx::invalid("bad json");
+
+    assert_eq!(runner::classify_release(&rl), runner::ReleaseAction::RateLimited);
+    assert_eq!(runner::classify_release(&budget), runner::ReleaseAction::Paused);
+    assert_eq!(runner::classify_release(&peak), runner::ReleaseAction::Paused);
+    assert_eq!(runner::classify_release(&hard), runner::ReleaseAction::Failed);
+}
+
+#[tokio::test]
+#[ignore = "需要已应用 0009 的独立 PostgreSQL 测试库"]
+async fn rate_limited_release_cools_down_without_incrementing_attempts() {
+    let pool = governance_pool().await;
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO governance_dirty_buckets(organization_id,name_key,reason,lease_owner,lease_until,attempts)
+         VALUES(1,'full:liu|feng','scholar','worker-1',now()+interval '5 minutes',0) RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let rl = share_core::AppError::Unavailable {
+        code: "UPSTREAM_RATE_LIMITED",
+        message: "限流".into(),
+        retryable: true,
+    };
+    let act = runner::release_bucket_for_test(&pool, id, "worker-1", &rl)
+        .await
+        .unwrap();
+    assert_eq!(act, runner::ReleaseAction::RateLimited);
+    let (attempts, last_error, has_cooldown, lease_cleared): (i32, Option<String>, bool, bool) =
+        sqlx::query_as(
+            "SELECT attempts, last_error,
+                    next_retry_at > now() + interval '40 seconds' AND next_retry_at < now() + interval '90 seconds',
+                    lease_owner IS NULL AND lease_until IS NULL AND claimed_version IS NULL
+             FROM governance_dirty_buckets WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(attempts, 0, "429 限流不可累加永久 attempts 打死桶");
+    assert_eq!(last_error.as_deref(), Some("UPSTREAM_RATE_LIMITED"));
+    assert!(has_cooldown, "429 限流须写入约 60 秒冷却窗口");
+    assert!(lease_cleared, "释放桶须清空租约");
+}

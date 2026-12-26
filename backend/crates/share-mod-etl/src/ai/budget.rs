@@ -325,6 +325,7 @@ pub(super) async fn request(
     let input_est = ((body.len() as i64 + 2) / 3).max(1);
 
     let tokens = input_est + out_est;
+    let mut last_status_code: u16 = 0;
     for attempt in 0..=3 {
         let peak = is_cn_peak(Utc::now());
         let reserved_nano = estimate_reserve_nano(kind, model, input_est, out_est, peak);
@@ -392,6 +393,7 @@ pub(super) async fn request(
         let has_reply = reply.is_some();
         let actual = usage.unwrap_or_default();
         let actual_nano = usage_cost_nano(kind, model, actual, peak);
+        last_status_code = status_code;
         settle(pool, resv, kind, model, actual, actual_nano).await?;
         if let (Some(v), Some(u)) = (reply, usage) {
             return Ok((v, u));
@@ -417,6 +419,13 @@ pub(super) async fn request(
                 500 << attempt
             });
         tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+    }
+    if last_status_code == 429 {
+        return Err(share_core::AppError::Unavailable {
+            code: "UPSTREAM_RATE_LIMITED",
+            message: "模型上游并发限流，已退避等待重试".into(),
+            retryable: true,
+        });
     }
     Err(invalid("模型请求失败或缺少用量"))
 }
