@@ -224,6 +224,7 @@ pub struct Scholar {
     pub scope: String,
     pub orgs: Ids,
     pub organizations: Vec<String>,
+    pub confirmed_names: Vec<String>,
     pub keys: Names,
     pub orcid: Option<String>,
     pub observed: Names,
@@ -259,13 +260,38 @@ impl Scholar {
     fn names(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.name.as_str()).chain(self.aliases.iter().map(String::as_str))
     }
+    fn unique_confirmed_han(&self) -> Option<String> {
+        let mut hans = BTreeSet::new();
+        for raw in self
+            .names()
+            .chain(self.confirmed_names.iter().map(String::as_str))
+        {
+            if let Some(h) = extracted_han_name(raw) {
+                hans.insert(h);
+            }
+        }
+        (hans.len() == 1).then(|| hans.into_iter().next().unwrap())
+    }
     fn conflicts(&self, name: &str) -> bool {
         self.names().any(|n| names_hard_conflict(n, name))
+            || self
+                .unique_confirmed_han()
+                .is_some_and(|h| names_hard_conflict(&h, name))
     }
     fn name_compatible(&self, other: &Self) -> bool {
+        if let (Some(h1), Some(h2)) = (self.unique_confirmed_han(), other.unique_confirmed_han())
+            && names_hard_conflict(&h1, &h2)
+        {
+            return false;
+        }
         scholars_name_compatible(&self.name, &self.aliases, &other.name, &other.aliases)
     }
     fn credit_name_compatible(&self, raw_name: &str) -> bool {
+        if let Some(han) = self.unique_confirmed_han()
+            && names_hard_conflict(&han, raw_name)
+        {
+            return false;
+        }
         scholar_credit_name_compatible(&self.name, &self.aliases, raw_name)
     }
 }
@@ -1198,6 +1224,7 @@ impl Block {
                 merged.excluded.extend(&b.excluded);
                 merged.aliases.extend(b.names().map(str::to_owned));
                 merged.organizations.extend(b.organizations.clone());
+                merged.confirmed_names.extend(b.confirmed_names.clone());
                 let prior = members.remove(&absorbed).unwrap();
                 members.get_mut(&survivor).unwrap().extend(prior);
                 edges.retain(|e| !e.incident(absorbed) && !e.incident(survivor));
@@ -1744,6 +1771,7 @@ impl Block {
                                 kept.aliases.push(absorbed_s.name);
                                 kept.aliases.extend(absorbed_s.aliases);
                                 kept.organizations.extend(absorbed_s.organizations);
+                                kept.confirmed_names.extend(absorbed_s.confirmed_names);
                                 continue;
                             }
                             reviewed_as_secondary.insert(absorbed);

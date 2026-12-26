@@ -409,6 +409,7 @@ async fn scholars(pool: &PgPool, ids: &[i64]) -> Result<Vec<Scholar>> {
  'keys',ARRAY(SELECT name_key FROM scholar_name_keys WHERE scholar_id=s.id AND key_kind IN ('canonical','initial')),
  'orgs',ARRAY(SELECT organization_id FROM scholar_org_memberships WHERE scholar_id=s.id),
  'organizations',ARRAY(SELECT o.canonical_name FROM scholar_org_memberships m JOIN organizations o ON o.id=m.organization_id WHERE m.scholar_id=s.id ORDER BY o.id),
+ 'confirmed_names',ARRAY(SELECT DISTINCT c.raw_name FROM contributions c WHERE c.scholar_id=s.id AND c.status='confirmed' AND c.raw_name ~ ('['||chr(19968)||'-'||chr(40959)||']')),
  'excluded',ARRAY(
    SELECT secondary_scholar_id FROM disambiguation_exclusions
    WHERE pair_kind IN ('scholar_pair','scholar_merge') AND secondary_scholar_id IS NOT NULL AND primary_scholar_id=s.id

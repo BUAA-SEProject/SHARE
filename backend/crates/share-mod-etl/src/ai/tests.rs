@@ -3425,25 +3425,63 @@ async fn bilingual_confirmed_name_blocks_conflicting_han_promotion_and_commits_c
     .unwrap();
 
     indexer::backfill_governance_index(&pool).await.unwrap();
-    let m = Probe::default();
+    // 1:1 复现线上 #899649：LLM 先确认学者1与学者2为多 ORCID 同人合并（合并时将学者1主名提升为“吴凯玥”），
+    // 同桶内“Kaiyue 凯玥 WU 吴”干净归属至“吴凯玥”，“吴恺悦”被规划层提前识别与“吴凯玥”汉字冲突而不尝试强塞，
+    // 整个事务一次成功提交且脏桶清零。
+    struct MultiOrcidAllowProbe {
+        vectors: Vectors,
+    }
+    #[async_trait::async_trait]
+    impl Models for MultiOrcidAllowProbe {
+        type Error = share_core::AppError;
+        async fn embed(&self, _: &HashMap<i64, String>) -> Result<Vectors, Self::Error> {
+            Ok(self.vectors.clone())
+        }
+        async fn judge(&self, _: &str, _: Value, _: &LlmOptions) -> Result<Answer, Self::Error> {
+            Ok(Answer {
+                choice: 1,
+                confidence: 0.95,
+                reason: "多ORCID合作者高度重合".into(),
+                model: Some("test-flash".into()),
+                prompt_tokens: 100,
+                completion_tokens: 20,
+            })
+        }
+    }
+    let m = MultiOrcidAllowProbe {
+        vectors: HashMap::from([
+            (1, vec![1., 0.]),
+            (2, vec![1., 0.]),
+            (3, vec![1., 0.]),
+            (4, vec![1., 0.]),
+        ]),
+    };
     runner::run_fixture(&pool, &m).await.unwrap();
 
-    let (dirty_left, s1_name, s2_name): (i64, String, String) = sqlx::query_as(
+    let (dirty_left, s1_name, s2_status, kaiyue_han_linked, kaiyue_bilingual_scholar): (
+        i64,
+        String,
+        String,
+        bool,
+        Option<i64>,
+    ) = sqlx::query_as(
         "SELECT
            (SELECT count(*) FROM governance_dirty_buckets),
            (SELECT name FROM scholars WHERE id=1),
-           (SELECT name FROM scholars WHERE id=2)",
+           (SELECT publication_status FROM scholars WHERE id=2),
+           (SELECT scholar_id IS NOT NULL FROM contributions WHERE raw_name='吴恺悦'),
+           (SELECT scholar_id FROM contributions WHERE raw_name='Kaiyue 凯玥 WU 吴')",
     )
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(dirty_left, 0, "同桶双语汉字互斥必须一次干净提交，不得反复冲突回滚");
+    assert_eq!(dirty_left, 0, "多 ORCID 合并提升中文名与同桶异字署名共存时必须一次干净提交");
+    assert_eq!(s1_name, "吴凯玥", "学者1已含唯一确认中文名吴凯玥，合并后应提升为吴凯玥");
+    assert_eq!(s2_status, "merged");
+    assert!(!kaiyue_han_linked, "吴恺悦与已确认中文名吴凯玥互斥，不得被归属到吴凯玥名下");
     assert_eq!(
-        s1_name, "Kaiyue Wu",
-        "学者1已存在混排汉字吴凯玥，不得因归属吴恺悦而被误提升为吴恺悦"
-    );
-    assert_eq!(
-        s2_name, "吴凯玥",
-        "学者2仅含规范混排汉字吴凯玥，应干净提升展示中文名吴凯玥"
+        kaiyue_bilingual_scholar,
+        Some(1),
+        "中英混排吴凯玥应干净归属至合并后的吴凯玥学者"
     );
 }
