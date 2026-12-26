@@ -1159,7 +1159,8 @@ async fn cost_reduction_rules_cluster_cache_protected_and_catalog_cap() {
         .clone()
         .expect("未命中的灰区簇应产出 llm_sig");
 
-    // 2. 证据未变时命中 cached_llm 缓存，0 次新增 LLM 调用；学者版本变更后失效并重新调用。
+    // 2. 证据未变或仅学者 version 递增时仍命中稳态 cached_llm 缓存，0 次新增 LLM 调用；
+    //    仅在新增合作者/跨档/相似度跃升后失效并重新调用。
     let mut cache = HashMap::from([("cluster:10".to_owned(), sig)]);
     let m2 = Probe {
         choice: 0,
@@ -1178,9 +1179,20 @@ async fn cost_reduction_rules_cluster_cache_protected_and_catalog_cap() {
         .solve_with_cache(&m2, &settings(), &cache)
         .await
         .unwrap();
+    assert!(
+        m2.requests.lock().unwrap().is_empty(),
+        "仅 version 递增而合作者/相似度档未变时应继续命中稳态缓存"
+    );
+    let _ = plan3;
+
+    b.people[0].team.add_raw("李四");
+    let plan4 = b
+        .solve_with_cache(&m2, &settings(), &cache)
+        .await
+        .unwrap();
     assert_eq!(m2.requests.lock().unwrap().len(), 1);
     cache.clear();
-    let _ = plan3;
+    let _ = plan4;
 
     // 3. 全部有效候选均为受保护（已绑定）学者时跳过 LLM，留待门户自认领。
     let mut b_prot = patent();
@@ -1330,11 +1342,35 @@ async fn cost_reduction_db_gates_no_self_dirty_and_llm_memo() {
     runner::run_fixture(&pool, &m2).await.unwrap();
     assert!(m2.requests.lock().unwrap().is_empty());
 
-    // 4. 学者版本递增后缓存失效，LLM 返回命中（choice=1）完成归属，且桶不再自标脏重跑，runs 计数正确累加。
+    // 4a. 仅学者 version 递增而证据档未变时仍命中稳态 llm_sig 缓存（0 次 LLM 调用）。
     sqlx::query("UPDATE scholars SET version=version+1 WHERE id=2")
         .execute(&pool)
         .await
         .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    indexer::enqueue_dirty_bucket(&mut tx, Some(1), "full:wang|chao", "version_bump")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let m2b = Probe {
+        choice: 1,
+        confidence: Some(0.95),
+        ..Default::default()
+    };
+    runner::run_fixture(&pool, &m2b).await.unwrap();
+    assert!(
+        m2b.requests.lock().unwrap().is_empty(),
+        "仅 version 递增而证据档未变时应继续命中稳态缓存"
+    );
+
+    // 4b. 学者新增已确认成果跨档（1 -> 2 篇）后缓存失效，LLM 返回命中（choice=1）完成归属，且桶不再自标脏重跑，runs 计数正确累加。
+    sqlx::raw_sql(
+        "INSERT INTO achievements(type,title,normalized_title,publication_status) VALUES ('paper','论文六','论文六','published');
+         INSERT INTO contributions(achievement_id,scholar_id,raw_name,role_code,affiliation_org_id,status) VALUES (6,2,'王超','author',1,'confirmed');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let mut tx = pool.begin().await.unwrap();
     indexer::enqueue_dirty_bucket(&mut tx, Some(1), "full:wang|chao", "updated")
         .await
@@ -1674,16 +1710,29 @@ async fn multi_orcid_cluster_routes_to_llm_linearly_and_caches() {
     assert_eq!(p_cross.links[0].target, Some(b_small.people[0].public_id));
     assert_eq!(p_cross.links[0].review, None);
 
-    // 1 位确认合作者 + sim=0.60
+    // 1 位确认合作者 + 0 原始合作者 + sim=0.60（同门师兄弟高噪区间）：收紧后直接跳过，0 LLM 调用；
+    // 提高到 sim=0.75 或补充 3 位原始合作者且 sim=0.65 时放行 LLM 复核并自动合并。
     b_small.people[0].team.confirmed = [101].into();
     b_small.people[1].team.confirmed = [101].into();
     b_small.credits.clear();
-    let mut one_co_vecs: Vectors = [1, 3, 4].into_iter().map(|id| (id, vec![1., 0.])).collect();
-    one_co_vecs.insert(2, vec![0.6, 0.8]); // cos = 0.60 >= 0.55
+    let mut one_co_low_vecs: Vectors = [1, 3, 4].into_iter().map(|id| (id, vec![1., 0.])).collect();
+    one_co_low_vecs.insert(2, vec![0.6, 0.8]); // cos = 0.60 < 0.72
+    let m_one_low = Probe {
+        choice: 1,
+        confidence: Some(0.95),
+        vectors: one_co_low_vecs,
+        ..Default::default()
+    };
+    let p_one_low = b_small.solve(&m_one_low, &settings()).await.unwrap();
+    assert!(p_one_low.pairs.is_empty());
+    assert!(m_one_low.requests.lock().unwrap().is_empty());
+
+    let mut one_co_high_vecs: Vectors = [1, 3, 4].into_iter().map(|id| (id, vec![1., 0.])).collect();
+    one_co_high_vecs.insert(2, vec![0.75, 0.6614]); // cos = 0.75 >= 0.72
     let m_one = Probe {
         choice: 1,
         confidence: Some(0.95),
-        vectors: one_co_vecs,
+        vectors: one_co_high_vecs,
         ..Default::default()
     };
     let p_one = b_small.solve(&m_one, &settings()).await.unwrap();
@@ -2017,10 +2066,23 @@ async fn rejected_normal_merge_is_cached_by_llm_sig() {
     assert!(p2.pairs.is_empty());
     assert!(m2.requests.lock().unwrap().is_empty(), "相同证据签名应直接跳过重复 LLM 合并判否");
 
-    // 学者版本推进后缓存失效，重新评估。
+    // 仅学者 version 递增且档位/合作者/相似度未变时仍命中稳态缓存，0 LLM 调用；
+    // 跨过作品数档位（2-3 -> 4-9）后缓存失效并重新评估。
     b.people[0].version += 1;
     let _ = b.solve_with_cache(&m2, &settings(), &cache).await.unwrap();
-    assert_eq!(m2.requests.lock().unwrap().len(), 1);
+    assert!(m2.requests.lock().unwrap().is_empty());
+
+    b.people[0].works.insert(5);
+    b.works.insert(5, Work { id: 5, kind: "paper".into(), ..Default::default() });
+    let mut v2 = vectors.clone();
+    v2.insert(5, vec![1., 0.]);
+    let m3 = Probe {
+        choice: 0,
+        vectors: v2,
+        ..Default::default()
+    };
+    let _ = b.solve_with_cache(&m3, &settings(), &cache).await.unwrap();
+    assert_eq!(m3.requests.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -3007,4 +3069,184 @@ async fn indexer_clean_keys_delta_wakeup_and_repair_undo_lifecycle() {
     .await
     .unwrap();
     assert!(restored_ok, "repair --apply 必须倒序无损还原误并并清除脏键与空 P3 桶");
+}
+
+#[tokio::test]
+async fn cost_reduction_gates_stable_sig_auto_merge_and_multi_orcid_batching() {
+    // 1. 论文无合作者门槛提升至 0.50：0.45 跳过 LLM，0.55 正常送 LLM。
+    let mut b_paper = block();
+    b_paper.people.truncate(1);
+    b_paper.credits.push(Credit {
+        id: 50,
+        work: 5,
+        name: "王超".into(),
+        orgs: [1].into(),
+        ..Default::default()
+    });
+    let m_low = Probe {
+        choice: 0,
+        vectors: HashMap::from([(1, vec![1., 0.]), (5, vec![0.45, 0.893])]),
+        ..Default::default()
+    };
+    b_paper.solve(&m_low, &settings()).await.unwrap();
+    assert!(
+        m_low.requests.lock().unwrap().is_empty(),
+        "0 合作者论文在 sim=0.45 (<0.50) 时应直接跳过 LLM"
+    );
+    let m_ok = Probe {
+        choice: 0,
+        vectors: HashMap::from([(1, vec![1., 0.]), (5, vec![0.55, 0.835])]),
+        ..Default::default()
+    };
+    b_paper.solve(&m_ok, &settings()).await.unwrap();
+    assert_eq!(m_ok.requests.lock().unwrap().len(), 1);
+
+    // 2. 放宽后的学者合并 0-LLM 规则：
+    //    (a) 无竞争时 shared=2 且 sim=0.55 走规则直通（0 LLM）；
+    //    (b) 无竞争时 shared=1、双边 >=2 篇且 sim=0.75 走规则直通（0 LLM）；
+    //    (c) 存在第三位竞争学者（shared>=1 且 sim>=0.50）时转交 LLM 裁决。
+    let mut b_auto2 = block();
+    b_auto2.people[0].team.confirmed = [101, 102].into();
+    b_auto2.people[1].team.confirmed = [101, 102].into();
+    let m_a2 = Probe {
+        choice: 0,
+        vectors: HashMap::from([(1, vec![1., 0.]), (2, vec![0.55, 0.835])]),
+        ..Default::default()
+    };
+    let p_a2 = b_auto2.solve(&m_a2, &settings()).await.unwrap();
+    assert_eq!(p_a2.pairs.len(), 1);
+    assert!(p_a2.pairs[0].answer.model.is_none());
+    assert!(m_a2.requests.lock().unwrap().is_empty());
+
+    let mut b_auto1 = block();
+    b_auto1.people[0].works = [1, 3].into();
+    b_auto1.people[1].works = [2, 4].into();
+    b_auto1.people[0].team.confirmed = [101].into();
+    b_auto1.people[1].team.confirmed = [101].into();
+    let v_a1 = HashMap::from([
+        (1, vec![1., 0.]),
+        (3, vec![1., 0.]),
+        (2, vec![0.75, 0.6614]),
+        (4, vec![0.75, 0.6614]),
+    ]);
+    let m_a1 = Probe {
+        choice: 0,
+        vectors: v_a1.clone(),
+        ..Default::default()
+    };
+    let p_a1 = b_auto1.solve(&m_a1, &settings()).await.unwrap();
+    assert_eq!(p_a1.pairs.len(), 1);
+    assert!(p_a1.pairs[0].answer.model.is_none());
+    assert!(m_a1.requests.lock().unwrap().is_empty());
+
+    // 加入第 3 位共享 1 位合作者且 sim=0.55 的竞争学者 -> 必须阻断自动合并，转交 LLM。
+    let mut s3 = scholar(3, "王超");
+    s3.works = [5].into();
+    s3.team.confirmed = [101].into();
+    b_auto1.people.push(s3);
+    let mut v_comp = v_a1;
+    v_comp.insert(5, vec![0.55, 0.835]);
+    let m_comp = Probe {
+        choice: 0,
+        vectors: v_comp,
+        ..Default::default()
+    };
+    let p_comp = b_auto1.solve(&m_comp, &settings()).await.unwrap();
+    assert!(p_comp.pairs.is_empty());
+    assert!(!m_comp.requests.lock().unwrap().is_empty());
+
+    // 3. multi_orcid 收紧与同主档案批量打包：
+    //    (a) 0 确认合作者即使有 3 位原始合作者与高相似度也跳过（0 LLM）；
+    //    (b) 1 确认 + 3 原始合作者且 sim=0.65 允许进入复核；
+    //    (c) 同主档案 2 个不同 ORCID 候选在 supports_batch=true 时合并为 1 次 judge_merge_batch 调用。
+    let mut b_mo = block();
+    b_mo.people = vec![
+        scholar(1, "Weichao Zhang"),
+        scholar(2, "Weichao Zhang"),
+        scholar(3, "Weichao Zhang"),
+    ];
+    b_mo.key = parse_name("Weichao Zhang").canonical_key;
+    b_mo.people[0].orcid = Some("0000-0002-6682-6601".into());
+    b_mo.people[0].works = [1, 4, 5].into();
+    b_mo.people[1].orcid = Some("0000-0002-7570-5764".into());
+    b_mo.people[1].works = [2].into();
+    b_mo.people[2].orcid = Some("0000-0003-4994-1779".into());
+    b_mo.people[2].works = [3].into();
+    for s in &mut b_mo.people {
+        for raw_name in ["张三", "李四", "赵六"] {
+            s.team.add_raw(raw_name);
+        }
+    }
+    let vecs_mo: Vectors = (1..=5).map(|id| (id, vec![1., 0.])).collect();
+    let m_no_conf = Probe {
+        choice: 1,
+        confidence: Some(0.95),
+        vectors: vecs_mo.clone(),
+        ..Default::default()
+    };
+    let p_no_conf = b_mo.solve(&m_no_conf, &settings()).await.unwrap();
+    assert!(p_no_conf.pairs.is_empty());
+    assert!(m_no_conf.requests.lock().unwrap().is_empty());
+
+    // 加上 1 位确认合作者、sim=0.66（配合 3 位原始合作者 >= 0.65），使用支持批量的模型打包为 1 次请求完成 2 对合并。
+    for s in &mut b_mo.people {
+        s.team.confirmed.insert(101);
+    }
+    let mut vecs_batch: Vectors = [1, 4, 5].into_iter().map(|id| (id, vec![1., 0.])).collect();
+    vecs_batch.insert(2, vec![0.66, 0.751]);
+    vecs_batch.insert(3, vec![0.66, 0.751]);
+    struct MultiOrcidBatchProbe {
+        vectors: Vectors,
+        merge_batch_calls: std::sync::Mutex<usize>,
+        single_calls: std::sync::Mutex<usize>,
+    }
+    #[async_trait::async_trait]
+    impl Models for MultiOrcidBatchProbe {
+        type Error = share_core::AppError;
+        fn supports_batch(&self) -> bool {
+            true
+        }
+        async fn embed(&self, _: &HashMap<i64, String>) -> Result<Vectors, Self::Error> {
+            Ok(self.vectors.clone())
+        }
+        async fn judge(&self, _: &str, _: Value, _: &LlmOptions) -> Result<Answer, Self::Error> {
+            *self.single_calls.lock().unwrap() += 1;
+            Ok(Answer::default())
+        }
+        async fn judge_merge_batch(
+            &self,
+            _: &str,
+            _: Value,
+            pairs: Vec<MergeBatchItem>,
+            _: &LlmOptions,
+        ) -> Result<HashMap<usize, Answer>, Self::Error> {
+            *self.merge_batch_calls.lock().unwrap() += 1;
+            Ok(pairs
+                .into_iter()
+                .map(|p| {
+                    (
+                        p.id,
+                        Answer {
+                            choice: 1,
+                            confidence: 0.94,
+                            reason: "多ORCID同团队分身".into(),
+                            model: Some("test-flash".into()),
+                            prompt_tokens: 100,
+                            completion_tokens: 20,
+                        },
+                    )
+                })
+                .collect())
+        }
+    }
+    let mb = MultiOrcidBatchProbe {
+        vectors: vecs_batch,
+        merge_batch_calls: std::sync::Mutex::new(0),
+        single_calls: std::sync::Mutex::new(0),
+    };
+    let p_batched = b_mo.solve(&mb, &settings()).await.unwrap();
+    assert_eq!(p_batched.pairs.len(), 2);
+    assert!(p_batched.pairs.iter().all(|p| p.survivor == 1 && p.allow_multi_orcid));
+    assert_eq!(*mb.merge_batch_calls.lock().unwrap(), 1);
+    assert_eq!(*mb.single_calls.lock().unwrap(), 0);
 }

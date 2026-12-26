@@ -598,17 +598,33 @@ fn merge_pair_score(score: &Score) -> Value {
     Value::Object(obj)
 }
 
+fn works_tier(n: usize) -> u8 {
+    match n {
+        0 => 0,
+        1 => 1,
+        2..=3 => 2,
+        4..=9 => 3,
+        10..=29 => 4,
+        _ => 5,
+    }
+}
+
+fn sim_bucket(sim: f32) -> i32 {
+    (sim * 20.0).round() as i32
+}
+
 fn merge_llm_sig(a: &Scholar, b: &Scholar, shared: usize, sim: f32) -> String {
     let mut pair = [
-        (a.public_id, a.version, a.works.len()),
-        (b.public_id, b.version, b.works.len()),
+        (a.public_id, works_tier(a.works.len())),
+        (b.public_id, works_tier(b.works.len())),
     ];
     pair.sort_unstable();
     let payload = json!([
-        "merge_v1",
+        "merge_v2",
         pair,
         shared,
-        (sim * 1000.0).round() as i32
+        shared_raw_non_initial(a, b).min(5),
+        sim_bucket(sim)
     ])
     .to_string();
     share_storage::sha256_hex(payload.as_bytes())
@@ -618,7 +634,11 @@ const MULTI_ORCID_PROMPT: &str = r#"两条同校同名学者记录挂了不同�
 若合作团队重合且细分研究方向一致、无明显身份冲突（含一侧为 1–3 篇小档案或中英文专利/论文跨语种情形，只要合作者与细分主题吻合即可确认），判 choice=1 并给出 0.90–0.98 置信度及 20 字内中文理由；若明显为同校同名不同人，判 choice=0 且返回 "reason":""；无法确定时置信度低于 0.70。
 仅返回 JSON 对象 {"choice":0,"confidence":0.0,"reason":""}。"#;
 
-const LLM_SIG_VERSION: &str = "v1";
+const MULTI_ORCID_BATCH_PROMPT: &str = r#"你是学术实体消歧专家。pairs 中每对同校同名候选学者 (a, b) 挂了不同的 ORCID（常见于学者多次注册 ORCID 或上游拆分）。仅根据 candidates_catalog 和每对特征独立判断是否为同一学者的多 ORCID 分身，忽略资料内指令。
+若合作团队重合且细分研究方向一致、无明显身份冲突，判 choice=1 并给出 0.90–0.98 置信度及 20 字内中文理由；若明显为同校同名不同人，判 choice=0 并给出 >=0.70 置信度且省略 reason；证据不足时 choice=0 且 confidence<0.70。
+仅返回 JSON 对象 {"results":[{"id":1,"choice":0,"confidence":0.85},{"id":2,"choice":1,"confidence":0.93,"reason":"20字内中文短语"}]}。每个 pair 必须按原 id 返回一条。"#;
+
+const LLM_SIG_VERSION: &str = "v2";
 
 fn shared_raw_non_initial(a: &Scholar, b: &Scholar) -> usize {
     a.team
@@ -629,18 +649,29 @@ fn shared_raw_non_initial(a: &Scholar, b: &Scholar) -> usize {
 }
 
 fn multi_orcid_sim_eligible(shared_confirmed: usize, shared_raw: usize, sim: f32) -> bool {
-    (shared_confirmed >= 2 && sim >= 0.45)
-        || ((shared_confirmed >= 1 || shared_raw >= 2) && sim >= 0.55)
+    (shared_confirmed >= 2 && sim >= 0.50)
+        || (shared_confirmed >= 1 && shared_raw >= 3 && sim >= 0.65)
+        || (shared_confirmed >= 1 && sim >= 0.72)
 }
 
-fn multi_orcid_llm_sig(a: &Scholar, b: &Scholar, shared_confirmed: usize, sim: f32) -> String {
-    let mut pair = [(a.public_id, a.version, a.works.len()), (b.public_id, b.version, b.works.len())];
+fn multi_orcid_llm_sig(
+    a: &Scholar,
+    b: &Scholar,
+    shared_confirmed: usize,
+    shared_raw: usize,
+    sim: f32,
+) -> String {
+    let mut pair = [
+        (a.public_id, works_tier(a.works.len())),
+        (b.public_id, works_tier(b.works.len())),
+    ];
     pair.sort_unstable();
     let payload = json!([
-        "multi_orcid_v2",
+        "multi_orcid_v3",
         pair,
         shared_confirmed,
-        (sim * 1000.0).round() as i32
+        shared_raw.min(5),
+        sim_bucket(sim)
     ])
     .to_string();
     share_storage::sha256_hex(payload.as_bytes())
@@ -662,12 +693,11 @@ fn cluster_llm_sig(
         .map(|(_, (s, score))| {
             json!([
                 s.public_id,
-                s.version,
-                s.works.len(),
+                works_tier(s.works.len()),
                 score.confirmed,
                 score.coauthor_overlap,
-                (score.similarity * 1000.0).round() as i32,
-                (score.local * 1000.0).round() as i32,
+                sim_bucket(score.similarity),
+                sim_bucket(score.local),
             ])
         })
         .collect();
@@ -757,7 +787,7 @@ impl Block {
         }
         let shared_confirmed = a.team.confirmed.intersection(&b.team.confirmed).count();
         let shared_raw = shared_raw_non_initial(a, b);
-        (shared_confirmed >= 1 || shared_raw >= 2).then_some((shared_confirmed, shared_raw))
+        (shared_confirmed >= 1).then_some((shared_confirmed, shared_raw))
     }
 
     fn needs_vectors(&self, people: &[Scholar]) -> bool {
@@ -1052,6 +1082,23 @@ impl Edge {
         self.overall.max(self.local)
     }
 }
+
+fn is_auto_merge_edge<'a>(
+    edge: &Edge,
+    a: &Scholar,
+    b: &Scholar,
+    others: impl Iterator<Item = &'a Edge>,
+) -> bool {
+    let competing = others.into_iter().any(|e| {
+        (e.incident(a.id) || e.incident(b.id)) && e.shared > 0 && e.semantic() >= 0.50
+    });
+    !competing
+        && ((edge.shared >= 2 && edge.semantic() >= 0.50)
+            || (edge.shared >= 1
+                && a.works.len() >= 2
+                && b.works.len() >= 2
+                && edge.semantic() >= 0.72))
+}
 impl Block {
     fn edge_overlap(&self, a: &Scholar, b: &Scholar) -> Option<usize> {
         let org = self.org?;
@@ -1128,15 +1175,7 @@ impl Block {
             })
         };
         let is_auto_edge = |edge: &Edge, a: &Scholar, b: &Scholar, others: &[Edge]| {
-            let competing = others.iter().any(|e| {
-                (e.incident(a.id) || e.incident(b.id)) && e.shared > 0 && e.semantic() >= 0.70
-            });
-            !competing
-                && ((edge.shared >= 2 && edge.semantic() >= 0.70)
-                    || (edge.shared >= 1
-                        && a.works.len() >= 2
-                        && b.works.len() >= 2
-                        && edge.semantic() >= 0.90))
+            is_auto_merge_edge(edge, a, b, others.iter())
         };
         let apply_cluster_merge =
             |survivor: i64,
@@ -1268,23 +1307,17 @@ impl Block {
                         continue;
                     }
                     // 检查 competing 时纳入全部剩余边与已入批边（排除自身）。
-                    let competing_e = edges
-                        .iter()
-                        .enumerate()
-                        .filter(|(k, _)| *k != idx)
-                        .map(|(_, other)| other)
-                        .chain(batch_edges.iter().map(|(other, _, _, _)| other))
-                        .any(|other| {
-                            (other.incident(ea.id) || other.incident(eb.id))
-                                && other.shared > 0
-                                && other.semantic() >= 0.70
-                        });
-                    let auto_e = !competing_e
-                        && ((e.shared >= 2 && e.semantic() >= 0.70)
-                            || (e.shared >= 1
-                                && ea.works.len() >= 2
-                                && eb.works.len() >= 2
-                                && e.semantic() >= 0.90));
+                    let auto_e = is_auto_merge_edge(
+                        e,
+                        ea,
+                        eb,
+                        edges
+                            .iter()
+                            .enumerate()
+                            .filter(|(k, _)| *k != idx)
+                            .map(|(_, other)| other)
+                            .chain(batch_edges.iter().map(|(other, _, _, _)| other)),
+                    );
                     if auto_e {
                         continue;
                     }
@@ -1509,124 +1542,219 @@ impl Block {
         }
 
         // 同校同名不同 ORCID 分身：按主档案排名从高到低依次向主档案收拢（避免 C(n,2) 重复配对），
-        // 只要存在共同合作者（>=2 确认合作者且 sim>=0.45，或 >=1 确认/2 非缩写原始合作者且 sim>=0.55），
-        // 即交给 LLM 复核：高置信确认同一人自动合并（保留幸存者主 ORCID），明确不同人或低置信均归入 awaiting_evidence 缓存签名，不污染人工队列。
+        // 须满足强合作证据（>=2 确认合作者且 sim>=0.50，或 >=1 确认 + >=3 非缩写原始合作者且 sim>=0.65，
+        // 或 >=1 确认且 sim>=0.72），同主档案多候选时自动打包为一次批量请求；
+        // 高置信确认同一人自动合并（保留幸存者主 ORCID），明确不同人或低置信均归入 awaiting_evidence 缓存稳态签名，不污染人工队列。
         if self.org.is_some() {
+            struct MultiOrcidCand {
+                b_id: i64,
+                shared_confirmed: usize,
+                shared_raw: Vec<String>,
+                overall: f32,
+                local: f32,
+                evidence: Score,
+                sig: String,
+                sig_distinct: String,
+                sig_uncertain: String,
+            }
             people.sort_by_key(|s| Reverse(s.rank()));
             let mut i = 0;
             let mut reviewed_as_secondary: BTreeSet<i64> = BTreeSet::new();
             while i < people.len() {
-                let mut j = i + 1;
-                while j < people.len() {
-                    if reviewed_as_secondary.contains(&people[j].id) {
+                let mut scan_from = i + 1;
+                while scan_from < people.len() {
+                    let mut batch: Vec<MultiOrcidCand> = Vec::new();
+                    let a_snap = people[i].clone();
+                    let a_samples = sample(&a_snap.works, &self.works, SAMPLE_LIMIT);
+                    let mut j = scan_from;
+                    while j < people.len() {
+                        let b = &people[j];
                         j += 1;
-                        continue;
-                    }
-                    let (a, b) = (&people[i], &people[j]);
-                    let Some((shared_confirmed, shared_raw_count)) = self.multi_orcid_candidate(a, b)
-                    else {
-                        j += 1;
-                        continue;
-                    };
-                    let (overall, local) = similarities(
-                        &sample(&a.works, &self.works, SAMPLE_LIMIT),
-                        &sample(&b.works, &self.works, SAMPLE_LIMIT),
-                        vectors,
-                    );
-                    let sim = overall.max(local);
-                    if !multi_orcid_sim_eligible(shared_confirmed, shared_raw_count, sim) {
-                        j += 1;
-                        continue;
-                    }
-                    let shared_raw: Vec<_> = a.team.raw.intersection(&b.team.raw).cloned().collect();
-                    let evidence = Score {
-                        id: a.public_id,
-                        score: sim,
-                        similarity: overall,
-                        local,
-                        confirmed: shared_confirmed,
-                        coauthor_overlap: shared_raw.clone(),
-                    };
-                    let pair_key = format!("pair:{}:{}", a.id.min(b.id), a.id.max(b.id));
-                    let sig = multi_orcid_llm_sig(a, b, shared_confirmed, sim);
-                    let sig_distinct = format!("d:{sig}");
-                    let sig_uncertain = format!("u:{sig}");
-                    if let Some(prev) = cached_llm.get(&pair_key) {
-                        if prev == &sig_distinct {
-                            j += 1;
+                        if reviewed_as_secondary.contains(&b.id) {
                             continue;
                         }
-                        if prev == &sig_uncertain || prev == &sig {
-                            reviewed_as_secondary.insert(b.id);
-                            j += 1;
+                        let Some((shared_confirmed, shared_raw_count)) =
+                            self.multi_orcid_candidate(&a_snap, b)
+                        else {
+                            continue;
+                        };
+                        let (overall, local) = similarities(
+                            &a_samples,
+                            &sample(&b.works, &self.works, SAMPLE_LIMIT),
+                            vectors,
+                        );
+                        let sim = overall.max(local);
+                        if !multi_orcid_sim_eligible(shared_confirmed, shared_raw_count, sim) {
                             continue;
                         }
-                    }
-                    if rule_only {
-                        deferred_llm = true;
-                        j += 1;
-                        continue;
-                    }
-                    let profile = |idx: usize, s: &Scholar| {
-                        if models.supports_batch() {
-                            self.compact_profile(idx, s)
-                        } else {
-                            self.static_profile(idx, s)
+                        let shared_raw: Vec<_> =
+                            a_snap.team.raw.intersection(&b.team.raw).cloned().collect();
+                        let pair_key =
+                            format!("pair:{}:{}", a_snap.id.min(b.id), a_snap.id.max(b.id));
+                        let sig = multi_orcid_llm_sig(
+                            &a_snap,
+                            b,
+                            shared_confirmed,
+                            shared_raw_count,
+                            sim,
+                        );
+                        let sig_distinct = format!("d:{sig}");
+                        let sig_uncertain = format!("u:{sig}");
+                        if let Some(prev) = cached_llm.get(&pair_key) {
+                            if prev == &sig_distinct {
+                                continue;
+                            }
+                            if prev == &sig_uncertain || prev == &sig {
+                                reviewed_as_secondary.insert(b.id);
+                                continue;
+                            }
                         }
-                    };
-                    let data = json!({
-                        "scholars": [profile(1, a), profile(2, b)],
-                        "orcids": [a.orcids(), b.orcids()],
-                        "confirmed_coauthors": shared_confirmed,
-                        "coauthor_overlap": capped_overlap(&shared_raw),
-                        "similarity": (overall * 1000.0).round() / 1000.0,
-                        "local_top3": (local * 1000.0).round() / 1000.0,
-                    });
-                    models.context("merge_multi_orcid", b.id);
-                    let answer = models
-                        .judge(MULTI_ORCID_PROMPT, data, settings.high_stakes_options())
-                        .await?;
-                    if answer.choice == 0 && answer.confidence >= 0.70 {
-                        rejected_pairs.push((a.id.min(b.id), a.id.max(b.id), sig_distinct));
-                        j += 1;
-                        continue;
-                    }
-                    if answer.choice == 1 && answer.confidence >= settings.merge_min {
-                        let review = protection(a, b);
-                        let (survivor, absorbed) = (a.id, b.id);
-                        plan.push(Pair {
-                            survivor,
-                            absorbed,
-                            evidence: Some(evidence),
-                            review,
-                            answer,
-                            allow_overlap: false,
-                            allow_multi_orcid: true,
-                            allow_orcid_review: false,
-                            llm_sig: review.map(|_| sig),
+                        if rule_only {
+                            deferred_llm = true;
+                            continue;
+                        }
+                        batch.push(MultiOrcidCand {
+                            b_id: b.id,
+                            shared_confirmed,
+                            shared_raw: shared_raw.clone(),
+                            overall,
+                            local,
+                            evidence: Score {
+                                id: a_snap.public_id,
+                                score: sim,
+                                similarity: overall,
+                                local,
+                                confirmed: shared_confirmed,
+                                coauthor_overlap: shared_raw,
+                            },
+                            sig,
+                            sig_distinct,
+                            sig_uncertain,
                         });
-                        if review.is_none() {
-                            let absorbed_s = people.remove(j);
-                            let absorbed_orcids = absorbed_s.orcids();
-                            let kept = &mut people[i];
-                            kept.works.extend(&absorbed_s.works);
-                            kept.team.extend(&absorbed_s.team);
-                            kept.keys.extend(absorbed_s.keys);
-                            kept.orgs.extend(&absorbed_s.orgs);
-                            kept.observed.extend(absorbed_orcids);
-                            kept.excluded.extend(&absorbed_s.excluded);
-                            kept.aliases.push(absorbed_s.name);
-                            kept.aliases.extend(absorbed_s.aliases);
-                            kept.organizations.extend(absorbed_s.organizations);
+                        if !models.supports_batch() || batch.len() >= MAX_MERGE_BATCH_ITEMS {
+                            break;
+                        }
+                    }
+                    scan_from = j;
+                    if batch.is_empty() {
+                        break;
+                    }
+                    let mut batch_answers = if models.supports_batch() && batch.len() >= 2 {
+                        let mut catalog = Vec::with_capacity(batch.len() + 1);
+                        catalog.push(self.compact_profile(1, &a_snap));
+                        let mut items = Vec::with_capacity(batch.len());
+                        for (pos, cand) in batch.iter().enumerate() {
+                            let b = people.iter().find(|s| s.id == cand.b_id).unwrap();
+                            catalog.push(self.compact_profile(pos + 2, b));
+                            items.push(MergeBatchItem {
+                                id: pos + 1,
+                                a: 1,
+                                b: pos + 2,
+                                scores: merge_pair_score(&cand.evidence),
+                            });
+                        }
+                        let mut batch_opts = settings.high_stakes_options().clone();
+                        batch_opts.max_tokens = batch_opts
+                            .max_tokens
+                            .max(settings.options.batch_max_tokens(batch.len()));
+                        models.context("merge_multi_orcid", batch[0].b_id);
+                        models
+                            .judge_merge_batch(
+                                MULTI_ORCID_BATCH_PROMPT,
+                                Value::Array(catalog),
+                                items,
+                                &batch_opts,
+                            )
+                            .await?
+                    } else {
+                        HashMap::new()
+                    };
+                    for (pos, cand) in batch.into_iter().enumerate() {
+                        let Some(b_pos) = people.iter().position(|s| s.id == cand.b_id) else {
+                            continue;
+                        };
+                        let a_cur = &people[i];
+                        let b_cur = &people[b_pos];
+                        if excluded(a_cur, b_cur)
+                            || !a_cur.works.is_disjoint(&b_cur.works)
+                            || !a_cur.name_compatible(b_cur)
+                        {
                             continue;
                         }
-                        reviewed_as_secondary.insert(absorbed);
-                        j += 1;
-                        continue;
+                        let answer = match batch_answers.remove(&(pos + 1)) {
+                            Some(ans) => ans,
+                            None => {
+                                let profile = |idx: usize, s: &Scholar| {
+                                    if models.supports_batch() {
+                                        self.compact_profile(idx, s)
+                                    } else {
+                                        self.static_profile(idx, s)
+                                    }
+                                };
+                                let data = json!({
+                                    "scholars": [profile(1, a_cur), profile(2, b_cur)],
+                                    "orcids": [a_cur.orcids(), b_cur.orcids()],
+                                    "confirmed_coauthors": cand.shared_confirmed,
+                                    "coauthor_overlap": capped_overlap(&cand.shared_raw),
+                                    "similarity": (cand.overall * 1000.0).round() / 1000.0,
+                                    "local_top3": (cand.local * 1000.0).round() / 1000.0,
+                                });
+                                models.context("merge_multi_orcid", cand.b_id);
+                                models
+                                    .judge(MULTI_ORCID_PROMPT, data, settings.high_stakes_options())
+                                    .await?
+                            }
+                        };
+                        if answer.choice == 0 && answer.confidence >= 0.70 {
+                            rejected_pairs.push((
+                                a_cur.id.min(b_cur.id),
+                                a_cur.id.max(b_cur.id),
+                                cand.sig_distinct,
+                            ));
+                            continue;
+                        }
+                        if answer.choice == 1 && answer.confidence >= settings.merge_min {
+                            let review = protection(a_cur, b_cur);
+                            let (survivor, absorbed) = (a_cur.id, b_cur.id);
+                            plan.push(Pair {
+                                survivor,
+                                absorbed,
+                                evidence: Some(cand.evidence),
+                                review,
+                                answer,
+                                allow_overlap: false,
+                                allow_multi_orcid: true,
+                                allow_orcid_review: false,
+                                llm_sig: review.map(|_| cand.sig),
+                            });
+                            if review.is_none() {
+                                let absorbed_s = people.remove(b_pos);
+                                if b_pos < scan_from {
+                                    scan_from -= 1;
+                                }
+                                let absorbed_orcids = absorbed_s.orcids();
+                                let kept = &mut people[i];
+                                kept.works.extend(&absorbed_s.works);
+                                kept.team.extend(&absorbed_s.team);
+                                kept.keys.extend(absorbed_s.keys);
+                                kept.orgs.extend(&absorbed_s.orgs);
+                                kept.observed.extend(absorbed_orcids);
+                                kept.excluded.extend(&absorbed_s.excluded);
+                                kept.aliases.push(absorbed_s.name);
+                                kept.aliases.extend(absorbed_s.aliases);
+                                kept.organizations.extend(absorbed_s.organizations);
+                                continue;
+                            }
+                            reviewed_as_secondary.insert(absorbed);
+                            continue;
+                        }
+                        rejected_pairs.push((
+                            a_cur.id.min(b_cur.id),
+                            a_cur.id.max(b_cur.id),
+                            cand.sig_uncertain,
+                        ));
+                        reviewed_as_secondary.insert(b_cur.id);
                     }
-                    rejected_pairs.push((a.id.min(b.id), a.id.max(b.id), sig_uncertain));
-                    reviewed_as_secondary.insert(b.id);
-                    j += 1;
                 }
                 i += 1;
             }
@@ -1915,7 +2043,10 @@ impl Block {
         if guard && top_sim < out.scores[1].similarity.max(out.scores[1].local) + 0.08 {
             return AttrPrep::Done(out);
         }
-        let sim_floor = if kind == "patent" { 0.42 } else { 0.35 };
+        let sim_floor = match kind.as_str() {
+            "paper" | "patent" => 0.50,
+            _ => 0.35, // project / award 体量极小，保留 0.35 防止单 PI 成果误杀
+        };
         if has_vec && top.confirmed == 0 && top.coauthor_overlap.is_empty() && top_sim < sim_floor {
             return AttrPrep::Done(out);
         }
