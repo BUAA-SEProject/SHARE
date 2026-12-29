@@ -34,8 +34,11 @@ pub(super) struct Create {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimated_total: Option<i64>,
 }
-pub(super) const SELECT:&str="SELECT t.*,s.public_id source_uuid,p.public_id parent_uuid,
- (SELECT jsonb_build_object('linked',count(DISTINCT a.id),'published',count(DISTINCT a.id) FILTER (WHERE a.publication_status='published'),'pending_review',count(DISTINCT a.id) FILTER (WHERE a.publication_status='pending_review')) FROM source_records r JOIN achievements a ON a.id=r.achievement_id WHERE r.task_id=t.id) publication_progress FROM collection_tasks t JOIN data_sources s ON s.id=t.source_id LEFT JOIN collection_tasks p ON p.id=t.parent_task_id";
+// 列表接口不展示 publication_progress，避免对整页任务逐条回表扫描 source_records × achievements。
+pub(super) const SELECT_LIST: &str = "SELECT t.*,s.public_id source_uuid,p.public_id parent_uuid,
+ '{}'::jsonb publication_progress FROM collection_tasks t JOIN data_sources s ON s.id=t.source_id LEFT JOIN collection_tasks p ON p.id=t.parent_task_id";
+pub(super) const SELECT: &str = "SELECT t.*,s.public_id source_uuid,p.public_id parent_uuid,
+ (SELECT jsonb_build_object('linked',count(*),'published',count(*) FILTER (WHERE a.publication_status='published'),'pending_review',count(*) FILTER (WHERE a.publication_status='pending_review')) FROM (SELECT DISTINCT achievement_id FROM source_records WHERE task_id=t.id AND achievement_id IS NOT NULL) r JOIN achievements a ON a.id=r.achievement_id) publication_progress FROM collection_tasks t JOIN data_sources s ON s.id=t.source_id LEFT JOIN collection_tasks p ON p.id=t.parent_task_id";
 pub(super) const STATES: [(&str, &str); 6] = [
     ("queued", "待执行"),
     ("running", "运行中"),
@@ -303,6 +306,14 @@ pub(super) async fn child(tx: &mut PgTx<'_>, old: &PgRow, actor: i64) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_select_skips_publication_progress_subquery() {
+        assert!(!SELECT_LIST.contains("source_records"));
+        assert!(!SELECT_LIST.contains("achievements"));
+        assert!(SELECT_LIST.contains("publication_progress"));
+        assert!(SELECT.contains("SELECT DISTINCT achievement_id FROM source_records"));
+    }
 
     #[test]
     fn estimated_total_is_optional_nonnegative_and_capped() {

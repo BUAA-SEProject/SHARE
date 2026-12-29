@@ -61,3 +61,10 @@ AI 自审发现任务详情原先只返回空的发布进度，修改为只读�
 - **2026-12-26 隔离库实测结果（`05-real-test-and-coverage.txt` / `05b-per-crate-coverage.txt`）**：
   - `cargo test --workspace` 中 `share-mod-collection` 默认测试 **12 passed / 0 failed / 4 ignored**（`lib` 11 项 + `enqueue-dataset` 1 项；`tests/control.rs` 4 项需专用空库与 S3 私有桶标记 `#[ignore]`）。
   - `cargo llvm-cov` 默认测试行覆盖率 **25.71%**（469 / 1,824 行；因 `tests/control.rs` 4 项重型 DB+S3 集成测试默认 `#[ignore]` 未计入默认覆盖）。
+
+## 2026-12-29 线上“采集与导入”列表慢查询修复
+
+- **问题现象**：线上（`share.ubaa.top`）打开后台“采集与导入”时 `GET /api/v1/admin/collection-tasks` 耗时 `7.8–14.3 s`（冷缓存）/ `1.1–1.4 s`（热缓存）。线上 `EXPLAIN (ANALYZE, BUFFERS)` 实测主查询仅 `0.445 ms`，`99.997%`（`14,299 ms`）消耗在 `tasks::SELECT` 的 `publication_progress` 相关子查询（对 16 个任务的 429,922 条 `source_records` 逐条回 `achievements` 堆表，触发 169 万 buffer hit + 40,959 磁盘读），而列表 UI 并未使用该字段。
+- **修复内容**：
+  - [tasks.rs](../../../../backend/crates/share-mod-collection/src/tasks.rs) 与 [pages.rs](../../../../backend/crates/share-mod-collection/src/pages.rs)：拆分 `SELECT_LIST` 与 `SELECT`，列表查询直接返回 `'{}'::jsonb`，仅单任务详情与变更回显计算 `publication_progress`；同时将详情子查询改写为先按 `task_id` 去重 `achievement_id` 再关联 `achievements`，消除 3 次独立 `COUNT(DISTINCT)` 排序开销。
+  - 新增幂等迁移 [0022_collection_tasks_perf_index.sql](../../../../infra/postgres/migrations/0022_collection_tasks_perf_index.sql)：为 `achievements (id) INCLUDE (publication_status)` 建立覆盖索引，使单任务详情走 `Index Only Scan`。

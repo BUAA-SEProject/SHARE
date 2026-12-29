@@ -98,7 +98,7 @@ async fn list(
     };
     let (select, t, filter) = if task {
         (
-            tasks::SELECT,
+            tasks::SELECT_LIST,
             "t",
             "($1::uuid IS NULL OR s.public_id=$1) AND ($2::text IS NULL OR t.status=$2)",
         )
