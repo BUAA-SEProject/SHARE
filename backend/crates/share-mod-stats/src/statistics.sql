@@ -1,13 +1,23 @@
 WITH RECURSIVE metadata AS (
     SELECT data_version, generated_at, cutoff_at, status FROM stat_summary_meta
     WHERE summary_key = 'stats:' || $1
-), unfinished_stats AS MATERIALIZED (
-    SELECT outbox_event_id FROM outbox_consumer_deliveries
-    WHERE consumer_name = 'stats_projector' AND consumer_name = $13
-      AND status <> 'succeeded'
+), unfinished_takedowns AS MATERIALIZED (
+    -- 仅追踪尚未完成的硬下架/可见性收紧投递（priority = 1，非 SCHOLAR_MERGED），
+    -- 走 ix_outbox_events_hard_takedown × ix_outbox_deliveries_stats_unfinished 纯索引合并，
+    -- 避免普通 priority = 10 批量写入积压时反选大表回表或击穿预聚合表。
+    SELECT e.id AS outbox_event_id
+    FROM outbox_events e
+    JOIN outbox_consumer_deliveries d ON d.outbox_event_id = e.id
+    WHERE e.priority = 1 AND e.priority = $12
+      AND e.object_kind IN ('achievement', 'scholar')
+      AND e.event_type <> 'SCHOLAR_MERGED'
+      AND d.consumer_name = 'stats_projector' AND d.consumer_name = $13
+      AND d.status <> 'succeeded'
 ), projection_ready AS MATERIALIZED (
-    -- 无筛选时仅做 O(1) 索引探针（ix_achievements_published_type_updated + MATERIALIZED unfinished_stats），
-    -- 彻底阻止优化器反选 Seq Scan outbox_events（从 92,000 buffers 降至 1 buffer）。
+    -- 无筛选时仅做 O(1) 索引探针（ix_achievements_published_type_updated LIMIT 1 + unfinished_takedowns）：
+    -- 1. 下架投递（priority = 1）未完成前严禁使用预聚合；
+    -- 2. 普通异步写入（存在 stats_projector 待消费投递）由下一版汇总吸收，不击穿预聚合；
+    -- 3. 绕过 outbox 的裸 SQL 改表（无待消费投递但 achievements 存在 updated_at > cutoff_at）仍回退主表实时扫描。
     SELECT cardinality($5::uuid[]) = 0 AND cardinality($6::uuid[]) = 0
        AND (
            EXISTS (
@@ -22,15 +32,28 @@ WITH RECURSIVE metadata AS (
        AND EXISTS (
            SELECT 1 FROM metadata m
            WHERE m.status = 'ready' AND EXTRACT(YEAR FROM m.cutoff_at) = EXTRACT(YEAR FROM CURRENT_DATE)
-             AND NOT EXISTS (
-                 SELECT 1 FROM achievements a
-                 WHERE a.type = $2 AND ($1 = 'mixed' OR a.data_scope = $1)
-                   AND a.publication_status = 'published'
-                   AND a.updated_at > m.cutoff_at
+             AND (
+                 EXISTS (
+                     SELECT 1 FROM outbox_consumer_deliveries d
+                     WHERE d.consumer_name = 'stats_projector' AND d.consumer_name = $13
+                       AND d.status <> 'succeeded'
+                 )
+                 OR NOT EXISTS (
+                     SELECT 1 FROM unnest(
+                         CASE WHEN $1 = 'mixed' THEN ARRAY['real','simulated'] ELSE ARRAY[$1] END
+                     ) s(scope)
+                     WHERE (
+                         SELECT a.updated_at FROM achievements a
+                         WHERE a.type = $2 AND a.data_scope = s.scope
+                           AND a.publication_status = 'published'
+                         ORDER BY a.updated_at DESC
+                         LIMIT 1
+                     ) > m.cutoff_at
+                 )
              )
        )
        AND NOT EXISTS (
-           SELECT 1 FROM unfinished_stats d JOIN outbox_events e ON e.id = d.outbox_event_id
+           SELECT 1 FROM unfinished_takedowns d JOIN outbox_events e ON e.id = d.outbox_event_id
            WHERE e.object_kind <> 'scholar'
              AND COALESCE(e.payload->>'change_kind', '') NOT IN ('contribution_link','identity_undo')
              AND ($1 = 'mixed' OR (e.payload->>'data_scope') IS NULL
@@ -338,7 +361,7 @@ SELECT
     (SELECT count(*) FROM topics WHERE public_id = ANY($5)) = cardinality($5)
     AND (SELECT count(*) FROM organizations WHERE public_id = ANY($6)) = cardinality($6) AS references_valid,
     EXISTS (
-        SELECT 1 FROM unfinished_stats d
+        SELECT 1 FROM unfinished_takedowns d
         JOIN outbox_events e ON e.id = d.outbox_event_id
         JOIN candidates a ON a.public_id = e.object_public_id
         WHERE e.object_kind = $14 AND e.priority = $12

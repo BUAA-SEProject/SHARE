@@ -133,6 +133,7 @@ struct Event {
     rebuild_scope: Option<String>,
     object_kind: String,
     object_public_id: uuid::Uuid,
+    #[allow(dead_code)]
     object_version: i64,
     event_type: String,
     payload: serde_json::Value,
@@ -212,11 +213,11 @@ impl Impact {
                 {
                     self.summary_years.insert(0);
                 }
-                // 新建(v1)、下架(ACHIEVEMENT_HIDDEN)或带旧年份的更新可安全分区重算；
-                // 其他更新/合并/拆分可能跨年迁移，安全回退至全量重算。
-                let safe_partitioned = event.object_version == 1
-                    || event.event_type == event_type::ACHIEVEMENT_HIDDEN
-                    || payload.get("before_statistical_year").is_some();
+                // ACHIEVEMENT_UPSERTED / ACHIEVEMENT_HIDDEN 统一进入分区重算路径
+                // （其中无 before_statistical_year 的历史更新事件由下方逐分区 has_drift 校验兜底，
+                // 若存在跨年迁出则自动回退全量重算）；合并/拆分等复杂血缘变更直接走全量重算。
+                let safe_partitioned = event.event_type == event_type::ACHIEVEMENT_UPSERTED
+                    || event.event_type == event_type::ACHIEVEMENT_HIDDEN;
                 if !safe_partitioned {
                     self.full_summaries = true;
                 }
@@ -502,14 +503,23 @@ async fn rebuild(
             } else {
                 dirty_types = impact.summary_types.into_iter().collect();
                 dirty_years = impact.summary_years.into_iter().collect();
-                // 漂移自愈保护：若存在未归并机构或非脏分区总数与权威表不一致（例如手工 SQL 修复），自动回退全量重算。
+                // 漂移自愈保护：若存在未归并机构或任意非脏 (data_scope, achievement_type, stat_year) 分区的
+                // 总数/关键词覆盖数与权威表不一致（例如跨年迁移未带 before_statistical_year 或手工 SQL 修复），
+                // 自动回退全量重算；否则仅重算脏分区，避免百万级热词表反复全删全插。
                 let has_drift: bool = sqlx::query_scalar(&format!(
-                    "SELECT ({MISSING_DIMENSIONS}) OR EXISTS (
-                         SELECT 1 FROM stat_org_yearly y
-                         JOIN organizations o ON o.id = y.organization_id
-                         WHERE o.status = 'merged' AND y.data_scope = ANY($1)
-                     ) OR (
-                         SELECT count(*) FROM achievements a
+                    "WITH actual AS (
+                         SELECT a.data_scope, a.type AS achievement_type,
+                                COALESCE(a.statistical_year, 0)::smallint AS stat_year,
+                                count(*)::bigint AS year_total,
+                                count(*) FILTER (WHERE CASE
+                                    WHEN cardinality(a.keywords) = 0 THEN false
+                                    WHEN char_length(btrim(a.keywords[1])) BETWEEN 1 AND 100 THEN true
+                                    ELSE EXISTS (
+                                        SELECT 1 FROM unnest(a.keywords) words(word)
+                                        WHERE char_length(btrim(word)) BETWEEN 1 AND 100
+                                    )
+                                END)::bigint AS covered_count
+                         FROM achievements a
                          WHERE a.publication_status = 'published'
                            AND a.data_scope = ANY($1)
                            AND (a.statistical_year IS NULL OR a.statistical_year <= EXTRACT(YEAR FROM CURRENT_DATE))
@@ -519,11 +529,25 @@ async fn rebuild(
                                WHERE pv.achievement_id = a.id AND pv.is_grant AND pv.published_on IS NOT NULL
                            ))
                            AND NOT (a.type = ANY($2) AND (a.statistical_year = ANY($3) OR (0 = ANY($3) AND a.statistical_year IS NULL)))
-                     ) <> COALESCE((
-                         SELECT sum(yt.year_total)::bigint FROM stat_yearly_totals yt
+                         GROUP BY a.data_scope, a.type, COALESCE(a.statistical_year, 0)
+                     ), projected AS (
+                         SELECT yt.data_scope, yt.achievement_type, yt.stat_year, yt.year_total, yt.covered_count
+                         FROM stat_yearly_totals yt
                          WHERE yt.data_scope = ANY($1)
                            AND NOT (yt.achievement_type = ANY($2) AND yt.stat_year = ANY($3))
-                     ), 0)"
+                     )
+                     SELECT ({MISSING_DIMENSIONS}) OR EXISTS (
+                         SELECT 1 FROM stat_org_yearly y
+                         JOIN organizations o ON o.id = y.organization_id
+                         WHERE o.status = 'merged' AND y.data_scope = ANY($1)
+                     ) OR EXISTS (
+                         SELECT 1
+                         FROM actual a
+                         FULL OUTER JOIN projected p
+                           USING (data_scope, achievement_type, stat_year)
+                         WHERE COALESCE(a.year_total, 0) <> COALESCE(p.year_total, 0)
+                            OR COALESCE(a.covered_count, 0) <> COALESCE(p.covered_count, 0)
+                     )"
                 ))
                 .bind(&scopes)
                 .bind(&dirty_types)
@@ -756,6 +780,50 @@ mod tests {
         ));
         assert!(changes.summaries && !changes.full);
         assert_eq!(changes.papers, [paper.object_public_id]);
+    }
+
+    #[test]
+    fn achievement_upsert_stays_partitioned_while_lineage_and_dimension_events_stay_full() {
+        let mut upsert_v2 = event(
+            "achievement",
+            event_type::ACHIEVEMENT_UPSERTED,
+            json!({"achievement_type":"paper","statistical_year":2026}),
+        );
+        upsert_v2.object_version = 2;
+        let mut impact = Impact::default();
+        impact.add(&upsert_v2);
+        assert!(impact.summaries && !impact.full_summaries);
+        assert!(impact.summary_types.contains("paper"));
+        assert!(impact.summary_years.contains(&2026));
+
+        let mut cross_year = event(
+            "achievement",
+            event_type::ACHIEVEMENT_UPSERTED,
+            json!({"achievement_type":"paper","statistical_year":2026,"before_statistical_year":2025}),
+        );
+        cross_year.object_version = 3;
+        let mut impact = Impact::default();
+        impact.add(&cross_year);
+        assert!(impact.summaries && !impact.full_summaries);
+        assert!(impact.summary_years.contains(&2025) && impact.summary_years.contains(&2026));
+
+        for (kind, name, payload) in [
+            (
+                "achievement",
+                event_type::ACHIEVEMENT_MERGED,
+                json!({"survivor_id":Uuid::new_v4(),"absorbed_ids":[Uuid::new_v4()]}),
+            ),
+            (
+                "achievement",
+                event_type::ACHIEVEMENT_SPLIT,
+                json!({"original_id":Uuid::new_v4(),"replacement_ids":[Uuid::new_v4()]}),
+            ),
+            ("organization", "ORGANIZATION_MERGED", json!({})),
+        ] {
+            let mut impact = Impact::default();
+            impact.add(&event(kind, name, payload));
+            assert!(impact.summaries && impact.full_summaries, "{kind}/{name}");
+        }
     }
 
     #[test]

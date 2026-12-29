@@ -75,13 +75,23 @@ pub(super) async fn publish(tx: &mut PgTx<'_>, out: &Outcome) -> Result<i64, Sto
     .fetch_one(&mut **tx)
     .await?;
     let claimed = claimed_scholars(tx, out, &scope).await?;
+    let payload = if let Some(before_year) = out.before_statistical_year {
+        json!({
+            "data_scope": scope,
+            "achievement_type": kind,
+            "statistical_year": year,
+            "before_statistical_year": before_year,
+        })
+    } else {
+        json!({"data_scope":scope,"achievement_type":kind,"statistical_year":year})
+    };
     let mut events = vec![OutboxEventInput {
         object_kind: object_kind::ACHIEVEMENT,
         object_public_id: achievement.into_inner(),
         object_version: version,
         event_type: event_type::ACHIEVEMENT_UPSERTED,
         priority: PRIORITY_NORMAL,
-        payload: json!({"data_scope":scope,"achievement_type":kind,"statistical_year":year}),
+        payload,
         consumers: CONSUMERS,
     }];
     for (id, version) in &out.published_scholars {
@@ -169,13 +179,23 @@ pub(super) async fn publish_batch(tx: &mut PgTx<'_>, outcomes: &[Outcome]) -> Re
             .achievement_meta
             .as_ref()
             .ok_or(sqlx::Error::RowNotFound)?;
+        let payload = if let Some(before_year) = out.before_statistical_year {
+            json!({
+                "data_scope": scope,
+                "achievement_type": kind,
+                "statistical_year": year,
+                "before_statistical_year": before_year,
+            })
+        } else {
+            json!({"data_scope":scope,"achievement_type":kind,"statistical_year":year})
+        };
         events.push(OutboxEventInput {
             object_kind: object_kind::ACHIEVEMENT,
             object_public_id: achievement.into_inner(),
             object_version: version,
             event_type: event_type::ACHIEVEMENT_UPSERTED,
             priority: PRIORITY_NORMAL,
-            payload: json!({"data_scope":scope,"achievement_type":kind,"statistical_year":year}),
+            payload,
             consumers: CONSUMERS,
         });
         for &(id, sv) in &out.published_scholars {

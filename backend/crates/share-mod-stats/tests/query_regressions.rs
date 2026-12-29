@@ -2156,3 +2156,142 @@ async fn keyword_upgrade_backfills_dimensions_and_keeps_normal_updates_on_summar
         assert_eq!(refreshed["items"][0]["total_count"], 4);
     }).await;
 }
+
+#[tokio::test]
+async fn normal_achievement_upsert_pending_keeps_statistics_on_summaries_and_partitioned_rebuild() {
+    with_scratch_database(|pool| async move {
+        use outbox_events::{event_type, object_kind};
+        sqlx::raw_sql(
+            "INSERT INTO organizations(canonical_name,normalized_name) VALUES ('甲大学','甲大学');
+             INSERT INTO achievements(public_id,type,title,normalized_title,publication_status,statistical_year,keywords)
+             VALUES ('00000000-0000-0000-0000-000000000201','paper','p2024','p2024','published',2024,ARRAY['alpha']),
+                    ('00000000-0000-0000-0000-000000000202','paper','p2025','p2025','published',2025,ARRAY['beta']);
+             INSERT INTO achievement_organizations(achievement_id,organization_id,raw_organization_name,role_code,confirmed)
+             SELECT a.id,o.id,'甲大学','affiliation',true FROM achievements a CROSS JOIN organizations o;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let state = AppState::new(pool.clone(), AppConfig::from_env().unwrap());
+        let router = app(state.clone());
+        share_mod_stats::run_projector_tick(&state).await.unwrap();
+
+        let stats_uri = "/api/v1/statistics/query";
+        let q = json!({"statistics_query":{"statistic":"institution_ranking","type":"paper"}});
+        let (status, initial) = post(&router, stats_uri, q.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{initial}");
+        assert_eq!(initial["total_achievements"], 2);
+
+        // 模拟普通 priority=10 写入（v=2 且未携带 before_statistical_year，同年更新）：
+        // 1. 投影前，/api/v1/statistics/query 应继续命中 ready 预聚合与缓存（total=2），不被普通写入击穿；
+        // 2. 投影后，同年更新仅走分区重算（2024 分区的 ctid 不变），并推进版本刷新为 total=3。
+        let ctid_2024_before: String = sqlx::query_scalar(
+            "SELECT ctid::text FROM stat_yearly_totals
+             WHERE data_scope='real' AND achievement_type='paper' AND stat_year=2024",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+        let mut tx = pool.begin().await.unwrap();
+        let added: Uuid = sqlx::query_scalar(
+            "INSERT INTO achievements(type,title,normalized_title,publication_status,statistical_year,keywords,version)
+             VALUES ('paper','p2025-new','p2025-new','published',2025,ARRAY['gamma'],2) RETURNING public_id",
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO achievement_organizations(achievement_id,organization_id,raw_organization_name,role_code,confirmed)
+             SELECT a.id,o.id,'甲大学','affiliation',true
+             FROM achievements a CROSS JOIN organizations o WHERE a.public_id=$1",
+        )
+        .bind(added)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        share_storage::publish_outbox_in_tx(
+            &mut tx,
+            share_storage::OutboxEventInput {
+                object_kind: object_kind::ACHIEVEMENT,
+                object_public_id: added,
+                object_version: 2,
+                event_type: event_type::ACHIEVEMENT_UPSERTED,
+                priority: outbox_events::PRIORITY_NORMAL,
+                payload: json!({"data_scope":"real","achievement_type":"paper","statistical_year":2025}),
+                consumers: &[OutboxConsumer::StatsProjector],
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let (status, cached) = post(&router, stats_uri, q.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{cached}");
+        assert_eq!(cached["total_achievements"], 2, "普通写入积压不应击穿预聚合与缓存: {cached}");
+
+        assert_eq!(share_mod_stats::run_projector_tick(&state).await.unwrap(), 1);
+        let ctid_2024_after: String = sqlx::query_scalar(
+            "SELECT ctid::text FROM stat_yearly_totals
+             WHERE data_scope='real' AND achievement_type='paper' AND stat_year=2024",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            ctid_2024_after, ctid_2024_before,
+            "同年 v=2 ACHIEVEMENT_UPSERTED 应走分区重算，不应重写无关年份 2024"
+        );
+        let (status, refreshed) = post(&router, stats_uri, q.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{refreshed}");
+        assert_eq!(refreshed["total_achievements"], 3);
+
+        // 模拟跨年迁移（2024 -> 2025）且未携带 before_statistical_year：
+        // 逐分区 has_drift 必须检出 2024 漂移并自动回退全量重算，避免 2024 残留幽灵计数。
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("UPDATE achievements SET statistical_year=2025, version=2 WHERE public_id=$1")
+            .bind(id(0x201))
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        share_storage::publish_outbox_in_tx(
+            &mut tx,
+            share_storage::OutboxEventInput {
+                object_kind: object_kind::ACHIEVEMENT,
+                object_public_id: id(0x201),
+                object_version: 2,
+                event_type: event_type::ACHIEVEMENT_UPSERTED,
+                priority: outbox_events::PRIORITY_NORMAL,
+                payload: json!({"data_scope":"real","achievement_type":"paper","statistical_year":2025}),
+                consumers: &[OutboxConsumer::StatsProjector],
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(share_mod_stats::run_projector_tick(&state).await.unwrap(), 1);
+        let count_2024: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(sum(year_total), 0)::bigint FROM stat_yearly_totals
+             WHERE data_scope='real' AND achievement_type='paper' AND stat_year=2024",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(count_2024, 0, "跨年迁移未带旧年份时 has_drift 必须回退全量重算清理旧年份");
+
+        // 硬下架 priority=1 必须立刻失效缓存并返回 503 VIEW_REBUILDING。
+        publish(
+            &pool,
+            "UPDATE achievements SET publication_status='hidden', version=3 WHERE public_id='00000000-0000-0000-0000-000000000201'",
+            object_kind::ACHIEVEMENT,
+            event_type::ACHIEVEMENT_HIDDEN,
+            id(0x201),
+            json!({"data_scope":"real","achievement_type":"paper","statistical_year":2025}),
+        )
+        .await;
+        let (status, blocked) = post(&router, stats_uri, q).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{blocked}");
+        assert_eq!(blocked["code"], "VIEW_REBUILDING");
+    })
+    .await;
+}

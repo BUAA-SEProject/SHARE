@@ -256,24 +256,64 @@ impl StatisticsService {
     }
 }
 
-pub(crate) async fn generation(pool: &PgPool, scope: &str) -> Result<Option<Generation>, AppError> {
+pub(crate) async fn generation(
+    pool: &PgPool,
+    scope: &str,
+    kind: &str,
+) -> Result<Option<Generation>, AppError> {
+    // 普通写入由下一版汇总吸收；下架投递（priority = 1）与绕过 outbox 的裸表修改必须立即失效缓存。
+    // 同时用 ix_outbox_events_hard_takedown × ix_outbox_deliveries_stats_unfinished 索引合并与
+    // ix_achievements_published_type_updated LIMIT 1 探针，彻底避免积压期间扫描数万普通事件或全表扫 achievements。
     sqlx::query_as(
-        "WITH unfinished AS MATERIALIZED (
-             SELECT outbox_event_id FROM outbox_consumer_deliveries
-             WHERE consumer_name = 'stats_projector' AND consumer_name = $2
-               AND status <> 'succeeded'
+        "WITH meta AS (
+             SELECT data_version, generated_at, cutoff_at
+             FROM stat_summary_meta
+             WHERE summary_key = 'stats:' || $1 AND status = 'ready'
+               AND EXTRACT(YEAR FROM cutoff_at) = EXTRACT(YEAR FROM CURRENT_DATE)
+         ), unfinished_takedowns AS MATERIALIZED (
+             SELECT e.id AS outbox_event_id
+             FROM outbox_events e
+             JOIN outbox_consumer_deliveries d ON d.outbox_event_id = e.id
+             WHERE e.priority = 1 AND e.priority = $4
+               AND e.object_kind IN ('achievement', 'scholar')
+               AND e.event_type <> 'SCHOLAR_MERGED'
+               AND d.consumer_name = 'stats_projector' AND d.consumer_name = $2
+               AND d.status <> 'succeeded'
          )
-         SELECT data_version, generated_at FROM stat_summary_meta
-         WHERE summary_key = 'stats:' || $1 AND status = 'ready'
-           AND EXTRACT(YEAR FROM cutoff_at) = EXTRACT(YEAR FROM CURRENT_DATE)
-           AND NOT EXISTS (
-               SELECT 1 FROM unfinished d JOIN outbox_events e ON e.id = d.outbox_event_id
-               WHERE e.object_kind <> 'scholar'
-                 AND COALESCE(e.payload->>'change_kind', '') NOT IN ('contribution_link','identity_undo')
-           )",
+         SELECT m.data_version, m.generated_at
+         FROM meta m
+         WHERE NOT EXISTS (
+             SELECT 1 FROM unfinished_takedowns u JOIN outbox_events e ON e.id = u.outbox_event_id
+             WHERE e.object_kind <> 'scholar'
+               AND COALESCE(e.payload->>'change_kind', '') NOT IN ('contribution_link','identity_undo')
+               AND NOT EXISTS (
+                   SELECT 1 FROM stat_summary_meta receipt WHERE receipt.summary_key = 'stats:event:' || e.id
+               )
+         )
+         AND (
+             EXISTS (
+                 SELECT 1 FROM outbox_consumer_deliveries d
+                 WHERE d.consumer_name = 'stats_projector' AND d.consumer_name = $2
+                   AND d.status <> 'succeeded'
+             )
+             OR NOT EXISTS (
+                 SELECT 1 FROM unnest(
+                     CASE WHEN $1 = 'mixed' THEN ARRAY['real','simulated'] ELSE ARRAY[$1] END
+                 ) s(scope)
+                 WHERE (
+                     SELECT a.updated_at FROM achievements a
+                     WHERE a.type = $3 AND a.data_scope = s.scope
+                       AND a.publication_status = 'published'
+                     ORDER BY a.updated_at DESC
+                     LIMIT 1
+                 ) > m.cutoff_at
+             )
+         )",
     )
     .bind(scope)
     .bind(OutboxConsumer::StatsProjector.as_str())
+    .bind(kind)
+    .bind(outbox_events::PRIORITY_VISIBILITY_TIGHTEN)
     .fetch_optional(pool)
     .await
     .map_err(|error| AppError::Internal(error.to_string()))
@@ -290,7 +330,7 @@ pub(crate) async fn query(
     let (kind, role) = filters.normalize()?;
     let scope = scope_name(filters.data_scope);
     let headers = [(header::CONTENT_TYPE, "application/json")];
-    let version = generation(&state.pool, scope).await?;
+    let version = generation(&state.pool, scope, kind).await?;
     // 同一版本的相同查询只执行一次聚合，其余请求无锁直读序列化后的响应。
     let (cache_key, slot) = if let Some(version) = version {
         let key = serde_json::to_string(&filters)
@@ -340,7 +380,7 @@ pub(crate) async fn query(
     );
     // 聚合过程中可能发生投影更新或收到下架事件，旧版本不能缓存这次结果。
     if let (Some(full_key), Some(mut slot)) = (cache_key, slot)
-        && generation(&state.pool, scope).await? == version
+        && generation(&state.pool, scope, kind).await? == version
     {
         *slot = Some(body.clone());
         drop(slot);

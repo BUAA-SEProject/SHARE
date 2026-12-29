@@ -43,6 +43,7 @@ pub(crate) struct VerifiedLink<'a> {
 pub struct Outcome {
     pub(crate) wake_work: Option<i64>,
     pub(crate) achievement_meta: Option<(String, String, Option<i16>)>,
+    pub(crate) before_statistical_year: Option<Option<i16>>,
     pub source_id: Uuid,
     pub published: bool,
     pub disposition: Disposition,
@@ -66,6 +67,7 @@ impl Outcome {
         Self {
             wake_work: None,
             achievement_meta: None,
+            before_statistical_year: None,
             source_id: saved.public_id,
             published: false,
             disposition: if saved.duplicate {
@@ -452,6 +454,7 @@ pub(crate) async fn ingest_in_batch(
     } else {
         Disposition::New
     };
+    out.before_statistical_year = old.map(|prev| prev.year.and_then(|y| i16::try_from(y).ok()));
     out.published = published;
     out.achievement = Some((AchievementId(row.public_id), row.version));
     out.achievement_meta = Some((

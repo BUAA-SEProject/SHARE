@@ -200,3 +200,12 @@ https://github.com/BUAA-SEProject/SHARE/blob/main/openspec/DISPATCH.md 你看这
 - **2026-12-26 隔离库实测结果（`05-real-test-and-coverage.txt` / `05b-per-crate-coverage.txt`）**：
   - `cargo test --workspace` 中 `share-mod-stats` 默认测试 **78 passed / 0 failed / 0 ignored**（`lib` 44 + `collaboration_http` 1 + `collaboration_path` 6 + `query_regressions` 27）。
   - `cargo llvm-cov` 默认测试实测行覆盖率：**93.51%**（5,200 / 5,561 行，区域覆盖率 90.12%，函数覆盖率 90.31%；其中 `lib.rs` **100.00%**、`team_clustering.rs` **99.10%**、`collaboration.rs` **98.10%**、`keyword_insights.rs` **97.01%**、`projector.rs` **93.77%**、`statistics.rs` **93.70%**、`collaboration_store.rs` **93.36%**、`collaboration_http.rs` **92.91%**、`team_atlas.rs` **88.32%**），**达标 ≥80% 且超过 90%**。
+
+## 2026-12-29 · 统计查询缓存/预聚合抗普通写入击穿与分区重算防雪崩（DI21 / AC33 / ADR11）
+
+- **线上问题根因**：批量入库含 `object_version > 1` 更新成果时，`batch_events.rs` 未写入 `before_statistical_year`，导致 `projector.rs` 对每 5,000 条积压批次重复触发 560 万行全量统计重建（单轮 ~340s）；同时 `statistics.rs::generation()` 与 `statistics.sql` 将普通 `priority = 10` 待消费事件视同阻塞，且 `updated_at > cutoff_at` 关联子查询触发 44 万行 `achievements` 全表 Seq Scan，导致 `/api/v1/statistics/query` 缓存与预聚合双失效（实测 6.1s–25.3s）。
+- **修复内容**：
+  - `statistics.rs` / `statistics.sql`：仅对未完成 `priority = 1` 硬下架投递（走 `ix_outbox_events_hard_takedown × ix_outbox_deliveries_stats_unfinished` 索引合并）失效缓存与预聚合；普通 `priority = 10` 异步写入由下一版汇总吸收；绕过 Outbox 的裸 SQL 改表探针改为 `ORDER BY updated_at DESC LIMIT 1` 走 `ix_achievements_published_type_updated` 索引。
+  - `ingest.rs` / `batch_events.rs`：更新成果发布 `ACHIEVEMENT_UPSERTED` 时携带 `before_statistical_year`。
+  - `projector.rs`：`ACHIEVEMENT_UPSERTED` 不再直接强制全量重建，改由按 `(data_scope, achievement_type, stat_year)` 逐分区核对 `year_total` 与 `covered_count` 的 `has_drift` 校验兜底（无漂移走分区重算，跨年迁出漂移自动回退全量重算）。
+- **新增测试**：`projector::tests::achievement_upsert_stays_partitioned_while_lineage_and_dimension_events_stay_full`、`query_regressions::normal_achievement_upsert_pending_keeps_statistics_on_summaries_and_partitioned_rebuild`、更新 `batch_events_tests::each_public_version_uses_its_own_year_and_minimal_payload`。

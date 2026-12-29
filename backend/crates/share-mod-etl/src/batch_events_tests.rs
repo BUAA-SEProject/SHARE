@@ -95,7 +95,12 @@ async fn each_public_version_uses_its_own_year_and_minimal_payload() {
             ),
             (
                 2,
-                json!({"data_scope":"real","achievement_type":"paper","statistical_year":2021})
+                json!({
+                    "data_scope":"real",
+                    "achievement_type":"paper",
+                    "statistical_year":2021,
+                    "before_statistical_year":null
+                })
             ),
         ]
     );
