@@ -349,7 +349,9 @@ pub(crate) async fn query(
     };
 
     let (references_valid, rebuilding, PgJson(mut response)): (bool, bool, PgJson<Value>) =
+        // 通用计划无法折叠空筛选分支，会退回成果全表扫描。缓存未命中时按本次参数规划。
         sqlx::query_as(include_str!("statistics.sql"))
+            .persistent(false)
             .bind(scope)
             .bind(kind)
             .bind(filters.year_from)

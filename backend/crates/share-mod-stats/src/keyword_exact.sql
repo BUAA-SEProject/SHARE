@@ -1,35 +1,13 @@
--- 在各维度内取并集，维度之间取交集。EXISTS 避免重复署名、父子学科放大词频。
-WITH RECURSIVE org_path AS (
-    SELECT id, merged_into_id FROM organizations WHERE public_id = ANY($5)
-    UNION
-    SELECT o.id, o.merged_into_id FROM organizations o JOIN org_path p ON o.id=p.merged_into_id
-), orgs AS (
-    SELECT id FROM org_path WHERE merged_into_id IS NULL
-    UNION
-    SELECT o.id FROM organizations o JOIN orgs p ON o.merged_into_id=p.id
-), subjects AS (
-    SELECT id, system, system_version FROM topics WHERE public_id=ANY($6) AND active
-    UNION
-    SELECT t.id, t.system, t.system_version FROM topics t JOIN subjects p
-      ON t.parent_id=p.id AND t.system=p.system AND t.system_version=p.system_version
-    WHERE t.active
-), candidates AS NOT MATERIALIZED (
+WITH candidates AS MATERIALIZED (
     SELECT a.public_id, a.publication_status, a.statistical_year::integer AS year, a.keywords
     FROM achievements a
-    WHERE a.data_scope=ANY($1) AND a.type=$2 AND a.statistical_year BETWEEN $3 AND $4
+    WHERE ($1::bigint[] IS NULL OR a.id = ANY($1::bigint[]))
+      AND a.data_scope=ANY($2) AND a.type=$3 AND a.statistical_year BETWEEN $4 AND $5
       AND a.statistical_year <= EXTRACT(YEAR FROM CURRENT_DATE)
       AND (a.type <> 'award' OR a.type_details->>'release_status'='official')
       AND (a.type <> 'patent' OR a.type_details->>'granted_on' IS NOT NULL OR EXISTS (
           SELECT 1 FROM patent_publication_versions pv
           WHERE pv.achievement_id=a.id AND pv.is_grant AND pv.published_on IS NOT NULL))
-      AND (cardinality($5::uuid[])=0 OR EXISTS (
-          SELECT 1 FROM achievement_organizations ao JOIN orgs o ON ao.organization_id=o.id
-          WHERE ao.achievement_id=a.id AND ao.confirmed AND
-             (a.type,ao.role_code) IN (('paper','affiliation'),('patent','applicant'),
-              ('patent','rightsholder'),('project','host'),('award','completing_organization'))))
-      AND (cardinality($6::uuid[])=0 OR EXISTS (
-          SELECT 1 FROM achievement_classifications ac JOIN subjects s ON ac.topic_id=s.id
-          WHERE ac.achievement_id=a.id))
 ), works AS MATERIALIZED (
     SELECT year, keywords FROM candidates WHERE publication_status='published'
 )

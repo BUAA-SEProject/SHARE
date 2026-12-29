@@ -16,7 +16,7 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 use uuid::Uuid;
 
 use crate::team_clustering::{
-    Clusters, Label, Member, Paper, Scholar, TeamGranularity, TeamSummary, cluster,
+    Clusters, Label, Member, Paper, Scholar, TeamGranularity, TeamSlice, TeamSummary, cluster,
 };
 use crate::{
     collaboration::{
@@ -658,8 +658,26 @@ impl LocalGraph {
         pool: &PgPool,
         selected: Option<&[Uuid]>,
     ) -> Result<(Self, Visibility), AppError> {
-        let (rebuilding, cutoff_at, version): (bool, _, _) =
-            sqlx::query_as(include_str!("local_visibility.sql"))
+        // 与下方的范围检查共用可重复读快照。没有待处理的硬下架时，省去论文和署名查询的规划。
+        let (cutoff_at, version, pending): (_, i64, bool) = sqlx::query_as(
+            "SELECT CURRENT_TIMESTAMP,
+                (SELECT COALESCE(max(id), 0) FROM outbox_events
+                 WHERE priority = 1 AND priority = $1 AND object_kind IN ('achievement', 'scholar')
+                   AND event_type <> 'SCHOLAR_MERGED'),
+                EXISTS (SELECT 1 FROM outbox_events e
+                    JOIN outbox_consumer_deliveries d ON d.outbox_event_id = e.id
+                    WHERE e.priority = 1 AND e.priority = $1
+                      AND e.object_kind IN ('achievement', 'scholar') AND e.event_type <> 'SCHOLAR_MERGED'
+                      AND d.consumer_name = 'stats_projector' AND d.consumer_name = $2
+                      AND d.status <> 'succeeded')",
+        )
+        .bind(PRIORITY_VISIBILITY_TIGHTEN)
+        .bind(OutboxConsumer::StatsProjector.as_str())
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(db_error)?;
+        if pending
+            && sqlx::query_scalar::<_, bool>(include_str!("local_visibility.sql"))
                 .bind(self.years.0)
                 .bind(self.years.1)
                 .bind(&self.topics)
@@ -669,8 +687,8 @@ impl LocalGraph {
                 .bind(OutboxConsumer::StatsProjector.as_str())
                 .fetch_one(&mut *self.tx)
                 .await
-                .map_err(db_error)?;
-        if rebuilding {
+                .map_err(db_error)?
+        {
             self.tx.rollback().await.map_err(db_error)?;
             return Err(view_rebuilding(pool).await);
         }
@@ -759,7 +777,7 @@ pub(crate) async fn cluster_permit() -> SemaphorePermit<'static> {
 
 /// 直接从切片已加载的 `(scholars, papers)` 内存图精确计算概览种子，
 /// 数学语义与 `overview_seeds_*.sql` 严格等价，避免 `share-projector` 重复扫描全库 6–11s。
-fn compute_overview_seeds(scholars: &[Scholar], papers: &[Paper]) -> OverviewSeeds {
+pub(crate) fn compute_overview_seeds(scholars: &[Scholar], papers: &[Paper]) -> OverviewSeeds {
     let n = scholars.len();
     let mut paper_count = vec![0i64; n];
     let mut activity = vec![0i64; n];
@@ -840,15 +858,19 @@ impl LocalGraph {
         granularity: TeamGranularity,
         permit: SemaphorePermit<'static>,
     ) -> Result<Clusters, AppError> {
-        let (clusters, _) = self.cluster_teams_with_seeds(granularity, permit).await?;
-        Ok(clusters)
+        let (slice, permit) = self.load_team_slice(permit).await?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            cluster(&slice, granularity)
+        })
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))
     }
 
-    pub async fn cluster_teams_with_seeds(
+    pub async fn load_team_slice(
         mut self,
-        granularity: TeamGranularity,
         permit: SemaphorePermit<'static>,
-    ) -> Result<(Clusters, OverviewSeeds), AppError> {
+    ) -> Result<(TeamSlice, SemaphorePermit<'static>), AppError> {
         sqlx::query(if self.organizations.is_none() {
             "SET LOCAL work_mem = '64MB'"
         } else {
@@ -890,7 +912,6 @@ impl LocalGraph {
         self.finish().await?;
         tokio::task::spawn_blocking(move || {
             // 即使请求取消，正在运行的阻塞任务仍占用许可。
-            let _permit = permit;
             let topics: HashMap<_, _> = topics
                 .into_iter()
                 .map(|(key, id, name)| (key, Label { id, name }))
@@ -928,9 +949,7 @@ impl LocalGraph {
                 })
                 .collect();
             drop(authors);
-            let seeds = compute_overview_seeds(&scholars, &papers);
-            let clusters = cluster(scholars, papers, granularity);
-            (clusters, seeds)
+            (TeamSlice::new(scholars, papers), permit)
         })
         .await
         .map_err(|e| AppError::Internal(e.to_string()))

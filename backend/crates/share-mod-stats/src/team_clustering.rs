@@ -348,12 +348,29 @@ fn mode<'a>(labels: impl Iterator<Item = &'a Label>) -> Option<Label> {
         .map(|(_, label)| label.clone())
 }
 
-pub(crate) fn cluster(
-    mut scholars: Vec<Scholar>,
-    papers: Vec<Paper>,
-    granularity: TeamGranularity,
-) -> Clusters {
-    let graph = Graph::from_papers(scholars.len(), &papers);
+pub(crate) struct TeamSlice {
+    pub scholars: Vec<Scholar>,
+    pub papers: Vec<Paper>,
+    graph: Graph,
+}
+
+impl TeamSlice {
+    pub fn new(scholars: Vec<Scholar>, papers: Vec<Paper>) -> Self {
+        let graph = Graph::from_papers(scholars.len(), &papers);
+        Self {
+            scholars,
+            papers,
+            graph,
+        }
+    }
+}
+
+pub(crate) fn cluster(slice: &TeamSlice, granularity: TeamGranularity) -> Clusters {
+    let TeamSlice {
+        scholars,
+        papers,
+        graph,
+    } = slice;
     let groups = graph.teams(granularity);
     let mut owner = vec![usize::MAX; scholars.len()];
     let mut degrees = vec![0; scholars.len()];
@@ -425,7 +442,6 @@ pub(crate) fn cluster(
             }
         }
     }
-    drop(graph);
     drop(extra);
     let mut teams = Vec::with_capacity(groups.len());
     let mut members = HashMap::with_capacity(groups.len());
@@ -473,7 +489,7 @@ pub(crate) fn cluster(
                 .map(|(rank, i)| Member {
                     scholar_id: scholars[i].scholar_id,
                     public_id: scholars[i].public_id,
-                    name: std::mem::take(&mut scholars[i].name),
+                    name: scholars[i].name.clone(),
                     internal_degree: degrees[i],
                     paper_count: counts[i],
                     is_leader: rank < 3,
@@ -508,7 +524,7 @@ pub(crate) fn cluster(
         }
     }
     let total_edges = cross.len();
-    let edges = prune(&teams, cross, &papers);
+    let edges = prune(&teams, cross, papers);
     teams.sort_unstable_by_key(team_rank);
     layout(&mut teams, &edges);
     let size_histogram = [2, 5, 10, 20]
@@ -905,8 +921,10 @@ mod tests {
             })
             .collect();
         cluster(
-            scholars,
-            vec![paper(1, 0..5), paper(2, 5..10), paper(3, 0..60)],
+            &TeamSlice::new(
+                scholars,
+                vec![paper(1, 0..5), paper(2, 5..10), paper(3, 0..60)],
+            ),
             TeamGranularity::Standard,
         )
     }
@@ -952,7 +970,7 @@ mod tests {
             papers.push(paper(51 + i as i64, [leader]));
         }
         papers.push(paper(102, 0..102));
-        let p = cluster(scholars, papers, TeamGranularity::Standard).payload;
+        let p = cluster(&TeamSlice::new(scholars, papers), TeamGranularity::Standard).payload;
         assert_eq!(p.teams.len(), 51);
         assert_eq!(p.edges.len(), 50);
         for (i, e) in p.edges.iter().enumerate() {
@@ -993,7 +1011,7 @@ mod tests {
             let mut later = paper(40, 0..10);
             later.public_id = Uuid::from_u128(100);
             papers.extend([later, paper(41, 0..10)]);
-            let p = cluster(scholars, papers, granularity).payload;
+            let p = cluster(&TeamSlice::new(scholars, papers), granularity).payload;
             assert_eq!(p.teams.len(), 4);
             assert_eq!(p.teams[0].team_id, Uuid::from_u128(1));
             assert_eq!(p.teams[0].paper_count, 12);

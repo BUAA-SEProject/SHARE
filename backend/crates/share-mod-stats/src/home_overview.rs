@@ -1,13 +1,16 @@
-use axum::{Extension, Json, Router, extract::State, routing::get};
+use axum::{
+    Extension, Router, body::Bytes, extract::State, http::header, response::IntoResponse,
+    routing::get,
+};
 use chrono::Utc;
 use serde_json::{Value, json};
 use share_core::{AppError, AppState};
 use sqlx::PgPool;
 use std::{
-    sync::Arc,
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{Mutex, OnceCell};
 
 use crate::{collaboration_store::db_error, keyword_insights, team_atlas::atlas_key};
 
@@ -15,20 +18,49 @@ const TTL: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 struct Cache {
-    current: RwLock<Option<(i64, Instant, Value)>>,
-    refreshing: Arc<Mutex<()>>,
+    current: Option<(i64, Instant, Bytes)>,
+    building: Weak<Build>,
+}
+
+struct Build {
+    visibility: i64,
+    ready: Option<bool>,
+    result: OnceCell<(Bytes, bool)>,
+}
+
+impl Build {
+    async fn run(&self, pool: &PgPool, cache: &Mutex<Cache>) -> (Bytes, bool) {
+        self.result
+            .get_or_init(|| async {
+                let (value, cacheable) = build(pool, self.visibility, self.ready).await;
+                let body = Bytes::from(value.to_string());
+                if cacheable {
+                    let mut cache = cache.lock().await;
+                    if cache
+                        .current
+                        .as_ref()
+                        .is_none_or(|(v, _, _)| *v <= self.visibility)
+                    {
+                        cache.current = Some((self.visibility, Instant::now(), body.clone()));
+                    }
+                }
+                (body, cacheable)
+            })
+            .await
+            .clone()
+    }
 }
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/public/home-overview", get(overview))
-        .layer(Extension(Arc::new(Cache::default())))
+        .layer(Extension(Arc::new(Mutex::new(Cache::default()))))
 }
 
 async fn overview(
     State(state): State<AppState>,
-    Extension(cache): Extension<Arc<Cache>>,
-) -> Result<Json<Value>, AppError> {
+    Extension(cache): Extension<Arc<Mutex<Cache>>>,
+) -> Result<impl IntoResponse, AppError> {
     // 下架后立即换代，旧的学者、成果和星图不能继续参与后台刷新期间的展示。
     let visibility = sqlx::query_scalar::<_, i64>(
         "SELECT COALESCE(max(id),0) FROM outbox_events WHERE priority=1
@@ -41,40 +73,45 @@ async fn overview(
     );
     let visibility = visibility.map_err(db_error)?;
     let ready = match version {
-        Ok(version) => version.is_some(),
+        Ok(version) => Some(version.is_some()),
         Err(error) => {
             tracing::warn!(%error, "首页统计暂不可用，只展示当前可见的内容");
-            return Ok(Json(build(&state.pool, visibility, None).await.0));
+            None
         }
     };
-    if let Some((v, at, body)) = &*cache.current.read().await
-        && *v == visibility
+    let response = |body| ([(header::CONTENT_TYPE, "application/json")], body);
+    let mut slot = cache.lock().await;
+    let running = slot
+        .building
+        .upgrade()
+        .filter(|b| b.visibility == visibility && b.ready == ready);
+    let stale = slot
+        .current
+        .as_ref()
+        .filter(|(v, _, _)| ready == Some(true) && *v == visibility);
+    if let Some((_, at, body)) = stale
+        && (at.elapsed() < TTL || running.is_some())
     {
-        if at.elapsed() >= TTL
-            && let Ok(guard) = cache.refreshing.clone().try_lock_owned()
-        {
-            let cache = cache.clone();
-
-            tokio::spawn(async move {
-                let _guard = guard;
-                if let (body, true) = build(&state.pool, visibility, Some(ready)).await {
-                    *cache.current.write().await = Some((visibility, Instant::now(), body));
-                }
-            });
-        }
-        return Ok(Json(body.clone()));
+        return Ok(response(body.clone()));
     }
-    let _guard = cache.refreshing.lock().await;
-    if let Some((v, _, body)) = &*cache.current.read().await
-        && *v == visibility
-    {
-        return Ok(Json(body.clone()));
+    let stale = stale.map(|(_, _, body)| body.clone());
+    // 只在并发请求之间共享降级结果，后续请求立即重试。
+    let task = running.unwrap_or_else(|| {
+        let task = Arc::new(Build {
+            visibility,
+            ready,
+            result: OnceCell::new(),
+        });
+        slot.building = Arc::downgrade(&task);
+        task
+    });
+    drop(slot);
+    if let Some(body) = stale {
+        tokio::spawn(async move { task.run(&state.pool, &cache).await });
+        return Ok(response(body));
     }
-    let (body, cacheable) = build(&state.pool, visibility, Some(ready)).await;
-    if cacheable {
-        *cache.current.write().await = Some((visibility, Instant::now(), body.clone()));
-    }
-    Ok(Json(body))
+    let (body, _cacheable) = task.run(&state.pool, &cache).await;
+    Ok(response(body))
 }
 
 // 窗口计数和前八名共用一次聚合，两个榜单与学者计数并发执行。
@@ -123,7 +160,7 @@ async fn build(pool: &PgPool, visibility: i64, ready: Option<bool>) -> (Value, b
             Ok(json!([])),
         )
     });
-    let cacheable = ready.is_some()
+    let cacheable = ready == Some(true)
         && totals.is_ok()
         && scholars.is_ok()
         && topics.is_ok()

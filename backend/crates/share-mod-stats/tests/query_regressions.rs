@@ -1317,14 +1317,19 @@ async fn atlas_refresh_is_atomic_and_tightening_precedes_cache_hits() {
         .await
         .unwrap();
         assert_eq!(counts, (4, 20));
+        for scale in ["coarse", "fine"] {
+            let page = get_json(&app, format!("{TEAMS}?granularity={scale}")).await;
+            assert_eq!(page["source"], "atlas");
+        }
         let atlas = get_json(&app, format!("{TEAMS}?q=member10")).await;
         assert_eq!(atlas["source"], "atlas");
         assert_eq!(atlas["matched_team_ids"], json!([id(6)]));
         let detail = format!("{TEAMS}/{}?data_version={}", id(1), atlas["data_version"]);
-        assert_eq!(
-            get_json(&app, detail.clone()).await["nodes"][0]["bridge_teams"][0]["weight"],
-            2
-        );
+        let first = get_json(&app, detail.clone()).await;
+        assert_eq!(first["nodes"][0]["bridge_teams"][0]["weight"], 2);
+        assert_eq!(get_json(&app, detail.clone()).await, first);
+        let limited = get_json(&app, format!("{detail}&limit=10")).await;
+        assert_ne!(first["data_version"], limited["data_version"]);
         hide_bridge(&pool).await;
         for url in [TEAMS, &detail] {
             team_error(
@@ -1537,12 +1542,17 @@ async fn atlas_counts_merged_affiliations_once_and_prunes_below_threshold() {
         ).execute(&pool).await.unwrap();
         assert_eq!(share_mod_stats::refresh_team_atlases(&state).await.unwrap(), 2);
         let counts = || sqlx::query_as::<_, (i64, i64)>(
-            "SELECT (SELECT count(*) FROM coauthor_team_atlas WHERE atlas_key LIKE 'org:%'),
-                    (SELECT count(*) FROM coauthor_team_members WHERE atlas_key LIKE 'org:%')"
+            "SELECT (SELECT count(*) FROM coauthor_team_atlas WHERE atlas_key LIKE 'org:%:real'),
+                    (SELECT count(*) FROM coauthor_team_members WHERE atlas_key LIKE 'org:%:real')"
         ).fetch_one(&pool);
         assert_eq!(counts().await.unwrap(), (1, 20));
         let org: Uuid = sqlx::query_scalar("SELECT public_id FROM organizations WHERE status='active'")
             .fetch_one(&pool).await.unwrap();
+        assert_eq!(share_mod_stats::refresh_team_atlases(&state).await.unwrap(), 0);
+        for scale in ["coarse", "fine"] {
+            let page = get_json(&app(state.clone()), format!("{TEAMS}?org_id={org}&granularity={scale}")).await;
+            assert_eq!(page["source"], "atlas");
+        }
         let page = get_json(&app(state.clone()), format!("{TEAMS}?org_id={org}")).await;
         assert_eq!(page["source"], "atlas");
         assert_eq!(page["eligible_scholar_count"], 10_000);
@@ -1550,6 +1560,10 @@ async fn atlas_counts_merged_affiliations_once_and_prunes_below_threshold() {
             .execute(&pool).await.unwrap();
         share_mod_stats::refresh_team_atlases(&state).await.unwrap();
         assert_eq!(counts().await.unwrap(), (0, 0));
+        for table in ["coauthor_team_atlas", "coauthor_team_members", "coauthor_teams"] {
+            let sql = format!("SELECT count(*) FROM {table} WHERE atlas_key LIKE 'org:%'");
+            assert_eq!(sqlx::query_scalar::<_, i64>(&sql).fetch_one(&pool).await.unwrap(), 0);
+        }
     }).await;
 }
 
@@ -2010,6 +2024,53 @@ async fn atlas_in_memory_overview_seeds_match_sql_overview_exactly() {
         assert_eq!(body_atlas["edges"], body_sql["edges"]);
     })
     .await;
+}
+
+#[tokio::test]
+async fn filtered_statistics_resolve_merged_names_and_intersect_descendants() {
+    with_scratch_database(|pool| async move {
+        sqlx::raw_sql(
+            "INSERT INTO organizations(canonical_name, normalized_name) VALUES ('甲校','甲校'), ('乙校','乙校');
+             INSERT INTO organizations(canonical_name, normalized_name, status, merged_into_id)
+             VALUES ('旧名','旧名','merged',1), ('别名','别名','merged',1);
+             INSERT INTO topics(system,system_version,code,name)
+             VALUES ('topic','topic-v1','root','工学');
+             INSERT INTO topics(system,system_version,code,name,parent_id)
+             VALUES ('topic','topic-v1','child','计算机',1);
+             INSERT INTO achievements(type,title,normalized_title,publication_status,statistical_year)
+             VALUES ('paper','甲','甲','published',2024), ('paper','乙','乙','published',2024),
+                    ('paper','丙','丙','published',2024);
+             INSERT INTO achievement_classifications(achievement_id,topic_id) VALUES (1,2),(2,2);
+             INSERT INTO achievement_organizations(achievement_id,organization_id,raw_organization_name,role_code,confirmed)
+             SELECT a,o,'学校','affiliation',true FROM (VALUES (1,1),(1,4),(2,2),(3,4)) v(a,o);",
+        ).execute(&pool).await.unwrap();
+        let (org, topic): (Uuid, Uuid) = sqlx::query_as(
+            "SELECT o.public_id,t.public_id FROM organizations o,topics t WHERE o.id=3 AND t.id=1"
+        ).fetch_one(&pool).await.unwrap();
+        let router = app(AppState::new(pool, AppConfig::from_env().unwrap()));
+        for (orgs, topics, expected) in [
+            (vec![org], vec![], 2),
+            (vec![], vec![topic], 2),
+            (vec![org], vec![topic], 1),
+        ] {
+            let filters = json!({"organization_ids":orgs, "topic_ids":topics});
+            let (status, body) = post(&router, "/api/v1/statistics/keyword-insights", filters.clone()).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body["total_achievements"], expected);
+            for kind in ["topic_distribution", "institution_ranking", "keyword_trend"] {
+                let mut q = filters.clone();
+                q["statistic"] = json!(kind);
+                let (status, body) = post(&router, "/api/v1/statistics/query", json!({"statistics_query":q})).await;
+                assert_eq!(status, StatusCode::OK, "{body}");
+                assert_eq!(body["unknown_organization_count"], 0);
+                assert_eq!(body["total_achievements"], expected);
+                if kind == "topic_distribution" && !topics.is_empty() {
+                    assert_eq!(body["rows"][0]["topic_id"], json!(topic));
+                    assert_eq!(body["rows"][0]["count"], expected);
+                }
+            }
+        }
+    }).await;
 }
 
 #[tokio::test]

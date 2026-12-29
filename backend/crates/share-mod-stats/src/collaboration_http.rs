@@ -30,10 +30,8 @@ use crate::{
         CLUSTER_SEMAPHORE, EdgeKey, GraphData, GraphEdge, GraphFilters, LocalGraph, Visibility,
         cluster_permit, edge_key, invalid, load_graph, public_evidence, recheck_graph,
     },
-    team_atlas::atlas_key,
-    team_clustering::{
-        MAX_TEAMS, Member, Members, TeamAtlasPayload, TeamGranularity, TeamSummary,
-    },
+    team_atlas::{atlas_key, scale_key},
+    team_clustering::{MAX_TEAMS, Member, Members, TeamAtlasPayload, TeamGranularity, TeamSummary},
 };
 
 const MAX_DISPLAY_NODES: usize = 200;
@@ -331,6 +329,8 @@ struct SnapshotStore {
     team_slots: VecDeque<((OverviewQuery, TeamGranularity), TeamSlot)>,
     teams: VecDeque<Arc<TeamSnapshot>>,
     team_bytes: usize,
+    cached_default_responses: HashMap<i64, HashMap<usize, Bytes>>,
+    details: VecDeque<CachedDetail>,
     /// Oldest first, which is also the order in which they expire.
     issued: VecDeque<Arc<Snapshot>>,
     /// The number of snapshots using each network, by its address.
@@ -382,6 +382,12 @@ impl SnapshotStore {
 
     // 两类快照按签发顺序共用预算，保留刚签发的最后一份。
     fn trim(&mut self) {
+        // 先淘汰可由快照重建的详情，保留证据查询所需的图。
+        while self.bytes + self.team_bytes > self.capacity
+            && let Some(detail) = self.details.pop_front()
+        {
+            self.team_bytes -= detail.body.len();
+        }
         while self.bytes + self.team_bytes > self.capacity
             && self.issued.len() + self.teams.len() > 1
         {
@@ -434,6 +440,8 @@ impl Snapshots {
             team_slots: VecDeque::new(),
             teams: VecDeque::new(),
             team_bytes: 0,
+            cached_default_responses: HashMap::new(),
+            details: VecDeque::new(),
             issued: VecDeque::new(),
             users: HashMap::new(),
             bytes: 0,
@@ -907,7 +915,12 @@ struct TeamSnapshot {
     payload: TeamAtlasPayload,
     membership: Membership,
     bytes: usize,
-    cached_default_responses: Mutex<HashMap<usize, Bytes>>,
+}
+
+struct CachedDetail {
+    key: (Uuid, i64, u16),
+    evidence_version: i64,
+    body: Bytes,
 }
 
 impl TeamSnapshot {
@@ -1043,25 +1056,6 @@ impl TeamSnapshot {
             "generated_at":self.generated_at,"cutoff_at":self.cutoff_at
         })
     }
-
-    fn display_default_bytes(&self, max: usize) -> Result<Bytes, AppError> {
-        if let Ok(cache) = self.cached_default_responses.lock()
-            && let Some(bytes) = cache.get(&max)
-        {
-            return Ok(bytes.clone());
-        }
-        let body = self.display(HashSet::new(), &[], max, "");
-        let bytes = Bytes::from(
-            serde_json::to_vec(&body).map_err(|e| AppError::Internal(e.to_string()))?,
-        );
-        if let Ok(mut cache) = self.cached_default_responses.lock() {
-            if cache.len() >= 8 {
-                cache.clear();
-            }
-            cache.insert(max, bytes.clone());
-        }
-        Ok(bytes)
-    }
 }
 
 impl SnapshotStore {
@@ -1078,7 +1072,11 @@ impl SnapshotStore {
     }
 
     fn pop_team(&mut self) {
-        self.team_bytes -= self.teams.pop_front().unwrap().bytes;
+        let team = self.teams.pop_front().unwrap();
+        self.team_bytes -= team.bytes;
+        if let Some(cache) = self.cached_default_responses.remove(&team.version) {
+            self.team_bytes -= cache.values().map(Bytes::len).sum::<usize>();
+        }
     }
 
     fn expire_teams(&mut self, now: DateTime<Utc>) {
@@ -1089,6 +1087,74 @@ impl SnapshotStore {
 }
 
 impl Snapshots {
+    fn display_default_bytes(&self, team: &TeamSnapshot, max: usize) -> Result<Bytes, AppError> {
+        if let Some(bytes) = self
+            .store()?
+            .cached_default_responses
+            .get(&team.version)
+            .and_then(|cache| cache.get(&max))
+        {
+            return Ok(bytes.clone());
+        }
+        let body = team.display(HashSet::new(), &[], max, "");
+        let bytes =
+            Bytes::from(serde_json::to_vec(&body).map_err(|e| AppError::Internal(e.to_string()))?);
+        let mut store = self.store()?;
+        if store.teams.iter().any(|s| s.version == team.version) {
+            let cache = store
+                .cached_default_responses
+                .entry(team.version)
+                .or_default();
+            if let Some(existing) = cache.get(&max) {
+                return Ok(existing.clone());
+            }
+            let mut freed = 0;
+            if cache.len() == 8 {
+                freed = cache.drain().map(|(_, b)| b.len()).sum();
+            }
+            cache.insert(max, bytes.clone());
+            store.team_bytes = store.team_bytes - freed + bytes.len();
+            store.trim();
+        }
+        Ok(bytes)
+    }
+
+    fn detail(&self, key: (Uuid, i64, u16)) -> Result<Option<Bytes>, AppError> {
+        let mut store = self.store()?;
+        let Some(pos) = store.details.iter().position(|d| d.key == key) else {
+            return Ok(None);
+        };
+        let detail = store.details.remove(pos).unwrap();
+        // 详情中的边证据游标依赖独立快照，快照被淘汰后必须重新签发。
+        if !store
+            .by_version
+            .get(&detail.evidence_version)
+            .is_some_and(|s| s.expires_at > Utc::now() + TimeDelta::minutes(2))
+        {
+            store.team_bytes -= detail.body.len();
+            return Ok(None);
+        }
+        let body = detail.body.clone();
+        store.details.push_back(detail);
+        Ok(Some(body))
+    }
+
+    fn cache_detail(&self, detail: CachedDetail) -> Result<(), AppError> {
+        let mut store = self.store()?;
+        let replace = store
+            .details
+            .iter()
+            .position(|d| d.key == detail.key)
+            .or_else(|| (store.details.len() == 64).then_some(0));
+        if let Some(pos) = replace {
+            store.team_bytes -= store.details.remove(pos).unwrap().body.len();
+        }
+        store.team_bytes += detail.body.len();
+        store.details.push_back(detail);
+        store.trim();
+        Ok(())
+    }
+
     fn team_slot(&self, key: (OverviewQuery, TeamGranularity)) -> Result<TeamSlot, AppError> {
         let mut store = self.store()?;
         if let Some((_, slot)) = store.team_slots.iter().find(|(k, _)| *k == key) {
@@ -1171,11 +1237,8 @@ async fn collaboration_teams(
         year_to: q.year_to,
     };
     let granularity = q.granularity.unwrap_or_default();
-    let atlas = (granularity == TeamGranularity::Standard
-        && q.topic_id.is_none()
-        && q.year_from.is_none()
-        && q.year_to.is_none())
-    .then(|| atlas_key(q.org_id));
+    let atlas = (q.topic_id.is_none() && q.year_from.is_none() && q.year_to.is_none())
+        .then(|| scale_key(&atlas_key(q.org_id), granularity));
 
     // 快路径：先核对可见性与星图版本并尝试无锁命中内存快照，彻底避免 200/500 VU 并发请求在 slot.lock() 上串行排队。
     let (mut graph, mut visibility) = query.visible(&state).await?;
@@ -1316,7 +1379,6 @@ async fn collaboration_teams(
                 payload,
                 membership,
                 bytes: 0,
-                cached_default_responses: Mutex::new(HashMap::new()),
             })?;
             *cached = Some(s.version);
             s
@@ -1325,7 +1387,7 @@ async fn collaboration_teams(
         s
     };
     if text.is_empty() {
-        let bytes = snapshot.display_default_bytes(usize::from(max))?;
+        let bytes = snapshots.display_default_bytes(&snapshot, usize::from(max))?;
         return Ok(([(header::CONTENT_TYPE, "application/json")], bytes).into_response());
     }
     Ok(Json(snapshot.display(
@@ -1342,7 +1404,7 @@ async fn team_detail(
     Extension(snapshots): Extension<Snapshots>,
     path: Result<Path<Uuid>, PathRejection>,
     query: Result<Query<DetailQuery>, QueryRejection>,
-) -> TeamResult {
+) -> Result<axum::response::Response, TeamError> {
     let Path(team_id) = path.map_err(|_| invalid_team("团队编号无效"))?;
     let Query(q) = query.map_err(|_| invalid_team("团队详情参数无效"))?;
     let limit = q.limit.unwrap_or(120);
@@ -1356,6 +1418,12 @@ async fn team_detail(
         return Err(expired().into());
     }
     snapshot.check_generation(&mut graph).await?;
+    let cache_key = (team_id, snapshot.version, limit);
+    let headers = [(header::CONTENT_TYPE, "application/json")];
+    if let Some(body) = snapshots.detail(cache_key)? {
+        graph.finish().await?;
+        return Ok((headers, body).into_response());
+    }
     let team_owned: TeamSummary = match snapshot
         .payload
         .teams
@@ -1440,7 +1508,14 @@ async fn team_detail(
     response["team"] = json!(team);
     response["displayed_members"] = json!(members.len());
     response["truncated"] = json!(members.len() < team.member_count);
-    Ok(Json(response))
+    let body =
+        Bytes::from(serde_json::to_vec(&response).map_err(|e| AppError::Internal(e.to_string()))?);
+    snapshots.cache_detail(CachedDetail {
+        key: cache_key,
+        evidence_version: evidence.version,
+        body: body.clone(),
+    })?;
+    Ok((headers, body).into_response())
 }
 
 async fn team_edge_evidence(
@@ -1542,8 +1617,7 @@ mod tests {
                     cutoff_at: now,
                     eligible: 0,
                     payload: crate::team_clustering::cluster(
-                        vec![],
-                        vec![],
+                        &crate::team_clustering::TeamSlice::new(vec![], vec![]),
                         TeamGranularity::Standard,
                     )
                     .payload,
@@ -1552,12 +1626,17 @@ mod tests {
                         version: 1,
                     },
                     bytes: 0,
-                    cached_default_responses: Mutex::new(HashMap::new()),
                 })
                 .unwrap()
         };
         let first = insert();
+        let bytes = snapshots.display_default_bytes(&first, 1).unwrap();
+        assert_eq!(
+            snapshots.store().unwrap().team_bytes,
+            first.bytes + bytes.len()
+        );
         let last = insert();
+        assert_eq!(snapshots.store().unwrap().team_bytes, last.bytes);
         assert!(snapshots.team(first.version).unwrap().is_none());
         assert!(snapshots.team(last.version).unwrap().is_some());
         let scholar = snapshots

@@ -107,42 +107,60 @@ WITH RECURSIVE metadata AS (
     GROUP BY statistical_year
 ), organization_path(original_id, current_id, next_id, seen) AS (
     SELECT id, id, merged_into_id, ARRAY[id] FROM organizations
-    WHERE cardinality($6::uuid[]) > 0 OR NOT (SELECT institutions FROM projection_modes)
+    WHERE public_id = ANY($6::uuid[])
+       OR (cardinality($6::uuid[]) = 0 AND NOT (SELECT institutions FROM projection_modes))
     UNION ALL
     SELECT path.original_id, o.id, o.merged_into_id, path.seen || o.id
     FROM organization_path path JOIN organizations o ON o.id = path.next_id
     WHERE NOT o.id = ANY(path.seen)
-), organization_resolution AS MATERIALIZED (
-    SELECT original_id, current_id FROM organization_path WHERE next_id IS NULL
 ), selected_organizations AS (
-    SELECT DISTINCT r.current_id
-    FROM organizations o JOIN organization_resolution r ON r.original_id = o.id
-    WHERE o.public_id = ANY($6::uuid[])
+    SELECT DISTINCT current_id FROM organization_path
+    WHERE next_id IS NULL AND cardinality($6::uuid[]) > 0
+), organization_resolution(original_id, current_id) AS (
+    -- 有机构筛选时，从选定的最终机构反查所有并入的旧机构。
+    SELECT original_id, current_id FROM organization_path
+    WHERE next_id IS NULL AND cardinality($6::uuid[]) = 0
+    UNION ALL
+    SELECT current_id, current_id FROM selected_organizations
+    UNION ALL
+    SELECT o.id, r.current_id FROM organization_resolution r
+    JOIN organizations o ON o.merged_into_id = r.original_id
+    WHERE cardinality($6::uuid[]) > 0
 ), topic_path(child_id, ancestor_id, parent_id, system, system_version, seen) AS (
     SELECT id, id, parent_id, system, system_version, ARRAY[id] FROM topics
-    WHERE active AND (cardinality($5::uuid[]) > 0
-        OR ($8 = 'topic_distribution' AND NOT (SELECT topics FROM projection_modes)))
+    WHERE active AND system = $10 AND system_version = $11
+      AND $8 = 'topic_distribution' AND NOT (SELECT topics FROM projection_modes)
     UNION ALL
     SELECT path.child_id, t.id, t.parent_id, path.system, path.system_version, path.seen || t.id
     FROM topic_path path JOIN topics t ON t.id = path.parent_id
     WHERE t.active AND t.system = path.system AND t.system_version = path.system_version
       AND NOT t.id = ANY(path.seen)
 ), selected_topic_descendants AS (
-    SELECT DISTINCT path.child_id
-    FROM topic_path path JOIN topics t ON t.id = path.ancestor_id
-    WHERE t.public_id = ANY($5::uuid[])
+    -- 筛选用的学科可以与分布统计的分类体系不同，沿所选学科向下展开。
+    SELECT id, system, system_version FROM topics WHERE active AND public_id = ANY($5::uuid[])
+    UNION
+    SELECT t.id, t.system, t.system_version FROM topics t
+    JOIN selected_topic_descendants p ON t.parent_id = p.id
+      AND t.system = p.system AND t.system_version = p.system_version
+    WHERE t.active
+), topic_ids AS (
+    SELECT ac.achievement_id FROM achievement_classifications ac
+    WHERE ac.topic_id = ANY(ARRAY(SELECT id FROM selected_topic_descendants))
+), filtered_ids AS MATERIALIZED (
+    SELECT ao.achievement_id FROM achievement_organizations ao
+    WHERE cardinality($6::uuid[]) > 0 AND ao.confirmed AND ao.role_code = $7
+      AND ao.organization_id IS NOT NULL
+      AND ao.organization_id = ANY(ARRAY(SELECT original_id FROM organization_resolution))
+      AND (cardinality($5::uuid[]) = 0 OR ao.achievement_id IN (SELECT achievement_id FROM topic_ids))
+    UNION
+    SELECT achievement_id FROM topic_ids
+    WHERE cardinality($6::uuid[]) = 0 AND cardinality($5::uuid[]) > 0
 ), candidates AS NOT MATERIALIZED (
     SELECT a.* FROM eligible a
-    WHERE (cardinality($5::uuid[]) = 0 OR EXISTS (
-          SELECT 1 FROM achievement_classifications ac JOIN selected_topic_descendants t ON t.child_id = ac.topic_id
-          WHERE ac.achievement_id = a.id
-      ))
-      AND (cardinality($6::uuid[]) = 0 OR EXISTS (
-          SELECT 1 FROM achievement_organizations ao
-          JOIN organization_resolution r ON r.original_id = ao.organization_id
-          JOIN selected_organizations selected ON selected.current_id = r.current_id
-          WHERE ao.achievement_id = a.id AND ao.confirmed AND ao.role_code = $7
-      ))
+    WHERE cardinality($5::uuid[]) = 0 AND cardinality($6::uuid[]) = 0
+    UNION ALL
+    SELECT a.* FROM filtered_ids f JOIN eligible a ON a.id = f.achievement_id
+    WHERE cardinality($5::uuid[]) > 0 OR cardinality($6::uuid[]) > 0
 ), published AS MATERIALIZED (
     SELECT id, data_scope, statistical_year, has_keyword,
            CASE WHEN $8 = 'keyword_trend' AND NOT (SELECT keywords FROM projection_modes)
@@ -176,7 +194,8 @@ WITH RECURSIVE metadata AS (
     SELECT DISTINCT p.id AS achievement_id, r.current_id AS organization_id
     FROM published p JOIN achievement_organizations ao ON ao.achievement_id = p.id
     JOIN organization_resolution r ON r.original_id = ao.organization_id
-    WHERE NOT (SELECT institutions FROM projection_modes) AND ao.confirmed AND ao.role_code = $7
+    WHERE (cardinality($6::uuid[]) = 0 OR $8 = 'institution_ranking')
+      AND NOT (SELECT institutions FROM projection_modes) AND ao.confirmed AND ao.role_code = $7
 ), projected_organizations AS (
     SELECT y.organization_id, sum(y.achievement_count)::bigint AS n
     FROM stat_org_yearly y
@@ -204,7 +223,6 @@ WITH RECURSIVE metadata AS (
     FROM published p JOIN achievement_classifications ac ON ac.achievement_id = p.id
     JOIN topic_path path ON path.child_id = ac.topic_id
     WHERE $8 = 'topic_distribution' AND NOT (SELECT topics FROM projection_modes)
-      AND path.system = $10 AND path.system_version = $11
 ), topic_counts AS (
     SELECT t.public_id, t.name, count(*) AS n
     FROM topic_memberships m JOIN topics t ON t.id = m.topic_id
@@ -396,7 +414,8 @@ SELECT
         'real_count', real_count,
         'simulated_count', total - real_count,
         'unknown_year_count', unknown_years,
-        'unknown_organization_count', CASE WHEN (SELECT institutions FROM projection_modes)
+        'unknown_organization_count', CASE WHEN cardinality($6::uuid[]) > 0 THEN 0
+            WHEN (SELECT institutions FROM projection_modes)
             THEN COALESCE((SELECT n FROM projected_organizations WHERE organization_id = 0), 0)
             ELSE total - (SELECT count(DISTINCT achievement_id) FROM organization_memberships)
         END,

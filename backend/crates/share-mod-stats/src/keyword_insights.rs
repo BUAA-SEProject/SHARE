@@ -32,7 +32,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/statistics/keyword-insights", post(query))
         .layer(Extension(Arc::new(StatisticsService::new(
             128,
-            Duration::from_secs(30),
+            Duration::from_secs(300),
         ))))
 }
 
@@ -101,7 +101,8 @@ pub(crate) async fn generation(pool: &PgPool, scope: &str) -> Result<Option<Gene
         sqlx::query_as(
             "SELECT EXISTS (
                 SELECT 1 FROM outbox_consumer_deliveries d JOIN outbox_events e ON e.id=d.outbox_event_id
-                WHERE d.consumer_name='stats_projector' AND d.status<>'succeeded' AND e.priority=$2
+                WHERE d.consumer_name='stats_projector' AND d.status<>'succeeded' AND e.priority=1 AND e.priority=$2
+                  AND e.object_kind IN ('achievement','scholar') AND e.event_type <> 'SCHOLAR_MERGED'
              ) OR COALESCE(bool_or(status='rebuilding'),false),
              max(data_version) FILTER (WHERE status='ready'), max(generated_at)
              FROM stat_summary_meta WHERE summary_key='stats:'||$1",
@@ -397,14 +398,26 @@ async fn load(pool: &PgPool, q: &Query, ready: bool) -> Result<Value, AppError> 
             .await
             .map_err(db_error)?;
     } else {
+        let ids: Option<Vec<i64>> = if q.organization_ids.is_empty() && q.topic_ids.is_empty() {
+            None
+        } else {
+            Some(
+                sqlx::query_scalar(include_str!("keyword_filtered_ids.sql"))
+                    .bind(&q.organization_ids)
+                    .bind(&q.topic_ids)
+                    .bind(q.kind())
+                    .fetch_all(&mut *tx)
+                    .await
+                    .map_err(db_error)?,
+            )
+        };
         let rows: Vec<(i32, Option<String>, i64, i64)> =
             sqlx::query_as(include_str!("keyword_exact.sql"))
+                .bind(ids)
                 .bind(q.scopes())
                 .bind(q.kind())
                 .bind(q.year_from.unwrap_or(1))
                 .bind(q.year_to.unwrap_or(9999))
-                .bind(&q.organization_ids)
-                .bind(&q.topic_ids)
                 .fetch_all(&mut *tx)
                 .await
                 .map_err(db_error)?;

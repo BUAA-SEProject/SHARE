@@ -32,12 +32,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = build_app(build_app_state(pool, config));
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr, "share-api listening");
-    // 异步预热默认团队星图、合作概览与管理台总览缓存，消除重启后首个用户的冷构建毛刺。
+    // 异步预热首页、默认团队星图、合作概览与管理台总览缓存，消除重启后首个用户的冷构建毛刺。
     let warmup_app = app.clone();
     tokio::spawn(async move {
         use tower::ServiceExt;
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         for path in [
+            "/api/v1/public/home-overview",
             "/api/v1/collaboration/teams",
             "/api/v1/collaboration/overview",
         ] {

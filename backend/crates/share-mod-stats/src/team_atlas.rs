@@ -7,12 +7,28 @@ use sqlx::{PgPool, types::Json};
 use uuid::Uuid;
 
 use crate::{
-    collaboration_store::{LocalGraph, OverviewSeeds, cluster_permit, db_error},
-    team_clustering::{Clusters, MAX_TEAMS, TeamAtlasPayload, TeamGranularity},
+    collaboration_store::{
+        LocalGraph, OverviewSeeds, cluster_permit, compute_overview_seeds, db_error,
+    },
+    team_clustering::{Clusters, MAX_TEAMS, TeamAtlasPayload, TeamGranularity, cluster},
 };
 
 pub(crate) fn atlas_key(org: Option<Uuid>) -> String {
     org.map_or_else(|| "global:real".into(), |id| format!("org:{id}:real"))
+}
+
+const SCALES: [TeamGranularity; 3] = [
+    TeamGranularity::Standard,
+    TeamGranularity::Coarse,
+    TeamGranularity::Fine,
+];
+
+pub(crate) fn scale_key(base: &str, scale: TeamGranularity) -> String {
+    match scale {
+        TeamGranularity::Standard => base.to_owned(),
+        TeamGranularity::Coarse => format!("{base}:coarse"),
+        TeamGranularity::Fine => format!("{base}:fine"),
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -250,7 +266,13 @@ async fn find_large_orgs(pool: &PgPool) -> Result<Vec<Uuid>, AppError> {
 pub async fn refresh_team_atlases(state: &AppState) -> Result<usize, AppError> {
     let pool = &state.pool;
     let orgs = find_large_orgs(pool).await?;
-    let keys: Vec<_> = orgs.iter().map(|&id| atlas_key(Some(id))).collect();
+    let keys: Vec<_> = orgs
+        .iter()
+        .flat_map(|&id| {
+            let base = atlas_key(Some(id));
+            SCALES.map(|scale| scale_key(&base, scale))
+        })
+        .collect();
     let mut tx = pool.begin().await.map_err(db_error)?;
     sqlx::query("DELETE FROM coauthor_team_atlas WHERE atlas_key LIKE 'org:%' AND atlas_key <> ALL($1::text[])")
         .bind(&keys).execute(&mut *tx).await.map_err(db_error)?;
@@ -280,44 +302,43 @@ async fn refresh_single_slice(
     let permit = cluster_permit().await;
     let graph = LocalGraph::open(pool, (None, None), None, org).await?;
     let (mut graph, visibility) = graph.visibility(pool, None).await?;
-    let current: Option<(i64, i64, bool, bool)> = sqlx::query_as(
-        "SELECT graph_version, visibility_ver, core_payload IS NOT NULL, overview_seeds IS NOT NULL
-         FROM coauthor_team_atlas WHERE atlas_key=$1",
+    let version = graph.version;
+    let keys = SCALES.map(|scale| scale_key(key, scale));
+    let current: Vec<String> = sqlx::query_scalar(
+        "SELECT atlas_key FROM coauthor_team_atlas
+         WHERE atlas_key = ANY($1) AND graph_version >= $2 AND visibility_ver = $3
+           AND core_payload IS NOT NULL AND (atlas_key <> $4 OR overview_seeds IS NOT NULL)",
     )
+    .bind(&keys[..])
+    .bind(version)
+    .bind(visibility.version)
     .bind(key)
-    .fetch_optional(&mut *graph.tx)
+    .fetch_all(&mut *graph.tx)
     .await
     .map_err(db_error)?;
-    if let Some((cur_graph, cur_vis, has_core, has_overview)) = current
-        && has_core
-        && cur_vis == visibility.version
-        && (cur_graph, cur_vis) >= (graph.version, visibility.version)
-    {
-        if has_overview {
-            graph.finish().await?;
-            return Ok(false);
-        }
-        // 星图主载荷已是最新版本，仅补齐预计算 overview_seeds，免去重复 50 万学者聚类。
-        let seeds = graph.overview_seeds().await?;
+    if current.len() == keys.len() {
         graph.finish().await?;
-        let rows = sqlx::query(
-            "UPDATE coauthor_team_atlas SET overview_seeds = $3
-             WHERE atlas_key = $1 AND visibility_ver = $2 AND overview_seeds IS NULL",
-        )
-        .bind(key)
-        .bind(visibility.version)
-        .bind(Json(&seeds))
-        .execute(pool)
-        .await
-        .map_err(db_error)?
-        .rows_affected();
-        return Ok(rows > 0);
+        return Ok(false);
     }
-    let version = graph.version;
-    let (clusters, seeds) = graph
-        .cluster_teams_with_seeds(TeamGranularity::Standard, permit)
-        .await?;
-    save(pool, key, version, visibility.version, clusters, seeds).await
+    // 三档共用同一份署名和邻接表。逐档写回后释放成员表，避免同时保留三份聚类结果。
+    let mut loaded = graph.load_team_slice(permit).await?;
+    let mut changed = false;
+    for (scale, key) in SCALES.into_iter().zip(keys) {
+        if current.contains(&key) {
+            continue;
+        }
+        let (slice, clusters, seeds) = tokio::task::spawn_blocking(move || {
+            let seeds = (scale == TeamGranularity::Standard)
+                .then(|| compute_overview_seeds(&loaded.0.scholars, &loaded.0.papers));
+            let clusters = cluster(&loaded.0, scale);
+            (loaded, clusters, seeds)
+        })
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+        loaded = slice;
+        changed |= save(pool, &key, version, visibility.version, clusters, seeds).await?;
+    }
+    Ok(changed)
 }
 
 fn build_core_payload(full: &TeamAtlasPayload) -> TeamAtlasPayload {
@@ -346,7 +367,7 @@ async fn save(
     version: i64,
     visibility: i64,
     clusters: Clusters,
-    seeds: OverviewSeeds,
+    seeds: Option<OverviewSeeds>,
 ) -> Result<bool, AppError> {
     let core = build_core_payload(&clusters.payload);
     let mut tx = pool.begin().await.map_err(db_error)?;
@@ -358,8 +379,9 @@ async fn save(
          payload=excluded.payload,core_payload=excluded.core_payload,
          overview_seeds=excluded.overview_seeds,generated_at=excluded.generated_at
          WHERE (coauthor_team_atlas.graph_version, coauthor_team_atlas.visibility_ver) < (excluded.graph_version, excluded.visibility_ver)
-            OR coauthor_team_atlas.core_payload IS NULL
-            OR coauthor_team_atlas.overview_seeds IS NULL",
+            OR ((coauthor_team_atlas.graph_version, coauthor_team_atlas.visibility_ver) = (excluded.graph_version, excluded.visibility_ver)
+                AND (coauthor_team_atlas.core_payload IS NULL
+                     OR (coauthor_team_atlas.overview_seeds IS NULL AND excluded.overview_seeds IS NOT NULL)))",
     )
     .bind(key)
     .bind(version)
@@ -367,7 +389,7 @@ async fn save(
     .bind(clusters.eligible)
     .bind(clusters.payload.teams.len() as i32)
     .bind(Json(&core))
-    .bind(Json(&seeds))
+    .bind(seeds.as_ref().map(Json))
     .bind(core.total_edges as i64)
     .execute(&mut *tx)
     .await

@@ -178,7 +178,7 @@ pub(crate) fn range_too_large() -> AppError {
     }
 }
 
-/// 两端交替扩展整层，每个学者只记录通往本侧起点的父节点。
+/// 优先扩展较小的一层，大小相同时交替扩展，每个学者只记录通往本侧起点的父节点。
 pub(crate) struct DirectSearch {
     parents: [HashMap<Uuid, Uuid>; 2],
     frontiers: [Vec<Uuid>; 2],
@@ -194,7 +194,10 @@ impl DirectSearch {
         }
     }
 
-    pub fn frontier(&self) -> &[Uuid] {
+    pub fn frontier(&mut self) -> &[Uuid] {
+        if self.frontiers[self.side].len() > self.frontiers[1 - self.side].len() {
+            self.side = 1 - self.side;
+        }
         &self.frontiers[self.side]
     }
 
@@ -296,6 +299,22 @@ mod direct_tests {
         assert_eq!(
             search.advance(vec![(f, d), (f, e)]),
             Some(vec![a, b, e, f, g])
+        );
+    }
+
+    #[test]
+    fn expands_the_smaller_frontier_twice() {
+        let [a, b, c, d, e, f] = [1, 2, 3, 4, 5, 6].map(Uuid::from_u128);
+        let mut search = DirectSearch::new(a, f);
+        assert_eq!(search.advance(vec![(a, c), (a, b)]), None);
+        assert_eq!(search.frontier(), [f]);
+        assert_eq!(search.advance(vec![(f, e)]), None);
+        assert_eq!(search.frontier(), [e]);
+        assert_eq!(search.advance(vec![(e, d)]), None);
+        assert_eq!(search.frontier(), [d]);
+        assert_eq!(
+            search.advance(vec![(d, c), (d, b)]),
+            Some(vec![a, b, d, e, f])
         );
     }
 
