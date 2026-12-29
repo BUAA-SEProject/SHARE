@@ -132,6 +132,11 @@ pub async fn run_batch_worker_tick(state: &AppState) -> Result<usize, AppError> 
     worker::tick(state).await
 }
 
+/// 预热 AI 自动治理总览及覆盖率缓存，供 `share-api` 启动时异步调用。
+pub async fn warmup_ai_governance_cache(pool: &sqlx::PgPool) -> Result<(), AppError> {
+    ai_http::warmup_overview_cache(pool).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

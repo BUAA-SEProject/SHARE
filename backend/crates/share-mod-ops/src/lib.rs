@@ -15,6 +15,7 @@ mod notifications;
 mod notifier;
 mod overview;
 pub use notifier::send_withdraw_token;
+pub use overview::warmup_cache as warmup_overview_cache;
 mod retry;
 
 pub const MODULE_ID: &str = "08-audit-ops";

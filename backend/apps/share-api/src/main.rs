@@ -28,10 +28,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await?;
     ensure_initial_schema(&pool).await?;
 
+    let warmup_pool = pool.clone();
     let app = build_app(build_app_state(pool, config));
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr, "share-api listening");
-    // 异步预热默认团队星图与合作概览缓存，消除重启后首个用户的冷构建毛刺。
+    // 异步预热默认团队星图、合作概览与管理台总览缓存，消除重启后首个用户的冷构建毛刺。
     let warmup_app = app.clone();
     tokio::spawn(async move {
         use tower::ServiceExt;
@@ -56,6 +57,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Err(err) => tracing::warn!(path, error = %err, "startup_cache_warmup_failed"),
                 }
             }
+        }
+        let started = std::time::Instant::now();
+        match share_mod_ops::warmup_overview_cache(&warmup_pool).await {
+            Ok(()) => tracing::info!(
+                path = "/api/v1/admin/overview",
+                latency_ms = started.elapsed().as_millis() as u64,
+                "startup_cache_warmup_completed"
+            ),
+            Err(err) => tracing::warn!(
+                path = "/api/v1/admin/overview",
+                error = %err,
+                "startup_cache_warmup_failed"
+            ),
+        }
+        let started = std::time::Instant::now();
+        match share_mod_etl::warmup_ai_governance_cache(&warmup_pool).await {
+            Ok(()) => tracing::info!(
+                path = "/api/v1/admin/ai/governance/overview",
+                latency_ms = started.elapsed().as_millis() as u64,
+                "startup_cache_warmup_completed"
+            ),
+            Err(err) => tracing::warn!(
+                path = "/api/v1/admin/ai/governance/overview",
+                error = %err,
+                "startup_cache_warmup_failed"
+            ),
         }
     });
     axum::serve(

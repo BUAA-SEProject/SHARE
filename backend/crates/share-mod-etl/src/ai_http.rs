@@ -178,26 +178,35 @@ fn ok(v: Value) -> Reply {
 }
 
 const OVERVIEW_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(20);
+const OVERVIEW_STALE_MAX: std::time::Duration = std::time::Duration::from_secs(300);
+const OVERVIEW_SWR_THRESHOLD: std::time::Duration = std::time::Duration::from_millis(80);
 const COVERAGE_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 const COVERAGE_SWR_THRESHOLD: std::time::Duration = std::time::Duration::from_millis(500);
+const DECISIONS_COUNT_TTL: std::time::Duration = std::time::Duration::from_secs(15);
+const DECISIONS_COUNT_CACHE_THRESHOLD: std::time::Duration = std::time::Duration::from_millis(20);
 
-struct CoverageCacheEntry {
+type DecisionCountKey = (Option<String>, Option<String>, Option<bool>);
+
+struct CachedSnapshot {
     updated_at: std::time::Instant,
     compute_time: std::time::Duration,
     value: Value,
     refreshing: bool,
 }
 
-static OVERVIEW_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, Value)>>> =
+static OVERVIEW_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<CachedSnapshot>>> =
     std::sync::OnceLock::new();
 static OVERVIEW_SINGLEFLIGHT: std::sync::OnceLock<tokio::sync::Mutex<()>> =
     std::sync::OnceLock::new();
-static COVERAGE_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<CoverageCacheEntry>>> =
+static COVERAGE_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<CachedSnapshot>>> =
     std::sync::OnceLock::new();
 static COVERAGE_SINGLEFLIGHT: std::sync::OnceLock<tokio::sync::Mutex<()>> =
     std::sync::OnceLock::new();
+static DECISIONS_COUNT_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<DecisionCountKey, (std::time::Instant, i64)>>,
+> = std::sync::OnceLock::new();
 
-fn overview_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, Value)>> {
+fn overview_cache() -> &'static std::sync::Mutex<Option<CachedSnapshot>> {
     OVERVIEW_CACHE.get_or_init(|| std::sync::Mutex::new(None))
 }
 
@@ -205,7 +214,7 @@ fn overview_singleflight() -> &'static tokio::sync::Mutex<()> {
     OVERVIEW_SINGLEFLIGHT.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
-fn coverage_cache() -> &'static std::sync::Mutex<Option<CoverageCacheEntry>> {
+fn coverage_cache() -> &'static std::sync::Mutex<Option<CachedSnapshot>> {
     COVERAGE_CACHE.get_or_init(|| std::sync::Mutex::new(None))
 }
 
@@ -213,9 +222,18 @@ fn coverage_singleflight() -> &'static tokio::sync::Mutex<()> {
     COVERAGE_SINGLEFLIGHT.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
+fn decisions_count_cache() -> &'static std::sync::Mutex<
+    std::collections::HashMap<DecisionCountKey, (std::time::Instant, i64)>,
+> {
+    DECISIONS_COUNT_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
 fn invalidate_overview_cache() {
     if let Ok(mut guard) = overview_cache().lock() {
         *guard = None;
+    }
+    if let Ok(mut guard) = decisions_count_cache().lock() {
+        guard.clear();
     }
     if let Ok(mut guard) = coverage_cache().lock()
         && let Some(entry) = guard.as_mut()
@@ -257,7 +275,7 @@ async fn compute_coverage(pool: &sqlx::PgPool) -> Result<Value, AppError> {
     .map_err(db)?;
     let elapsed = started.elapsed();
     if let Ok(mut guard) = coverage_cache().lock() {
-        *guard = Some(CoverageCacheEntry {
+        *guard = Some(CachedSnapshot {
             updated_at: std::time::Instant::now(),
             compute_time: elapsed,
             value: coverage.clone(),
@@ -315,27 +333,10 @@ async fn load_coverage(pool: &sqlx::PgPool) -> Result<Value, AppError> {
     compute_coverage(pool).await
 }
 
-pub(crate) async fn overview(
-    State(s): State<AppState>,
-    Extension(r): Extension<RequestId>,
-    h: HeaderMap,
-) -> Reply {
-    authorize(&s, r, &h, true, false).await?;
-    if let Ok(guard) = overview_cache().lock()
-        && let Some((at, cached)) = guard.as_ref()
-        && at.elapsed() < OVERVIEW_CACHE_TTL
-    {
-        return ok(cached.clone());
-    }
-    let _guard = overview_singleflight().lock().await;
-    if let Ok(guard) = overview_cache().lock()
-        && let Some((at, cached)) = guard.as_ref()
-        && at.elapsed() < OVERVIEW_CACHE_TTL
-    {
-        return ok(cached.clone());
-    }
+async fn compute_overview_data(pool: &sqlx::PgPool) -> Result<Value, AppError> {
+    let started = std::time::Instant::now();
     let (coverage, mut data, policy) = tokio::try_join!(
-        load_coverage(&s.pool),
+        load_coverage(pool),
         async {
             sqlx::query_scalar::<_, Value>(
                 "WITH buckets AS (
@@ -369,21 +370,88 @@ pub(crate) async fn overview(
                      )
                  )",
             )
-            .fetch_one(&s.pool)
+            .fetch_one(pool)
             .await
             .map_err(db)
         },
-        Policy::read(&s.pool),
+        Policy::read(pool),
     )?;
     data["coverage"] = coverage;
     let model = ai::configured_model();
     data["llm"] = json!({"configured":model.is_some(),"model":model});
     data["embedding"] = ai::embedding::Provider::load().status();
     data["policy"] = json!(policy);
+    let elapsed = started.elapsed();
     if let Ok(mut guard) = overview_cache().lock() {
-        *guard = Some((std::time::Instant::now(), data.clone()));
+        *guard = Some(CachedSnapshot {
+            updated_at: std::time::Instant::now(),
+            compute_time: elapsed,
+            value: data.clone(),
+            refreshing: false,
+        });
     }
-    ok(data)
+    Ok(data)
+}
+
+pub(crate) async fn warmup_overview_cache(pool: &sqlx::PgPool) -> Result<(), AppError> {
+    let _guard = overview_singleflight().lock().await;
+    compute_overview_data(pool).await.map(|_| ())
+}
+
+pub(crate) async fn overview(
+    State(s): State<AppState>,
+    Extension(r): Extension<RequestId>,
+    h: HeaderMap,
+) -> Reply {
+    authorize(&s, r, &h, true, false).await?;
+    let stale_value = {
+        let mut guard = overview_cache()
+            .lock()
+            .map_err(|_| AppError::Internal("overview cache poisoned".into()))?;
+        if let Some(entry) = guard.as_mut() {
+            let age = entry.updated_at.elapsed();
+            if age < OVERVIEW_CACHE_TTL {
+                return ok(entry.value.clone());
+            }
+            if age < OVERVIEW_STALE_MAX && entry.compute_time >= OVERVIEW_SWR_THRESHOLD {
+                let value = entry.value.clone();
+                let should_spawn = !entry.refreshing;
+                if should_spawn {
+                    entry.refreshing = true;
+                }
+                Some((value, should_spawn))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    if let Some((value, should_spawn)) = stale_value {
+        if should_spawn {
+            let pool = s.pool.clone();
+            tokio::spawn(async move {
+                let _guard = overview_singleflight().lock().await;
+                if let Err(err) = compute_overview_data(&pool).await {
+                    tracing::warn!(error = %err, "AI governance overview background refresh failed");
+                    if let Ok(mut guard) = overview_cache().lock()
+                        && let Some(entry) = guard.as_mut()
+                    {
+                        entry.refreshing = false;
+                    }
+                }
+            });
+        }
+        return ok(value);
+    }
+    let _guard = overview_singleflight().lock().await;
+    if let Ok(guard) = overview_cache().lock()
+        && let Some(entry) = guard.as_ref()
+        && entry.updated_at.elapsed() < OVERVIEW_CACHE_TTL
+    {
+        return ok(entry.value.clone());
+    }
+    ok(compute_overview_data(&s.pool).await?)
 }
 
 pub(crate) async fn policy(
@@ -564,6 +632,48 @@ pub(crate) struct Stream {
     limit: Option<i64>,
     offset: Option<i64>,
 }
+// 生成显式过滤子句（特别将 undone=false 展开为 `d.undone_by_decision_id IS NULL`），
+// 使 PostgreSQL 能命中部分索引 ix_gov_decisions_active_conf_id / ix_gov_decisions_active_id_desc。
+fn build_decision_filter(
+    decided_by_kind: &Option<String>,
+    decision_kind: &Option<String>,
+    undone: Option<bool>,
+    has_pattern: bool,
+) -> (String, usize) {
+    let mut clauses = Vec::new();
+    let mut next_idx = 1usize;
+    if decided_by_kind.is_some() {
+        clauses.push(format!("d.decided_by_kind=${next_idx}"));
+        next_idx += 1;
+    }
+    if decision_kind.is_some() {
+        clauses.push(format!("d.decision_kind=${next_idx}"));
+        next_idx += 1;
+    }
+    match undone {
+        Some(false) => clauses.push("d.undone_by_decision_id IS NULL".into()),
+        Some(true) => clauses.push("d.undone_by_decision_id IS NOT NULL".into()),
+        None => {}
+    }
+    if has_pattern {
+        clauses.push(format!(
+            "(COALESCE(g.display_label,'') ILIKE ${next_idx} ESCAPE '\\'
+              OR COALESCE(d.summary_payload->>'display_label','') ILIKE ${next_idx} ESCAPE '\\'
+              OR COALESCE(d.summary_payload->>'name','') ILIKE ${next_idx} ESCAPE '\\'
+              OR COALESCE(ts.name,'') ILIKE ${next_idx} ESCAPE '\\'
+              OR d.rationale ILIKE ${next_idx} ESCAPE '\\'
+              OR COALESCE(d.model_name,'') ILIKE ${next_idx} ESCAPE '\\')"
+        ));
+        next_idx += 1;
+    }
+    let where_sql = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", clauses.join(" AND "))
+    };
+    (where_sql, next_idx)
+}
+
 pub(crate) async fn stream(
     State(s): State<AppState>,
     Extension(r): Extension<RequestId>,
@@ -591,47 +701,70 @@ pub(crate) async fn stream(
                     .replace('_', "\\_")
             )
         });
+    let (where_sql, next_idx) = build_decision_filter(
+        &q.decided_by_kind,
+        &q.decision_kind,
+        q.undone,
+        pattern.is_some(),
+    );
     let total: i64 = if let Some(ref pat) = pattern {
-        sqlx::query_scalar(
+        let count_sql = format!(
             "SELECT count(*) FROM governance_decisions d
              LEFT JOIN governance_cases g ON g.id=d.case_id
              LEFT JOIN scholars ts ON ts.public_id = COALESCE(
                NULLIF(d.summary_payload->>'survivor_id','')::uuid,
                NULLIF(d.summary_payload->>'scholar_id','')::uuid
              )
-             WHERE ($1::text IS NULL OR d.decided_by_kind=$1)
-               AND ($2::text IS NULL OR d.decision_kind=$2)
-               AND ($3::bool IS NULL OR (d.undone_by_decision_id IS NOT NULL)=$3)
-               AND (
-                 COALESCE(g.display_label,'') ILIKE $4 ESCAPE '\\'
-                 OR COALESCE(d.summary_payload->>'display_label','') ILIKE $4 ESCAPE '\\'
-                 OR COALESCE(d.summary_payload->>'name','') ILIKE $4 ESCAPE '\\'
-                 OR COALESCE(ts.name,'') ILIKE $4 ESCAPE '\\'
-                 OR d.rationale ILIKE $4 ESCAPE '\\'
-                 OR COALESCE(d.model_name,'') ILIKE $4 ESCAPE '\\'
-               )",
-        )
-        .bind(&q.decided_by_kind)
-        .bind(&q.decision_kind)
-        .bind(q.undone)
-        .bind(pat)
-        .fetch_one(&s.pool)
-        .await
-        .map_err(db)?
+             {where_sql}"
+        );
+        let mut query = sqlx::query_scalar::<_, i64>(&count_sql);
+        if let Some(ref v) = q.decided_by_kind {
+            query = query.bind(v);
+        }
+        if let Some(ref v) = q.decision_kind {
+            query = query.bind(v);
+        }
+        query.bind(pat).fetch_one(&s.pool).await.map_err(db)?
     } else {
-        sqlx::query_scalar(
-            "SELECT count(*) FROM governance_decisions d
-             WHERE ($1::text IS NULL OR d.decided_by_kind=$1)
-               AND ($2::text IS NULL OR d.decision_kind=$2)
-               AND ($3::bool IS NULL OR (d.undone_by_decision_id IS NOT NULL)=$3)",
-        )
-        .bind(&q.decided_by_kind)
-        .bind(&q.decision_kind)
-        .bind(q.undone)
-        .fetch_one(&s.pool)
-        .await
-        .map_err(db)?
+        let cache_key = (
+            q.decided_by_kind.clone(),
+            q.decision_kind.clone(),
+            q.undone,
+        );
+        let cached = decisions_count_cache().lock().ok().and_then(|map| {
+            map.get(&cache_key)
+                .filter(|(at, _)| at.elapsed() < DECISIONS_COUNT_TTL)
+                .map(|(_, count)| *count)
+        });
+        if let Some(count) = cached {
+            count
+        } else {
+            let started = std::time::Instant::now();
+            let count_sql = format!("SELECT count(*) FROM governance_decisions d {where_sql}");
+            let mut query = sqlx::query_scalar::<_, i64>(&count_sql);
+            if let Some(ref v) = q.decided_by_kind {
+                query = query.bind(v);
+            }
+            if let Some(ref v) = q.decision_kind {
+                query = query.bind(v);
+            }
+            let count = query.fetch_one(&s.pool).await.map_err(db)?;
+            if started.elapsed() >= DECISIONS_COUNT_CACHE_THRESHOLD
+                && let Ok(mut map) = decisions_count_cache().lock()
+            {
+                if map.len() >= 64 {
+                    map.retain(|_, (at, _)| at.elapsed() < DECISIONS_COUNT_TTL);
+                    if map.len() >= 64 {
+                        map.clear();
+                    }
+                }
+                map.insert(cache_key, (std::time::Instant::now(), count));
+            }
+            count
+        }
     };
+    let limit_idx = next_idx;
+    let offset_idx = next_idx + 1;
     let page_sql = if pattern.is_some() {
         format!(
             "WITH page AS MATERIALIZED (
@@ -643,18 +776,8 @@ pub(crate) async fn stream(
                   NULLIF(d.summary_payload->>'survivor_id','')::uuid,
                   NULLIF(d.summary_payload->>'scholar_id','')::uuid
                 )
-                WHERE ($1::text IS NULL OR d.decided_by_kind=$1)
-                  AND ($2::text IS NULL OR d.decision_kind=$2)
-                  AND ($3::bool IS NULL OR (d.undone_by_decision_id IS NOT NULL)=$3)
-                  AND (
-                    COALESCE(g.display_label,'') ILIKE $4 ESCAPE '\\'
-                    OR COALESCE(d.summary_payload->>'display_label','') ILIKE $4 ESCAPE '\\'
-                    OR COALESCE(d.summary_payload->>'name','') ILIKE $4 ESCAPE '\\'
-                    OR COALESCE(ts.name,'') ILIKE $4 ESCAPE '\\'
-                    OR d.rationale ILIKE $4 ESCAPE '\\'
-                    OR COALESCE(d.model_name,'') ILIKE $4 ESCAPE '\\'
-                  )
-                ORDER BY {order} LIMIT $5 OFFSET $6
+                {where_sql}
+                ORDER BY {order} LIMIT ${limit_idx} OFFSET ${offset_idx}
              ), pending_outbox AS MATERIALIZED (
                 SELECT DISTINCT o.object_kind, o.object_public_id, o.object_version, o.created_at
                 FROM outbox_consumer_deliveries cd
@@ -681,10 +804,8 @@ pub(crate) async fn stream(
         format!(
             "WITH page AS MATERIALIZED (
                 SELECT * FROM governance_decisions d
-                WHERE ($1::text IS NULL OR d.decided_by_kind=$1)
-                  AND ($2::text IS NULL OR d.decision_kind=$2)
-                  AND ($3::bool IS NULL OR (d.undone_by_decision_id IS NOT NULL)=$3)
-                ORDER BY {order} LIMIT $5 OFFSET $6
+                {where_sql}
+                ORDER BY {order} LIMIT ${limit_idx} OFFSET ${offset_idx}
              ), pending_outbox AS MATERIALIZED (
                 SELECT DISTINCT o.object_kind, o.object_public_id, o.object_version, o.created_at
                 FROM outbox_consumer_deliveries cd
@@ -711,11 +832,17 @@ pub(crate) async fn stream(
              ) ORDER BY {order}"
         )
     };
-    let items: Vec<Value> = sqlx::query_scalar(&page_sql)
-        .bind(q.decided_by_kind)
-        .bind(q.decision_kind)
-        .bind(q.undone)
-        .bind(pattern)
+    let mut query = sqlx::query_scalar::<_, Value>(&page_sql);
+    if let Some(ref v) = q.decided_by_kind {
+        query = query.bind(v);
+    }
+    if let Some(ref v) = q.decision_kind {
+        query = query.bind(v);
+    }
+    if let Some(ref pat) = pattern {
+        query = query.bind(pat);
+    }
+    let items: Vec<Value> = query
         .bind(limit)
         .bind(offset)
         .fetch_all(&s.pool)
@@ -876,4 +1003,32 @@ pub(crate) async fn respond(
     tx.commit().await.map_err(db)?;
     invalidate_overview_cache();
     ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_decision_filter;
+
+    #[test]
+    fn decision_filter_emits_partial_index_friendly_predicates() {
+        let (where_sql, next) = build_decision_filter(&None, &None, Some(false), false);
+        assert_eq!(where_sql, "WHERE d.undone_by_decision_id IS NULL");
+        assert_eq!(next, 1);
+
+        let (where_sql, next) = build_decision_filter(
+            &Some("ai".into()),
+            &Some("merge_scholar".into()),
+            Some(false),
+            true,
+        );
+        assert!(where_sql.starts_with(
+            "WHERE d.decided_by_kind=$1 AND d.decision_kind=$2 AND d.undone_by_decision_id IS NULL AND ("
+        ));
+        assert!(where_sql.contains("ILIKE $3"));
+        assert_eq!(next, 4);
+
+        let (where_sql, next) = build_decision_filter(&None, &None, None, false);
+        assert_eq!(where_sql, "");
+        assert_eq!(next, 1);
+    }
 }

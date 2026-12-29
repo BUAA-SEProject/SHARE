@@ -75,3 +75,10 @@
 - **2026-12-26 隔离库实测结果（`05-real-test-and-coverage.txt` / `05b-per-crate-coverage.txt`）**：
   - `cargo test --workspace` 中 `share-mod-ops` 默认测试 **12 passed / 0 failed / 0 ignored**（`lib` 2 + `gen-dataset` 5 + `dead_letters` 4 + `notification_writer` 1）。
   - `cargo llvm-cov` 默认测试实测行覆盖率：**56.12%**（807 / 1,438 行，其中 `dead_letters.rs` **100.00%**、`http_support.rs` **92.73%**、`notifications.rs` **92.38%**、`lib.rs` **88.57%**、`simulated.rs` **87.50%**、`cr02_queries.rs` **80.95%**、`seed.rs` **80.28%**；`notifier.rs`/`retry.rs` 因依赖真实 Mailpit 未在默认纯库覆盖中计入）。
+
+## 7 2026-12-29 线上管理台总览与 AI 治理缓存/索引优化
+
+- **问题现象**：线上（`share.ubaa.top`）`GET /api/v1/admin/overview` 无缓存稳定耗时 `396–942 ms`（`scholars` 计数 `385 ms`）；`GET /api/v1/admin/ai/governance/overview` 重启冷启耗时 `9.96–19.2 s`；`GET /api/v1/admin/ai/governance/decisions` 因默认 `confidence ASC NULLS LAST, id DESC` 缺索引全表扫描 29 万行，P95 达 `2.64 s`（峰值 `6.66 s`）。
+- **修复内容**：
+  - [overview.rs](../../../../backend/crates/share-mod-ops/src/overview.rs) 与 [ai_http.rs](../../../../backend/crates/share-mod-etl/src/ai_http.rs)：增加 `20s TTL + 300s SWR + singleflight` 进程内缓存，并在 [main.rs](../../../../backend/apps/share-api/src/main.rs) 启动异步预热，消除重启冷启毛刺；
+  - [ai_http.rs](../../../../backend/crates/share-mod-etl/src/ai_http.rs) 与迁移 [0023_ai_governance_and_overview_perf.sql](../../../../infra/postgres/migrations/0023_ai_governance_and_overview_perf.sql)：将 `decisions` 过滤展开为显式 SQL 条件（`undone_by_decision_id IS NULL`），新增 `(confidence ASC NULLS LAST, id DESC)` 部分与复合索引，并对无搜索词的 `count(*)` 增加 15s 缓存（写操作自动失效）。
