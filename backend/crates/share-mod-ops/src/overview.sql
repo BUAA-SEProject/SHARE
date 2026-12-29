@@ -22,7 +22,7 @@ WITH catalog AS (
            (SELECT count(*) FROM submissions WHERE status = 'submitted') +
            (SELECT count(*) FROM corrections WHERE status = 'submitted') AS changes,
            (SELECT count(*) FROM privacy_requests WHERE status = 'submitted') AS privacy,
-           (SELECT count(*) FROM review_cases WHERE status = 'open') AS reviews,
+           (SELECT count(*) FROM governance_cases WHERE state = 'needs_human_review') AS reviews,
            (SELECT count(*) FROM ownership_disputes WHERE status = 'open') AS disputes,
            (SELECT count(*) FROM notification_delivery_attempts WHERE is_latest AND status = 'dead') AS dead_letters
 ), pipeline AS (

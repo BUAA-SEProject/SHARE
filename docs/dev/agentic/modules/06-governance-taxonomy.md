@@ -92,3 +92,9 @@
 - **2026-12-26 隔离库实测结果（`05-real-test-and-coverage.txt` / `05b-per-crate-coverage.txt`）**：
   - `cargo test --workspace` 中 `share-mod-governance` 默认测试 **52 passed / 0 failed / 3 ignored**（`lib` 31 + `wave1` 6 + `wave2a` 5 + `wave2b` 10 passed / 3 ignored）。
   - `cargo llvm-cov` 默认测试实测行覆盖率：**76.24%**（4,071 / 5,340 行，区域覆盖率 74.20%，函数覆盖率 81.98%；其中 `lib.rs` **100.00%**、`change_requests.rs` **97.80%**、`field_decisions.rs` **96.27%**、`taxonomy.rs` **95.95%**、`common.rs` **92.16%**、`organizations.rs` **89.86%**、`scholar_tx.rs` **88.95%**、`privacy.rs` **86.45%**、`publications.rs` **85.65%**、`lineage.rs` **85.28%**）。
+
+## 2026-12-26 · 学者姓名富化可逆撤销扩展（DI33 / ADR09）
+
+- **改动范围**：[`scholar_undo.rs`](../../../../backend/crates/share-mod-governance/src/scholar_undo.rs)、迁移 [`0021_scholar_name_enrichment.sql`](../../../../infra/postgres/migrations/0021_scholar_name_enrichment.sql)、[`payload-schemas.json`](../../../../docs/dev/design-input/contracts/payload-schemas.json) 与派生 OpenAPI / 前端类型对齐（[`AdminAiGovernanceView.vue`](../../../../frontend/src/features/console/admin/AdminAiGovernanceView.vue)、[`admin-workspace-api.ts`](../../../../frontend/src/features/console/admin/admin-workspace-api.ts)）。
+- **核心改进**：`undo_decision_tx` 新增对 `decision_kind = "enrich_name"` 的同事务撤销支持，按 `governance_decision_effects` 快照精确恢复学者原 `name`/`normalized_name`/`aliases`、重算 `scholar_name_keys` 并写 `SCHOLAR_UPSERTED` Outbox 刷新检索。
+- **验证结果**：`cargo test -p share-mod-governance --lib` **32 passed / 0 failed**；线上 9 条早期边界倒序提升已基于决策快照完成事务回退并由修复后规则重新提升验证通过。

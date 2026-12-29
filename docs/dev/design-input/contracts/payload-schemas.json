@@ -4218,7 +4218,8 @@
             "merge_scholar",
             "keep_separate",
             "exclude",
-            "undo"
+            "undo",
+            "enrich_name"
           ]
         },
         "decided_by_kind": {

@@ -77,6 +77,15 @@ fn person_conflict(person: &Person, merge: bool) -> Option<UndoConflict> {
     None
 }
 
+fn enrich_name_conflict(person: &Person) -> Option<UndoConflict> {
+    person_conflict(person, false).or_else(|| {
+        let after = &person.after_snapshot;
+        let current = &person.current;
+        (current["name"] != after["name"] || current["aliases"] != after["aliases"])
+            .then_some(UndoConflict::ScholarChanged)
+    })
+}
+
 async fn check_rows(
     tx: &mut PgTx<'_>,
     decision: i64,
@@ -376,6 +385,76 @@ pub async fn undo_decision_tx(
             affected_achievements: vec![],
         });
     }
+    if kind == "enrich_name" {
+        let people = people(tx, decision).await?;
+        let [person] = people.as_slice() else {
+            return Err(conflict());
+        };
+        if let Some(c) = enrich_name_conflict(person) {
+            return Ok(UndoResult::Blocked { conflicts: vec![c] });
+        }
+        let (undo, undo_decision_id) = record_decision(
+            tx,
+            "undo",
+            "human",
+            Some(actor_account_id),
+            None,
+            reason,
+            json!({"decision_id":decision_public_id,"add_exclusion":false}),
+            "v5",
+        )
+        .await?;
+        sqlx::query(
+            "INSERT INTO governance_decision_effects
+             (decision_id,target_kind,target_id,target_public_id,action,before_snapshot)
+             VALUES($1,'scholar',$2,$3,'restore',$4)",
+        )
+        .bind(undo)
+        .bind(person.id)
+        .bind(person.public_id)
+        .bind(&person.current)
+        .execute(&mut **tx)
+        .await
+        .map_err(db)?;
+        sqlx::query(
+            "UPDATE scholars s
+             SET name=p.name,
+                 normalized_name=p.normalized_name,
+                 aliases=coalesce(p.aliases,'{}'::text[]),
+                 version=s.version+1,
+                 updated_at=now()
+             FROM jsonb_populate_record(NULL::scholars,$2) p
+             WHERE s.id=$1",
+        )
+        .bind(person.id)
+        .bind(&person.before_snapshot)
+        .execute(&mut **tx)
+        .await
+        .map_err(db)?;
+        finish_effects(tx, undo).await?;
+        sqlx::query("UPDATE governance_decisions SET undone_by_decision_id=$2 WHERE id=$1")
+            .bind(decision)
+            .bind(undo)
+            .execute(&mut **tx)
+            .await
+            .map_err(db)?;
+        let change = identity_change(&[person.public_id], &[person.public_id], &[]);
+        emit_change(
+            tx,
+            Target::Scholar,
+            person.public_id,
+            PRIORITY_VISIBILITY_TIGHTEN,
+            false,
+            Some(&change),
+        )
+        .await?;
+        return Ok(UndoResult::Undone {
+            undo_decision_id,
+            restored_contributions: 0,
+            restored_scholars: vec![person.public_id],
+            affected_achievements: vec![],
+        });
+    }
     let merge = match kind.as_str() {
         "link_contributions" => false,
         "merge_scholar" => true,
@@ -530,5 +609,56 @@ mod tests {
         );
         assert_eq!(merged["affected_scholar_ids"].as_array().unwrap().len(), 2);
         assert_eq!(restored["affected_achievement_ids"], json!([work]));
+    }
+
+    #[test]
+    fn enrich_name_conflict_detects_name_or_alias_drift_only() {
+        let after = json!({
+            "name": "黄晓军",
+            "normalized_name": "黄晓军",
+            "aliases": ["Xiao-Jun Huang", "Xiaojun Huang"],
+            "publication_status": "published",
+            "version": 2,
+            "merged_into_id": null
+        });
+        let mut person = Person {
+            id: 1,
+            public_id: Uuid::new_v4(),
+            before_snapshot: json!({
+                "name": "Xiao-Jun Huang",
+                "normalized_name": "xiao-jun huang",
+                "aliases": ["Xiaojun Huang"]
+            }),
+            after_snapshot: after.clone(),
+            current: after.clone(),
+            protected: false,
+            hidden_after: false,
+        };
+        // 版本递增或无关字段变化不阻塞 enrich_name 撤销
+        person.current["version"] = json!(4);
+        person.current["biography"] = json!("新增简介");
+        assert_eq!(enrich_name_conflict(&person), None);
+
+        // 主名在富化后又被修改 -> ScholarChanged
+        person.current["name"] = json!("黄小军");
+        assert_eq!(
+            enrich_name_conflict(&person),
+            Some(UndoConflict::ScholarChanged)
+        );
+
+        // 别名在富化后又被修改 -> ScholarChanged
+        person.current = after;
+        person.current["aliases"] = json!(["Xiao-Jun Huang", "Xiaojun Huang", "X. Huang"]);
+        assert_eq!(
+            enrich_name_conflict(&person),
+            Some(UndoConflict::ScholarChanged)
+        );
+
+        // 权属变更优先报告 OwnershipChanged
+        person.protected = true;
+        assert_eq!(
+            enrich_name_conflict(&person),
+            Some(UndoConflict::OwnershipChanged)
+        );
     }
 }

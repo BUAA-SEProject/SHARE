@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -32,7 +32,19 @@ import {
 } from './admin-workspace-api'
 
 type TabId = 'overview' | 'cases' | 'decisions'
-const activeTab = ref<TabId>('overview')
+const route = useRoute()
+function resolveTab(raw: unknown): TabId {
+  return raw === 'cases' || raw === 'decisions' || raw === 'overview' ? raw : 'overview'
+}
+const activeTab = ref<TabId>(resolveTab(route.query.tab))
+watch(
+  () => route.query.tab,
+  (tab) => {
+    if (tab === 'cases' || tab === 'decisions' || tab === 'overview') {
+      activeTab.value = tab
+    }
+  },
+)
 
 // ===== Overview & Policy =====
 const overview = ref<AiGovernanceOverview | null>(null)
@@ -299,7 +311,7 @@ const decisionsLoading = ref(false)
 const decisionsError = ref('')
 const decisionSort = ref<'confidence_asc' | 'newest'>('confidence_asc')
 const decisionSource = ref<'' | 'ai' | 'rule' | 'human' | 'scholar_self'>('')
-const decisionKind = ref<'' | 'link_contributions' | 'merge_scholar' | 'keep_separate' | 'undo'>('')
+const decisionKind = ref<'' | 'link_contributions' | 'merge_scholar' | 'keep_separate' | 'enrich_name' | 'undo'>('')
 const hideUndone = ref(true)
 const decisionSearch = ref('')
 const appliedDecisionSearch = ref('')
@@ -355,6 +367,7 @@ const decisionKindLabels: Record<string, string> = {
   link_contributions: '成果归属',
   merge_scholar: '学者合并',
   keep_separate: '保持独立',
+  enrich_name: '中文名规范化',
   exclude: '写入排除',
   undo: '撤销操作',
 }
@@ -436,7 +449,8 @@ function submitDecisionsJump() {
 function openUndoConfirm(item: AiGovernanceDecisionItem) {
   delete undoConflictById[item.id]
   undoConfirmId.value = item.id
-  undoAddExclusion.value = item.decision_kind !== 'keep_separate'
+  const noExcl = item.decision_kind === 'keep_separate' || item.decision_kind === 'enrich_name'
+  undoAddExclusion.value = !noExcl
 }
 
 async function executeUndo(item: AiGovernanceDecisionItem) {
@@ -444,7 +458,8 @@ async function executeUndo(item: AiGovernanceDecisionItem) {
   delete undoConflictById[item.id]
   bannerNotice.value = ''
   try {
-    const addExcl = item.decision_kind === 'keep_separate' ? false : undoAddExclusion.value
+    const noExcl = item.decision_kind === 'keep_separate' || item.decision_kind === 'enrich_name'
+  const addExcl = noExcl ? false : undoAddExclusion.value
     const res = await undoAiGovernanceDecision(item.id, {
       add_exclusion: addExcl,
       reason:
@@ -1290,6 +1305,7 @@ onUnmounted(() => {
           <option value="link_contributions">成果归属</option>
           <option value="merge_scholar">学者合并</option>
           <option value="keep_separate">保持独立</option>
+          <option value="enrich_name">中文名规范化</option>
           <option value="undo">撤销记录</option>
         </select>
 
@@ -1451,7 +1467,8 @@ onUnmounted(() => {
                   !d.undone &&
                   (d.decision_kind === 'link_contributions' ||
                     d.decision_kind === 'merge_scholar' ||
-                    d.decision_kind === 'keep_separate')
+                    d.decision_kind === 'keep_separate' ||
+                    d.decision_kind === 'enrich_name')
                 "
                 type="button"
                 class="btn-secondary btn-sm"
@@ -1470,12 +1487,15 @@ onUnmounted(() => {
             class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-sm)] border border-sem-warn/30 bg-sem-warn-bg/50 px-3.5 py-2.5"
           >
             <label
-              v-if="d.decision_kind !== 'keep_separate'"
+              v-if="d.decision_kind !== 'keep_separate' && d.decision_kind !== 'enrich_name'"
               class="inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-ink"
             >
               <input v-model="undoAddExclusion" type="checkbox" class="h-3.5 w-3.5 accent-brand" />
               <span>同时标记为不是同一人（写入排除记忆）</span>
             </label>
+            <span v-else-if="d.decision_kind === 'enrich_name'" class="text-[12.5px] text-ink">
+              确认撤销此条中文名规范化并还原学者原姓名与别名？
+            </span>
             <span v-else class="text-[12.5px] text-ink">
               确认撤销此条保持独立判定并移除排除记录？
             </span>

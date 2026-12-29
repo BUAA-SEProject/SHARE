@@ -440,7 +440,7 @@ export interface AiGovernanceDecisionItem {
   display_label?: string
   target_scholar_id?: string | null
   target_scholar_name?: string | null
-  decision_kind: 'link_contributions' | 'merge_scholar' | 'keep_separate' | 'exclude' | 'undo'
+  decision_kind: 'link_contributions' | 'merge_scholar' | 'keep_separate' | 'enrich_name' | 'exclude' | 'undo'
   decided_by_kind: 'rule' | 'ai' | 'human' | 'scholar_self'
   actor: string | null
   actor_id: string | null

@@ -3728,7 +3728,7 @@ export interface components {
             target_scholar_id: string | null;
             target_scholar_name: string | null;
             /** @enum {string} */
-            decision_kind: "link_contributions" | "merge_scholar" | "keep_separate" | "exclude" | "undo";
+            decision_kind: "link_contributions" | "merge_scholar" | "keep_separate" | "exclude" | "undo" | "enrich_name";
             /** @enum {string} */
             decided_by_kind: "rule" | "ai" | "human" | "scholar_self";
             actor: string | null;

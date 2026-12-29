@@ -17,10 +17,12 @@ import {
 import { apiClient } from '../../../api/client'
 import { expectData, useRequest } from '../console-api'
 import { showDate, type Schemas } from './admin-data'
+import { listAiGovernanceCases } from './admin-workspace-api'
 
 type Overview = Schemas['Resp_AdminOverview']
 
 const data = ref<Overview | null>(null)
+const aiExceptionCount = ref<number | null>(null)
 const { pending, error, run } = useRequest()
 
 const statusLabels: Record<string, string> = {
@@ -48,6 +50,10 @@ const totalPendingReviews = computed(() => {
   return (q.claims ?? 0) + (q.changes ?? 0) + (q.privacy ?? 0) + (q.disputes ?? 0)
 })
 
+const exceptionReviewsCount = computed(
+  () => aiExceptionCount.value ?? data.value?.pending_queues.reviews ?? 0,
+)
+
 const actionItems = computed(() => {
   const q = data.value?.pending_queues
   if (!q) return []
@@ -56,13 +62,20 @@ const actionItems = computed(() => {
     { label: '待审归属争议', count: q.disputes ?? 0, to: { path: '/console/admin/inbox', query: { kind: 'dispute' } }, icon: AlertTriangle, tone: 'warn' },
     { label: '待审补录与更正', count: q.changes ?? 0, to: { path: '/console/admin/inbox', query: { kind: 'submission' } }, icon: FileCheck2, tone: 'brand' },
     { label: '待审隐私异议', count: q.privacy ?? 0, to: { path: '/console/admin/inbox', query: { kind: 'privacy' } }, icon: AlertTriangle, tone: 'danger' },
-    { label: 'AI 自动治理与复核', count: q.reviews ?? 0, to: { path: '/console/admin/ai-governance' }, icon: Sparkles, tone: 'warn' },
+    { label: 'AI 例外裁决', count: exceptionReviewsCount.value, to: { path: '/console/admin/ai-governance', query: { tab: 'cases' } }, icon: Sparkles, tone: 'warn' },
     { label: '邮件投递死信', count: q.dead_letters ?? 0, to: { path: '/console/admin/catalog', query: { tab: 'dead-letters' } }, icon: MailWarning, tone: 'danger' },
   ]
 })
 
 async function load() {
-  const res = await run(async () => expectData(await apiClient.GET('/admin/overview')))
+  const res = await run(async () => {
+    const [overviewRes, casesRes] = await Promise.all([
+      apiClient.GET('/admin/overview'),
+      listAiGovernanceCases({ state: 'needs_human_review', limit: 1 }).catch(() => null),
+    ])
+    aiExceptionCount.value = typeof casesRes?.total === 'number' ? casesRes.total : null
+    return expectData(overviewRes)
+  })
   if (res) data.value = res
 }
 
@@ -141,7 +154,7 @@ onMounted(load)
             {{ totalPendingReviews.toLocaleString('zh-CN') }}
           </div>
           <div class="text-[11.5px] text-ink-secondary tabular-nums">
-            质量复核 {{ data.pending_queues.reviews.toLocaleString('zh-CN') }} · 死信 {{ data.pending_queues.dead_letters }}
+            例外裁决 {{ exceptionReviewsCount.toLocaleString('zh-CN') }} · 死信 {{ data.pending_queues.dead_letters }}
           </div>
         </RouterLink>
 

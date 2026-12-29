@@ -210,7 +210,7 @@ const form = reactive({
   yearFrom: 2022 as number | null,
   yearTo: 2026 as number | null,
   impactTier: 'top_10_percent' as 'top_10_percent' | 'top_1_percent' | 'all',
-  workTypes: ['article', 'conference-paper', 'preprint'] as string[],
+  workTypes: ['article', 'conference-paper', 'preprint', 'review'] as string[],
   lensApplicantsText: '',
   lensGrantedOnly: true,
   lensJurisdictionsText: 'CN, US',
@@ -951,6 +951,10 @@ onUnmounted(() => window.clearInterval(timer))
               <label class="inline-flex cursor-pointer items-center gap-1.5">
                 <input v-model="form.workTypes" type="checkbox" value="preprint" class="accent-brand" />
                 <span>预印本</span>
+              </label>
+              <label class="inline-flex cursor-pointer items-center gap-1.5">
+                <input v-model="form.workTypes" type="checkbox" value="review" class="accent-brand" />
+                <span>综述论文</span>
               </label>
             </div>
           </template>
