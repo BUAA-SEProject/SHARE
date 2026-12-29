@@ -972,16 +972,22 @@ impl Block {
                     .orcid
                     .as_ref()
                     .is_some_and(|o| !m_orcids.is_empty() && !m_orcids.contains(o));
+                let same_paper_occupied = m.works.contains(&c.work);
                 let name_conflict = !m.credit_name_compatible(&c.name);
-                if orcid_conflict || (name_conflict && !same_auth_orcid) {
-                    polluted.push(m_id);
+                // 若 m 已在同篇论文上占坑且姓名与当前署名不兼容（例如 OpenAlex 将同篇另一作者的 Author ID
+                // 及其 ORCID 误贴到了当前作者行上），即使抄来的 ORCID 相同也必属污染映射。
+                if orcid_conflict || (name_conflict && (!same_auth_orcid || same_paper_occupied)) {
+                    polluted.push((m_id, same_paper_occupied && same_auth_orcid));
                 }
             }
             if polluted.is_empty() {
                 continue;
             }
-            for id in polluted {
+            for (id, clear_copied_orcid) in polluted {
                 c.mapped.remove(&id);
+                if clear_copied_orcid {
+                    c.orcid = None;
+                }
             }
             c.polluted_mapping_dropped = true;
             if c.mapped.is_empty()

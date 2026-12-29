@@ -906,11 +906,16 @@ async fn raw_teams_filtering_and_competition() {
         b.solve(&m, &settings()).await.unwrap().links[0].review,
         None
     );
+    // 同篇占坑且姓名不兼容，即使 OpenAlex 把占坑学者的 ORCID 一并错贴到当前署名行，也应视为污染映射剥离并清除错贴 ORCID。
+    b.people[1].orcid = Some("0000-0001-7665-1174".into());
+    b.credits[0].orcid = Some("0000-0001-7665-1174".into());
     b.credits[0].mapped.insert(2);
     let polluted_same_paper = b.solve(&m, &settings()).await.unwrap();
     assert_eq!(polluted_same_paper.links[0].review, None);
     assert!(polluted_same_paper.links[0].allow_polluted_mapping_override);
     assert!(!polluted_same_paper.links[0].duplicate_same_paper);
+    b.people[1].orcid = None;
+    b.credits[0].orcid = None;
 
     b.people[1].name = "王超".into();
     let dup_same_paper = b.solve(&m, &settings()).await.unwrap();

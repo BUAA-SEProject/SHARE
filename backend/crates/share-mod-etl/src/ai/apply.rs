@@ -139,13 +139,18 @@ async fn polluted_mapping_override_allowed(
         aliases: Vec<String>,
         orcid: Option<String>,
         observed: Vec<String>,
+        same_paper_occupied: bool,
     }
     let rows: Vec<ConflictMap> = sqlx::query_as(
         "SELECT sm.status AS sm_status, s.data_scope AS scholar_scope, s.publication_status AS pub_status,
                 s.name, s.aliases, s.orcid,
                 ARRAY(SELECT DISTINCT c2.evidence->0->>'orcid' FROM contributions c2
                       WHERE c2.scholar_id=s.id AND c2.status='confirmed'
-                        AND c2.evidence->0->>'orcid' IS NOT NULL) AS observed
+                        AND c2.evidence->0->>'orcid' IS NOT NULL) AS observed,
+                EXISTS(SELECT 1 FROM contributions c3
+                       WHERE c3.achievement_id=x.achievement_id
+                         AND c3.scholar_id=s.id
+                         AND c3.status='confirmed') AS same_paper_occupied
          FROM contributions x
          JOIN scholar_source_mappings sm ON sm.external_author_key=x.source_author_key
          JOIN scholars s ON s.id=sm.scholar_id
@@ -194,7 +199,7 @@ async fn polluted_mapping_override_allowed(
             !credit_orcids.is_empty() && !s_orcids.is_empty() && !credit_orcids.is_subset(&s_orcids);
         let name_conflict =
             !name_key::scholar_credit_name_compatible(&row.name, &row.aliases, raw_name);
-        if !(orcid_conflict || (name_conflict && !same_auth_orcid)) {
+        if !(orcid_conflict || (name_conflict && (!same_auth_orcid || row.same_paper_occupied))) {
             return Ok(false);
         }
     }
