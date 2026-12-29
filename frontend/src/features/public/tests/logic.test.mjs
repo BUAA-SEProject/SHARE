@@ -5,6 +5,7 @@ import {
   defaultOrganizationRole,
   explanationRows,
   fieldLabel,
+  formatBilingualScholarName,
   formatPercent,
   rolesForAchievementType,
   sortLabels,
@@ -511,4 +512,128 @@ test('门户首页概览与热词洞察：完整年份序列零断线、四类�
     'INVALID_INPUT',
     422,
   )
+})
+
+test('学者双语姓名格式化：混排双语、空格倒序与既有行为', () => {
+  // 混排双语主名（OpenAlex <given> <hanGiven> <family> <hanFamily>）
+  assert.deepEqual(formatBilingualScholarName('Mingpu 明普 Qin 秦', []), {
+    primary: '秦明普',
+    secondary: 'Mingpu Qin',
+    remainingAliases: [],
+  })
+  assert.deepEqual(formatBilingualScholarName('Xiao-Feng 晓锋 Wang 王', ['Xiao-Feng Wang', 'X. Wang']), {
+    primary: '王晓锋',
+    secondary: 'Xiao-Feng Wang',
+    remainingAliases: ['X. Wang'],
+  })
+  assert.deepEqual(formatBilingualScholarName('Kaiyue 凯玥 WU 吴'), {
+    primary: '吴凯玥',
+    secondary: 'Kaiyue WU',
+    remainingAliases: [],
+  })
+  assert.deepEqual(formatBilingualScholarName('X. C. 小聪 Ai 艾'), {
+    primary: '艾小聪',
+    secondary: 'X. C. Ai',
+    remainingAliases: [],
+  })
+
+  // 英文主名 + 混排双语别名（别名不留在 remainingAliases 中）
+  assert.deepEqual(formatBilingualScholarName('Pei Wang', ['Pei 培 Wang 王']), {
+    primary: '王培',
+    secondary: 'Pei Wang',
+    remainingAliases: [],
+  })
+  assert.deepEqual(formatBilingualScholarName('Pei Wang', ['Pei 培 Wang 王', '王培', 'P. Wang']), {
+    primary: '王培',
+    secondary: 'Pei Wang',
+    remainingAliases: ['P. Wang'],
+  })
+
+  // 括号双语格式
+  assert.deepEqual(formatBilingualScholarName('张三 (Zhang San)'), {
+    primary: '张三',
+    secondary: 'Zhang San',
+    remainingAliases: [],
+  })
+  assert.deepEqual(formatBilingualScholarName('Zhang San (张三)'), {
+    primary: '张三',
+    secondary: 'Zhang San',
+    remainingAliases: [],
+  })
+  assert.deepEqual(formatBilingualScholarName('Zhang San（张三）'), {
+    primary: '张三',
+    secondary: 'Zhang San',
+    remainingAliases: [],
+  })
+
+  // 混排双语但姓在前 / 复姓 / 双常见姓由纯中文别名消歧
+  assert.deepEqual(formatBilingualScholarName('Zhang 张 San 三'), {
+    primary: '张三',
+    secondary: 'Zhang San',
+    remainingAliases: [],
+  })
+  assert.deepEqual(formatBilingualScholarName('Wang 王 Lei 雷', ['王雷']), {
+    primary: '王雷',
+    secondary: 'Wang Lei',
+    remainingAliases: [],
+  })
+  assert.deepEqual(formatBilingualScholarName('Xiu 修 Ouyang 欧阳'), {
+    primary: '欧阳修',
+    secondary: 'Xiu Ouyang',
+    remainingAliases: [],
+  })
+  assert.deepEqual(formatBilingualScholarName('Ouyang 欧阳 Xiu 修'), {
+    primary: '欧阳修',
+    secondary: 'Ouyang Xiu',
+    remainingAliases: [],
+  })
+
+  // 纯汉字空格分隔（倒序修正 vs 正常顺序保持）
+  assert.deepEqual(formatBilingualScholarName('大博 关'), {
+    primary: '关大博',
+    secondary: null,
+    remainingAliases: [],
+  })
+  assert.deepEqual(formatBilingualScholarName('旭辉 王', ['Xuhui Wang']), {
+    primary: '王旭辉',
+    secondary: 'Xuhui Wang',
+    remainingAliases: [],
+  })
+  assert.deepEqual(formatBilingualScholarName('丽 王'), {
+    primary: '王丽',
+    secondary: null,
+    remainingAliases: [],
+  })
+  assert.deepEqual(formatBilingualScholarName('研 张'), {
+    primary: '张研',
+    secondary: null,
+    remainingAliases: [],
+  })
+  assert.deepEqual(formatBilingualScholarName('谭 火彬'), {
+    primary: '谭火彬',
+    secondary: null,
+    remainingAliases: [],
+  })
+  assert.deepEqual(formatBilingualScholarName('张 伟'), {
+    primary: '张伟',
+    secondary: null,
+    remainingAliases: [],
+  })
+
+  // 既有正常输入行为保持不变
+  assert.deepEqual(formatBilingualScholarName('张伟', ['Wei Zhang', 'W. Zhang']), {
+    primary: '张伟',
+    secondary: 'Wei Zhang',
+    remainingAliases: ['W. Zhang'],
+  })
+  assert.deepEqual(formatBilingualScholarName('Dingsheng Wang', []), {
+    primary: 'Dingsheng Wang',
+    secondary: null,
+    remainingAliases: [],
+  })
+  assert.deepEqual(formatBilingualScholarName('王培', ['Pei 培 Wang 王']), {
+    primary: '王培',
+    secondary: 'Pei Wang',
+    remainingAliases: [],
+  })
 })

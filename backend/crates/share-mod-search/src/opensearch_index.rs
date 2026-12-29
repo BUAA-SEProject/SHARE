@@ -78,40 +78,155 @@ fn bulk_result(
     Ok((missing_fields, failed))
 }
 
-fn name_pinyin(q: &str) -> Option<[String; 4]> {
+const COMPOUND_SURNAMES: &[(&str, &str)] = &[
+    ("欧阳", "ouyang"),
+    ("司马", "sima"),
+    ("上官", "shangguan"),
+    ("诸葛", "zhuge"),
+    ("皇甫", "huangfu"),
+    ("尉迟", "yuchi"),
+    ("慕容", "murong"),
+    ("长孙", "zhangsun"),
+    ("宇文", "yuwen"),
+    ("司徒", "situ"),
+    ("司空", "sikong"),
+    ("端木", "duanmu"),
+    ("公孙", "gongsun"),
+    ("南宫", "nangong"),
+    ("夏侯", "xiahou"),
+    ("东方", "dongfang"),
+    ("西门", "ximen"),
+    ("独孤", "dugu"),
+    ("令狐", "linghu"),
+    ("闻人", "wenren"),
+    ("申屠", "shentu"),
+    ("公冶", "gongye"),
+    ("澹台", "tantai"),
+    ("宗政", "zongzheng"),
+    ("濮阳", "puyang"),
+    ("淳于", "chunyu"),
+    ("太叔", "taishu"),
+    ("轩辕", "xuanyuan"),
+    ("闾丘", "lvqiu"),
+    ("百里", "baili"),
+];
+
+fn polyphone_surname(c: char) -> Option<&'static str> {
+    Some(match c {
+        '单' => "shan",
+        '解' => "xie",
+        '区' => "ou",
+        '查' => "zha",
+        '仇' => "qiu",
+        '曾' => "zeng",
+        '沈' => "shen",
+        '任' => "ren",
+        '盖' => "ge",
+        '朴' => "piao",
+        '柏' => "bai",
+        '乐' => "yue",
+        '缪' => "miao",
+        '翟' => "zhai",
+        '覃' => "qin",
+        '贾' => "jia",
+        '石' => "shi",
+        '盛' => "sheng",
+        '种' => "chong",
+        '冼' => "xian",
+        '燕' => "yan",
+        '折' => "she",
+        '繁' => "po",
+        '纪' => "ji",
+        _ => return None,
+    })
+}
+
+fn name_pinyin(q: &str) -> Option<Vec<String>> {
     use pinyin::ToPinyin;
     if !(2..=4).contains(&q.chars().count()) {
         return None;
     }
     let syllables = q
         .to_pinyin()
-        .map(|p| p.map(|v| v.plain()))
+        .map(|p| p.map(|v| v.plain().replace('ü', "v")))
         .collect::<Option<Vec<_>>>()?;
-    let compound = [
-        "欧阳", "司马", "上官", "诸葛", "皇甫", "慕容", "端木", "公孙", "夏侯", "宇文", "长孙",
-        "尉迟", "东方", "独孤", "南宫", "令狐",
-    ];
-    let n = if syllables.len() > 2 && compound.iter().any(|s| q.starts_with(s)) {
-        2
+    let (n, base_surname) = if syllables.len() > 2
+        && let Some((_, py)) = COMPOUND_SURNAMES.iter().find(|(s, _)| q.starts_with(*s))
+    {
+        (2, (*py).to_owned())
     } else {
-        1
+        let first = q.chars().next()?;
+        let py = polyphone_surname(first)
+            .map(str::to_owned)
+            .unwrap_or_else(|| syllables[0].clone());
+        (1, py)
     };
-    let surname = match q.chars().take(n).collect::<String>().as_str() {
-        "长孙" => "zhangsun".into(),
-        "尉迟" => "yuchi".into(),
-        "单" => "shan".into(),
-        "解" => "xie".into(),
-        "仇" => "qiu".into(),
-        "区" => "ou".into(),
-        _ => syllables[..n].concat(),
+    let mut surnames = vec![base_surname.clone()];
+    if base_surname.contains("lv") {
+        surnames.push(base_surname.replace("lv", "lyu"));
+        surnames.push(base_surname.replace("lv", "lu"));
+    } else if base_surname.contains("nv") {
+        surnames.push(base_surname.replace("nv", "nu"));
+    }
+
+    let raw_given = &syllables[n..];
+    let mut given_sets = vec![raw_given.to_vec()];
+    if raw_given
+        .iter()
+        .any(|s| s.contains("lv") || s.contains("nv"))
+    {
+        given_sets.push(
+            raw_given
+                .iter()
+                .map(|s| s.replace("lv", "lu").replace("nv", "nu"))
+                .collect(),
+        );
+        if raw_given.iter().any(|s| s.contains("lv")) {
+            given_sets.push(raw_given.iter().map(|s| s.replace("lv", "lyu")).collect());
+        }
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    let mut push = |v: String| {
+        if out.len() < 24 && seen.insert(v.clone()) {
+            out.push(v);
+        }
     };
-    let given = syllables[n..].concat();
-    Some([
-        format!("{given} {surname}"),
-        format!("{surname} {given}"),
-        format!("{given}{surname}"),
-        format!("{surname}{given}"),
-    ])
+
+    for g_set in &given_sets {
+        let g_concat = g_set.concat();
+        for s in &surnames {
+            push(format!("{g_concat} {s}"));
+            push(format!("{s} {g_concat}"));
+        }
+    }
+    for g_set in &given_sets {
+        if g_set.len() == 2 {
+            let g_hyphen = format!("{}-{}", g_set[0], g_set[1]);
+            for s in &surnames {
+                push(format!("{g_hyphen} {s}"));
+                push(format!("{s} {g_hyphen}"));
+            }
+        }
+    }
+    for g_set in &given_sets {
+        if g_set.len() == 2 {
+            let g_space = format!("{} {}", g_set[0], g_set[1]);
+            for s in &surnames {
+                push(format!("{g_space} {s}"));
+                push(format!("{s} {g_space}"));
+            }
+        }
+    }
+    for g_set in &given_sets {
+        let g_concat = g_set.concat();
+        for s in &surnames {
+            push(format!("{g_concat}{s}"));
+            push(format!("{s}{g_concat}"));
+        }
+    }
+    Some(out)
 }
 
 impl OpenSearchIndex {
@@ -1141,6 +1256,105 @@ mod tests {
                 .len(),
             3
         );
+    }
+
+    #[test]
+    fn name_pinyin_handles_polyphones_umlauts_hyphens_and_non_chinese() {
+        let lv = name_pinyin("吕金虎").expect("吕金虎");
+        assert!(lv.len() <= 24);
+        for expected in ["jinhu lv", "jinhu lyu", "jinhu lu", "jin-hu lu", "lu jinhu"] {
+            assert!(
+                lv.iter().any(|v| v == expected),
+                "missing {expected} in {lv:?}"
+            );
+        }
+
+        let lv_jun = name_pinyin("吕军").expect("吕军");
+        for expected in ["jun lv", "jun lyu", "jun lu", "lu jun"] {
+            assert!(lv_jun.iter().any(|v| v == expected), "missing {expected}");
+        }
+
+        let lvqiu = name_pinyin("闾丘露薇").expect("闾丘露薇");
+        for expected in ["luwei lvqiu", "luwei lyuqiu", "luwei luqiu", "lu-wei luqiu"] {
+            assert!(lvqiu.iter().any(|v| v == expected), "missing {expected}");
+        }
+
+        let given_umlaut = name_pinyin("王玉女").expect("王玉女");
+        for expected in ["yunv wang", "yunu wang", "yu-nu wang", "wang yunu"] {
+            assert!(
+                given_umlaut.iter().any(|v| v == expected),
+                "missing {expected}"
+            );
+        }
+
+        let given_lv = name_pinyin("陈绿军").expect("陈绿军");
+        for expected in ["lvjun chen", "lujun chen", "lyujun chen", "lu-jun chen"] {
+            assert!(given_lv.iter().any(|v| v == expected), "missing {expected}");
+        }
+
+        let huang = name_pinyin("黄晓军").expect("黄晓军");
+        for expected in [
+            "xiaojun huang",
+            "xiao-jun huang",
+            "xiao jun huang",
+            "huang xiaojun",
+            "huang xiao-jun",
+        ] {
+            assert!(
+                huang.iter().any(|v| v == expected),
+                "missing {expected} in {huang:?}"
+            );
+        }
+
+        let zeng = name_pinyin("曾国藩").expect("曾国藩");
+        assert!(zeng.iter().any(|v| v == "guofan zeng"));
+        assert!(zeng.iter().any(|v| v == "guo-fan zeng"));
+        assert!(zeng.iter().all(|v| !v.contains("ceng")));
+
+        for (han, expected) in [
+            ("沈括", "kuo shen"),
+            ("任正非", "zhengfei ren"),
+            ("单田芳", "tianfang shan"),
+            ("欧阳修", "xiu ouyang"),
+            ("查良镛", "liangyong zha"),
+            ("盖叫天", "jiaotian ge"),
+            ("朴槿惠", "jinhui piao"),
+            ("柏杨", "yang bai"),
+            ("乐毅", "yi yue"),
+            ("缪荃孙", "quansun miao"),
+            ("翟志刚", "zhigang zhai"),
+            ("覃怀", "huai qin"),
+            ("石涛", "tao shi"),
+            ("盛宣怀", "xuanhuai sheng"),
+            ("种师道", "shidao chong"),
+            ("冼星海", "xinghai xian"),
+            ("燕青", "qing yan"),
+            ("折太君", "taijun she"),
+            ("繁钦", "qin po"),
+            ("纪昀", "yun ji"),
+            ("解缙", "jin xie"),
+            ("区适子", "shizi ou"),
+            ("仇英", "ying qiu"),
+            ("澹台灭明", "mieming tantai"),
+        ] {
+            let py = name_pinyin(han).unwrap_or_else(|| panic!("{han} should produce pinyin"));
+            assert!(
+                py.iter().any(|v| v == expected),
+                "{han} expected {expected}, got {py:?}"
+            );
+        }
+
+        for non_cn in [
+            "",
+            "吕",
+            "欧阳明高名",
+            "Ada Lovelace",
+            "吕A",
+            "黄 晓军",
+            "123",
+        ] {
+            assert_eq!(name_pinyin(non_cn), None, "{non_cn} should return None");
+        }
     }
 
     #[test]

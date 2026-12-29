@@ -507,7 +507,92 @@ export function formatMonthDay(value: string | null | undefined): string {
 }
 
 const CJK_RE = /[\u4e00-\u9fff\u3400-\u4dbf]/
+const CJK_GROUP_RE = /[\u4e00-\u9fff\u3400-\u4dbf]+/g
+const PURE_CJK_SPACED_RE = /^[\u4e00-\u9fff\u3400-\u4dbf]+(?:\s+[\u4e00-\u9fff\u3400-\u4dbf]+)+$/
+const INTERLEAVED_BILINGUAL_RE =
+  /^([^,\uFF0C\u4e00-\u9fff\u3400-\u4dbf]*[A-Za-z][^,\uFF0C\u4e00-\u9fff\u3400-\u4dbf]*?)\s+([\u4e00-\u9fff\u3400-\u4dbf]+)\s+([^\u4e00-\u9fff\u3400-\u4dbf]*[A-Za-z][^\u4e00-\u9fff\u3400-\u4dbf]*?)\s+([\u4e00-\u9fff\u3400-\u4dbf]+)$/
 const LATIN_RE = /[A-Za-z]/
+
+// Matches backend share-mod-etl/src/ai/name_key.rs compound & common surname sets.
+const COMPOUND_SURNAMES = new Set([
+  '欧阳', '司马', '上官', '诸葛', '皇甫', '尉迟', '慕容', '长孙', '宇文', '司徒',
+  '司空', '端木', '公孙', '南宫', '夏侯', '东方', '西门', '独孤', '令狐', '闻人',
+  '申屠', '公冶', '澹台', '宗政', '濮阳', '淳于', '太叔', '轩辕', '闾丘', '百里',
+])
+
+const COMMON_SURNAMES = new Set(
+  '王李张刘陈杨黄赵吴周徐孙马朱胡郭何林高罗郑梁谢宋唐许韩冯邓曹彭曾肖田董潘袁蔡蒋余于杜叶程魏苏吕丁任卢姚沈钟姜崔谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严赖覃洪武莫孔汤向常温康施文牛樊葛邢安齐易乔伍庞颜倪庄聂章鲁岳翟殷詹申欧耿关兰焦俞左柳甘祝包宁尚符舒阮柯纪梅童毕单季裴霍涂成苗谷盛曲翁冉骆蓝路游辛靳穆祁凌房牟卓池邝饶喻柴荣车华戴傅闵费骞沙萧隋阎庹应席项芦迟虞屈娄蒙燕尉景蒲支植解区查仇盖朴柏乐缪种冼折繁',
+)
+
+function normalizeHanPair(part1: string, part2: string, preferSwap: boolean): string {
+  const c1 = COMPOUND_SURNAMES.has(part1)
+  const c2 = COMPOUND_SURNAMES.has(part2)
+  if (part1.length >= 2 && part2.length === 1) {
+    return c1 ? `${part1}${part2}` : `${part2}${part1}`
+  }
+  if (part1.length === 1 && part2.length >= 2) {
+    return c2 ? `${part2}${part1}` : `${part1}${part2}`
+  }
+  if (part1.length === 1 && part2.length === 1) {
+    const s1 = COMMON_SURNAMES.has(part1)
+    const s2 = COMMON_SURNAMES.has(part2)
+    if (!s1 && s2) return `${part2}${part1}`
+    if (s1 && !s2) return `${part1}${part2}`
+    return preferSwap ? `${part2}${part1}` : `${part1}${part2}`
+  }
+  if (!c1 && c2) return `${part2}${part1}`
+  if (c1 && !c2) return `${part1}${part2}`
+  return preferSwap ? `${part2}${part1}` : `${part1}${part2}`
+}
+
+function extractLatinPart(raw: string): string {
+  const stripped = raw
+    .replace(CJK_GROUP_RE, ' ')
+    .replace(/[（(]\s*[)）]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const half = stripped.match(/^\(([^()]+)\)$/)
+  if (half) return half[1].trim()
+  const full = stripped.match(/^（([^（）]+)）$/)
+  if (full) return full[1].trim()
+  return stripped
+}
+
+interface ParsedScholarName {
+  han: string | null
+  hanPair: [string, string] | null
+  latin: string | null
+  isMixed: boolean
+  isPureCjk: boolean
+}
+
+function parseScholarName(raw: string): ParsedScholarName {
+  const hasCjk = CJK_RE.test(raw)
+  const hasLatin = LATIN_RE.test(raw)
+  if (hasCjk && hasLatin) {
+    const groups = raw.match(CJK_GROUP_RE) ?? []
+    const isInterleaved = INTERLEAVED_BILINGUAL_RE.test(raw)
+    const hanPair: [string, string] | null =
+      groups.length === 2 ? [groups[0], groups[1]] : null
+    const han = hanPair
+      ? normalizeHanPair(hanPair[0], hanPair[1], isInterleaved)
+      : groups.join('')
+    const latin = extractLatinPart(raw) || null
+    return { han: han || null, hanPair, latin, isMixed: true, isPureCjk: false }
+  }
+  if (hasCjk) {
+    const parts = PURE_CJK_SPACED_RE.test(raw) ? raw.split(/\s+/) : null
+    const hanPair: [string, string] | null =
+      parts && parts.length === 2 ? [parts[0], parts[1]] : null
+    const han = hanPair
+      ? normalizeHanPair(hanPair[0], hanPair[1], false)
+      : parts
+        ? parts.join('')
+        : raw
+    return { han, hanPair, latin: null, isMixed: false, isPureCjk: true }
+  }
+  return { han: null, hanPair: null, latin: hasLatin ? raw : null, isMixed: false, isPureCjk: false }
+}
 
 export interface BilingualScholarName {
   primary: string
@@ -520,29 +605,81 @@ export function formatBilingualScholarName(
   aliases?: string[] | null,
 ): BilingualScholarName {
   const cleanName = name.trim()
-  const list = (aliases ?? []).map((a) => a.trim()).filter((a) => a && a.toLowerCase() !== cleanName.toLowerCase())
-  if (!list.length) {
-    return { primary: cleanName, secondary: null, remainingAliases: [] }
+  const parsedName = parseScholarName(cleanName)
+  const aliasEntries = (aliases ?? [])
+    .map((a) => a.trim())
+    .filter((a) => a && a.toLowerCase() !== cleanName.toLowerCase())
+    .map((raw) => ({ raw, parsed: parseScholarName(raw) }))
+
+  const filterRemaining = (primary: string, secondary: string | null, consumedRaw?: string) => {
+    const primaryLower = primary.toLowerCase()
+    const secondaryLower = secondary?.toLowerCase() ?? null
+    return aliasEntries
+      .filter(({ raw, parsed }) => {
+        if (consumedRaw && raw === consumedRaw) return false
+        const lower = raw.toLowerCase()
+        if (lower === primaryLower) return false
+        if (secondaryLower && lower === secondaryLower) return false
+        if ((parsed.isPureCjk || parsed.isMixed) && parsed.han === primary) return false
+        return true
+      })
+      .map((entry) => entry.raw)
   }
-  const hasCjk = CJK_RE.test(cleanName)
-  if (!hasCjk) {
-    const cjkAlias = list.find((a) => CJK_RE.test(a))
-    if (cjkAlias) {
-      return {
-        primary: cjkAlias,
-        secondary: cleanName,
-        remainingAliases: list.filter((a) => a !== cjkAlias),
+
+  if (parsedName.isMixed && parsedName.han) {
+    let primary = parsedName.han
+    if (parsedName.hanPair) {
+      const [a, b] = parsedName.hanPair
+      const direct = `${a}${b}`
+      const swapped = `${b}${a}`
+      const exactAlias = aliasEntries.find(
+        ({ parsed }) =>
+          parsed.isPureCjk && (parsed.han === direct || parsed.han === swapped),
+      )
+      if (exactAlias?.parsed.han) {
+        primary = exactAlias.parsed.han
       }
     }
-  } else {
-    const latinAlias = list.find((a) => LATIN_RE.test(a) && !CJK_RE.test(a))
-    if (latinAlias) {
-      return {
-        primary: cleanName,
-        secondary: latinAlias,
-        remainingAliases: list.filter((a) => a !== latinAlias),
-      }
+    const secondary =
+      parsedName.latin ??
+      aliasEntries.find(({ parsed }) => !parsed.isMixed && parsed.latin)?.parsed.latin ??
+      null
+    return {
+      primary,
+      secondary,
+      remainingAliases: filterRemaining(primary, secondary),
     }
   }
-  return { primary: cleanName, secondary: null, remainingAliases: list }
+
+  if (parsedName.isPureCjk && parsedName.han) {
+    const primary = parsedName.han
+    const cleanLatin = aliasEntries.find(({ parsed }) => !parsed.isMixed && parsed.latin)
+    const mixedLatin = aliasEntries.find(({ parsed }) => parsed.isMixed && parsed.latin)
+    const chosen = cleanLatin ?? mixedLatin
+    const secondary = chosen?.parsed.latin ?? null
+    return {
+      primary,
+      secondary,
+      remainingAliases: filterRemaining(primary, secondary, chosen?.raw),
+    }
+  }
+
+  const cjkAlias =
+    aliasEntries.find(({ parsed }) => parsed.isPureCjk && parsed.han) ??
+    aliasEntries.find(({ parsed }) => parsed.isMixed && parsed.han)
+  if (cjkAlias?.parsed.han) {
+    const primary = cjkAlias.parsed.han
+    const secondary = cleanName
+    return {
+      primary,
+      secondary,
+      remainingAliases: filterRemaining(primary, secondary, cjkAlias.raw),
+    }
+  }
+
+  return {
+    primary: cleanName,
+    secondary: null,
+    remainingAliases: aliasEntries.map((entry) => entry.raw),
+  }
 }

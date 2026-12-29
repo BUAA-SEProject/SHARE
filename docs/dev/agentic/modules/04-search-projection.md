@@ -72,3 +72,9 @@ cargo llvm-cov -p share-mod-search --summary-only
   - `cargo test --workspace` 中 `share-mod-search` 默认测试 **81 passed / 0 failed / 0 ignored**。
   - `cargo llvm-cov` 默认测试实测行覆盖率：**94.21%**（4,739 / 5,030 行，区域覆盖率 93.55%，函数覆盖率 86.99%；其中 `visibility.rs`/`error.rs`/`policy.rs` **100.00%**、`lib.rs` **99.43%**、`text.rs` **97.18%**、`opensearch_index.rs` **96.91%**、`projector.rs` **96.41%**），**在全部核心 crate 中排名第 1，远超 ≥80% 要求**。
   - `share-projector --once` 隔离库冒烟通过（退出码 0）。
+
+## 2026-12-26 · 学者中文检索拼音与多音姓氏容错增强（DI20 / SP03）
+
+- **改动范围**：[`opensearch_index.rs`](../../../../backend/crates/share-mod-search/src/opensearch_index.rs) 的 `name_pinyin(q)` 查询展开。
+- **核心改进**：对齐 `name_key.rs` 的全部 30 个复姓与 24 个多音姓氏（如 `单`→`shan`、`解`→`xie`、`区`→`ou`、`查`→`zha`、`翟`→`zhai`）；对含 `ü` 音节同步展开 `lv`/`lyu`/`lu` 与 `nv`/`nu` 变体（如 `吕晓军` 命中 `Xiaojun Lu` / `Xiaojun Lv`）；对双字名同时生成连写、连字符（`Xiao-Jun`）及空格拆分变体（上限 24 条防查询膨胀）。
+- **验证结果**：`cargo test -p share-mod-search --lib` **82 passed / 0 failed**；线上 `POST https://share.ubaa.top/api/v1/search/scholars` 实测 `吕晓军`、`单志广`、`黄晓军`、`王定胜`、`李亚栋`、`谷林`、`关大博` 等 14 组检索全部命中。
