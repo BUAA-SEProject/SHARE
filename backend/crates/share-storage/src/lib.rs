@@ -593,6 +593,21 @@ pub async fn ensure_initial_schema(pool: &PgPool) -> Result<(), StorageError> {
                     .await?;
             }
         }
+        let public_indexes_ready: bool = sqlx::query_scalar(
+            "SELECT count(*) = 5 FROM pg_indexes WHERE schemaname = current_schema()
+             AND indexname IN ('ix_contributions_paper_author_affil',
+                'ix_contributions_scholar_author_affil', 'ix_org_source_mappings_confirmed_org',
+                'ix_organizations_normalized_name_trgm', 'ix_organizations_canonical_name_trgm')",
+        )
+        .fetch_one(&mut *conn)
+        .await?;
+        if !public_indexes_ready {
+            sqlx::raw_sql(include_str!(
+                "../../../../infra/postgres/migrations/0024_public_perf_indexes.sql"
+            ))
+            .execute(&mut *conn)
+            .await?;
+        }
         Ok(())
     }
     .await;

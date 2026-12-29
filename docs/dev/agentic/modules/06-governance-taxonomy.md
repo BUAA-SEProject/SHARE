@@ -98,3 +98,9 @@
 - **改动范围**：[`scholar_undo.rs`](../../../../backend/crates/share-mod-governance/src/scholar_undo.rs)、迁移 [`0021_scholar_name_enrichment.sql`](../../../../infra/postgres/migrations/0021_scholar_name_enrichment.sql)、[`payload-schemas.json`](../../../../docs/dev/design-input/contracts/payload-schemas.json) 与派生 OpenAPI / 前端类型对齐（[`AdminAiGovernanceView.vue`](../../../../frontend/src/features/console/admin/AdminAiGovernanceView.vue)、[`admin-workspace-api.ts`](../../../../frontend/src/features/console/admin/admin-workspace-api.ts)）。
 - **核心改进**：`undo_decision_tx` 新增对 `decision_kind = "enrich_name"` 的同事务撤销支持，按 `governance_decision_effects` 快照精确恢复学者原 `name`/`normalized_name`/`aliases`、重算 `scholar_name_keys` 并写 `SCHOLAR_UPSERTED` Outbox 刷新检索。
 - **验证结果**：`cargo test -p share-mod-governance --lib` **32 passed / 0 failed**；线上 9 条早期边界倒序提升已基于决策快照完成事务回退并由修复后规则重新提升验证通过。
+
+## 2026-12-29 · 机构查询索引与分类字典缓存头优化（Wave 4 / ADR11）
+
+- **改动范围**：[`organizations.rs`](../../../../backend/crates/share-mod-governance/src/organizations.rs)、[`taxonomy.rs`](../../../../backend/crates/share-mod-governance/src/taxonomy.rs)、[`0024_public_perf_indexes.sql`](../../../../infra/postgres/migrations/0024_public_perf_indexes.sql)、[`lib.rs`](../../../../backend/crates/share-core/src/lib.rs)。
+- **核心改进**：新增 `ix_org_source_mappings_confirmed_org` 反查索引与活跃机构 `pg_trgm` GIN 索引；`GET /organizations` 空关键词跳过别名正则展开，关键词查询采用转义 `ILIKE` 命中索引；中间件改为 `or_insert("no-store")` 保底，`GET /topics` 启用 `public, max-age=300, stale-while-revalidate=60`。
+- **验证结果**：`wave1_governance` 与 `foundation_freeze`（含缓存头断言）全绿；线上 `GET /api/v1/topics` 返回预期缓存头。

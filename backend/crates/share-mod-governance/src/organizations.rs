@@ -54,27 +54,46 @@ pub async fn search_organizations(
     Filters(query): Filters<Search>,
 ) -> Result<Json<Value>> {
     let term = query.q.unwrap_or_default();
-    check(
-        term.chars().count() <= 200
-            && query
-                .status
-                .as_deref()
-                .is_none_or(|status| matches!(status, "active" | "merged")),
-    )?;
+    check(term.chars().count() <= 200)?;
+    let status = match query.status.as_deref() {
+        None | Some("active") => "active",
+        Some("merged") => "merged",
+        _ => return Err(invalid("字段不符合约定")),
+    };
     let page = Page::new(query.page_size, query.cursor)?;
-    let sql=format!("{ORGANIZATION},count(*) OVER () FROM organizations o WHERE o.status='active' AND o.id IN (
-        SELECT coalesce(m.merged_into_id,m.id) FROM organizations m WHERE m.status=$4 AND
-        (strpos(m.normalized_name,$1)>0 OR strpos(lower(m.canonical_name),$1)>0 OR EXISTS
-        (SELECT FROM unnest(m.aliases) alias WHERE strpos(lower(regexp_replace(alias,'[[:space:]]+',' ','g')),$1)>0)))
-        ORDER BY o.normalized_name,o.id LIMIT $2 OFFSET $3");
-    let rows = sqlx::query_as(&sql)
-        .bind(normalize_name(&term))
-        .bind(page.size)
-        .bind(page.offset)
-        .bind(query.status.as_deref().unwrap_or("active"))
-        .fetch_all(&state.pool)
-        .await
-        .map_err(db)?;
+    let term = normalize_name(&term);
+    // 名称和别名分开查，避免别名匹配使名称的 trigram 索引失效。
+    let selection = if term.is_empty() {
+        if status == "active" {
+            String::new()
+        } else {
+            "AND o.id IN (SELECT merged_into_id FROM organizations WHERE status='merged')".into()
+        }
+    } else {
+        format!(
+            "AND o.id IN (
+            SELECT coalesce(merged_into_id,id) FROM organizations
+            WHERE status='{status}' AND (normalized_name ILIKE $3 OR lower(canonical_name) ILIKE $3)
+            UNION ALL
+            SELECT coalesce(merged_into_id,id) FROM organizations
+            WHERE status='{status}' AND cardinality(aliases)>0 AND EXISTS (
+                SELECT FROM unnest(aliases) alias
+                WHERE regexp_replace(alias,'[[:space:]]+',' ','g') ILIKE $3))"
+        )
+    };
+    let sql = format!(
+        "{ORGANIZATION},count(*) OVER () FROM organizations o
+        WHERE o.status='active' {selection} ORDER BY o.normalized_name,o.id LIMIT $1 OFFSET $2"
+    );
+    let mut rows = sqlx::query_as(&sql).bind(page.size).bind(page.offset);
+    if !term.is_empty() {
+        let escaped = term
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        rows = rows.bind(format!("%{escaped}%"));
+    }
+    let rows = rows.fetch_all(&state.pool).await.map_err(db)?;
     Ok(page.response(rows))
 }
 

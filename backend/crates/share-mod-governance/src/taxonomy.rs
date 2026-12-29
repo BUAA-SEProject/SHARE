@@ -1,5 +1,5 @@
 use crate::common::*;
-use axum::{Json, extract::State};
+use axum::{Json, extract::State, http::header, response::IntoResponse};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use share_core::AppState;
@@ -21,7 +21,7 @@ pub struct TopicQuery {
 pub async fn list_topics(
     State(state): State<AppState>,
     Filters(query): Filters<TopicQuery>,
-) -> Result<Json<Value>> {
+) -> Result<impl IntoResponse> {
     check(matches!(query.system.as_str(), "topic" | "moe-2022"))?;
     text(&query.system_version, 32)?;
     let page = Page::new(query.page_size, query.cursor)?;
@@ -32,7 +32,13 @@ pub async fn list_topics(
         ORDER BY t.code,t.id LIMIT $5 OFFSET $6")
         .bind(query.system).bind(query.system_version).bind(query.parent_id).bind(query.active.unwrap_or(true))
         .bind(page.size).bind(page.offset).fetch_all(&state.pool).await.map_err(db)?;
-    Ok(page.response(rows))
+    Ok((
+        [(
+            header::CACHE_CONTROL,
+            "public, max-age=300, stale-while-revalidate=60",
+        )],
+        page.response(rows),
+    ))
 }
 
 #[derive(Deserialize)]

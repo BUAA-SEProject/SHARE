@@ -107,6 +107,16 @@ async fn topics_organizations_merge_and_replay() {
         page["items"][0]["source_mappings"][0]["source_id"],
         json!(source)
     );
+    for path in ["/organizations", "/organizations?status=merged"] {
+        let page = fixture.get(None, path, 200).await;
+        assert_eq!(page["items"][0]["id"], winner);
+    }
+    for literal in ["%25", "_", "%5C"] {
+        let page = fixture
+            .get(None, &format!("/organizations?q={literal}"), 200)
+            .await;
+        assert_eq!(page["total"], 0);
+    }
     let migrated:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM organizations o JOIN organizations old ON old.merged_into_id=o.id
         JOIN organization_email_domains d ON d.organization_id=o.id JOIN contributions c ON c.affiliation_org_id=o.id
         JOIN achievement_organizations rel ON rel.organization_id=o.id WHERE o.public_id::text=$1 AND d.domain='old.example.org'

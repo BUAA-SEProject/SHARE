@@ -296,7 +296,8 @@ pub async fn request_id_and_no_store_middleware(mut req: Request, next: Next) ->
             .insert(HeaderName::from_static(HEADER_REQUEST_ID), val);
     }
     resp.headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        .entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-store"));
 
     let latency_ms = started.elapsed().as_millis() as u64;
     let status = resp.status().as_u16();

@@ -632,3 +632,29 @@ async fn lookup_active_session_slides_idle_window_capped_by_absolute_expiry() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn public_dictionary_and_home_keep_their_cache_policy() {
+    let Some(state) = setup_state().await else {
+        return;
+    };
+    let app = build_app(state);
+    for (uri, policy) in [
+        (
+            "/api/v1/topics?system=topic&system_version=topic-v1",
+            "public, max-age=300, stale-while-revalidate=60",
+        ),
+        (
+            "/api/v1/public/home-overview",
+            "no-store",
+        ),
+    ] {
+        let request = Request::builder()
+            .uri(uri)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], policy);
+    }
+}
