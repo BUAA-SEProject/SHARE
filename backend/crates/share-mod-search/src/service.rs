@@ -58,16 +58,12 @@ pub async fn list_scholar_achievements(
 ) -> Result<Value, AppError> {
     let scholar = services
         .authority
-        .get_scholar(scholar_id, query.data_scope)
-        .await;
-    if let Ok(record) = &scholar {
-        query.portal_order = record.body["ordered_achievement_ids"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(public_id)
-            .collect();
-    }
+        .get_scholar_achievement_context(scholar_id, query.data_scope)
+        .await
+        .map(|(status, order)| {
+            query.portal_order = order;
+            status
+        });
     // 跨门户游标优先返回查询变化，即使新学者尚未公开。
     let cursor = query
         .cursor
@@ -81,7 +77,7 @@ pub async fn list_scholar_achievements(
             )
         })
         .transpose()?;
-    if scholar?.status != ScholarStatus::Published {
+    if scholar? != ScholarStatus::Published {
         return Err(not_found("学者不存在或未公开"));
     }
     let hits = services

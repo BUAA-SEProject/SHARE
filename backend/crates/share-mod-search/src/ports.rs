@@ -136,6 +136,12 @@ pub trait AuthorityStore: Send + Sync {
         data_scope: DataScope,
     ) -> Result<AuthorityAchievementRecord, AppError>;
 
+    async fn get_scholar_achievement_context(
+        &self,
+        id: ScholarId,
+        data_scope: DataScope,
+    ) -> Result<(ScholarStatus, Vec<Uuid>), AppError>;
+
     async fn get_scholar(
         &self,
         id: ScholarId,
@@ -253,6 +259,14 @@ impl AuthorityStore for UnimplementedAuthorityStore {
         Err(search_backend_unavailable(
             "authority store is not configured yet (Phase B PostgreSQL)",
         ))
+    }
+
+    async fn get_scholar_achievement_context(
+        &self,
+        _id: ScholarId,
+        _data_scope: DataScope,
+    ) -> Result<(ScholarStatus, Vec<Uuid>), AppError> {
+        Err(search_backend_unavailable("尚未配置权威库"))
     }
 
     async fn get_scholar(

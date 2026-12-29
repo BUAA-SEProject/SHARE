@@ -78,3 +78,9 @@ cargo llvm-cov -p share-mod-search --summary-only
 - **改动范围**：[`opensearch_index.rs`](../../../../backend/crates/share-mod-search/src/opensearch_index.rs) 的 `name_pinyin(q)` 查询展开。
 - **核心改进**：对齐 `name_key.rs` 的全部 30 个复姓与 24 个多音姓氏（如 `单`→`shan`、`解`→`xie`、`区`→`ou`、`查`→`zha`、`翟`→`zhai`）；对含 `ü` 音节同步展开 `lv`/`lyu`/`lu` 与 `nv`/`nu` 变体（如 `吕晓军` 命中 `Xiaojun Lu` / `Xiaojun Lv`）；对双字名同时生成连写、连字符（`Xiao-Jun`）及空格拆分变体（上限 24 条防查询膨胀）。
 - **验证结果**：`cargo test -p share-mod-search --lib` **82 passed / 0 failed**；线上 `POST https://share.ubaa.top/api/v1/search/scholars` 实测 `吕晓军`、`单志广`、`黄晓军`、`王定胜`、`李亚栋`、`谷林`、`关大博` 等 14 组检索全部命中。
+
+## 2026-12-29 · 公开检索与学者门户性能优化（Wave 4 / ADR11）
+
+- **改动范围**：[`service.rs`](../../../../backend/crates/share-mod-search/src/service.rs)、[`pg_authority.rs`](../../../../backend/crates/share-mod-search/src/pg_authority.rs)、[`ports.rs`](../../../../backend/crates/share-mod-search/src/ports.rs)、[`mock.rs`](../../../../backend/crates/share-mod-search/src/mock.rs)、[`opensearch_index.rs`](../../../../backend/crates/share-mod-search/src/opensearch_index.rs)。
+- **核心改进**：`list_scholar_achievements` 改用轻量 `get_scholar_achievement_context()` 消除 `/scholars/:id` 首屏与翻页重复完整聚合；`get_achievement` 对非 `published` 状态提前返回；成果搜索设置 OpenSearch `_source.includes` 裁剪传输字段；分离成果/学者双索引 PIT 刷新锁；新增 15s 空查询首页索引层缓存并保留逐页 PostgreSQL 可见性复核（严格满足 DI21）。
+- **验证结果**：`cargo test -p share-mod-search` 全绿；生产 0-RTT 实测 `POST /search/achievements`（空浏览）热查由 `88.8–121.0 ms` 降至 `8.0–11.3 ms`，`POST /search/scholars`（空浏览）热查由 `68.8–94.3 ms` 降至 `7.7–10.0 ms`。

@@ -9,11 +9,11 @@ use share_core::AppError;
 use share_domain::{DataScope, ScholarId};
 use share_storage::AppConfig;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::LazyLock,
     time::{Duration, Instant},
 };
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
 use crate::cursor::SearchCursorPayload;
@@ -31,6 +31,27 @@ pub struct OpenSearchIndex {
     client: reqwest::Client,
     pit_cache: RwLock<HashMap<String, CachedPit>>,
     pit_cache_ttl: Duration,
+    works_refresh: Mutex<()>,
+    scholars_refresh: Mutex<()>,
+    browse_pages: RwLock<VecDeque<BrowsePage>>,
+}
+
+type IndexPage = (
+    String,
+    u64,
+    SnapshotStats,
+    Vec<(Uuid, f64, Vec<Value>, Value)>,
+    Option<Vec<Value>>,
+    DateTime<Utc>,
+);
+
+const BROWSE_TTL: Duration = Duration::from_secs(15);
+
+struct BrowsePage {
+    index: String,
+    request: Value,
+    created_at: Instant,
+    page: IndexPage,
 }
 
 struct CachedPit {
@@ -258,6 +279,9 @@ impl OpenSearchIndex {
             scholars_index: scholars_index.into(),
             client: CLIENT.clone(),
             pit_cache: RwLock::default(),
+            works_refresh: Mutex::default(),
+            scholars_refresh: Mutex::default(),
+            browse_pages: RwLock::default(),
             pit_cache_ttl: Duration::from_secs(
                 std::env::var("SHARE_SEARCH_PIT_CACHE_SECS")
                     .ok()
@@ -296,6 +320,14 @@ impl OpenSearchIndex {
             .ok_or_else(|| search_backend_unavailable("opensearch PIT response missing pit_id"))
     }
 
+    fn refresh_lock(&self, index: &str) -> &Mutex<()> {
+        if index == self.works_index {
+            &self.works_refresh
+        } else {
+            &self.scholars_refresh
+        }
+    }
+
     async fn first_page_pit(
         &self,
         index: &str,
@@ -310,13 +342,13 @@ impl OpenSearchIndex {
         if let Some(id) = self.pit_cache.read().await.get(index).and_then(fresh_id) {
             return Ok(id);
         }
-        // 等待写锁期间其他请求可能已更新快照。旧快照留给已有游标，交由 OpenSearch 回收。
-        let mut cache = self.pit_cache.write().await;
-        if let Some(id) = cache.get(index).and_then(fresh_id) {
+        // 打开 PIT 期间只锁本索引，其他索引仍可读写快照。
+        let _guard = self.refresh_lock(index).lock().await;
+        if let Some(id) = self.pit_cache.read().await.get(index).and_then(fresh_id) {
             return Ok(id);
         }
         let pit_id = open.await?;
-        cache.insert(
+        self.pit_cache.write().await.insert(
             index.to_owned(),
             CachedPit {
                 pit_id: pit_id.clone(),
@@ -327,6 +359,7 @@ impl OpenSearchIndex {
     }
 
     async fn invalidate_pit_cache(&self, index: &str) {
+        let _guard = self.refresh_lock(index).lock().await;
         self.pit_cache.write().await.remove(index);
     }
 
@@ -582,25 +615,37 @@ impl OpenSearchIndex {
         index: &str,
         query_body: Value,
         sort: Value,
-        page_size: i32,
+        query: &SearchQuery,
         cursor: Option<&SearchCursorPayload>,
-    ) -> Result<
-        (
-            String,
-            u64,
-            SnapshotStats,
-            Vec<(Uuid, f64, Vec<Value>, Value)>,
-            Option<Vec<Value>>,
-            chrono::DateTime<Utc>,
-        ),
-        AppError,
-    > {
+        browse: bool,
+    ) -> Result<IndexPage, AppError> {
+        let page_size = query.page_size;
         let expires_at = cursor.map_or_else(|| Utc::now() + CURSOR_TTL, |c| c.expires_at);
         let pit_id = match cursor {
             Some(c) => c.snapshot_id.clone(),
             None => self.first_page_pit(index, self.open_pit(index)).await?,
         };
-        let (body, cached) = Self::page_request(&pit_id, query_body, sort, page_size, cursor);
+        let (mut body, cached) = Self::page_request(&pit_id, query_body, sort, page_size, cursor);
+        let works = index == self.works_index;
+        if works {
+            body["_source"] = json!({"includes": [
+                "public_id", "type", "title", "statistical_year", "author_names",
+                "scholar_ids", "organization_roles", "source_names", "data_scope"
+            ]});
+        }
+        // 请求体包含 PIT、排序、过滤条件和分页大小。命中后仍由服务层批量核对可见性。
+        let request =
+            (browse && cursor.is_none() && !query.filters_works() && !self.pit_cache_ttl.is_zero())
+                .then(|| body.clone());
+        if let Some(key) = &request
+            && let Some(hit) = self.browse_pages.read().await.iter().find(|entry| {
+                entry.index == index
+                    && entry.request == *key
+                    && entry.created_at.elapsed() < BROWSE_TTL
+            })
+        {
+            return Ok(hit.page.clone());
+        }
         let response = self.search_raw(body, cursor.is_some()).await;
         let page = response.and_then(|mut raw| {
             let (total, stats) = match cached {
@@ -628,7 +673,12 @@ impl OpenSearchIndex {
                     .and_then(|v| v.as_array())
                     .cloned()
                     .unwrap_or_default();
-                out.push((id, score, sort_vals, h["_source"].take()));
+                let summary = if works {
+                    Self::achievement_summary(&h["_source"])
+                } else {
+                    Self::scholar_summary(&h["_source"], query)
+                };
+                out.push((id, score, sort_vals, summary));
             }
 
             let next = page_boundary(&mut out, page_size as usize).map(|hit| hit.2.clone());
@@ -643,7 +693,24 @@ impl OpenSearchIndex {
             self.close_pit(&pit_id).await;
         }
         let (total, stats, out, next) = page?;
-        Ok((pit_id, total, stats, out, next, expires_at))
+        let page = (pit_id, total, stats, out, next, expires_at);
+        if let Some(request) = request {
+            let mut pages = self.browse_pages.write().await;
+            pages.retain(|entry| {
+                entry.created_at.elapsed() < BROWSE_TTL
+                    && !(entry.index == index && entry.request == request)
+            });
+            if pages.len() == 32 {
+                pages.pop_front();
+            }
+            pages.push_back(BrowsePage {
+                index: index.to_owned(),
+                request,
+                created_at: Instant::now(),
+                page: page.clone(),
+            });
+        }
+        Ok(page)
     }
 
     fn achievement_summary(source: &Value) -> Value {
@@ -771,7 +838,14 @@ impl SearchIndex for OpenSearchIndex {
         }
         let (query_body, sort) = Self::works_query_and_sort(query, parsed);
         let (snapshot_id, total, stats, hits, next, expires_at) = self
-            .run_paged(&self.works_index, query_body, sort, query.page_size, cursor)
+            .run_paged(
+                &self.works_index,
+                query_body,
+                sort,
+                query,
+                cursor,
+                query.q.trim().is_empty(),
+            )
             .await?;
         Ok(AchievementSearchHits {
             total,
@@ -779,11 +853,11 @@ impl SearchIndex for OpenSearchIndex {
             snapshot_id,
             hits: hits
                 .into_iter()
-                .map(|(id, bm25, sa, source)| IndexedAchievementHit {
+                .map(|(id, bm25, sa, summary)| IndexedAchievementHit {
                     public_id: id,
                     bm25,
                     search_after: sa,
-                    summary: Self::achievement_summary(&source),
+                    summary,
                 })
                 .collect(),
             next_search_after: next,
@@ -806,8 +880,9 @@ impl SearchIndex for OpenSearchIndex {
                 &self.scholars_index,
                 query_body,
                 sort,
-                query.page_size,
+                query,
                 cursor,
+                query.q.trim().is_empty(),
             )
             .await?;
         Ok(ScholarSearchHits {
@@ -816,11 +891,11 @@ impl SearchIndex for OpenSearchIndex {
             snapshot_id,
             hits: hits
                 .into_iter()
-                .map(|(id, bm25, sa, source)| IndexedScholarHit {
+                .map(|(id, bm25, sa, summary)| IndexedScholarHit {
                     public_id: id,
                     bm25,
                     search_after: sa,
-                    summary: Self::scholar_summary(&source, query),
+                    summary,
                 })
                 .collect(),
             next_search_after: next,
@@ -860,7 +935,7 @@ impl SearchIndex for OpenSearchIndex {
             filter.push(json!({"term": {"scholar_ids": scholar_id.0.to_string()}}));
         }
         let (snapshot_id, total, stats, hits, next, expires_at) = self
-            .run_paged(&self.works_index, query_body, sort, query.page_size, cursor)
+            .run_paged(&self.works_index, query_body, sort, query, cursor, false)
             .await?;
         Ok(AchievementSearchHits {
             total,
@@ -868,11 +943,11 @@ impl SearchIndex for OpenSearchIndex {
             snapshot_id,
             hits: hits
                 .into_iter()
-                .map(|(id, bm25, sa, source)| IndexedAchievementHit {
+                .map(|(id, bm25, sa, summary)| IndexedAchievementHit {
                     public_id: id,
                     bm25,
                     search_after: sa,
-                    summary: Self::achievement_summary(&source),
+                    summary,
                 })
                 .collect(),
             next_search_after: next,
@@ -1634,6 +1709,68 @@ mod tests {
         let cache = index.pit_cache.read().await;
         assert!(!cache.contains_key("works"));
         assert!(cache.contains_key("scholars"));
+    }
+
+    #[tokio::test]
+    async fn scholar_pit_can_open_while_works_pit_is_pending() {
+        let index = OpenSearchIndex::new("http://localhost", "works", "scholars");
+        let works = index.first_page_pit("works", std::future::pending());
+        tokio::select! {
+            biased;
+            _ = works => unreachable!(),
+            result = index.first_page_pit("scholars", async { Ok("other".into()) }) => {
+                assert_eq!(result.unwrap(), "other");
+            }
+            _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => panic!("学者索引被成果索引阻塞"),
+        }
+    }
+
+    #[tokio::test]
+    async fn empty_browse_reuses_only_the_same_pit_and_page_size() {
+        let server = MockServer::start().await;
+        mount_pit_and_search(&server, vec![hit(Uuid::new_v4(), 1.0, vec![json!(1)])], 1).await;
+        let mut index = OpenSearchIndex::new(server.uri(), "share_works", "share_scholars");
+        index.pit_cache_ttl = std::time::Duration::from_secs(30);
+        let mut query = sample_query("achievement", "");
+        let parsed = parse_query_text("");
+        for size in [2, 2, 3] {
+            query.page_size = size;
+            index
+                .search_achievements(&query, &parsed, None)
+                .await
+                .unwrap();
+        }
+        index.invalidate_pit_cache("share_works").await;
+        index
+            .first_page_pit("share_works", async { Ok("next".into()) })
+            .await
+            .unwrap();
+        let rotated = index
+            .search_achievements(&query, &parsed, None)
+            .await
+            .unwrap();
+        assert_eq!(rotated.snapshot_id, "next");
+        index
+            .browse_pages
+            .write()
+            .await
+            .back_mut()
+            .unwrap()
+            .created_at -= BROWSE_TTL;
+        index
+            .search_achievements(&query, &parsed, None)
+            .await
+            .unwrap();
+        let requests = server.received_requests().await.unwrap();
+        let searches: Vec<_> = requests
+            .iter()
+            .filter(|r| r.url.path() == "/_search")
+            .collect();
+        assert_eq!(searches.len(), 4);
+        let body = searches[0].body_json::<Value>().unwrap();
+        let fields = body["_source"]["includes"].as_array().unwrap();
+        assert!(fields.contains(&json!("organization_roles")));
+        assert!(!fields.contains(&json!("keywords")));
     }
 
     #[tokio::test]

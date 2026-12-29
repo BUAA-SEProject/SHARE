@@ -241,7 +241,27 @@ impl AuthorityStore for PgAuthorityStore {
         let status_raw: String = row.get("publication_status");
         let rep: Option<Uuid> = row.try_get("replacement_public_id").ok().flatten();
         let split: Option<Vec<Uuid>> = row.try_get("split_into_ids").ok().flatten();
-        let status = achievement_status(&status_raw, rep, split.clone());
+        let status = achievement_status(&status_raw, rep, split);
+
+        if !matches!(status, AchievementStatus::Published) {
+            let (replacement_ids, public_message) = match &status {
+                AchievementStatus::Merged { replacement_id } => (
+                    vec![replacement_id.0],
+                    Some("This achievement was merged.".to_string()),
+                ),
+                AchievementStatus::Split { replacement_ids } => (
+                    replacement_ids.iter().map(|r| r.0).collect(),
+                    Some("This achievement was split.".to_string()),
+                ),
+                _ => (Vec::new(), None),
+            };
+            return Ok(AuthorityAchievementRecord {
+                status,
+                body: Value::Null,
+                replacement_ids,
+                public_message,
+            });
+        }
 
         let authors_fut = sqlx::query(
             r#"
@@ -365,26 +385,31 @@ impl AuthorityStore for PgAuthorityStore {
             "updated_at": updated_at.to_rfc3339(),
         });
 
-        let replacement_ids = match &status {
-            AchievementStatus::Merged { replacement_id } => vec![replacement_id.0],
-            AchievementStatus::Split { replacement_ids } => {
-                replacement_ids.iter().map(|r| r.0).collect()
-            }
-            _ => Vec::new(),
-        };
-
-        let public_message = match &status {
-            AchievementStatus::Merged { .. } => Some("This achievement was merged.".to_string()),
-            AchievementStatus::Split { .. } => Some("This achievement was split.".to_string()),
-            _ => None,
-        };
-
         Ok(AuthorityAchievementRecord {
             status,
             body,
-            replacement_ids,
-            public_message,
+            replacement_ids: Vec::new(),
+            public_message: None,
         })
+    }
+
+    async fn get_scholar_achievement_context(
+        &self,
+        id: ScholarId,
+        data_scope: DataScope,
+    ) -> Result<(ScholarStatus, Vec<Uuid>), AppError> {
+        let (status, order, replacement): (String, Vec<Uuid>, Option<Uuid>) = sqlx::query_as(
+            "SELECT s.publication_status, s.ordered_achievement_ids, r.public_id
+             FROM scholars s LEFT JOIN scholars r ON r.id = s.merged_into_id
+             WHERE s.public_id = $1 AND ($2 = 'mixed' OR s.data_scope = $2)",
+        )
+        .bind(id.0)
+        .bind(crate::response::data_scope_wire(data_scope))
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_db)?
+        .ok_or_else(|| not_found("scholar hidden or missing"))?;
+        Ok((scholar_status(&status, replacement), order))
     }
 
     async fn get_scholar(
@@ -629,6 +654,12 @@ mod tests {
         .await
         .expect("insert scholar");
 
+        let (status, order) = store
+            .get_scholar_achievement_context(ScholarId(scholar_id), DataScope::Real)
+            .await
+            .unwrap();
+        assert_eq!(status, ScholarStatus::Published);
+        assert!(order.is_empty());
         let sdetail = store
             .get_scholar(ScholarId(scholar_id), DataScope::Real)
             .await

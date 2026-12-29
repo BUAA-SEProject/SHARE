@@ -533,6 +533,21 @@ impl AuthorityStore for InMemorySearchBackend {
         })
     }
 
+    async fn get_scholar_achievement_context(
+        &self,
+        id: ScholarId,
+        data_scope: DataScope,
+    ) -> Result<(ScholarStatus, Vec<Uuid>), AppError> {
+        let record = self.get_scholar(id, data_scope).await?;
+        let ids = record.body["ordered_achievement_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|value| value.as_str()?.parse().ok())
+            .collect();
+        Ok((record.status, ids))
+    }
+
     async fn get_scholar(
         &self,
         id: ScholarId,
