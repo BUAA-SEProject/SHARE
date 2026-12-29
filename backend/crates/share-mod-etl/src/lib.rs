@@ -20,6 +20,7 @@ pub mod evaluation {
 }
 mod ai_http;
 pub use ai::batch::run as batch_disambiguate;
+pub use ai::external_enrich::run_external_name_enrichment_tick;
 pub use ai::indexer::{BackfillSummary, backfill_governance_index, enqueue_dirty_bucket};
 pub use ai::worker::{
     release_owned_ai_governance_leases, request_ai_governance_shutdown,

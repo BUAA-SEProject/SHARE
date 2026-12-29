@@ -1,5 +1,6 @@
 //! 一条成果内按署名顺序解析身份。下标在数据库分配新学者编号之前也能引用同一人。
 use super::*;
+use crate::ai::name_key;
 
 #[derive(sqlx::FromRow)]
 struct Scholar {
@@ -30,10 +31,42 @@ struct Person {
     public_id: Option<Uuid>,
     name: String,
     normalized: String,
+    aliases: Vec<String>,
     orcid: Option<String>,
     version: i64,
     status: String,
     direct_published: bool,
+}
+
+impl Person {
+    fn new(p: &Byline<'_>, orcid: Option<String>) -> Self {
+        let mut person = Self {
+            id: None,
+            public_id: None,
+            name: p.name.into(),
+            normalized: p.normalized.clone(),
+            aliases: Vec::new(),
+            orcid,
+            version: 1,
+            status: "candidate".into(),
+            direct_published: false,
+        };
+        if let Some(original) = name_key::extracted_han_name(p.name) {
+            let han = name_key::to_simplified_han(&original);
+            if han != p.name.trim() && name_key::pure_han_compatible(p.name, &han) {
+                person.normalized = caseless::default_case_fold_str(&normalize(&han));
+                // 最多两个别名，拉丁名和繁体名的规范形式一定不同。
+                if let Some(latin) = name_key::clean_latin_from_bilingual(p.name) {
+                    person.aliases.push(latin);
+                }
+                if original != han {
+                    person.aliases.push(original);
+                }
+                person.name = han;
+            }
+        }
+        person
+    }
 }
 
 #[derive(Default)]
@@ -55,6 +88,7 @@ impl Identities {
                 public_id: None,
                 name: s.name,
                 normalized: String::new(),
+                aliases: Vec::new(),
                 orcid: s.orcid,
                 version: s.version,
                 status: s.publication_status,
@@ -282,16 +316,7 @@ impl Identities {
             if let Some(value) = &orcid {
                 self.owners.insert(value.clone(), index);
             }
-            self.people.push(Person {
-                id: None,
-                public_id: None,
-                name: p.name.into(),
-                normalized: p.normalized.clone(),
-                orcid,
-                version: 1,
-                status: "candidate".into(),
-                direct_published: false,
-            });
+            self.people.push(Person::new(p, orcid));
             index
         });
         self.new_keys.push((key.into(), index));
@@ -322,6 +347,7 @@ impl Identities {
         let mut orcids = vec![];
         let mut statuses = vec![];
         let mut versions = vec![];
+        let mut aliases = vec![];
         let mut fresh = vec![];
         for (i, p) in self
             .people
@@ -344,17 +370,20 @@ impl Identities {
             });
             statuses.push(if pub_n > 0 { "published" } else { "candidate" });
             versions.push(1 + pub_n);
+            aliases.push(json!(p.aliases));
             fresh.push((i, pub_n > 0, 1 + pub_n));
         }
         if !fresh.is_empty() {
             // 新学者若随公开成果一并发布，直接以最终状态与版本号落库，避免紧随其后的整表 UPDATE 与双倍索引维护。
             let inserted: Vec<(i64, Uuid)> = sqlx::query_as(
                 "WITH draft AS MATERIALIZED (
-                    SELECT gen_random_uuid() AS public_id,u.* FROM unnest($1::text[],$2::text[],$3::text[],$4::text[],$5::bigint[])
-                    WITH ORDINALITY AS u(name,norm,orcid,status,ver,ord)
+                    SELECT gen_random_uuid() AS public_id,u.*
+                    FROM unnest($1::text[],$2::text[],$3::text[],$4::text[],$5::bigint[],$6::jsonb[])
+                    WITH ORDINALITY AS u(name,norm,orcid,status,ver,aliases,ord)
                  ), saved AS (
-                    INSERT INTO scholars(public_id,name,normalized_name,orcid,data_scope,publication_status,version)
-                    SELECT public_id,name,norm,orcid,$6,status,ver FROM draft ORDER BY ord RETURNING id,public_id
+                    INSERT INTO scholars(public_id,name,normalized_name,orcid,data_scope,publication_status,version,aliases)
+                    SELECT public_id,name,norm,orcid,$7,status,ver,ARRAY(SELECT jsonb_array_elements_text(draft.aliases))
+                    FROM draft ORDER BY ord RETURNING id,public_id
                  )
                  SELECT saved.id,saved.public_id FROM saved JOIN draft USING(public_id) ORDER BY draft.ord",
             )
@@ -363,6 +392,7 @@ impl Identities {
             .bind(orcids)
             .bind(statuses)
             .bind(versions)
+            .bind(aliases)
             .bind(&record.data_scope)
             .fetch_all(&mut **tx)
             .await?;
@@ -562,5 +592,53 @@ mod tests {
         identities.publish(index, true);
         identities.publish(index, false);
         assert_eq!(identities.publications, [index, index]);
+    }
+}
+
+#[cfg(test)]
+mod normalize_tests {
+    use super::*;
+
+    fn new_person(name: &str) -> Person {
+        let byline = Byline {
+            name,
+            normalized: caseless::default_case_fold_str(&normalize(name)),
+            key: None,
+            stable: true,
+            orcid: None,
+            order: 1,
+            affiliations: &[],
+        };
+        Person::new(&byline, None)
+    }
+
+    #[test]
+    fn new_people_keep_clean_aliases() {
+        for (raw, name, aliases) in [
+            ("Mingpu 明普 Qin 秦", "秦明普", vec!["Mingpu Qin"]),
+            (
+                "Wei-Hao 為豪 Wang 王",
+                "王为豪",
+                vec!["Wei-Hao Wang", "王為豪"],
+            ),
+            ("黃琪", "黄琪", vec!["黃琪"]),
+            ("大博 关", "关大博", vec![]),
+            ("Y. 云 Zheng 郑", "郑云", vec!["Y. Zheng"]),
+        ] {
+            let person = new_person(raw);
+            assert_eq!(person.name, name, "{raw}");
+            assert_eq!(person.normalized, name, "{raw}");
+            assert_eq!(person.aliases, aliases, "{raw}");
+        }
+    }
+
+    #[test]
+    fn unchanged_or_uncertain_names_do_not_gain_aliases() {
+        for raw in ["王丽", "华 黄", "Mingpu Qin", "Xiao-Feng 晓锋 Li 王"] {
+            let person = new_person(raw);
+            assert_eq!(person.name, raw);
+            assert_eq!(person.normalized, raw.to_lowercase());
+            assert!(person.aliases.is_empty());
+        }
     }
 }

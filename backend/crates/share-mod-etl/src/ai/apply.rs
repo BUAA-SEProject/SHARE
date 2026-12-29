@@ -207,7 +207,7 @@ async fn link(
     decision: i64,
     run: Option<i64>,
     source: &str,
-    (key, target): (i64, Uuid),
+    (key, target, cur_name): (i64, Uuid, &str),
     rows: &[Credit],
     reviews: &[Uuid],
     flags: LinkFlags,
@@ -229,24 +229,26 @@ async fn link(
         ai_run_id=$3,resolved_by_kind=CASE WHEN $3::bigint IS NULL THEN 'human' ELSE 'system_ai' END,
         reviewer_account_id=(SELECT actor_account_id FROM governance_decisions WHERE id=$2)
         WHERE public_id=ANY($1)").bind(reviews).bind(decision).bind(run).execute(&mut **tx).await.map_err(db)?;
-    let alias_hint = if flags.allow_orcid_name_review {
-        String::new()
+    let han = if flags.allow_orcid_name_review {
+        None
     } else {
         rows.iter()
-            .find_map(|r| name_key::extracted_han_name(&r.raw_name))
-            .unwrap_or_else(|| rows.first().map(|r| r.raw_name.clone()).unwrap_or_default())
+            .find_map(|r| name_key::extracted_han_name_for_latin(&r.raw_name, cur_name))
+    };
+    let alias_hint = if flags.allow_orcid_name_review {
+        ""
+    } else {
+        han.as_deref().unwrap_or(&rows[0].raw_name)
     };
     update_linked_scholars(
         tx,
         &[target],
         Some(target),
         rows.iter().any(|r| r.published),
-        &alias_hint,
+        alias_hint,
     )
     .await?;
-    if !flags.allow_orcid_name_review
-        && let Some(han) = rows.iter().find_map(|r| name_key::extracted_han_name(&r.raw_name))
-    {
+    if let Some(han) = han {
         maybe_promote_han_name(tx, key, &han).await?;
     }
     finish_effects(tx, decision).await?;
@@ -284,8 +286,11 @@ async fn link(
     Ok(())
 }
 
-/// 若未绑定且无争议的学者当前主名不是纯汉字，且全部已确认署名/别名中存在唯一相容的纯汉字姓名，
-/// 则将中文名提升为主名、原英文/混排名降入别名，确保全站与搜索优先显示中文名。
+fn already_simplified(name: &str) -> bool {
+    name_key::pure_han_name(name).is_some_and(|h| name_key::to_simplified_han(&h) == name)
+}
+
+/// 已绑定或存在争议的学者保留原主名。
 async fn maybe_promote_han_name(tx: &mut PgTx<'_>, scholar_id: i64, han: &str) -> Result<()> {
     let (cur_name, cur_aliases, bound, disputed): (String, Vec<String>, bool, bool) =
         sqlx::query_as(
@@ -298,11 +303,7 @@ async fn maybe_promote_han_name(tx: &mut PgTx<'_>, scholar_id: i64, han: &str) -
         .fetch_one(&mut **tx)
         .await
         .map_err(db)?;
-    if bound
-        || disputed
-        || name_key::pure_han_name(&cur_name).is_some()
-        || !name_key::pure_han_compatible(&cur_name, han)
-    {
+    if bound || disputed || already_simplified(&cur_name) {
         return Ok(());
     }
     let confirmed_names: Vec<String> = sqlx::query_scalar(
@@ -312,35 +313,37 @@ async fn maybe_promote_han_name(tx: &mut PgTx<'_>, scholar_id: i64, han: &str) -
     .fetch_all(&mut **tx)
     .await
     .map_err(db)?;
-    let mut hans = std::collections::BTreeSet::new();
-    for raw in confirmed_names.iter().chain(cur_aliases.iter()) {
-        if let Some(h) = name_key::extracted_han_name(raw) {
-            hans.insert(h);
-        }
-    }
-    if hans.len() != 1 || !hans.contains(han) {
+    let names = confirmed_names
+        .iter()
+        .chain(&cur_aliases)
+        .chain([&cur_name]);
+    let Some((simplified, variants)) =
+        name_key::unique_han_name(&cur_name, names.map(String::as_str))
+    else {
+        return Ok(());
+    };
+    if simplified != name_key::to_simplified_han(han) {
         return Ok(());
     }
-    let mut next_aliases: Vec<String> = cur_aliases
-        .into_iter()
-        .filter(|a| normalize_name(a) != normalize_name(han))
-        .collect();
     let old_trimmed = cur_name.trim();
-    if !old_trimmed.is_empty()
-        && normalize_name(old_trimmed) != normalize_name(han)
-        && next_aliases.len() < 20
-        && !next_aliases
-            .iter()
-            .any(|a| normalize_name(a) == normalize_name(old_trimmed))
-    {
-        next_aliases.push(old_trimmed.to_owned());
+    let old =
+        name_key::clean_latin_from_bilingual(old_trimmed).unwrap_or_else(|| old_trimmed.to_owned());
+    let mut seen = std::collections::HashSet::from([normalize_name(&simplified)]);
+    let next_aliases: Vec<_> = cur_aliases
+        .into_iter()
+        .chain([old])
+        .chain(variants)
+        .filter(|a| !a.is_empty() && seen.insert(normalize_name(a)))
+        .collect();
+    if next_aliases.len() > 20 {
+        return Ok(());
     }
     sqlx::query(
         "UPDATE scholars SET name=$2,normalized_name=$3,aliases=$4,updated_at=now() WHERE id=$1",
     )
     .bind(scholar_id)
-    .bind(han)
-    .bind(normalize_name(han))
+    .bind(&simplified)
+    .bind(normalize_name(&simplified))
     .bind(&next_aliases)
     .execute(&mut **tx)
     .await
@@ -475,12 +478,12 @@ async fn apply_merge_tx_inner(
     flags: MergeFlags,
     defer: Option<&mut DeferredIndex>,
 ) -> Result<(Uuid, RunDelta)> {
-    let rows = people(tx, &[target, other]).await?;
-    let mut kept = rows
+    let mut rows = people(tx, &[target, other]).await?;
+    let survivor = rows
         .iter()
-        .find(|r| r["public_id"] == json!(target))
-        .unwrap()
-        .clone();
+        .position(|r| r["public_id"] == json!(target))
+        .ok_or_else(conflict)?;
+    let mut kept = rows[survivor].clone();
     let key = kept["id"].as_i64().ok_or_else(conflict)?;
     let keys: Vec<_> = rows.iter().map(|r| r["id"].as_i64().unwrap()).collect();
     check_ownership(tx, &keys, key).await?;
@@ -525,6 +528,10 @@ async fn apply_merge_tx_inner(
         };
         let (n0, a0) = (rows[0]["name"].as_str().unwrap(), row_aliases(&rows[0]));
         let (n1, a1) = (rows[1]["name"].as_str().unwrap(), row_aliases(&rows[1]));
+        let ordered0 = name_key::resolve_spaced_han(n0, n1);
+        let ordered1 = name_key::resolve_spaced_han(n1, n0);
+        let n0 = ordered0.as_deref().unwrap_or(n0);
+        let n1 = ordered1.as_deref().unwrap_or(n1);
         let han_conflict = std::iter::once(n0)
             .chain(a0.iter().map(String::as_str))
             .any(|x| {
@@ -579,28 +586,10 @@ async fn apply_merge_tx_inner(
     } else {
         (None, RunDelta::default())
     };
-    // 合并时若幸存者未绑定且当前主名非纯汉字，而参与合并的档案/已确认署名中存在唯一相容的纯汉字名，
-    // 优先将中文名提升为幸存者主名（原英文名由 merge_people 自动降入 aliases，并可完整撤销）。
     if kept["bound"] != true
         && let Some(cur_name) = kept["name"].as_str()
-        && name_key::pure_han_name(cur_name).is_none()
+        && !already_simplified(cur_name)
     {
-        let mut hans = std::collections::BTreeSet::new();
-        for row in &rows {
-            if let Some(n) = row["name"].as_str().and_then(name_key::extracted_han_name) {
-                hans.insert(n);
-            }
-            for alias in row["aliases"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                if let Some(n) = name_key::extracted_han_name(alias) {
-                    hans.insert(n);
-                }
-            }
-        }
         let confirmed_names: Vec<String> = sqlx::query_scalar(
             "SELECT DISTINCT raw_name FROM contributions WHERE scholar_id=ANY($1) AND status='confirmed'",
         )
@@ -608,16 +597,33 @@ async fn apply_merge_tx_inner(
         .fetch_all(&mut **tx)
         .await
         .map_err(db)?;
-        for raw in &confirmed_names {
-            if let Some(n) = name_key::extracted_han_name(raw) {
-                hans.insert(n);
+        let names = rows.iter().flat_map(|row| {
+            row["aliases"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .chain([&row["name"]])
+                .filter_map(Value::as_str)
+        });
+        let names = names.chain(confirmed_names.iter().map(String::as_str));
+        if let Some((han, variants)) = name_key::unique_han_name(cur_name, names) {
+            // merge_people 从这两份档案汇总别名，撤销快照仍从数据库读取。
+            for row in &mut rows {
+                if let Some(latin) = row["name"]
+                    .as_str()
+                    .and_then(name_key::clean_latin_from_bilingual)
+                {
+                    row["name"] = json!(latin);
+                }
             }
-        }
-        if hans.len() == 1 {
-            let han = hans.into_iter().next().unwrap();
-            if name_key::pure_han_compatible(cur_name, &han) {
-                kept["name"] = json!(han);
+            rows[survivor]["aliases"]
+                .as_array_mut()
+                .ok_or_else(conflict)?
+                .extend(variants.into_iter().map(Value::String));
+            if aliases(&han, &rows).len() > 20 {
+                return Err(conflict());
             }
+            kept["name"] = json!(han);
         }
     }
     let summary = json!({"survivor_id":target,"absorbed_ids":[other],"name":kept["name"],"display_label":d.label});
@@ -767,10 +773,12 @@ async fn apply_link_tx_inner(
                     return Err(conflict());
                 }
             }
-            if !name_key::scholar_credit_name_compatible(kept_name, &kept_aliases, &r.raw_name) {
+            let ordered = name_key::resolve_spaced_han(&r.raw_name, kept_name);
+            let credit_name = ordered.as_deref().unwrap_or(&r.raw_name);
+            if !name_key::scholar_credit_name_compatible(kept_name, &kept_aliases, credit_name) {
                 let han_conflict = std::iter::once(kept_name)
                     .chain(kept_aliases.iter().map(String::as_str))
-                    .any(|n| name_key::names_hard_conflict(n, &r.raw_name));
+                    .any(|n| name_key::names_hard_conflict(n, credit_name));
                 if !(same_orcid_ai_ok && !han_conflict) {
                     return Err(conflict());
                 }
@@ -808,7 +816,7 @@ async fn apply_link_tx_inner(
         decision,
         run,
         d.source,
-        (key, target),
+        (key, target, kept_name),
         &rows,
         &reviews,
         flags,

@@ -33,6 +33,7 @@ unicode-normalization = "0.1"
 url = "2"
 uuid.workspace = true
 pinyin = { version = "0.10", features = ["with_tone"] }
+zhconv = "0.4"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

@@ -411,7 +411,8 @@ fn canonical_boundaries_and_han_guard() {
     }
     assert!(!names_orcid_compatible("卢志", "吕志"));
     assert!(!names_orcid_compatible("Jinhu Lu", "Zhi Lv"));
-    assert_ne!(parse_name("Zhi Lu").canonical_key, parse_name("Zhi Lyu").canonical_key);
+    assert_eq!(parse_name("Zhi Lu").canonical_key, parse_name("Zhi Lyu").canonical_key);
+    assert_eq!(parse_name("Jinhu Lu").canonical_key, parse_name("吕金虎").canonical_key);
     assert!(names_orcid_compatible("H. Huang", "黄浩"));
     assert!(names_orcid_compatible("H. Huang", "Hao Huang"));
     assert!(!names_orcid_compatible("Alice Smith", "Bob Jones"));
@@ -896,16 +897,44 @@ async fn raw_teams_filtering_and_competition() {
             .scores
             .is_empty()
     );
-    // 无外部映射的纯同篇占坑不再产出 0 候选 Mapping 人工单；显式来源映射占坑仍保留 Mapping 复核。
+    // 无外部映射的纯同篇占坑不再产出 0 候选 Mapping 人工单；
+    // 指向不同汉字姓名（王潮 vs 王超）的同篇污染映射会被自动剥离；
+    // 指向同一兼容学者（王超）且同篇已占坑的上游重复署名行自动标记 duplicate_same_paper 结清；
+    // 仅当被阻断（blocked）或多来源映射冲突时仍保留 Mapping 复核。
     b.people[1].works.insert(10);
     assert_eq!(
         b.solve(&m, &settings()).await.unwrap().links[0].review,
         None
     );
     b.credits[0].mapped.insert(2);
-    assert_eq!(
-        b.solve(&m, &settings()).await.unwrap().links[0].review,
-        Some(Review::Mapping)
+    let polluted_same_paper = b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(polluted_same_paper.links[0].review, None);
+    assert!(polluted_same_paper.links[0].allow_polluted_mapping_override);
+    assert!(!polluted_same_paper.links[0].duplicate_same_paper);
+
+    b.people[1].name = "王超".into();
+    let dup_same_paper = b.solve(&m, &settings()).await.unwrap();
+    assert_eq!(dup_same_paper.links[0].review, None);
+    assert!(dup_same_paper.links[0].duplicate_same_paper);
+
+    b.credits[0].blocked = true;
+    let with_vecs = Offline {
+        vectors: [(1, vec![1., 0.]), (2, vec![1., 0.]), (10, vec![1., 0.])].into(),
+        confidence: None,
+    };
+    let blocked_plan = b.solve(&with_vecs, &settings()).await.unwrap();
+    assert_eq!(blocked_plan.links[0].review, Some(Review::Mapping));
+    assert!(blocked_plan.links[0].scores[0].has_vector);
+    assert!(serde_json::to_value(&blocked_plan.links[0].scores[0]).unwrap()["similarity"].is_f64());
+
+    // 若未返回向量，Score 序列化应输出 null 而非误导性的 0.0。
+    let empty_vec_plan = b
+        .solve(&Probe::default(), &settings())
+        .await
+        .unwrap();
+    assert!(!empty_vec_plan.links[0].scores[0].has_vector);
+    assert!(
+        serde_json::to_value(&empty_vec_plan.links[0].scores[0]).unwrap()["similarity"].is_null()
     );
 }
 #[tokio::test]
@@ -1691,7 +1720,7 @@ async fn multi_orcid_cluster_routes_to_llm_linearly_and_caches() {
         orgs: [1].into(),
         team: Team {
             confirmed: [101, 102].into(),
-            raw: Default::default(),
+            ..Default::default()
         },
         ..Default::default()
     });
@@ -2107,7 +2136,7 @@ async fn multi_orcid_scholar_and_intra_bucket_han_orcid_conflicts_do_not_abort()
                 name: "范戎飞".into(),
                 orgs: [1].into(),
                 orcid: None,
-                team: Team { confirmed: [101, 102].into(), raw: Default::default() },
+                team: Team { confirmed: [101, 102].into(), ..Default::default() },
                 ..Default::default()
             },
             Credit {
@@ -2116,7 +2145,7 @@ async fn multi_orcid_scholar_and_intra_bucket_han_orcid_conflicts_do_not_abort()
                 name: "Rongfei Fan".into(),
                 orgs: [1].into(),
                 orcid: Some("0000-0002-6441-9711".into()),
-                team: Team { confirmed: [101, 102].into(), raw: Default::default() },
+                team: Team { confirmed: [101, 102].into(), ..Default::default() },
                 ..Default::default()
             },
             Credit {
@@ -2125,7 +2154,7 @@ async fn multi_orcid_scholar_and_intra_bucket_han_orcid_conflicts_do_not_abort()
                 name: "Rongfei Fan".into(),
                 orgs: [1].into(),
                 orcid: Some("0000-0003-9999-9999".into()),
-                team: Team { confirmed: [101, 102].into(), raw: Default::default() },
+                team: Team { confirmed: [101, 102].into(), ..Default::default() },
                 ..Default::default()
             },
         ],
@@ -2152,7 +2181,7 @@ async fn multi_orcid_scholar_and_intra_bucket_han_orcid_conflicts_do_not_abort()
             work: 10,
             name: "兰旭柯".into(),
             orgs: [1].into(),
-            team: Team { confirmed: [201, 202].into(), raw: Default::default() },
+            team: Team { confirmed: [201, 202].into(), ..Default::default() },
             ..Default::default()
         },
         Credit {
@@ -2160,7 +2189,7 @@ async fn multi_orcid_scholar_and_intra_bucket_han_orcid_conflicts_do_not_abort()
             work: 11,
             name: "兰旭珂".into(),
             orgs: [1].into(),
-            team: Team { confirmed: [201, 202].into(), raw: Default::default() },
+            team: Team { confirmed: [201, 202].into(), ..Default::default() },
             ..Default::default()
         },
         Credit {
@@ -2168,7 +2197,7 @@ async fn multi_orcid_scholar_and_intra_bucket_han_orcid_conflicts_do_not_abort()
             work: 12,
             name: "兰旭柯".into(),
             orgs: [1].into(),
-            team: Team { confirmed: [201, 202].into(), raw: Default::default() },
+            team: Team { confirmed: [201, 202].into(), ..Default::default() },
             ..Default::default()
         },
     ];
@@ -2189,7 +2218,7 @@ async fn multi_orcid_scholar_and_intra_bucket_han_orcid_conflicts_do_not_abort()
             name: "Rongqiao Zhang".into(),
             orgs: [1].into(),
             orcid: Some("0000-0002-6948-6745".into()),
-            team: Team { confirmed: [301, 302].into(), raw: Default::default() },
+            team: Team { confirmed: [301, 302].into(), ..Default::default() },
             ..Default::default()
         },
         Credit {
@@ -2198,7 +2227,7 @@ async fn multi_orcid_scholar_and_intra_bucket_han_orcid_conflicts_do_not_abort()
             name: "Rongqiao Zhang".into(),
             orgs: [1].into(),
             orcid: Some("0009-0006-7202-6623".into()),
-            team: Team { confirmed: [301, 302].into(), raw: Default::default() },
+            team: Team { confirmed: [301, 302].into(), ..Default::default() },
             ..Default::default()
         },
         Credit {
@@ -2207,7 +2236,7 @@ async fn multi_orcid_scholar_and_intra_bucket_han_orcid_conflicts_do_not_abort()
             name: "张荣侨".into(),
             orgs: [1].into(),
             orcid: None,
-            team: Team { confirmed: [301, 302].into(), raw: Default::default() },
+            team: Team { confirmed: [301, 302].into(), ..Default::default() },
             ..Default::default()
         },
     ];
@@ -2370,7 +2399,7 @@ async fn large_bucket_greedy_catalog_union_and_merge_batching_and_peak_rule_only
             work: 10,
             name: "王超".into(),
             orgs: [1].into(),
-            team: Team { confirmed: [900].into(), raw: Default::default() },
+            team: Team { confirmed: [900].into(), ..Default::default() },
             ..Default::default()
         },
         Credit {
@@ -2966,7 +2995,7 @@ async fn engine_blocks_cross_name_merges_multi_orcid_links_and_initial_bridge() 
             orgs: [1].into(),
             team: Team {
                 confirmed: [101, 102, 103].into(),
-                raw: Default::default(),
+            ..Default::default()
             },
             ..Default::default()
         }];
@@ -3569,7 +3598,7 @@ async fn bilingual_han_conflict_prevents_same_scholar_collision_in_bucket() {
                 orgs: [1].into(),
                 team: Team {
                     confirmed: [101, 102].into(),
-                    raw: Default::default(),
+            ..Default::default()
                 },
                 ..Default::default()
             },
@@ -3580,7 +3609,7 @@ async fn bilingual_han_conflict_prevents_same_scholar_collision_in_bucket() {
                 orgs: [1].into(),
                 team: Team {
                     confirmed: [201, 202].into(),
-                    raw: Default::default(),
+            ..Default::default()
                 },
                 ..Default::default()
             },

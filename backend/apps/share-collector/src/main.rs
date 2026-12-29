@@ -123,8 +123,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let ai_pool = connect_pg_pool(&config.database_url, 32).await?;
     let cleanup_pool = ai_pool.clone();
+    let enrich_enabled = !matches!(
+        std::env::var("EXTERNAL_ENRICH_ENABLED")
+            .unwrap_or_else(|_| "true".into())
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "false" | "0" | "no" | "off"
+    );
+    let enrich_interval = Duration::from_secs(
+        std::env::var("EXTERNAL_ENRICH_INTERVAL_SECS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(300)
+            .max(10),
+    );
+    let enrich_pool = if enrich_enabled {
+        Some(connect_pg_pool(&config.database_url, 4).await?)
+    } else {
+        None
+    };
     let ai_state = build_worker_state(ai_pool, config);
     let (stop, mut shutdown) = tokio::sync::watch::channel(false);
+    let mut enrich_shutdown = shutdown.clone();
     let delay = Duration::from_millis(poll_ms);
     let mut ai = tokio::spawn(async move {
         while !*shutdown.borrow() {
@@ -138,6 +159,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 _=tokio::time::sleep(delay)=>{}
             }
         }
+    });
+    let enrich = enrich_pool.map(|pool| {
+        tokio::spawn(async move {
+            // 启动后错峰 10 秒，避免冷启动瞬间与采集/治理抢占外部连接
+            tokio::select! {
+                _ = enrich_shutdown.changed() => return,
+                _ = tokio::time::sleep(Duration::from_secs(10)) => {}
+            }
+            while !*enrich_shutdown.borrow() {
+                let next_wait = match share_mod_etl::run_external_name_enrichment_tick(&pool).await
+                {
+                    Ok(0) => enrich_interval,
+                    Ok(_) => Duration::from_secs(15),
+                    Err(err) => {
+                        tracing::warn!(error = %err, "外部三源姓名自动增量富化轮询失败");
+                        enrich_interval
+                    }
+                };
+                tokio::select! {
+                    _ = enrich_shutdown.changed() => break,
+                    _ = tokio::time::sleep(next_wait) => {}
+                }
+            }
+        })
     });
     let signal = shutdown_signal();
     tokio::pin!(signal);
@@ -165,6 +210,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         ai.abort();
         let _ = ai.await;
+    }
+    if let Some(mut handle) = enrich
+        && tokio::time::timeout(Duration::from_secs(5), &mut handle)
+            .await
+            .is_err()
+    {
+        handle.abort();
+        let _ = handle.await;
     }
     match share_mod_etl::release_owned_ai_governance_leases(&cleanup_pool).await {
         Ok(released) => tracing::info!(released, "停机已主动释放本进程持有的 AI 治理脏桶租约"),

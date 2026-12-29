@@ -14,6 +14,8 @@ pub(crate) mod budget;
 pub(crate) mod candidates;
 pub(crate) mod dismiss;
 pub(crate) mod embedding;
+pub(crate) mod external_enrich;
+pub(crate) mod han_backfill;
 pub mod identity_engine;
 pub(crate) mod indexer;
 pub mod name_key;
