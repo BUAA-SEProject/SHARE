@@ -46,6 +46,29 @@ type IndexPage = (
 );
 
 const BROWSE_TTL: Duration = Duration::from_secs(15);
+const MAX_CHINESE_NAME_LOOKUP_TERMS: usize = 8;
+const MAX_MATCHED_SCHOLARS_PER_LOOKUP: usize = 50;
+
+#[derive(Debug, Default)]
+struct WorksScholarExpansion {
+    /// 每个 2-4 字中文词在 `share_scholars` 精确命中的公开学者 public_id。
+    exact_by_term: HashMap<String, Vec<String>>,
+    /// 保守版兜底：仅当整条查询是单个 2-4 字中文词且精确中文学者为空时，
+    /// 按拼音变体在 `share_scholars` 命中的公开学者 public_id（低权重兜底）。
+    fallback_pinyin_scholar_ids: Vec<String>,
+}
+
+fn is_han_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{4E00}'..='\u{9FFF}' | '\u{3400}'..='\u{4DBF}' | '\u{F900}'..='\u{FAFF}'
+    )
+}
+
+fn is_chinese_name_term(term: &str) -> bool {
+    let count = term.chars().count();
+    (2..=4).contains(&count) && term.chars().all(is_han_char)
+}
 
 struct BrowsePage {
     index: String,
@@ -415,7 +438,192 @@ impl OpenSearchIndex {
             .map_err(|e| search_backend_unavailable(e.to_string()))
     }
 
+    async fn lookup_scholar_hits(&self, body: &Value) -> Option<Vec<Value>> {
+        let url = format!("{}/{}/_search", self.base_url, self.scholars_index);
+        let resp = match self.client.post(&url).json(body).send().await {
+            Ok(resp) => resp,
+            Err(err) => {
+                eprintln!("警告：成果检索反查学者失败，{}", err.without_url());
+                return None;
+            }
+        };
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let _ = resp.bytes().await;
+            eprintln!("警告：成果检索反查学者失败，HTTP {status}");
+            return None;
+        }
+        match resp.json::<Value>().await {
+            Ok(raw) => raw.pointer("/hits/hits").and_then(Value::as_array).cloned(),
+            Err(err) => {
+                eprintln!("警告：解析学者反查响应失败，{err}");
+                None
+            }
+        }
+    }
+
+    async fn resolve_works_scholar_expansion(
+        &self,
+        query: &SearchQuery,
+        parsed: &ParsedQueryText,
+    ) -> WorksScholarExpansion {
+        if parsed.doi.is_some() || parsed.is_browse() {
+            return WorksScholarExpansion::default();
+        }
+        let candidates: Vec<&str> = parsed
+            .terms
+            .iter()
+            .map(String::as_str)
+            .filter(|t| is_chinese_name_term(t))
+            .take(MAX_CHINESE_NAME_LOOKUP_TERMS)
+            .collect();
+        if candidates.is_empty() {
+            return WorksScholarExpansion::default();
+        }
+
+        let single_candidate = candidates.len() == 1;
+        let mut exact_body = json!({
+            "size": MAX_MATCHED_SCHOLARS_PER_LOOKUP,
+            "track_total_hits": false,
+            "query": {
+                "bool": {
+                    "filter": [
+                        scope_filter(query.data_scope),
+                        {"term": {"publication_status": "published"}}
+                    ],
+                    "should": [
+                        {"terms": {"normalized_name": candidates}},
+                        {"terms": {"aliases_exact": candidates}}
+                    ],
+                    "minimum_should_match": 1
+                }
+            },
+            "sort": [
+                {"achievement_count": {"order": "desc", "missing": "_last", "unmapped_type": "integer"}},
+                {"public_id": {"order": "asc"}}
+            ]
+        });
+        if single_candidate {
+            exact_body["_source"] = json!(false);
+        } else {
+            exact_body["_source"] = json!({"includes": ["normalized_name", "aliases_exact"]});
+        }
+
+        let mut expansion = WorksScholarExpansion::default();
+        let Some(exact_hits) = self.lookup_scholar_hits(&exact_body).await else {
+            return expansion;
+        };
+
+        let mut seen_by_term: HashMap<String, std::collections::HashSet<String>> = HashMap::new();
+        for hit in exact_hits {
+            let Some(id) = hit
+                .get("_id")
+                .and_then(Value::as_str)
+                .or_else(|| hit.pointer("/_source/public_id").and_then(Value::as_str))
+            else {
+                continue;
+            };
+            if single_candidate {
+                let term = candidates[0];
+                if seen_by_term
+                    .entry(term.to_owned())
+                    .or_default()
+                    .insert(id.to_owned())
+                {
+                    expansion
+                        .exact_by_term
+                        .entry(term.to_owned())
+                        .or_default()
+                        .push(id.to_owned());
+                }
+                continue;
+            }
+            let norm_name = hit
+                .pointer("/_source/normalized_name")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_lowercase());
+            let aliases: Vec<String> = hit
+                .pointer("/_source/aliases_exact")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_lowercase())
+                .collect();
+            for &candidate in &candidates {
+                let matched = norm_name.as_deref() == Some(candidate)
+                    || aliases.iter().any(|alias| alias == candidate);
+                if matched
+                    && seen_by_term
+                        .entry(candidate.to_owned())
+                        .or_default()
+                        .insert(id.to_owned())
+                {
+                    expansion
+                        .exact_by_term
+                        .entry(candidate.to_owned())
+                        .or_default()
+                        .push(id.to_owned());
+                }
+            }
+        }
+
+        // 保守版拼音兜底：仅当整条查询是单个 2-4 字中文词且精确中文学者未命中时，
+        // 按拼音变体反查尚未回填中文名的公开学者，并以低权重召回其成果。
+        if parsed.terms.len() == 1
+            && single_candidate
+            && expansion.exact_by_term.is_empty()
+            && let Some(variants) = name_pinyin(candidates[0])
+        {
+            let fallback_body = json!({
+                "size": MAX_MATCHED_SCHOLARS_PER_LOOKUP,
+                "track_total_hits": false,
+                "_source": false,
+                "query": {
+                    "bool": {
+                        "filter": [
+                            scope_filter(query.data_scope),
+                            {"term": {"publication_status": "published"}}
+                        ],
+                        "should": [
+                            {"terms": {"normalized_name": variants}},
+                            {"terms": {"aliases_exact": variants}}
+                        ],
+                        "minimum_should_match": 1
+                    }
+                },
+                "sort": [
+                    {"achievement_count": {"order": "desc", "missing": "_last", "unmapped_type": "integer"}},
+                    {"public_id": {"order": "asc"}}
+                ]
+            });
+            if let Some(hits) = self.lookup_scholar_hits(&fallback_body).await {
+                let mut seen = std::collections::HashSet::new();
+                for hit in hits {
+                    if let Some(id) = hit
+                        .get("_id")
+                        .and_then(Value::as_str)
+                        .or_else(|| hit.pointer("/_source/public_id").and_then(Value::as_str))
+                        && seen.insert(id.to_owned())
+                    {
+                        expansion.fallback_pinyin_scholar_ids.push(id.to_owned());
+                    }
+                }
+            }
+        }
+
+        expansion
+    }
+
     fn works_query_and_sort(query: &SearchQuery, parsed: &ParsedQueryText) -> (Value, Value) {
+        Self::works_query_and_sort_with_expansion(query, parsed, &WorksScholarExpansion::default())
+    }
+
+    fn works_query_and_sort_with_expansion(
+        query: &SearchQuery,
+        parsed: &ParsedQueryText,
+        expansion: &WorksScholarExpansion,
+    ) -> (Value, Value) {
         let mut filters = vec![
             scope_filter(query.data_scope),
             json!({"term": {"publication_status": "published"}}),
@@ -466,13 +674,69 @@ impl OpenSearchIndex {
                 .terms
                 .iter()
                 .map(|term| {
-                    json!({
-                        "multi_match": {
-                            "query": term,
-                            "fields": ["title^5", "keywords^3", "author_names^2", "venue^1", "primary_identifier.text^3"],
-                            "operator": "and"
-                        }
-                    })
+                    if let Some(scholar_ids) = expansion.exact_by_term.get(term)
+                        && !scholar_ids.is_empty()
+                    {
+                        // 已确认学者的中英文论文/专利按平等作者权重召回，避免中文署名专利压制英文署名论文；
+                        // 同时保留非作者字段（标题/关键词等）更高相关性与精确题名/DOI 置顶层级。
+                        json!({
+                            "dis_max": {
+                                "queries": [
+                                    {
+                                        "multi_match": {
+                                            "query": term,
+                                            "fields": ["title^5", "keywords^3", "venue^1", "primary_identifier.text^3"],
+                                            "operator": "and"
+                                        }
+                                    },
+                                    {
+                                        "constant_score": {
+                                            "filter": {
+                                                "bool": {
+                                                    "should": [
+                                                        {"terms": {"scholar_ids": scholar_ids}},
+                                                        {"match": {"author_names": {"query": term, "operator": "and"}}}
+                                                    ],
+                                                    "minimum_should_match": 1
+                                                }
+                                            },
+                                            "boost": 20.0
+                                        }
+                                    }
+                                ]
+                            }
+                        })
+                    } else if parsed.terms.len() == 1
+                        && !expansion.fallback_pinyin_scholar_ids.is_empty()
+                    {
+                        json!({
+                            "dis_max": {
+                                "queries": [
+                                    {
+                                        "multi_match": {
+                                            "query": term,
+                                            "fields": ["title^5", "keywords^3", "author_names^2", "venue^1", "primary_identifier.text^3"],
+                                            "operator": "and"
+                                        }
+                                    },
+                                    {
+                                        "constant_score": {
+                                            "filter": {"terms": {"scholar_ids": expansion.fallback_pinyin_scholar_ids}},
+                                            "boost": 0.5
+                                        }
+                                    }
+                                ]
+                            }
+                        })
+                    } else {
+                        json!({
+                            "multi_match": {
+                                "query": term,
+                                "fields": ["title^5", "keywords^3", "author_names^2", "venue^1", "primary_identifier.text^3"],
+                                "operator": "and"
+                            }
+                        })
+                    }
                 })
                 .collect();
             json!({
@@ -836,7 +1100,9 @@ impl SearchIndex for OpenSearchIndex {
         if cursor.is_some_and(|c| c.mode != SearchMode::Achievement) {
             return Err(search_backend_unavailable("cursor mode mismatch"));
         }
-        let (query_body, sort) = Self::works_query_and_sort(query, parsed);
+        let expansion = self.resolve_works_scholar_expansion(query, parsed).await;
+        let (query_body, sort) =
+            Self::works_query_and_sort_with_expansion(query, parsed, &expansion);
         let (snapshot_id, total, stats, hits, next, expires_at) = self
             .run_paged(
                 &self.works_index,
@@ -2103,5 +2369,288 @@ mod tests {
         );
         assert!(idx_err.delete_work_doc(id).await.is_err());
         assert!(idx_err.delete_scholar_doc(id).await.is_err());
+    }
+
+    #[test]
+    fn works_query_chinese_name_expansion_balances_exact_and_fallback() {
+        let scholar_id = Uuid::from_bytes([0x11; 16]).to_string();
+        let q = sample_query("achievement", "李景虹");
+        let parsed = parse_query_text(&q.q);
+        let exact = WorksScholarExpansion {
+            exact_by_term: HashMap::from([("李景虹".to_owned(), vec![scholar_id.clone()])]),
+            fallback_pinyin_scholar_ids: vec![],
+        };
+        let (body, _) = OpenSearchIndex::works_query_and_sort_with_expansion(&q, &parsed, &exact);
+        let should = body["bool"]["must"][0]["bool"]["should"]
+            .as_array()
+            .unwrap();
+        assert_eq!(should[0]["constant_score"]["boost"], 100000.0);
+        assert_eq!(should[1]["constant_score"]["boost"], 10000.0);
+        let term_clause = &should[2]["bool"]["must"][0]["dis_max"]["queries"];
+        assert_eq!(
+            term_clause[0]["multi_match"]["fields"],
+            json!([
+                "title^5",
+                "keywords^3",
+                "venue^1",
+                "primary_identifier.text^3"
+            ])
+        );
+        assert_eq!(term_clause[1]["constant_score"]["boost"], 20.0);
+        let author_should = term_clause[1]["constant_score"]["filter"]["bool"]["should"]
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            author_should[0]["terms"]["scholar_ids"],
+            json!([scholar_id])
+        );
+        assert_eq!(
+            author_should[1]["match"]["author_names"]["query"],
+            json!("李景虹")
+        );
+
+        // 复合查询（中文人名 + 主题词）：仅人名词扩展 scholar_ids，主题词保持原 multi_match
+        let combo_q = sample_query("achievement", "王定胜 CO2");
+        let combo_parsed = parse_query_text(&combo_q.q);
+        let combo_exp = WorksScholarExpansion {
+            exact_by_term: HashMap::from([("王定胜".to_owned(), vec![scholar_id.clone()])]),
+            fallback_pinyin_scholar_ids: vec![],
+        };
+        let (combo_body, _) = OpenSearchIndex::works_query_and_sort_with_expansion(
+            &combo_q,
+            &combo_parsed,
+            &combo_exp,
+        );
+        let combo_must = combo_body["bool"]["must"][0]["bool"]["should"][2]["bool"]["must"]
+            .as_array()
+            .unwrap();
+        assert_eq!(combo_must.len(), 2);
+        assert!(combo_must[0].get("dis_max").is_some());
+        assert_eq!(combo_must[1]["multi_match"]["query"], "co2");
+
+        // 保守版拼音兜底：仅单词且无精确中文学者时以低权重 0.5 召回
+        let fallback_id = Uuid::from_bytes([0x22; 16]).to_string();
+        let fb = WorksScholarExpansion {
+            exact_by_term: HashMap::new(),
+            fallback_pinyin_scholar_ids: vec![fallback_id.clone()],
+        };
+        let (fb_body, _) = OpenSearchIndex::works_query_and_sort_with_expansion(&q, &parsed, &fb);
+        let fb_queries = fb_body["bool"]["must"][0]["bool"]["should"][2]["bool"]["must"][0]
+            ["dis_max"]["queries"]
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            fb_queries[0]["multi_match"]["fields"],
+            json!([
+                "title^5",
+                "keywords^3",
+                "author_names^2",
+                "venue^1",
+                "primary_identifier.text^3"
+            ])
+        );
+        assert_eq!(fb_queries[1]["constant_score"]["boost"], 0.5);
+        assert_eq!(
+            fb_queries[1]["constant_score"]["filter"]["terms"]["scholar_ids"],
+            json!([fallback_id])
+        );
+    }
+
+    #[tokio::test]
+    async fn search_achievements_expands_exact_chinese_scholar_without_pinyin_fallback() {
+        use wiremock::matchers::path;
+
+        let server = MockServer::start().await;
+        let scholar_id = Uuid::from_bytes([0x31; 16]);
+        let work_id = Uuid::from_bytes([0x32; 16]);
+
+        Mock::given(method("POST"))
+            .and(path("/share_scholars/_search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "hits": {
+                    "hits": [
+                        {"_id": scholar_id.to_string()}
+                    ]
+                }
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        mount_pit_and_search(
+            &server,
+            vec![hit(
+                work_id,
+                20.0,
+                vec![json!(20.0), json!(work_id.to_string())],
+            )],
+            1,
+        )
+        .await;
+
+        let idx = OpenSearchIndex::new(server.uri(), "share_works", "share_scholars");
+        let q = sample_query("achievement", "王定胜");
+        let parsed = parse_query_text(&q.q);
+        let page = idx.search_achievements(&q, &parsed, None).await.unwrap();
+        assert_eq!(page.total, 1);
+
+        let requests = server.received_requests().await.unwrap();
+        let scholar_reqs: Vec<_> = requests
+            .iter()
+            .filter(|r| r.url.path() == "/share_scholars/_search")
+            .collect();
+        assert_eq!(scholar_reqs.len(), 1);
+        let lookup_body = scholar_reqs[0].body_json::<Value>().unwrap();
+        assert_eq!(lookup_body["_source"], json!(false));
+        assert_eq!(
+            lookup_body["query"]["bool"]["should"][0]["terms"]["normalized_name"],
+            json!(["王定胜"])
+        );
+
+        let works_req = requests
+            .iter()
+            .find(|r| r.url.path() == "/_search")
+            .unwrap()
+            .body_json::<Value>()
+            .unwrap();
+        assert!(works_req.to_string().contains(&scholar_id.to_string()));
+    }
+
+    #[tokio::test]
+    async fn search_achievements_falls_back_to_pinyin_only_when_exact_chinese_misses() {
+        use wiremock::matchers::{body_string_contains, path};
+
+        let server = MockServer::start().await;
+        let pinyin_scholar_id = Uuid::from_bytes([0x41; 16]);
+        let work_id = Uuid::from_bytes([0x42; 16]);
+
+        Mock::given(method("POST"))
+            .and(path("/share_scholars/_search"))
+            .and(body_string_contains("张三丰"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"hits": {"hits": []}})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/share_scholars/_search"))
+            .and(body_string_contains("sanfeng zhang"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "hits": {
+                    "hits": [
+                        {"_id": pinyin_scholar_id.to_string()}
+                    ]
+                }
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        mount_pit_and_search(
+            &server,
+            vec![hit(
+                work_id,
+                0.5,
+                vec![json!(0.5), json!(work_id.to_string())],
+            )],
+            1,
+        )
+        .await;
+
+        let idx = OpenSearchIndex::new(server.uri(), "share_works", "share_scholars");
+        let q = sample_query("achievement", "张三丰");
+        let parsed = parse_query_text(&q.q);
+        let page = idx.search_achievements(&q, &parsed, None).await.unwrap();
+        assert_eq!(page.total, 1);
+
+        let works_req = server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|r| r.url.path() == "/_search")
+            .unwrap()
+            .body_json::<Value>()
+            .unwrap();
+        let dis_max = &works_req["query"]["bool"]["must"][0]["bool"]["should"][2]["bool"]["must"]
+            [0]["dis_max"]["queries"];
+        assert_eq!(dis_max[1]["constant_score"]["boost"], 0.5);
+        assert_eq!(
+            dis_max[1]["constant_score"]["filter"]["terms"]["scholar_ids"],
+            json!([pinyin_scholar_id.to_string()])
+        );
+    }
+
+    #[tokio::test]
+    async fn search_achievements_multi_term_and_lookup_failure_degrade_gracefully() {
+        use wiremock::matchers::path;
+
+        // 多词查询（两个中文词）：只给命中的人名扩展，不触发拼音兜底
+        let server = MockServer::start().await;
+        let scholar_id = Uuid::from_bytes([0x51; 16]);
+        let work_id = Uuid::from_bytes([0x52; 16]);
+        Mock::given(method("POST"))
+            .and(path("/share_scholars/_search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "hits": {
+                    "hits": [
+                        {
+                            "_id": scholar_id.to_string(),
+                            "_source": {
+                                "normalized_name": "王定胜",
+                                "aliases_exact": ["Dingsheng Wang"]
+                            }
+                        }
+                    ]
+                }
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        mount_pit_and_search(
+            &server,
+            vec![hit(
+                work_id,
+                25.0,
+                vec![json!(25.0), json!(work_id.to_string())],
+            )],
+            1,
+        )
+        .await;
+
+        let idx = OpenSearchIndex::new(server.uri(), "share_works", "share_scholars");
+        let q = sample_query("achievement", "王定胜 催化");
+        let parsed = parse_query_text(&q.q);
+        idx.search_achievements(&q, &parsed, None).await.unwrap();
+        let works_req = server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|r| r.url.path() == "/_search")
+            .unwrap()
+            .body_json::<Value>()
+            .unwrap();
+        let musts = works_req["query"]["bool"]["must"][0]["bool"]["should"][2]["bool"]["must"]
+            .as_array()
+            .unwrap();
+        assert_eq!(musts.len(), 2);
+        assert!(musts[0].to_string().contains(&scholar_id.to_string()));
+        assert_eq!(musts[1]["multi_match"]["query"], "催化");
+
+        // 反查失败（HTTP 500）时优雅降级，主检索仍正常返回
+        let server_fail = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/share_scholars/_search"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("lookup error"))
+            .expect(1)
+            .mount(&server_fail)
+            .await;
+        mount_pit_and_search(&server_fail, vec![], 0).await;
+        let idx_fail = OpenSearchIndex::new(server_fail.uri(), "share_works", "share_scholars");
+        let q_single = sample_query("achievement", "李景虹");
+        let parsed_single = parse_query_text(&q_single.q);
+        let page = idx_fail
+            .search_achievements(&q_single, &parsed_single, None)
+            .await
+            .unwrap();
+        assert_eq!(page.total, 0);
     }
 }
