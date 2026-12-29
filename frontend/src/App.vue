@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { TooltipProvider } from 'reka-ui'
-import { Toaster } from 'vue-sonner'
 import {
   BarChart3,
   Compass,
@@ -13,12 +12,17 @@ import {
 } from '@lucide/vue'
 import { useConsoleSession } from './features/console/session'
 
+const LazyToaster = defineAsyncComponent(() => import('./shared/LazyToaster.vue'))
+
 const route = useRoute()
 const router = useRouter()
 const consoleSession = useConsoleSession()
 
 const quickSearchInput = ref<HTMLInputElement | null>(null)
 const quickQuery = ref('')
+const toasterMounted = ref(false)
+let toasterIdleId: number | null = null
+let toasterTimerId: ReturnType<typeof setTimeout> | null = null
 
 const inConsole = computed(() => route.path.startsWith('/console'))
 const isDiscoveryActive = computed(() =>
@@ -75,10 +79,34 @@ onMounted(() => {
     (typeof window !== 'undefined' && window.location.pathname.startsWith('/console'))
   void consoleSession.initialize({ force: initialForce })
   window.addEventListener('keydown', handleGlobalKeydown)
+  if (typeof window !== 'undefined') {
+    if ('requestIdleCallback' in window) {
+      toasterIdleId = window.requestIdleCallback(
+        () => {
+          toasterIdleId = null
+          toasterMounted.value = true
+        },
+        { timeout: 1500 },
+      )
+    } else {
+      toasterTimerId = setTimeout(() => {
+        toasterTimerId = null
+        toasterMounted.value = true
+      }, 300)
+    }
+  }
 })
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleGlobalKeydown)
+  if (toasterIdleId !== null && typeof window !== 'undefined' && 'cancelIdleCallback' in window) {
+    window.cancelIdleCallback(toasterIdleId)
+    toasterIdleId = null
+  }
+  if (toasterTimerId !== null) {
+    clearTimeout(toasterTimerId)
+    toasterTimerId = null
+  }
 })
 </script>
 
@@ -215,7 +243,7 @@ onUnmounted(() => {
       <RouterView />
     </main>
 
-    <Toaster position="bottom-right" :toast-options="{ class: 'text-[13px]' }" />
+    <LazyToaster v-if="toasterMounted" />
   </div>
   </TooltipProvider>
 </template>

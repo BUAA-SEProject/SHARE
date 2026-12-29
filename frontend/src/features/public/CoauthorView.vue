@@ -47,10 +47,12 @@ import {
   type TeamDetailGraphResult,
   type TeamLegendItem,
   type TeamSuperGraphResult,
-} from './coauthor/graph-pipeline'
+} from './coauthor/graph-core'
 import {
   buildEgoGraphAsync,
   buildTeamDetailGraphAsync,
+  buildTeamSuperGraphAsync,
+  disposeGraphWorker,
 } from './coauthor/graph-worker-client'
 import {
   PublicApiError,
@@ -169,6 +171,7 @@ let egoReqSeq = 0
 let teamsReqSeq = 0
 let teamSearchReqSeq = 0
 let teamDetailReqSeq = 0
+let superGraphBuildSeq = 0
 let pathReqSeq = 0
 let pathContextReqSeq = 0
 let evidenceReqSeq = 0
@@ -182,8 +185,10 @@ let pathContextLimitDebounceTimer: ReturnType<typeof setTimeout> | null = null
 let pathHopsDebounceTimer: ReturnType<typeof setTimeout> | null = null
 let teamsAbortController: AbortController | null = null
 let teamSearchAbortController: AbortController | null = null
+let teamDetailAbortController: AbortController | null = null
 let egoAbortController: AbortController | null = null
 let pathAbortController: AbortController | null = null
+let pathContextAbortController: AbortController | null = null
 let pendingHopsRequery = false
 
 // Cache keys & in-flight deduplication trackers
@@ -385,17 +390,30 @@ const effectiveTeamColorBy = computed<'topic' | 'org' | 'bridge'>(() => {
   return teamColorMode.value
 })
 
+let lastPinnedNodeIds: string[] = []
 const pinnedNodeIds = computed<string[]>(() => {
-  if (!isLevel0Landscape.value) return []
+  if (!isLevel0Landscape.value) {
+    if (lastPinnedNodeIds.length === 0) return lastPinnedNodeIds
+    lastPinnedNodeIds = []
+    return lastPinnedNodeIds
+  }
   const ids = new Set<string>()
   if (pinnedTeamId.value) ids.add(pinnedTeamId.value)
   if (matchedTeamIds.value?.length) {
     for (const id of matchedTeamIds.value) ids.add(id)
   }
-  return Array.from(ids)
+  const next = Array.from(ids)
+  if (
+    next.length === lastPinnedNodeIds.length &&
+    next.every((id, idx) => id === lastPinnedNodeIds[idx])
+  ) {
+    return lastPinnedNodeIds
+  }
+  lastPinnedNodeIds = next
+  return lastPinnedNodeIds
 })
 
-const visibleTeamStats = computed(() => {
+const baseVisibleTeamStats = computed(() => {
   const graph = superGraphResult.value?.graph
   if (!graph || graph.order === 0) {
     return {
@@ -409,11 +427,7 @@ const visibleTeamStats = computed(() => {
   let coveredScholars = 0
 
   graph.forEachNode((nodeId, attrs) => {
-    const isProtected =
-      pinned.has(nodeId) ||
-      selectedNodeId.value === nodeId ||
-      sidebarHoveredNodeId.value === nodeId
-    if (!isProtected) {
+    if (!pinned.has(nodeId)) {
       if ((attrs.memberCount ?? 0) < minTeamSize.value) return
       if ((attrs.rankIndex ?? 0) >= maxDisplayTeams.value) return
     }
@@ -429,6 +443,39 @@ const visibleTeamStats = computed(() => {
     visibleEdgeCount += 1
   })
 
+  return { visibleIds, visibleEdgeCount, coveredScholars }
+})
+
+const visibleTeamStats = computed(() => {
+  const base = baseVisibleTeamStats.value
+  const graph = superGraphResult.value?.graph
+  if (!graph || graph.order === 0) return base
+
+  const extraIds: string[] = []
+  const selId = selectedNodeId.value
+  if (selId && !base.visibleIds.has(selId) && graph.hasNode(selId)) {
+    extraIds.push(selId)
+  }
+  const hovId = sidebarHoveredNodeId.value
+  if (hovId && hovId !== selId && !base.visibleIds.has(hovId) && graph.hasNode(hovId)) {
+    extraIds.push(hovId)
+  }
+  if (extraIds.length === 0) return base
+
+  const visibleIds = new Set(base.visibleIds)
+  let coveredScholars = base.coveredScholars
+  let visibleEdgeCount = base.visibleEdgeCount
+  for (const id of extraIds) {
+    visibleIds.add(id)
+    coveredScholars += graph.getNodeAttribute(id, 'memberCount') ?? 0
+    graph.forEachEdge(id, (_key, attrs, source, target) => {
+      const other = source === id ? target : source
+      if (other !== id && !visibleIds.has(other)) return
+      if (attrs.weight < teamMinEdgeWeight.value) return
+      if (teamBackboneOnly.value && !(attrs.inBackbone ?? attrs.inBackboneCore)) return
+      visibleEdgeCount += 1
+    })
+  }
   return { visibleIds, visibleEdgeCount, coveredScholars }
 })
 
@@ -857,21 +904,7 @@ function clearTeamDetailState() {
   teamDetailLoading.value = false
 }
 
-function rebuildSuperGraphFromState() {
-  const res = teamsResponse.value
-  if (!res || allMergedTeams.value.length === 0) {
-    superGraphResult.value = null
-    if (isLevel0Landscape.value) {
-      selectedNodeId.value = null
-      pinnedTeamId.value = null
-    }
-    return
-  }
-  const built = buildTeamSuperGraph({
-    teams: allMergedTeams.value,
-    edges: allMergedEdges.value,
-    resolvedDefaultColorBy: scope.orgId ? 'topic' : 'org',
-  })
+function applyBuiltSuperGraph(built: TeamSuperGraphResult) {
   superGraphResult.value = built
   if (isLevel0Landscape.value && selectedNodeId.value && !built.graph.hasNode(selectedNodeId.value)) {
     selectedNodeId.value = null
@@ -880,6 +913,33 @@ function rebuildSuperGraphFromState() {
     pinnedTeamId.value = null
   }
   graphAttrRevision.value += 1
+}
+
+function rebuildSuperGraphFromState() {
+  const buildSeq = ++superGraphBuildSeq
+  const res = teamsResponse.value
+  const teams = allMergedTeams.value
+  if (!res || teams.length === 0) {
+    superGraphResult.value = null
+    if (isLevel0Landscape.value) {
+      selectedNodeId.value = null
+      pinnedTeamId.value = null
+    }
+    return
+  }
+  const input = {
+    teams,
+    edges: allMergedEdges.value,
+    resolvedDefaultColorBy: (scope.orgId ? 'topic' : 'org') as 'topic' | 'org',
+  }
+  if (teams.length <= 200) {
+    applyBuiltSuperGraph(buildTeamSuperGraph(input))
+    return
+  }
+  void buildTeamSuperGraphAsync(input).then((built) => {
+    if (buildSeq !== superGraphBuildSeq || isUnmounted) return
+    applyBuiltSuperGraph(built)
+  })
 }
 
 async function ensurePopularOrgs() {
@@ -907,7 +967,6 @@ async function loadTeamsSuperGraph(options?: {
   force?: boolean
   preserveActiveTeam?: boolean
 }): Promise<CollaborationTeams | null> {
-  void ensurePopularOrgs()
   const seq = ++teamsReqSeq
   teamsAbortController?.abort()
   const controller = new AbortController()
@@ -962,6 +1021,9 @@ async function loadTeamsSuperGraph(options?: {
   } finally {
     if (seq === teamsReqSeq) {
       teamsLoading.value = false
+      if (!isUnmounted) {
+        void ensurePopularOrgs()
+      }
     }
   }
 }
@@ -1093,6 +1155,9 @@ async function openTeamDetail(
   }
 
   const seq = ++teamDetailReqSeq
+  teamDetailAbortController?.abort()
+  const controller = new AbortController()
+  teamDetailAbortController = controller
   teamDetailLoading.value = true
   teamDetailError.value = null
 
@@ -1103,9 +1168,9 @@ async function openTeamDetail(
         data_version: snapshotVersion,
         limit: teamDetailLimit.value,
       },
-      { force: options?.force },
+      { force: options?.force, signal: controller.signal },
     )
-    if (seq !== teamDetailReqSeq || isUnmounted || activeTeamId.value !== teamId) return null
+    if (controller.signal.aborted || seq !== teamDetailReqSeq || isUnmounted || activeTeamId.value !== teamId) return null
     teamDetailResponse.value = res
     const builtDetail = await buildTeamDetailGraphAsync({
       teamTitle: res.team.title,
@@ -1333,20 +1398,27 @@ async function loadPathContextHalo(force = false) {
     return
   }
   const seq = ++pathContextReqSeq
+  pathContextAbortController?.abort()
+  const controller = new AbortController()
+  pathContextAbortController = controller
   pathContextLoading.value = true
   try {
     const responses = await Promise.all(
       path.path_nodes.map((node) =>
-        getScholarCollaboration(node.scholar_id, {
-          limit: pathContextLimit.value,
-          year_from: scope.yearFrom ?? undefined,
-          year_to: scope.yearTo ?? undefined,
-          topic_id: scope.topicId ?? undefined,
-          org_id: scope.orgId ?? undefined,
-        }).catch(() => null),
+        getScholarCollaboration(
+          node.scholar_id,
+          {
+            limit: pathContextLimit.value,
+            year_from: scope.yearFrom ?? undefined,
+            year_to: scope.yearTo ?? undefined,
+            topic_id: scope.topicId ?? undefined,
+            org_id: scope.orgId ?? undefined,
+          },
+          controller.signal,
+        ).catch(() => null),
       ),
     )
-    if (seq !== pathContextReqSeq) return
+    if (controller.signal.aborted || seq !== pathContextReqSeq) return
     const pathIdSet = new Set(path.path_nodes.map((n) => n.scholar_id))
     const contextNodeMap = new Map<string, PipelineScholarInput>()
     const contextEdges: PipelineEdgeInput[] = []
@@ -2292,46 +2364,85 @@ async function bootstrapDefaultScholar(loadGraph = true) {
     inFlightEgoKey = ''
     inFlightEgoPromise = null
     egoLoading.value = true
+    const reqLimit = egoLimit.value
+    const reqScopeKey = scopeKey.value
+    const reqYearFrom = scope.yearFrom ?? undefined
+    const reqYearTo = scope.yearTo ?? undefined
+    const reqTopicId = scope.topicId ?? undefined
+    const reqOrgId = scope.orgId ?? undefined
+    const probes = candidates.slice(0, 4)
+
+    egoAbortController?.abort()
+    const probeController = new AbortController()
+    egoAbortController = probeController
+
     try {
-      for (const candidate of candidates.slice(0, 4)) {
-        if (isUnmounted || lens.value !== 'ego' || bootSeq !== egoReqSeq) return
-        const reqLimit = egoLimit.value
-        const reqScopeKey = scopeKey.value
-        const reqKey = `${candidate.id}|${reqLimit}|${reqScopeKey}`
-        try {
-          const g = await getScholarCollaboration(candidate.id, {
-            year_from: scope.yearFrom ?? undefined,
-            year_to: scope.yearTo ?? undefined,
-            topic_id: scope.topicId ?? undefined,
-            org_id: scope.orgId ?? undefined,
-            limit: reqLimit,
-          })
-          if (isUnmounted || lens.value !== 'ego' || bootSeq !== egoReqSeq) return
-          if (egoLimit.value !== reqLimit || scopeKey.value !== reqScopeKey) {
-            await loadScholarNetwork(candidate.id)
-            return
-          }
-          if (g.collaborators.length >= 2) {
-            lastEgoQueryKey = reqKey
-            egoResponse.value = g
-            rebuildEgoGraphFromResponse()
-            const resolvedCenter: ScholarSelection = {
-              id: g.center_scholar.scholar_id,
-              name: g.center_scholar.name,
-            }
-            centerSelection.value = resolvedCenter
-            historyTrail.value = [resolvedCenter]
-            if (!fromSelection.value) fromSelection.value = { ...resolvedCenter }
-            syncUrl()
-            return
-          }
-        } catch {
-          if (isUnmounted || lens.value !== 'ego' || bootSeq !== egoReqSeq) return
+      const winner = await new Promise<{
+        candidate: ScholarSelection
+        graph: ScholarCollaborationGraph
+        reqKey: string
+      } | null>((resolve) => {
+        let settled = false
+        let remaining = probes.length
+        if (remaining === 0) {
+          resolve(null)
+          return
         }
-      }
+        for (const candidate of probes) {
+          const reqKey = `${candidate.id}|${reqLimit}|${reqScopeKey}`
+          getScholarCollaboration(
+            candidate.id,
+            {
+              year_from: reqYearFrom,
+              year_to: reqYearTo,
+              topic_id: reqTopicId,
+              org_id: reqOrgId,
+              limit: reqLimit,
+            },
+            probeController.signal,
+          )
+            .then((g) => {
+              if (!settled && g.collaborators.length >= 2) {
+                settled = true
+                probeController.abort()
+                resolve({ candidate, graph: g, reqKey })
+              }
+            })
+            .catch(() => {
+              // Losing probe aborted or candidate request failed
+            })
+            .finally(() => {
+              remaining -= 1
+              if (!settled && remaining === 0) {
+                settled = true
+                resolve(null)
+              }
+            })
+        }
+      })
+
       if (isUnmounted || lens.value !== 'ego' || bootSeq !== egoReqSeq) return
+      if (winner) {
+        if (egoLimit.value !== reqLimit || scopeKey.value !== reqScopeKey) {
+          await loadScholarNetwork(winner.candidate.id)
+          return
+        }
+        lastEgoQueryKey = winner.reqKey
+        egoResponse.value = winner.graph
+        rebuildEgoGraphFromResponse()
+        const resolvedCenter: ScholarSelection = {
+          id: winner.graph.center_scholar.scholar_id,
+          name: winner.graph.center_scholar.name,
+        }
+        centerSelection.value = resolvedCenter
+        historyTrail.value = [resolvedCenter]
+        if (!fromSelection.value) fromSelection.value = { ...resolvedCenter }
+        syncUrl()
+        return
+      }
       await loadScholarNetwork(candidates[0]!.id)
     } finally {
+      if (egoAbortController === probeController) egoAbortController = null
       if (bootSeq === egoReqSeq) egoLoading.value = false
     }
   } catch {
@@ -2508,12 +2619,15 @@ onBeforeUnmount(() => {
   isUnmounted = true
   teamsAbortController?.abort()
   teamSearchAbortController?.abort()
+  teamDetailAbortController?.abort()
   egoAbortController?.abort()
   pathAbortController?.abort()
+  pathContextAbortController?.abort()
   egoReqSeq += 1
   teamsReqSeq += 1
   teamSearchReqSeq += 1
   teamDetailReqSeq += 1
+  superGraphBuildSeq += 1
   pathReqSeq += 1
   pathContextReqSeq += 1
   evidenceReqSeq += 1
@@ -2523,6 +2637,7 @@ onBeforeUnmount(() => {
   if (pathContextLimitDebounceTimer) clearTimeout(pathContextLimitDebounceTimer)
   if (pathHopsDebounceTimer) clearTimeout(pathHopsDebounceTimer)
   window.removeEventListener('keydown', onGlobalKeydown)
+  disposeGraphWorker()
 })
 </script>
 

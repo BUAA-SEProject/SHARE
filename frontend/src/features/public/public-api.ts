@@ -128,13 +128,73 @@ export async function searchScholarAchievements(
   )
 }
 
-export async function getStatistics(
+const SHORT_PUBLIC_CACHE_TTL_MS = 30_000
+const SHORT_PUBLIC_CACHE_MAX_ENTRIES = 32
+const statisticsCache = new Map<string, TimedCacheEntry<StatisticsResult>>()
+const keywordInsightsCache = new Map<string, TimedCacheEntry<KeywordInsightsResult>>()
+const scholarCollaborationCache = new Map<string, TimedCacheEntry<ScholarCollaborationGraph>>()
+
+function fetchWithTimedCache<T>(
+  cache: Map<string, TimedCacheEntry<T>>,
+  key: string,
+  loader: (signal: AbortSignal) => Promise<T>,
+  signal?: AbortSignal,
+  ttlMs = SHORT_PUBLIC_CACHE_TTL_MS,
+  maxEntries = SHORT_PUBLIC_CACHE_MAX_ENTRIES,
+): Promise<T> {
+  const now = Date.now()
+  const existing = cache.get(key)
+  if (existing?.data && existing.expiresAt > now) {
+    if (signal?.aborted) return Promise.reject(abortError(signal.reason))
+    return Promise.resolve(existing.data)
+  }
+  if (existing?.inFlight) {
+    return attachCallerSignal(existing.inFlight, signal)
+  }
+  const controller = new AbortController()
+  const inFlight: SharedInFlight<T> = {
+    controller,
+    activeWaiters: 0,
+    promise: null as unknown as Promise<T>,
+  }
+  inFlight.promise = loader(controller.signal)
+    .then((result) => {
+      cache.set(key, {
+        data: result,
+        expiresAt: Date.now() + ttlMs,
+      })
+      trimCacheMap(cache, maxEntries)
+      return result
+    })
+    .catch((error) => {
+      if (cache.get(key)?.inFlight === inFlight) {
+        cache.delete(key)
+      }
+      throw error
+    })
+  cache.set(key, {
+    expiresAt: 0,
+    inFlight,
+  })
+  trimCacheMap(cache, maxEntries)
+  return attachCallerSignal(inFlight, signal)
+}
+
+export function getStatistics(
   query: StatisticsQuery,
   signal?: AbortSignal,
 ): Promise<StatisticsResult> {
-  if (mockEnabled) return (await loadMocks()).mockGetStatistics(query)
-  return expectData(() =>
-    apiClient.POST('/statistics/query', { body: { statistics_query: query }, signal }),
+  const key = JSON.stringify(query)
+  return fetchWithTimedCache(
+    statisticsCache,
+    key,
+    async (innerSignal) => {
+      if (mockEnabled) return (await loadMocks()).mockGetStatistics(query)
+      return expectData(() =>
+        apiClient.POST('/statistics/query', { body: { statistics_query: query }, signal: innerSignal }),
+      )
+    },
+    signal,
   )
 }
 
@@ -164,7 +224,7 @@ export async function getShortestPath(
   )
 }
 
-export async function getScholarCollaboration(
+export function getScholarCollaboration(
   scholarId: string,
   params?: {
     year_from?: number
@@ -175,15 +235,30 @@ export async function getScholarCollaboration(
   },
   signal?: AbortSignal,
 ): Promise<ScholarCollaborationGraph> {
-  if (mockEnabled) return (await loadMocks()).mockGetScholarCollaboration(scholarId, params)
-  return expectData(() =>
-    apiClient.GET('/collaboration/scholars/{scholar_id}', {
-      params: {
-        path: { scholar_id: scholarId },
-        query: params,
-      },
-      signal,
-    }),
+  const key = JSON.stringify({
+    scholarId,
+    year_from: params?.year_from ?? null,
+    year_to: params?.year_to ?? null,
+    topic_id: params?.topic_id ?? null,
+    org_id: params?.org_id ?? null,
+    limit: params?.limit ?? null,
+  })
+  return fetchWithTimedCache(
+    scholarCollaborationCache,
+    key,
+    async (innerSignal) => {
+      if (mockEnabled) return (await loadMocks()).mockGetScholarCollaboration(scholarId, params)
+      return expectData(() =>
+        apiClient.GET('/collaboration/scholars/{scholar_id}', {
+          params: {
+            path: { scholar_id: scholarId },
+            query: params,
+          },
+          signal: innerSignal,
+        }),
+      )
+    },
+    signal,
   )
 }
 
@@ -547,6 +622,7 @@ export async function searchOrganizations(
   q = '',
   pageSize = 20,
   cursor?: string | null,
+  signal?: AbortSignal,
 ): Promise<OrganizationPage> {
   if (mockEnabled) return (await loadMocks()).mockSearchOrganizations(q, pageSize, cursor)
   const query: { q: string; page_size: number; cursor?: string } = { q, page_size: pageSize }
@@ -554,6 +630,7 @@ export async function searchOrganizations(
   return expectData(() =>
     apiClient.GET('/organizations', {
       params: { query },
+      signal,
     }),
   )
 }
@@ -617,6 +694,20 @@ export function loadPopularOrganizations(topN = 8): Promise<OrganizationOption[]
   }
   if (existing?.pending) {
     return existing.pending
+  }
+
+  // Reuse already-cached home overview top organizations to save an extra round-trip
+  if (homeOverviewCache?.data && homeOverviewCache.expiresAt > now) {
+    const fromOverview = homeOverviewCache.data.top_organizations
+      .slice(0, topN)
+      .map((o) => ({ id: o.organization_id, name: o.name }))
+    if (fromOverview.length > 0) {
+      popularOrganizationsCache.set(topN, {
+        data: fromOverview,
+        expiresAt: Math.min(homeOverviewCache.expiresAt, now + SESSION_CACHE_TTL_MS),
+      })
+      return Promise.resolve(fromOverview)
+    }
   }
 
   const pending = (async (): Promise<OrganizationOption[]> => {
@@ -780,7 +871,7 @@ export function getPublicHomeOverview(
  * 读取清洗归一化后的热词洞察与完整年度趋势序列（`POST /api/v1/statistics/keyword-insights`）。
  * 严格按契约字段构造请求体，满足后端 `#[serde(deny_unknown_fields)]`。
  */
-export async function getKeywordInsights(
+export function getKeywordInsights(
   query: KeywordInsightsInput,
   signal?: AbortSignal,
 ): Promise<KeywordInsightsResult> {
@@ -795,13 +886,21 @@ export async function getKeywordInsights(
   if (query.topic_ids !== undefined) cleanBody.topic_ids = query.topic_ids
   if (query.organization_ids !== undefined) cleanBody.organization_ids = query.organization_ids
 
-  if (mockEnabled) {
-    return (await loadMocks()).mockGetKeywordInsights(cleanBody)
-  }
-  return expectData(() =>
-    apiClient.POST('/statistics/keyword-insights', {
-      body: cleanBody,
-      signal,
-    }),
+  const key = JSON.stringify(cleanBody)
+  return fetchWithTimedCache(
+    keywordInsightsCache,
+    key,
+    async (innerSignal) => {
+      if (mockEnabled) {
+        return (await loadMocks()).mockGetKeywordInsights(cleanBody)
+      }
+      return expectData(() =>
+        apiClient.POST('/statistics/keyword-insights', {
+          body: cleanBody,
+          signal: innerSignal,
+        }),
+      )
+    },
+    signal,
   )
 }

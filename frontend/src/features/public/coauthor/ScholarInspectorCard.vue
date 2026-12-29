@@ -10,7 +10,7 @@ import {
   Target,
   X,
 } from '@lucide/vue'
-import type { CoauthorNodeAttrs } from './graph-pipeline'
+import type { CoauthorNodeAttrs } from './graph-core'
 import type { CollaborationTeamBridgeRef, ScholarSelection } from '../public-types'
 import type { CoauthorLens } from './CoauthorScopeBar.vue'
 

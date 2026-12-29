@@ -26,7 +26,7 @@ import {
   type EgoColorMode,
   type LabelDensityMode,
   type TeamColorMode,
-} from './graph-pipeline'
+} from './graph-core'
 
 export interface EdgeClickPayload {
   sourceId: string
@@ -126,6 +126,7 @@ let cachedTooltipHeight = 102
 let pendingNodeHoverEmitFrame: number | null = null
 let pendingNodeHoverValue: string | null = null
 let lastEmittedNodeHover: string | null = null
+let pendingResizeFrame: number | null = null
 
 let sigmaInstance: Sigma<CoauthorNodeAttrs, CoauthorEdgeAttrs> | null = null
 
@@ -671,7 +672,11 @@ function reduceNode(
 ): Partial<NodeDisplayData> & { borderColor?: string; borderSize?: number } {
   if (!visibleNodeIds.has(node)) {
     return {
-      ...data,
+      x: data.x,
+      y: data.y,
+      size: 0,
+      label: null,
+      color: data.color,
       hidden: true,
       forceLabel: false,
       highlighted: false,
@@ -763,16 +768,27 @@ function reduceNode(
         zIndex: 22,
       }
     }
-    return {
-      ...data,
-      label: conciseLabel,
-      color: displayColor,
-      size: displaySize,
-      borderColor: displayBorderColor,
-      borderSize: displayBorderSize,
-      forceLabel: displayForceLabel,
-      zIndex: displayZIndex,
+    if (
+      displayLabelChanged(data, conciseLabel) ||
+      displayColor !== data.color ||
+      displaySize !== data.size ||
+      displayBorderColor !== data.borderColor ||
+      displayBorderSize !== data.borderSize ||
+      displayForceLabel !== data.forceLabel ||
+      displayZIndex !== (data.zIndex ?? 4)
+    ) {
+      return {
+        ...data,
+        label: conciseLabel,
+        color: displayColor,
+        size: displaySize,
+        borderColor: displayBorderColor,
+        borderSize: displayBorderSize,
+        forceLabel: displayForceLabel,
+        zIndex: displayZIndex,
+      }
     }
+    return data
   }
 
   if (isPointerOrSidebarFocal) {
@@ -837,13 +853,18 @@ function reduceNode(
   }
 }
 
+function displayLabelChanged(data: CoauthorNodeAttrs, nextLabel: string): boolean {
+  return data.label !== nextLabel
+}
+
 function reduceEdge(
   edge: string,
   data: CoauthorEdgeAttrs,
 ): Partial<EdgeDisplayData> {
   if (!visibleEdgeKeys.has(edge)) {
     return {
-      ...data,
+      size: 0,
+      color: data.color,
       hidden: true,
       forceLabel: false,
     }
@@ -1478,13 +1499,24 @@ defineExpose({
   fitVisible,
 })
 
+function cancelPendingResize() {
+  if (pendingResizeFrame !== null) {
+    cancelAnimationFrame(pendingResizeFrame)
+    pendingResizeFrame = null
+  }
+}
+
 useResizeObserver(stageEl, (entries) => {
   const rect = entries[0]?.contentRect
   if (rect) {
     cachedWrapperWidth = rect.width
     cachedWrapperHeight = rect.height
   }
-  sigmaInstance?.resize()
+  if (pendingResizeFrame !== null) return
+  pendingResizeFrame = requestAnimationFrame(() => {
+    pendingResizeFrame = null
+    sigmaInstance?.resize()
+  })
 })
 
 onMounted(() => {
@@ -1578,6 +1610,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  cancelPendingResize()
   killSigma()
 })
 </script>

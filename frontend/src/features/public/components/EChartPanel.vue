@@ -51,6 +51,7 @@ const props = withDefaults(
 const emit = defineEmits<{ chartClick: [payload: unknown] }>()
 const chartEl = ref<HTMLDivElement | null>(null)
 let chart: echarts.ECharts | null = null
+let pendingResizeFrame: number | null = null
 
 function render() {
   if (!chart) return
@@ -75,7 +76,11 @@ function resetView() {
 }
 
 useResizeObserver(chartEl, () => {
-  chart?.resize()
+  if (pendingResizeFrame !== null) return
+  pendingResizeFrame = requestAnimationFrame(() => {
+    pendingResizeFrame = null
+    chart?.resize()
+  })
 })
 
 onMounted(() => {
@@ -103,6 +108,10 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  if (pendingResizeFrame !== null) {
+    cancelAnimationFrame(pendingResizeFrame)
+    pendingResizeFrame = null
+  }
   chart?.dispose()
   chart = null
 })

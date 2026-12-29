@@ -8,7 +8,7 @@ import type {
   EgoLayoutMode,
   LabelDensityMode,
   TeamColorMode,
-} from './graph-pipeline'
+} from './graph-core'
 import type { CollaborationTeamGranularity } from '../public-types'
 
 export type TuningPanelMode = 'supergraph' | 'team-detail' | 'ego' | 'path'

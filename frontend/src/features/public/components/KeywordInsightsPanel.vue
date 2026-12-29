@@ -902,7 +902,7 @@ function exportInsightsCsv() {
     </div>
 
     <!-- 3. Complete Scrollable Data Details Table -->
-    <details class="mt-4 border-t border-hairline pt-3.5" open>
+    <details class="mt-4 border-t border-hairline pt-3.5">
       <summary class="flex cursor-pointer items-center justify-between gap-2 text-[12.5px] font-medium text-ink-secondary select-none hover:text-ink">
         <span>完整热词洞察明细（共 {{ result.items.length }} 项 · 点击任意行直达成果检索）</span>
         <span class="font-normal text-ink-muted">数值列采用等宽对齐</span>

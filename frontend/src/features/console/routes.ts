@@ -1,8 +1,8 @@
 import type { RouteLocationNormalized, RouteRecordRaw } from 'vue-router'
-import ConsoleShell from './ConsoleShell.vue'
 import { useConsoleSession } from './session'
 import { adminRoutes } from './admin/routes'
 
+const ConsoleShell = () => import('./ConsoleShell.vue')
 const authView = () => import('./AuthView.vue')
 
 async function prepareRoute(to: RouteLocationNormalized) {

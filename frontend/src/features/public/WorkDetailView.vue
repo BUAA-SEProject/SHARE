@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   ArrowLeft,
@@ -58,6 +58,20 @@ const result = ref<AchievementDetailResponse | null>(null)
 const copiedBibtex = ref(false)
 const copiedGbt = ref(false)
 let requestSequence = 0
+let loadAbortController: AbortController | null = null
+let bibtexResetTimer: ReturnType<typeof setTimeout> | null = null
+let gbtResetTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearCopyTimers() {
+  if (bibtexResetTimer !== null) {
+    clearTimeout(bibtexResetTimer)
+    bibtexResetTimer = null
+  }
+  if (gbtResetTimer !== null) {
+    clearTimeout(gbtResetTimer)
+    gbtResetTimer = null
+  }
+}
 
 function resolveScope(value: unknown): DataScope {
   if (value === 'simulated' || value === 'mixed' || value === 'real') return value
@@ -292,7 +306,9 @@ async function copyBibtex() {
     await navigator.clipboard.writeText(bibtexCitation.value)
     copiedBibtex.value = true
     toast.success('已复制 BibTeX 引用')
-    window.setTimeout(() => {
+    if (bibtexResetTimer !== null) clearTimeout(bibtexResetTimer)
+    bibtexResetTimer = setTimeout(() => {
+      bibtexResetTimer = null
       copiedBibtex.value = false
     }, 1800)
   } catch {
@@ -306,7 +322,9 @@ async function copyGbt() {
     await navigator.clipboard.writeText(gbtCitation.value)
     copiedGbt.value = true
     toast.success('已复制 GB/T 7714 引用')
-    window.setTimeout(() => {
+    if (gbtResetTimer !== null) clearTimeout(gbtResetTimer)
+    gbtResetTimer = setTimeout(() => {
+      gbtResetTimer = null
       copiedGbt.value = false
     }, 1800)
   } catch {
@@ -395,7 +413,9 @@ const visibleOrganizations = computed(() =>
 watch(achievementId, () => {
   authorsExpanded.value = false
   orgsExpanded.value = false
+  clearCopyTimers()
   copiedBibtex.value = false
+  copiedGbt.value = false
 })
 
 function roleLabel(role: OrganizationRole): string {
@@ -467,28 +487,41 @@ const identifierRows = computed(() => {
 
 async function load() {
   if (!achievementId.value) {
+    loadAbortController?.abort()
+    loadAbortController = null
     result.value = null
     error.value = new PublicApiError('成果标识无效。', { code: 'INVALID_INPUT', status: 422 })
     return
   }
+  loadAbortController?.abort()
+  const controller = new AbortController()
+  loadAbortController = controller
   const sequence = ++requestSequence
   loading.value = true
   error.value = null
   try {
-    const response = await getAchievement(achievementId.value, dataScope.value)
-    if (sequence !== requestSequence) return
+    const response = await getAchievement(achievementId.value, dataScope.value, controller.signal)
+    if (controller.signal.aborted || sequence !== requestSequence) return
     result.value = response
   } catch (cause) {
-    if (sequence !== requestSequence) return
+    if (controller.signal.aborted || sequence !== requestSequence) return
     result.value = null
     error.value =
       cause instanceof PublicApiError ? cause : new PublicApiError(userFacingError(cause))
   } finally {
+    if (loadAbortController === controller) loadAbortController = null
     if (sequence === requestSequence) loading.value = false
   }
 }
 
 watch([achievementId, dataScope], () => void load(), { immediate: true })
+
+onBeforeUnmount(() => {
+  loadAbortController?.abort()
+  loadAbortController = null
+  requestSequence += 1
+  clearCopyTimers()
+})
 </script>
 
 <template>

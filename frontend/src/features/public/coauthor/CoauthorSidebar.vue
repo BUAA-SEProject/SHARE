@@ -28,7 +28,7 @@ import {
   SAME_ORG_COLOR,
   type EgoColorMode,
   type EgoGraphStats,
-} from './graph-pipeline'
+} from './graph-core'
 import { isViewRebuildingError, type PublicApiError } from '../public-errors'
 import { formatNumber } from '../public-format'
 import type {
@@ -266,37 +266,59 @@ function loadMoreTeams() {
 // ==================== Level 1 Team Members Directory ====================
 const memberSearchQuery = ref('')
 const onlyBridgeMembers = ref(false)
+const memberPageCount = ref(1)
 
 watch(
   () => props.activeTeamId,
   () => {
     memberSearchQuery.value = ''
     onlyBridgeMembers.value = false
+    memberPageCount.value = 1
   },
 )
+
+watch([memberSearchQuery, onlyBridgeMembers], () => {
+  memberPageCount.value = 1
+})
 
 const bridgeMemberCount = computed(
   () => (props.teamDetail?.nodes ?? []).filter((n) => n.bridge_teams.length > 0).length,
 )
 
-const filteredTeamMembers = computed(() => {
+const sortedTeamMembers = computed(() => {
   const nodes = props.teamDetail?.nodes ?? []
-  const q = memberSearchQuery.value.trim().toLowerCase()
-  return [...nodes]
-    .filter((node) => {
-      if (onlyBridgeMembers.value && node.bridge_teams.length === 0) return false
-      if (!q) return true
-      if (node.name.toLowerCase().includes(q)) return true
-      if ((node.affiliation ?? '').toLowerCase().includes(q)) return true
-      return node.bridge_teams.some((bt) => bt.title.toLowerCase().includes(q))
-    })
-    .sort((a, b) => {
-      if (a.is_leader !== b.is_leader) return a.is_leader ? -1 : 1
-      if (b.degree !== a.degree) return b.degree - a.degree
-      if (b.paper_count !== a.paper_count) return b.paper_count - a.paper_count
-      return a.name.localeCompare(b.name)
-    })
+  return [...nodes].sort((a, b) => {
+    if (a.is_leader !== b.is_leader) return a.is_leader ? -1 : 1
+    if (b.degree !== a.degree) return b.degree - a.degree
+    if (b.paper_count !== a.paper_count) return b.paper_count - a.paper_count
+    return a.name.localeCompare(b.name)
+  })
 })
+
+const filteredTeamMembers = computed(() => {
+  const q = memberSearchQuery.value.trim().toLowerCase()
+  const onlyBridge = onlyBridgeMembers.value
+  if (!q && !onlyBridge) return sortedTeamMembers.value
+  return sortedTeamMembers.value.filter((node) => {
+    if (onlyBridge && node.bridge_teams.length === 0) return false
+    if (!q) return true
+    if (node.name.toLowerCase().includes(q)) return true
+    if ((node.affiliation ?? '').toLowerCase().includes(q)) return true
+    return node.bridge_teams.some((bt) => bt.title.toLowerCase().includes(q))
+  })
+})
+
+const visibleTeamMembers = computed(() =>
+  filteredTeamMembers.value.slice(0, memberPageCount.value * PAGE_SIZE),
+)
+
+const remainingTeamMembersCount = computed(() =>
+  Math.max(0, filteredTeamMembers.value.length - visibleTeamMembers.value.length),
+)
+
+function loadMoreTeamMembers() {
+  memberPageCount.value += 1
+}
 
 // ==================== Helpers ====================
 function onCenterPickerChange(val: ScholarSelection | null) {
@@ -913,9 +935,9 @@ function onEgoLimitRangeInput(event: Event) {
             <span>{{ filteredTeamMembers.length }} / {{ teamDetail.nodes.length }} 人</span>
           </div>
 
-          <div v-if="filteredTeamMembers.length" class="space-y-1">
+          <div v-if="visibleTeamMembers.length" class="space-y-1">
             <div
-              v-for="member in filteredTeamMembers"
+              v-for="member in visibleTeamMembers"
               :key="member.id"
               :class="[
                 'flex items-center justify-between gap-2 rounded-[var(--radius-sm)] px-2 py-2 transition-colors',
@@ -976,6 +998,16 @@ function onEgoLimitRangeInput(event: Event) {
                 @click="emit('focusScholar', { id: member.id, name: member.name })"
               >
                 <Target class="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div v-if="remainingTeamMembersCount > 0" class="pt-2 text-center">
+              <button
+                type="button"
+                class="btn-secondary btn-sm w-full justify-center text-[11.5px] tabular-nums"
+                @click="loadMoreTeamMembers"
+              >
+                加载更多（剩余 {{ formatNumber(remainingTeamMembersCount) }} 位成员）
               </button>
             </div>
           </div>

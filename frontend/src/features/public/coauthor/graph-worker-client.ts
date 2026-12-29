@@ -1,8 +1,7 @@
 import Graph from 'graphology'
 import type { SerializedGraph } from 'graphology-types'
 import {
-  buildEgoGraph,
-  buildTeamDetailGraph,
+  buildTeamSuperGraph,
   type CoauthorEdgeAttrs,
   type CoauthorGraph,
   type CoauthorNodeAttrs,
@@ -14,7 +13,12 @@ import {
   type TeamDetailGraphStats,
   type TeamDetailPipelineInput,
   type TeamLegendItem,
-} from './graph-pipeline.ts'
+  type TeamSuperGraphPipelineInput,
+  type TeamSuperGraphResult,
+  type TeamSuperGraphStats,
+} from './graph-core.ts'
+
+const SUPERGRAPH_WORKER_THRESHOLD = 200
 
 type WorkerResponse =
   | {
@@ -33,6 +37,15 @@ type WorkerResponse =
       communities: CommunitySummary[]
       legends: { community: TeamLegendItem[]; org: TeamLegendItem[] }
       stats: TeamDetailGraphStats
+    }
+  | {
+      id: number
+      ok: true
+      kind: 'teamSuperGraph'
+      graphData: SerializedGraph<CoauthorNodeAttrs, CoauthorEdgeAttrs>
+      defaultColorBy: 'topic' | 'org'
+      legends: { topic: TeamLegendItem[]; org: TeamLegendItem[]; bridge: TeamLegendItem[] }
+      stats: TeamSuperGraphStats
     }
   | { id: number; ok: false; error: string }
 
@@ -77,6 +90,12 @@ function getWorker(): Worker | null {
     }
   }
   return sharedWorker
+}
+
+export function disposeGraphWorker(): void {
+  if (pending.size > 0) return
+  sharedWorker?.terminate()
+  sharedWorker = null
 }
 
 function hydrateGraph(
@@ -139,10 +158,48 @@ export function toPlainTeamDetailInput(input: TeamDetailPipelineInput): TeamDeta
   }
 }
 
+export function toPlainTeamSuperGraphInput(
+  input: TeamSuperGraphPipelineInput,
+): TeamSuperGraphPipelineInput {
+  return {
+    resolvedDefaultColorBy: input.resolvedDefaultColorBy,
+    viewport: input.viewport
+      ? { width: input.viewport.width, height: input.viewport.height }
+      : undefined,
+    teams: input.teams.map((t) => ({
+      team_id: t.team_id,
+      title: t.title,
+      member_count: t.member_count,
+      paper_count: t.paper_count,
+      bridge_degree: t.bridge_degree,
+      primary_topic: t.primary_topic ? { id: t.primary_topic.id, name: t.primary_topic.name } : null,
+      primary_org: t.primary_org ? { id: t.primary_org.id, name: t.primary_org.name } : null,
+      leaders: (t.leaders ?? []).map((l) => ({
+        scholar_id: l.scholar_id,
+        name: l.name,
+        affiliation: l.affiliation ?? null,
+        paper_count: l.paper_count,
+        internal_degree: l.internal_degree,
+      })),
+      x: t.x,
+      y: t.y,
+    })),
+    edges: input.edges.map((e) => ({
+      source_team_id: e.source_team_id,
+      target_team_id: e.target_team_id,
+      weight: e.weight,
+      in_backbone: e.in_backbone,
+    })),
+  }
+}
+
 function dispatchToWorker(
   worker: Worker,
   id: number,
-  message: { id: number; kind: 'ego'; input: EgoPipelineInput } | { id: number; kind: 'teamDetail'; input: TeamDetailPipelineInput },
+  message:
+    | { id: number; kind: 'ego'; input: EgoPipelineInput }
+    | { id: number; kind: 'teamDetail'; input: TeamDetailPipelineInput }
+    | { id: number; kind: 'teamSuperGraph'; input: TeamSuperGraphPipelineInput },
 ): Promise<WorkerResponse> {
   return new Promise<WorkerResponse>((resolve, reject) => {
     pending.set(id, { resolve, reject })
@@ -158,20 +215,22 @@ function dispatchToWorker(
 export async function buildEgoGraphAsync(input: EgoPipelineInput): Promise<EgoGraphResult> {
   const plain = toPlainEgoInput(input)
   const worker = getWorker()
-  if (!worker) return buildEgoGraph(plain)
-  const id = ++nextReqId
-  try {
-    const res = await dispatchToWorker(worker, id, { id, kind: 'ego', input: plain })
-    if (res.ok && res.kind === 'ego') {
-      return {
-        graph: hydrateGraph(res.graphData),
-        communities: res.communities,
-        stats: res.stats,
+  if (worker) {
+    const id = ++nextReqId
+    try {
+      const res = await dispatchToWorker(worker, id, { id, kind: 'ego', input: plain })
+      if (res.ok && res.kind === 'ego') {
+        return {
+          graph: hydrateGraph(res.graphData),
+          communities: res.communities,
+          stats: res.stats,
+        }
       }
+    } catch {
+      // Graceful fallback to dynamically loaded synchronous layout if worker cannot run
     }
-  } catch {
-    // Graceful fallback to synchronous layout if worker cannot run
   }
+  const { buildEgoGraph } = await import('./graph-pipeline.ts')
   return buildEgoGraph(plain)
 }
 
@@ -180,20 +239,49 @@ export async function buildTeamDetailGraphAsync(
 ): Promise<TeamDetailGraphResult> {
   const plain = toPlainTeamDetailInput(input)
   const worker = getWorker()
-  if (!worker) return buildTeamDetailGraph(plain)
-  const id = ++nextReqId
-  try {
-    const res = await dispatchToWorker(worker, id, { id, kind: 'teamDetail', input: plain })
-    if (res.ok && res.kind === 'teamDetail') {
-      return {
-        graph: hydrateGraph(res.graphData),
-        communities: res.communities,
-        legends: res.legends,
-        stats: res.stats,
+  if (worker) {
+    const id = ++nextReqId
+    try {
+      const res = await dispatchToWorker(worker, id, { id, kind: 'teamDetail', input: plain })
+      if (res.ok && res.kind === 'teamDetail') {
+        return {
+          graph: hydrateGraph(res.graphData),
+          communities: res.communities,
+          legends: res.legends,
+          stats: res.stats,
+        }
       }
+    } catch {
+      // Graceful fallback to dynamically loaded synchronous layout if worker cannot run
     }
-  } catch {
-    // Graceful fallback to synchronous layout if worker cannot run
   }
+  const { buildTeamDetailGraph } = await import('./graph-pipeline.ts')
   return buildTeamDetailGraph(plain)
+}
+
+export async function buildTeamSuperGraphAsync(
+  input: TeamSuperGraphPipelineInput,
+): Promise<TeamSuperGraphResult> {
+  const plain = toPlainTeamSuperGraphInput(input)
+  if (plain.teams.length <= SUPERGRAPH_WORKER_THRESHOLD) {
+    return buildTeamSuperGraph(plain)
+  }
+  const worker = getWorker()
+  if (worker) {
+    const id = ++nextReqId
+    try {
+      const res = await dispatchToWorker(worker, id, { id, kind: 'teamSuperGraph', input: plain })
+      if (res.ok && res.kind === 'teamSuperGraph') {
+        return {
+          graph: hydrateGraph(res.graphData),
+          defaultColorBy: res.defaultColorBy,
+          legends: res.legends,
+          stats: res.stats,
+        }
+      }
+    } catch {
+      // Graceful fallback to lightweight main-thread super-graph builder
+    }
+  }
+  return buildTeamSuperGraph(plain)
 }

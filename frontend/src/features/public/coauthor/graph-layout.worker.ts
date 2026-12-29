@@ -1,4 +1,8 @@
 import {
+  buildTeamSuperGraph,
+  type TeamSuperGraphPipelineInput,
+} from './graph-core'
+import {
   buildEgoGraph,
   buildTeamDetailGraph,
   type EgoPipelineInput,
@@ -8,6 +12,7 @@ import {
 type WorkerRequest =
   | { id: number; kind: 'ego'; input: EgoPipelineInput }
   | { id: number; kind: 'teamDetail'; input: TeamDetailPipelineInput }
+  | { id: number; kind: 'teamSuperGraph'; input: TeamSuperGraphPipelineInput }
 
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const req = event.data
@@ -20,6 +25,19 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         kind: 'ego',
         graphData: built.graph.export(),
         communities: built.communities,
+        stats: built.stats,
+      })
+      return
+    }
+    if (req.kind === 'teamSuperGraph') {
+      const built = buildTeamSuperGraph(req.input)
+      self.postMessage({
+        id: req.id,
+        ok: true,
+        kind: 'teamSuperGraph',
+        graphData: built.graph.export(),
+        defaultColorBy: built.defaultColorBy,
+        legends: built.legends,
         stats: built.stats,
       })
       return

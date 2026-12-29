@@ -103,6 +103,10 @@ export const useConsoleSession = defineStore('console-session', () => {
 
   function initialize(options?: { force?: boolean }) {
     const force = options?.force === true
+    const shouldLoad = force || hasSessionHint()
+    if (!shouldLoad) {
+      return Promise.resolve()
+    }
     const prep = (apiPreparation ??= prepareConsoleApi())
     return prep.then(async () => {
       const tasks: Promise<void>[] = []
@@ -112,7 +116,7 @@ export const useConsoleSession = defineStore('console-session', () => {
       tasks.push(capabilitiesInitialLoad)
       const needsRetry =
         force && !session.value && (Boolean(sessionError.value) || hasSessionHint())
-      if ((force || hasSessionHint()) && (!sessionInitialLoad || needsRetry)) {
+      if (!sessionInitialLoad || needsRetry) {
         sessionError.value = ''
         sessionInitialLoad = refreshSession()
       }

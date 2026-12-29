@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useDebounceFn } from '@vueuse/core'
 import {
@@ -19,7 +19,8 @@ import EntityPicker from './components/EntityPicker.vue'
 import HomePortalSection from './components/HomePortalSection.vue'
 import EmptyState from '../../shared/ui/EmptyState.vue'
 import LoadingBar from '../../shared/ui/LoadingBar.vue'
-import SlideDrawer from '../../shared/ui/SlideDrawer.vue'
+
+const SlideDrawer = defineAsyncComponent(() => import('../../shared/ui/SlideDrawer.vue'))
 import { useScopeStore } from '../../shared/scope'
 import {
   defaultSearchForm,
