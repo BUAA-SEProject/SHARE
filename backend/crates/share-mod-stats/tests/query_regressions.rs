@@ -2356,3 +2356,140 @@ async fn normal_achievement_upsert_pending_keeps_statistics_on_summaries_and_par
     })
     .await;
 }
+
+#[tokio::test]
+async fn contribution_link_advances_cutoff_without_masking_raw_table_edits() {
+    with_scratch_database(|pool| async move {
+        use outbox_events::{event_type, object_kind};
+        let state = AppState::new(pool.clone(), AppConfig::from_env().unwrap());
+        sqlx::raw_sql(
+            "INSERT INTO organizations (public_id, canonical_name, normalized_name, status)
+             VALUES ('00000000-0000-0000-0000-000000000401', 'Watermark Org', 'watermark org', 'active');
+             INSERT INTO achievements (public_id, type, title, normalized_title, statistical_year,
+                 keywords, publication_status, data_scope, updated_at)
+             VALUES
+                 ('00000000-0000-0000-0000-000000000411', 'paper', 'Paper A', 'paper a', 2025,
+                  ARRAY['ai'], 'published', 'real', now() - interval '2 hours'),
+                 ('00000000-0000-0000-0000-000000000412', 'patent', 'Patent B', 'patent b', 2025,
+                  ARRAY['chip'], 'published', 'real', now() - interval '2 hours');
+             INSERT INTO achievement_organizations
+                 (achievement_id, organization_id, raw_organization_name, role_code, confirmed)
+             SELECT a.id, o.id, o.canonical_name, 'affiliation', true
+             FROM achievements a CROSS JOIN organizations o
+             WHERE o.public_id = '00000000-0000-0000-0000-000000000401';",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        share_mod_stats::rebuild_statistics(&pool).await.unwrap();
+        // 将 cutoff_at 锚定在 1 小时前，模拟已有历史统计基线。
+        sqlx::query(
+            "UPDATE stat_summary_meta SET cutoff_at = now() - interval '1 hour'
+             WHERE summary_key IN ('stats:real', 'stats:mixed')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // 1. paper 与 patent 的 contribution_link 同事务推进 achievements.updated_at：
+        // 消费后 stat_summary_meta.cutoff_at 必须同步推进且不重写预聚合表。
+        sqlx::raw_sql(
+            "ALTER TABLE stat_org_yearly ADD CHECK (false) NOT VALID;
+             ALTER TABLE stat_keyword_yearly ADD CHECK (false) NOT VALID;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        for (aid, ty) in [(id(0x411), "paper"), (id(0x412), "patent")] {
+            let mut tx = pool.begin().await.unwrap();
+            sqlx::query("UPDATE achievements SET updated_at = now() WHERE public_id = $1")
+                .bind(aid)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            share_storage::publish_outbox_in_tx(
+                &mut tx,
+                share_storage::OutboxEventInput {
+                    object_kind: object_kind::ACHIEVEMENT,
+                    object_public_id: aid,
+                    object_version: 2,
+                    event_type: event_type::ACHIEVEMENT_UPSERTED,
+                    priority: outbox_events::PRIORITY_NORMAL,
+                    payload: json!({"data_scope": "real", "achievement_type": ty, "change_kind": "contribution_link"}),
+                    consumers: &[OutboxConsumer::StatsProjector],
+                },
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        assert_eq!(share_mod_stats::run_projector_tick(&state).await.unwrap(), 2);
+
+        let behind: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM achievements a
+             WHERE a.publication_status = 'published' AND a.data_scope = 'real'
+               AND a.updated_at > (SELECT cutoff_at FROM stat_summary_meta WHERE summary_key = 'stats:real')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(behind, 0, "contribution_link 消费后 cutoff_at 必须覆盖本批成果的 updated_at");
+
+        // 2. 若另有成果绕过 outbox 裸 SQL 修改（updated_at > cutoff_at），
+        // 后续 contribution_link 严禁把 cutoff_at 推过该裸改时间，必须保留实时回退保护。
+        let before_cutoff: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+            "SELECT cutoff_at FROM stat_summary_meta WHERE summary_key = 'stats:real'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE achievements SET keywords = ARRAY['bare-edit'], updated_at = $2 + interval '5 seconds'
+             WHERE public_id = $1",
+        )
+        .bind(id(0x412))
+        .bind(before_cutoff)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("UPDATE achievements SET updated_at = $2 + interval '10 seconds' WHERE public_id = $1")
+            .bind(id(0x411))
+            .bind(before_cutoff)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        share_storage::publish_outbox_in_tx(
+            &mut tx,
+            share_storage::OutboxEventInput {
+                object_kind: object_kind::ACHIEVEMENT,
+                object_public_id: id(0x411),
+                object_version: 3,
+                event_type: event_type::ACHIEVEMENT_UPSERTED,
+                priority: outbox_events::PRIORITY_NORMAL,
+                payload: json!({"data_scope": "real", "achievement_type": "paper", "change_kind": "contribution_link"}),
+                consumers: &[OutboxConsumer::StatsProjector],
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        assert_eq!(share_mod_stats::run_projector_tick(&state).await.unwrap(), 1);
+        let after_cutoff: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+            "SELECT cutoff_at FROM stat_summary_meta WHERE summary_key = 'stats:real'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            after_cutoff, before_cutoff,
+            "存在绕过 outbox 的裸改记录时，contribution_link 不得误推进 cutoff_at"
+        );
+    })
+    .await;
+}

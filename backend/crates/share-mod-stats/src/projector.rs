@@ -152,6 +152,9 @@ struct Impact {
     /// 必须全量展开名下全部论文的学者（下架/拆分/撤销/被吸收方/缺省精确影响列表的事件）。
     /// 对于已公开且带显式 affected_achievement_ids 的归属/合并幸存者，跳过其未变动旧论文的 10x 写放大。
     full_expand_scholars: HashSet<uuid::Uuid>,
+    /// 仅因 `contribution_link` / `identity_undo` 等非统计维度事件而更新 `achievements.updated_at` 的成果；
+    /// 跳过统计重算时同步推进 `stat_summary_meta.cutoff_at`，避免单条归属变更误触发“裸表修改”回退而击穿统计缓存与预聚合。
+    watermark_achievements: Vec<uuid::Uuid>,
 }
 
 fn skip_coauthor_evidence_writes() -> bool {
@@ -189,6 +192,16 @@ impl Impact {
                 ) && change_kind == Some("contribution_link")));
         let affects_summaries = event.object_kind != "scholar"
             && !matches!(change_kind, Some("contribution_link" | "identity_undo"));
+        if !affects_summaries && matches!(change_kind, Some("contribution_link" | "identity_undo"))
+        {
+            if event.object_kind == "achievement" {
+                self.watermark_achievements.push(event.object_public_id);
+            }
+            if let Some(items) = payload["affected_achievement_ids"].as_array() {
+                self.watermark_achievements
+                    .extend(items.iter().filter_map(|v| v.as_str()?.parse::<uuid::Uuid>().ok()));
+            }
+        }
         if affects_summaries {
             self.summaries = true;
             if event.object_kind == "achievement" {
@@ -443,9 +456,14 @@ async fn refresh(pool: &PgPool) -> Result<usize, sqlx::Error> {
             tracing::warn!(error = %error, "planner statistics refresh skipped");
         }
     }
+    let mut watermark_achievements = std::mem::take(&mut impact.watermark_achievements);
+    let summaries_rebuilt = impact.summaries;
     if impact.summaries || impact.full || !impact.papers.is_empty() || !impact.scholars.is_empty() {
         let version = current_version.unwrap_or(0).saturating_add(1);
         rebuild(&mut tx, scopes, version, impact).await?;
+    }
+    if !summaries_rebuilt && !watermark_achievements.is_empty() {
+        advance_skipped_summary_watermarks(&mut tx, &mut watermark_achievements).await?;
     }
 
     let delivery_ids: Vec<_> = pending.into_iter().map(|e| e.id).collect();
@@ -716,6 +734,62 @@ async fn rebuild(
     Ok(())
 }
 
+/// 推进已跳过统计重算（`contribution_link` / `identity_undo`）成果对应的 `stat_summary_meta.cutoff_at` 水位。
+/// 仅在不存在其他绕过 outbox 的裸 SQL 改表记录（`updated_at > 旧 cutoff_at`）时推进，
+/// 既防止合法归属更新击穿整个成果类型的统计缓存与预聚合，又完整保留裸表修改实时回退保护。
+async fn advance_skipped_summary_watermarks(
+    tx: &mut PgConnection,
+    achievement_ids: &mut Vec<uuid::Uuid>,
+) -> Result<(), sqlx::Error> {
+    achievement_ids.sort_unstable();
+    achievement_ids.dedup();
+    if achievement_ids.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "WITH skipped AS (
+             SELECT a.data_scope, max(a.updated_at) AS max_updated_at
+             FROM achievements a
+             WHERE a.public_id = ANY($1::uuid[])
+               AND a.publication_status = 'published'
+             GROUP BY a.data_scope
+         ), targets AS (
+             SELECT data_scope AS scope, max_updated_at FROM skipped
+             UNION ALL
+             SELECT 'mixed' AS scope, max(max_updated_at) FROM skipped
+         )
+         UPDATE stat_summary_meta m
+         SET cutoff_at = GREATEST(m.cutoff_at, t.max_updated_at)
+         FROM targets t
+         WHERE m.summary_key = 'stats:' || t.scope
+           AND m.status = 'ready'
+           AND t.max_updated_at IS NOT NULL
+           AND t.max_updated_at > m.cutoff_at
+           AND NOT EXISTS (
+               SELECT 1
+               FROM unnest(ARRAY['paper','patent','project','award']) AS k(ty)
+               CROSS JOIN unnest(
+                   CASE WHEN t.scope = 'mixed' THEN ARRAY['real','simulated'] ELSE ARRAY[t.scope] END
+               ) AS s(scope)
+               WHERE EXISTS (
+                   SELECT 1
+                   FROM achievements other
+                   WHERE other.type = k.ty
+                     AND other.data_scope = s.scope
+                     AND other.publication_status = 'published'
+                     AND other.updated_at > m.cutoff_at
+                     AND NOT (other.public_id = ANY($1::uuid[]))
+                   ORDER BY other.updated_at DESC
+                   LIMIT 1
+               )
+           )",
+    )
+    .bind(&*achievement_ids)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -758,11 +832,14 @@ mod tests {
     fn contribution_links_only_refresh_affected_papers() {
         let mut changes = Impact::default();
         for kind in ["patent", "award", "project"] {
-            changes.add(&event(
+            let ev = event(
                 "achievement",
                 event_type::ACHIEVEMENT_UPSERTED,
                 json!({"achievement_type":kind,"change_kind":"contribution_link"}),
-            ));
+            );
+            let expected_id = ev.object_public_id;
+            changes.add(&ev);
+            assert!(changes.watermark_achievements.contains(&expected_id));
         }
         assert!(!changes.summaries && !changes.full && changes.papers.is_empty());
         let paper = event(
@@ -773,6 +850,7 @@ mod tests {
         changes.add(&paper);
         assert!(!changes.summaries && !changes.full);
         assert_eq!(changes.papers, [paper.object_public_id]);
+        assert!(changes.watermark_achievements.contains(&paper.object_public_id));
         changes.add(&event(
             "achievement",
             event_type::ACHIEVEMENT_UPSERTED,

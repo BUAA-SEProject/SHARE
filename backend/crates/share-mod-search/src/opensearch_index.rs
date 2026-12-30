@@ -9,8 +9,8 @@ use share_core::AppError;
 use share_domain::{DataScope, ScholarId};
 use share_storage::AppConfig;
 use std::{
-    collections::{HashMap, VecDeque},
-    sync::LazyLock,
+    collections::HashMap,
+    sync::{Arc, LazyLock},
     time::{Duration, Instant},
 };
 use tokio::sync::{Mutex, RwLock};
@@ -33,7 +33,8 @@ pub struct OpenSearchIndex {
     pit_cache_ttl: Duration,
     works_refresh: Mutex<()>,
     scholars_refresh: Mutex<()>,
-    browse_pages: RwLock<VecDeque<BrowsePage>>,
+    page_cache: RwLock<HashMap<PageCacheKey, CachedPage>>,
+    scholar_expansion_cache: RwLock<HashMap<ExpansionCacheKey, CachedExpansion>>,
 }
 
 type IndexPage = (
@@ -44,12 +45,16 @@ type IndexPage = (
     Option<Vec<Value>>,
     DateTime<Utc>,
 );
+type PageCacheKey = (String, String);
+type ExpansionCacheKey = (u8, Vec<String>);
 
 const BROWSE_TTL: Duration = Duration::from_secs(15);
+const SEARCH_PAGE_CACHE_LIMIT: usize = 512;
+const SCHOLAR_EXPANSION_CACHE_LIMIT: usize = 256;
 const MAX_CHINESE_NAME_LOOKUP_TERMS: usize = 8;
 const MAX_MATCHED_SCHOLARS_PER_LOOKUP: usize = 50;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct WorksScholarExpansion {
     /// 每个 2-4 字中文词在 `share_scholars` 精确命中的公开学者 public_id。
     exact_by_term: HashMap<String, Vec<String>>,
@@ -70,11 +75,25 @@ fn is_chinese_name_term(term: &str) -> bool {
     (2..=4).contains(&count) && term.chars().all(is_han_char)
 }
 
-struct BrowsePage {
-    index: String,
-    request: Value,
+struct CachedPage {
     created_at: Instant,
-    page: IndexPage,
+    last_used: Instant,
+    slot: Arc<Mutex<Option<IndexPage>>>,
+    ready: Option<IndexPage>,
+}
+
+struct CachedExpansion {
+    created_at: Instant,
+    last_used: Instant,
+    expansion: WorksScholarExpansion,
+}
+
+fn scope_tag(scope: DataScope) -> u8 {
+    match scope {
+        DataScope::Real => 0,
+        DataScope::Simulated => 1,
+        DataScope::Mixed => 2,
+    }
 }
 
 struct CachedPit {
@@ -304,7 +323,8 @@ impl OpenSearchIndex {
             pit_cache: RwLock::default(),
             works_refresh: Mutex::default(),
             scholars_refresh: Mutex::default(),
-            browse_pages: RwLock::default(),
+            page_cache: RwLock::default(),
+            scholar_expansion_cache: RwLock::default(),
             pit_cache_ttl: Duration::from_secs(
                 std::env::var("SHARE_SEARCH_PIT_CACHE_SECS")
                     .ok()
@@ -381,9 +401,87 @@ impl OpenSearchIndex {
         Ok(pit_id)
     }
 
+    fn page_cache_ttl(&self) -> Duration {
+        self.pit_cache_ttl.min(BROWSE_TTL)
+    }
+
+    async fn get_ready_page(&self, key: &PageCacheKey) -> Option<IndexPage> {
+        let ttl = self.page_cache_ttl();
+        if ttl.is_zero() {
+            return None;
+        }
+        let cache = self.page_cache.read().await;
+        let entry = cache.get(key)?;
+        if entry.created_at.elapsed() < ttl {
+            entry.ready.clone()
+        } else {
+            None
+        }
+    }
+
+    async fn page_slot(&self, key: PageCacheKey) -> Arc<Mutex<Option<IndexPage>>> {
+        let ttl = self.page_cache_ttl();
+        let now = Instant::now();
+        let mut cache = self.page_cache.write().await;
+        if let Some(entry) = cache.get_mut(&key) {
+            if now.duration_since(entry.created_at) < ttl {
+                entry.last_used = now;
+                return entry.slot.clone();
+            }
+            cache.remove(&key);
+        }
+        if cache.len() >= SEARCH_PAGE_CACHE_LIMIT {
+            cache.retain(|_, entry| now.duration_since(entry.created_at) < ttl);
+            if cache.len() >= SEARCH_PAGE_CACHE_LIMIT
+                && let Some(oldest) = cache
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.last_used)
+                    .map(|(k, _)| k.clone())
+            {
+                cache.remove(&oldest);
+            }
+        }
+        let slot = Arc::new(Mutex::new(None));
+        cache.insert(
+            key,
+            CachedPage {
+                created_at: now,
+                last_used: now,
+                slot: slot.clone(),
+                ready: None,
+            },
+        );
+        slot
+    }
+
+    async fn publish_ready_page(&self, key: &PageCacheKey, page: IndexPage) {
+        let mut cache = self.page_cache.write().await;
+        if let Some(entry) = cache.get_mut(key) {
+            entry.ready = Some(page);
+            entry.last_used = Instant::now();
+        }
+    }
+
+    async fn evict_empty_page(&self, key: &PageCacheKey, slot: &Arc<Mutex<Option<IndexPage>>>) {
+        let mut cache = self.page_cache.write().await;
+        if let Some(entry) = cache.get(key)
+            && Arc::ptr_eq(&entry.slot, slot)
+            && entry.ready.is_none()
+        {
+            cache.remove(key);
+        }
+    }
+
     async fn invalidate_pit_cache(&self, index: &str) {
         let _guard = self.refresh_lock(index).lock().await;
         self.pit_cache.write().await.remove(index);
+        self.page_cache
+            .write()
+            .await
+            .retain(|(cached_index, _), _| cached_index != index);
+        if index == self.scholars_index {
+            self.scholar_expansion_cache.write().await.clear();
+        }
     }
 
     async fn close_pit(&self, pit_id: &str) {
@@ -479,6 +577,24 @@ impl OpenSearchIndex {
             .collect();
         if candidates.is_empty() {
             return WorksScholarExpansion::default();
+        }
+
+        let cache_ttl = self.page_cache_ttl();
+        let cache_key = (!cache_ttl.is_zero()).then(|| {
+            (
+                scope_tag(query.data_scope),
+                candidates.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),
+            )
+        });
+        if let Some(key) = &cache_key
+            && let Some(hit) = self
+                .scholar_expansion_cache
+                .read()
+                .await
+                .get(key)
+                .filter(|entry| entry.created_at.elapsed() < cache_ttl)
+        {
+            return hit.expansion.clone();
         }
 
         let single_candidate = candidates.len() == 1;
@@ -610,6 +726,30 @@ impl OpenSearchIndex {
                     }
                 }
             }
+        }
+
+        if let Some(key) = cache_key {
+            let now = Instant::now();
+            let mut cache = self.scholar_expansion_cache.write().await;
+            if cache.len() >= SCHOLAR_EXPANSION_CACHE_LIMIT {
+                cache.retain(|_, entry| now.duration_since(entry.created_at) < cache_ttl);
+                if cache.len() >= SCHOLAR_EXPANSION_CACHE_LIMIT
+                    && let Some(oldest) = cache
+                        .iter()
+                        .min_by_key(|(_, entry)| entry.last_used)
+                        .map(|(k, _)| k.clone())
+                {
+                    cache.remove(&oldest);
+                }
+            }
+            cache.insert(
+                key,
+                CachedExpansion {
+                    created_at: now,
+                    last_used: now,
+                    expansion: expansion.clone(),
+                },
+            );
         }
 
         expansion
@@ -881,7 +1021,6 @@ impl OpenSearchIndex {
         sort: Value,
         query: &SearchQuery,
         cursor: Option<&SearchCursorPayload>,
-        browse: bool,
     ) -> Result<IndexPage, AppError> {
         let page_size = query.page_size;
         let expires_at = cursor.map_or_else(|| Utc::now() + CURSOR_TTL, |c| c.expires_at);
@@ -897,19 +1036,25 @@ impl OpenSearchIndex {
                 "scholar_ids", "organization_roles", "source_names", "data_scope"
             ]});
         }
-        // 请求体包含 PIT、排序、过滤条件和分页大小。命中后仍由服务层批量核对可见性。
-        let request =
-            (browse && cursor.is_none() && !query.filters_works() && !self.pit_cache_ttl.is_zero())
-                .then(|| body.clone());
-        if let Some(key) = &request
-            && let Some(hit) = self.browse_pages.read().await.iter().find(|entry| {
-                entry.index == index
-                    && entry.request == *key
-                    && entry.created_at.elapsed() < BROWSE_TTL
-            })
-        {
-            return Ok(hit.page.clone());
-        }
+        // 仅缓存首页（cursor.is_none()），确保游标翻页始终即时校验 OpenSearch PIT 过期语义；
+        // 请求体完整包含 PIT、查询、排序、过滤条件和分页大小，命中后仍由上层 service 逐页向 PostgreSQL 权威库实时核对可见性。
+        let cache_key = (cursor.is_none() && !self.page_cache_ttl().is_zero())
+            .then(|| serde_json::to_string(&body).ok().map(|req| (index.to_owned(), req)))
+            .flatten();
+        let inflight_slot = if let Some(key) = &cache_key {
+            if let Some(hit) = self.get_ready_page(key).await {
+                return Ok(hit);
+            }
+            let slot_arc = self.page_slot(key.clone()).await;
+            let guard = slot_arc.clone().lock_owned().await;
+            if let Some(hit) = guard.as_ref() {
+                return Ok(hit.clone());
+            }
+            Some((key.clone(), slot_arc, guard))
+        } else {
+            None
+        };
+
         let response = self.search_raw(body, cursor.is_some()).await;
         let page = response.and_then(|mut raw| {
             let (total, stats) = match cached {
@@ -956,23 +1101,21 @@ impl OpenSearchIndex {
         {
             self.close_pit(&pit_id).await;
         }
-        let (total, stats, out, next) = page?;
-        let page = (pit_id, total, stats, out, next, expires_at);
-        if let Some(request) = request {
-            let mut pages = self.browse_pages.write().await;
-            pages.retain(|entry| {
-                entry.created_at.elapsed() < BROWSE_TTL
-                    && !(entry.index == index && entry.request == request)
-            });
-            if pages.len() == 32 {
-                pages.pop_front();
+        let (total, stats, out, next) = match page {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                if let Some((key, slot_arc, guard)) = inflight_slot {
+                    drop(guard);
+                    self.evict_empty_page(&key, &slot_arc).await;
+                }
+                return Err(err);
             }
-            pages.push_back(BrowsePage {
-                index: index.to_owned(),
-                request,
-                created_at: Instant::now(),
-                page: page.clone(),
-            });
+        };
+        let page = (pit_id, total, stats, out, next, expires_at);
+        if let Some((key, _slot_arc, mut guard)) = inflight_slot {
+            *guard = Some(page.clone());
+            drop(guard);
+            self.publish_ready_page(&key, page.clone()).await;
         }
         Ok(page)
     }
@@ -1104,14 +1247,7 @@ impl SearchIndex for OpenSearchIndex {
         let (query_body, sort) =
             Self::works_query_and_sort_with_expansion(query, parsed, &expansion);
         let (snapshot_id, total, stats, hits, next, expires_at) = self
-            .run_paged(
-                &self.works_index,
-                query_body,
-                sort,
-                query,
-                cursor,
-                query.q.trim().is_empty(),
-            )
+            .run_paged(&self.works_index, query_body, sort, query, cursor)
             .await?;
         Ok(AchievementSearchHits {
             total,
@@ -1142,14 +1278,7 @@ impl SearchIndex for OpenSearchIndex {
         }
         let (query_body, sort) = Self::scholars_query_and_sort(query, parsed);
         let (snapshot_id, total, stats, hits, next, expires_at) = self
-            .run_paged(
-                &self.scholars_index,
-                query_body,
-                sort,
-                query,
-                cursor,
-                query.q.trim().is_empty(),
-            )
+            .run_paged(&self.scholars_index, query_body, sort, query, cursor)
             .await?;
         Ok(ScholarSearchHits {
             total,
@@ -1201,7 +1330,7 @@ impl SearchIndex for OpenSearchIndex {
             filter.push(json!({"term": {"scholar_ids": scholar_id.0.to_string()}}));
         }
         let (snapshot_id, total, stats, hits, next, expires_at) = self
-            .run_paged(&self.works_index, query_body, sort, query, cursor, false)
+            .run_paged(&self.works_index, query_body, sort, query, cursor)
             .await?;
         Ok(AchievementSearchHits {
             total,
@@ -2016,13 +2145,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rotated.snapshot_id, "next");
-        index
-            .browse_pages
-            .write()
-            .await
-            .back_mut()
-            .unwrap()
-            .created_at -= BROWSE_TTL;
+        for entry in index.page_cache.write().await.values_mut() {
+            entry.created_at -= BROWSE_TTL;
+        }
         index
             .search_achievements(&query, &parsed, None)
             .await
@@ -2037,6 +2162,47 @@ mod tests {
         let fields = body["_source"]["includes"].as_array().unwrap();
         assert!(fields.contains(&json!("organization_roles")));
         assert!(!fields.contains(&json!("keywords")));
+    }
+
+    #[tokio::test]
+    async fn keyword_search_reuses_same_pit_with_singleflight_and_isolates_distinct_queries() {
+        let server = MockServer::start().await;
+        mount_pit_and_search(&server, vec![hit(Uuid::new_v4(), 5.0, vec![json!(5.0)])], 1).await;
+        let mut index = OpenSearchIndex::new(server.uri(), "share_works", "share_scholars");
+        index.pit_cache_ttl = std::time::Duration::from_secs(15);
+        let index = Arc::new(index);
+
+        let q1 = sample_query("achievement", "deep learning");
+        let p1 = parse_query_text("deep learning");
+        // 16 并发相同关键词命中 singleflight，应仅向 OpenSearch 发送 1 次 _search 请求。
+        let mut tasks = Vec::new();
+        for _ in 0..16 {
+            let idx = index.clone();
+            let q = q1.clone();
+            let p = p1.clone();
+            tasks.push(tokio::spawn(async move {
+                idx.search_achievements(&q, &p, None).await.unwrap()
+            }));
+        }
+        for t in tasks {
+            assert_eq!(t.await.unwrap().total, 1);
+        }
+
+        // 不同关键词不得串页，必须发新的 _search 请求。
+        let q2 = sample_query("achievement", "quantum");
+        let p2 = parse_query_text("quantum");
+        index.search_achievements(&q2, &p2, None).await.unwrap();
+
+        // 失效 PIT 缓存后应同时清空页面缓存，同关键词重新查 OpenSearch。
+        index.invalidate_pit_cache("share_works").await;
+        index.search_achievements(&q1, &p1, None).await.unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        let searches: Vec<_> = requests
+            .iter()
+            .filter(|r| r.url.path() == "/_search")
+            .collect();
+        assert_eq!(searches.len(), 3);
     }
 
     #[tokio::test]
